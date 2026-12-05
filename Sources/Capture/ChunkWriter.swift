@@ -41,7 +41,11 @@ nonisolated final class ChunkWriter {
                 AVVideoQualityKey: 0.5,
                 AVVideoMaxKeyFrameIntervalKey: 30,
                 AVVideoExpectedSourceFrameRateKey: ChunkRecord.frameRate,
-                AVVideoAllowFrameReorderingKey: true,
+                // With reordering the encoder keeps three frames until a fourth follows them. The
+                // frames are the capture stream's own surfaces, and a stream with none free
+                // delivers nothing, so the two would wait on each other. Without it the encoder
+                // keeps one frame, and lets go of it when nothing follows.
+                AVVideoAllowFrameReorderingKey: false,
             ],
         ])
         receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
