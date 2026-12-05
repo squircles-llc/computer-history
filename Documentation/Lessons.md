@@ -1,0 +1,52 @@
+# Lessons
+
+What was learned while building, that the next change should not have to learn again. Read "AppKit and glass" and "Tests and tools" before writing interface code or a test of it.
+
+## Dependencies and private API
+
+- There are no third-party dependencies. SQLite is the system's (3.54, FTS5 enabled), used through a small wrapper. The embedding model's tokenizer is this app's own, about 150 lines, reading the `tokenizer.json` that comes with the model; it gives the same tokens as the reference implementation. The model itself is downloaded data, not code.
+- The app is not sandboxed: reading other apps' windows through the Accessibility API is not available to sandboxed apps.
+- Private API is used in two places, each looked up by name with a fallback: the soft edge under the timeline (`TimelineEdgeEffectView`) and the trackpad tap (`TrackpadHaptics`).
+
+## System behavior
+
+- **A pinch only reaches the frontmost app.** macOS delivers magnify events only there; a key non-activating panel of a background app gets scroll events but not these. So the app makes itself frontmost while the overlay is up and activates the previous app on closing. `NSApp.activate()` is declined while another app is in use; what works without deprecated calls is setting `kAXFrontmostAttribute` on the app's own accessibility element, which needs no Accessibility permission. A pinch made through a remote desktop session produces no events at all.
+- **A borderless panel can still be resized at a screen edge.** The overlay's minimum and maximum size are both set to its screen's size each time it opens.
+- **ScreenCaptureKit lists an app only once it has a window.** The overlay window is created at launch so the app can be excluded from capture by process ID.
+- **The Live Text button VisionKit adds to an image could not be reached** in the overlay, so it is hidden and the overlay has its own toggle.
+- **Glass in the overlay does not turn light or dark by itself.** `BackdropTone` measures the frame and each control's `appearance` is set to match.
+- **Regular glass shows its tint as gray while the app is inactive.** The timeline's bars use the clear style.
+- **`NSGlassEffectView` resizes step by step while a plain layer-backed view jumps to its final frame.** The search panel has `layerContentsRedrawPolicy = .duringViewResize` so both step together.
+- **An inset `NSTableView` pads only its top.** A list that should have equal space above and below needs a matching bottom inset on its scroll view.
+- **A menu closes on a choice.** A list that stays open while items are ticked is a popover with a checklist.
+- **The scroll edge effect outside a scroll view.** The public route (a bottom accessory over an `NSScrollView`) draws either nothing or a uniform blur with a separator. The private `NSScrollPocket` draws nothing when created directly. Its parts work in any view: a `CABackdropLayer` with the `variableBlur` `CAFilter` (`inputRadius`, `inputMaskImage`, `inputNormalizeEdges`). With `windowServerAware` it blurs the desktop behind a clear window too. Set the backdrop layer's `scale` to 1: by default it samples at a reduced scale, which softens everything under the layer and shows as a line at its top. A progressive blur needs room: at 32 points the radius is 4 and the veil above it does most of the work of legibility. With Reduce Transparency the blur is off and the veil nearly solid.
+- **Trackpad taps.** A trackpad's actuator is driven by a numbered pattern: 15 and 16 are the alignment and level-change taps that `NSHapticFeedbackManager` uses, 1 to 6 are the clicks of a press at different strengths. On some trackpads 15 and 16 are accepted and not felt while 1 to 6 are; a quiet click setting (`ActuationStrength = 0`) may be related. `TrackpadHaptics` sends pattern 1, the lightest click, to every trackpad.
+- **Saving app icons** costs 10 to 23 KB per app, and PNG encoding 1 to 19 ms per app once per launch; the row is written only when the look differs.
+- **AVFoundation.** `AVAssetWriterInputPixelBufferAdaptor`, `startWriting()` and `isReadyForMoreMediaData` are deprecated in macOS 27. The writer uses `inputPixelBufferReceiver(for:pixelBufferAttributes:)`, `start()` and the receiver's async `append`.
+- **⌃⌥Space** is the system's "Select next source in Input menu", which is off by default.
+
+## AppKit and glass
+
+- **Overlapping glass does not fuse.** A glass view behind a glass button in the same container renders over the button's symbol and shows as two shapes when pressed. One glass view per visible surface.
+- **Do not constrain a glass view's `contentView` to the glass.** Put the control in a wrapper and constrain inside it.
+- **To match a system control's drawing, ask the control** (`imageRect(forBounds:)`), do not tune insets by eye. The zoom platter's symbol takes its frame from the button's own `NSButtonCell.imageRect(forBounds:)`, which is what makes it pixel-exact.
+- **Animating a view together with its glass:** set final frames inside one implicit animation group; a zero-duration animator call followed by an animated one in the same turn loses the starting frame.
+- **View order decides who gets the click.** An image view above its click target swallows the click.
+- **Transparent windows drop events** in their clear areas unless `ignoresMouseEvents` is set to `false` explicitly.
+- **Resizing a scroll view's document posts a scroll notification.** Mark geometry changes as programmatic, or they are taken for user scrolls.
+- **Rewriting a scroll `CGEvent`:** read the line, fixed-point and point deltas before writing any; setting the line delta recomputes the other two.
+- **Dynamic colors must be resolved when drawing.** A `labelColor` with an alpha applied is frozen in the appearance it was created under.
+- **`NSMenuItem.image` is hidden by default on macOS 27;** `preferredImageVisibility = .visible` opts an item back in.
+- **A switch inside a menu draws inactive**, because the menu window is never key. Use a checkmark item.
+- **A view with a `layout` property hides `NSView.layout()`.** `TimelineTrackView` places its bars in `viewWillDraw`.
+- **Glass bars cost more while scrolling.** WindowServer CPU with tinted glass bars is the same as with flat bars at 20 in view and about double at 150.
+
+## Tests and tools
+
+- **Drain, do not sleep.** `TextIndexer.drain()` gives tests an ordered completion point; the same call makes quitting wait for pending text.
+- **Do not count frames in real time, and do not retry a flaky test.** Test what the design promises (starts here, only closes in, ends at rest).
+- **Animations do not run in a window that is not shown.** Tests of transitions use an on-screen, nearly transparent window.
+- **Measure pixels, not frames.** A layout test such as `SearchPanelLayoutTests` renders a control and measures the box around its drawn pixels. Views must be in a window for Auto Layout to resolve.
+- **Offscreen renders cannot show glass or backdrop layers.** `TimelineStripPreviewTests` images lack the bars. To see glass, put a scratch window on screen at floating level and capture that region.
+- **Walkthrough coordinates are in points**, from the screen's frame, not from a screenshot's pixels.
+- **Two "Settings…" items exist** (main menu and status menu); tests query the status item's own menu.

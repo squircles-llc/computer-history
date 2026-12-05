@@ -1,0 +1,67 @@
+import Foundation
+
+/// The tick marks of the timeline's scale.
+///
+/// Ticks stand at fixed moments of clock time: every second, every 5 seconds, every
+/// minute, every hour and so on. Zooming never moves a tick to another moment; it only
+/// decides how fine the finest ticks shown are, and how prominent each level is.
+nonisolated struct TimelineScale {
+    struct Tick: Equatable {
+        let date: Date
+        /// How prominent the tick is, from 0 (just appearing) to 1 (fully grown).
+        let prominence: Double
+        /// How opaque the tick is, from 0 to 1. Fine ticks fade in as zooming makes room for them.
+        let opacity: Double
+    }
+
+    /// Tick intervals in seconds. Each divides the next, so a coarser tick always falls on
+    /// a finer one and a moment keeps its tick at every zoom.
+    static let intervals: [TimeInterval] = [1, 5, 15, 60, 300, 900, 3600, 10800, 86400]
+
+    /// Ticks closer together than this are not drawn; they fade in up to `fullSpacing`.
+    private static let minimumSpacing: Double = 4
+    private static let fullSpacing: Double = 8
+    /// A level whose ticks are this far apart has reached full prominence.
+    private static let prominentSpacing: Double = 240
+
+    var pointsPerSecond: Double
+    /// Hour and day ticks follow this zone's clock.
+    var timeZone: TimeZone = .current
+
+    /// The spacing of the ticks that can stand for a moment: the finest ones that are at
+    /// least half faded in. A fainter tick is too slight to carry a mark or a color.
+    var markStep: TimeInterval? {
+        Self.intervals.first { $0 * pointsPerSecond >= (Self.minimumSpacing + Self.fullSpacing) / 2 }
+    }
+
+    /// The tick that stands for `date`: the nearest of those.
+    func mark(for date: Date) -> Date? {
+        guard let step = markStep else { return nil }
+        let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: date))
+        return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded() * step - zoneOffset)
+    }
+
+    /// The ticks between two dates, in order.
+    func ticks(from start: Date, to end: Date) -> [Tick] {
+        guard let finest = Self.intervals.firstIndex(where: { $0 * pointsPerSecond >= Self.minimumSpacing }), start <= end
+        else { return [] }
+        // Counting in local clock time puts hour and day ticks on the hour and at midnight.
+        let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: start))
+        let step = Self.intervals[finest]
+        let first = ((start.timeIntervalSince1970 + zoneOffset) / step).rounded(.up)
+        let last = ((end.timeIntervalSince1970 + zoneOffset) / step).rounded(.down)
+        guard first <= last else { return [] }
+        return stride(from: first, through: last, by: 1).map { index in
+            let clockTime = index * step
+            // A tick belongs to the coarsest interval that lands on it.
+            let level = Self.intervals.lastIndex { clockTime.truncatingRemainder(dividingBy: $0) == 0 } ?? finest
+            let spacing = Self.intervals[level] * pointsPerSecond
+            let fade = (spacing - Self.minimumSpacing) / (Self.fullSpacing - Self.minimumSpacing)
+            let growth = log(spacing / Self.fullSpacing) / log(Self.prominentSpacing / Self.fullSpacing)
+            return Tick(
+                date: Date(timeIntervalSince1970: clockTime - zoneOffset),
+                prominence: min(max(growth, 0), 1), opacity: min(max(fade, 0), 1)
+            )
+        }
+    }
+}

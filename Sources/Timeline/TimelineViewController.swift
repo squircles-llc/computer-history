@@ -1,0 +1,632 @@
+import AppKit
+
+/// The contents of the timeline overlay: the recorded frame, the timeline strip with its
+/// controls, and the search panel.
+final class TimelineViewController: NSViewController {
+    /// Called when the overlay should close.
+    var onClose: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+
+    private let services: AppServices
+    private let frameView = FrameView()
+    private let stripView = TimelineStripView()
+    /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
+    private let edgeEffect = TimelineEdgeEffectView()
+    /// Whether the edge and controls were last matched to the present rather than to a
+    /// recorded frame.
+    private var isAdaptedToPresent = false
+    private var edgeTone = BackdropTone()
+    private var searchTone = BackdropTone()
+    /// The light or dark side each glass control is on.
+    private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
+    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, textButton, moreButton, nowButton] }
+    private let controlsContainer = NSGlassEffectContainerView()
+    private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
+    private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
+    private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
+    private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: "Return to Now", shape: .circle, target: self, action: #selector(returnToNow))
+    /// Holds the zoom as the base-2 logarithm of points per second.
+    private let zoomControl = TimelineZoomControl(range: -4...5, value: 3)
+    private lazy var searchPanel = SearchPanelView(
+        library: services.library, imageProvider: services.imageProvider,
+        semanticIndex: services.semanticIndex, searchModel: services.searchModel
+    )
+
+    private var layout = TimelineLayout()
+    /// The end of the timeline: the moment the overlay was opened.
+    private var now = Date()
+    /// Start of the range whose segments are loaded. Earlier ones load as the playhead nears them.
+    private var loadedStart = Date()
+    /// The starred moments within the loaded range.
+    private var starDates: [Date] = []
+    private var hasLoadedEverything = false
+    private var isLoadingEarlier = false
+    private var playheadOffset: TimeInterval = 0
+    private(set) var currentFrame: FrameReference?
+    private var frameTask: Task<Void, Never>?
+    private let datePopover = NSPopover()
+    /// Whether search is shown as the panel (true) or as the search button (false).
+    private var isSearchExpanded = true
+
+    private static let loadingInterval: TimeInterval = 14 * 24 * 3600
+    /// How far one press of an arrow key moves the timeline, in points.
+    private static let arrowKeyDistance: CGFloat = 24
+    private static let stripHeight: CGFloat = 44
+    /// The height of the soft edge: it covers the scale of ticks at the bottom of the
+    /// timeline and has faded out a little above the glass bars.
+    private static let edgeHeight: CGFloat = 32
+    private static let margin: CGFloat = 16
+    private static let controlSpacing: CGFloat = 8
+    /// Height of the band along the bottom that holds the timeline and every floating control.
+    private static let controlsHeight: CGFloat = 120
+
+    init(services: AppServices) {
+        self.services = services
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        let root = NSView()
+        root.wantsLayer = true
+        frameView.autoresizingMask = [.width, .height]
+        frameView.alphaValue = 0
+        root.addSubview(frameView)
+
+        // The timeline runs along the bottom edge of the screen, from side to side. Its
+        // ticks rise from the screen's own edge, on a low soft edge that blurs and tints
+        // the frame behind them and fades out just above the glass bars. The edge
+        // turns light or dark with the frame, and the timeline is drawn to match (see
+        // `adaptToBackdrop(_:)`).
+        stripView.appearance = edgeEffect.appearance
+        for subview in [edgeEffect, stripView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(subview)
+        }
+        stripView.pointsPerSecond = pointsPerSecond
+        stripView.onScroll = { [weak self] offset in
+            guard let self else { return }
+            frameView.highlights = []
+            collapseSearchIfIdle()
+            playheadDidMove(to: offset)
+        }
+
+        if let zoom = services.preferences.timelineZoom { zoomControl.value = zoom }
+        zoomControl.onChange = { [weak self] _ in self?.zoomDidChange() }
+        timePill.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(scale: .small))
+        timePill.imagePosition = .imageTrailing
+        // The one tinted control: it is the way back while the timeline shows the past.
+        nowButton.bezelColor = .controlAccentColor
+        // A toggle: it stays pressed while the highlight is on.
+        textButton.setButtonType(.pushOnPushOff)
+        textButton.toolTip = "Highlight Selectable Text"
+
+        // All floating glass shares one container. Each control takes the light or dark
+        // appearance that suits the picture behind it (see `adaptToBackdrop(_:)`).
+        let controls = NSView()
+        controlsContainer.contentView = controls
+        controlsContainer.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(controlsContainer)
+        updateSearchPillTitle("Search")
+        for subview in [searchPill, timePill, zoomControl, textButton, moreButton, nowButton] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            controls.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            stripView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            stripView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            stripView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            stripView.heightAnchor.constraint(equalToConstant: Self.stripHeight),
+            edgeEffect.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            edgeEffect.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            edgeEffect.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            edgeEffect.heightAnchor.constraint(equalToConstant: Self.edgeHeight),
+            // The glass controls are a row above the timeline.
+            controlsContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            controlsContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            controlsContainer.bottomAnchor.constraint(equalTo: stripView.topAnchor),
+            controlsContainer.heightAnchor.constraint(equalToConstant: Self.controlsHeight - Self.stripHeight),
+            timePill.centerXAnchor.constraint(equalTo: controls.centerXAnchor),
+            timePill.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -Self.controlSpacing),
+            searchPill.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: Self.margin),
+            searchPill.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            moreButton.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -Self.margin),
+            moreButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            textButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -Self.controlSpacing),
+            textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            // Leftmost of the group, so its platter has room to open to the left.
+            zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
+            zoomControl.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            zoomControl.heightAnchor.constraint(equalTo: timePill.heightAnchor),
+            nowButton.leadingAnchor.constraint(equalTo: timePill.trailingAnchor, constant: Self.controlSpacing),
+            nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+        ])
+        // Round buttons take the height the system gives the titled ones, so the row is even.
+        // The zoom control is as tall as its own glass button, which matches these.
+        for button in [textButton, moreButton, nowButton] {
+            button.heightAnchor.constraint(equalTo: timePill.heightAnchor).isActive = true
+        }
+
+        searchPanel.onSelectResult = { [weak self] in self?.show($0) }
+        searchPanel.onCollapse = { [weak self] in self?.collapseSearch() }
+        searchPanel.onCancel = { [weak self] in self?.cancelSearch() }
+        searchPanel.onArrowKey = { [weak self] in self?.nudgeTimeline(forward: $0) }
+        searchPanel.onAnchorChange = { [weak self] in self?.services.preferences.searchPanelOrigin = $0 }
+        searchPanel.bottomInset = Self.controlsHeight
+        root.addSubview(searchPanel)
+        view = root
+    }
+
+    // MARK: Opening
+
+    /// Loads the timeline up to this moment. Called each time the overlay is about to appear.
+    /// - Parameter isResuming: Whether the overlay comes back as it was left (the moment
+    ///   shown, the search) instead of starting over at the present with an empty search.
+    func prepare(resuming isResuming: Bool) async {
+        await services.capture.sealForViewing()
+        isAdaptedToPresent = false
+        let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
+        now = Date()
+        if !isResuming {
+            loadedStart = now.addingTimeInterval(-Self.loadingInterval)
+            hasLoadedEverything = false
+        }
+        await reloadSegments()
+        searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
+        zoomControl.setExpanded(false, animated: false)
+        if !isResuming {
+            currentFrame = nil
+            frameView.highlights = []
+            searchPanel.clear()
+            isSearchExpanded = true
+        }
+        // The overlay may have been closed in the middle of a search transition.
+        if isSearchExpanded { searchPanel.showAtRest() } else { searchPanel.isHidden = true }
+        searchPill.isHidden = isSearchExpanded
+        // The keyboard goes to the search field when it is showing, to the timeline otherwise.
+        if isSearchExpanded { searchPanel.focus() } else { view.window?.makeFirstResponder(self) }
+        setPlayheadOffset(resumedDate.map { layout.offset(for: $0) } ?? layout.duration, showing: resumedDate == nil ? nil : currentFrame)
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        searchPanel.focus()
+    }
+
+    private func reloadSegments() async {
+        let segments = (try? await services.library.segments(from: loadedStart, to: now)) ?? []
+        layout = TimelineLayout(segments: segments, now: now)
+        stripView.layout = layout
+        await reloadStars()
+    }
+
+    private func reloadStars() async {
+        starDates = (try? await services.library.starDates(from: loadedStart, to: now)) ?? []
+        stripView.starredOffsets = starDates.map { layout.offset(for: $0) }
+    }
+
+    /// The stretch of time in which a star counts as the one under the playhead: the
+    /// moments that share the tick marking the moment shown, which is the tick a star
+    /// there would color.
+    private var starRange: ClosedRange<Date> {
+        let date = layout.date(at: playheadOffset)
+        let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
+        guard let step = scale.markStep, let mark = scale.mark(for: date) else { return date...date }
+        return mark.addingTimeInterval(-step / 2)...mark.addingTimeInterval(step / 2)
+    }
+
+    private var isMomentStarred: Bool {
+        !isAtNow && starDates.contains { starRange.contains($0) }
+    }
+
+    /// Loads an earlier stretch of the timeline, keeping the playhead on the same moment.
+    private func loadEarlier(until date: Date? = nil) async {
+        guard !hasLoadedEverything, !isLoadingEarlier else { return }
+        isLoadingEarlier = true
+        defer { isLoadingEarlier = false }
+        let playheadDate = layout.spans.isEmpty ? nil : layout.date(at: playheadOffset)
+        let spanCount = layout.spans.count
+        loadedStart = min(date ?? loadedStart, loadedStart).addingTimeInterval(-Self.loadingInterval)
+        await reloadSegments()
+        if layout.spans.count == spanCount {
+            let earliest = (try? await services.library.statistics().earliestDate) ?? now
+            hasLoadedEverything = earliest >= loadedStart
+        }
+        if let playheadDate {
+            playheadOffset = layout.offset(for: playheadDate)
+            stripView.playheadOffset = playheadOffset
+        }
+    }
+
+    // MARK: Position
+
+    private var pointsPerSecond: CGFloat { CGFloat(pow(2, zoomControl.value)) }
+    private var isAtNow: Bool { playheadOffset >= layout.duration - 0.5 }
+
+    /// Moves the timeline to an offset and shows what was recorded there.
+    private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
+        stripView.playheadOffset = min(max(offset, 0), layout.duration)
+        playheadDidMove(to: offset, showing: exactFrame)
+    }
+
+    /// Shows what was recorded at an offset the timeline has already been moved to,
+    /// by `setPlayheadOffset` or by the user scrolling.
+    private func playheadDidMove(to offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
+        // While the timeline bounces at an end, its position lies outside the recording.
+        playheadOffset = min(max(offset, 0), layout.duration)
+        nowButton.isHidden = isAtNow
+        // There is no recorded frame, and so no text to highlight, at "Now".
+        textButton.isEnabled = !isAtNow
+        if isAtNow {
+            frameTask?.cancel()
+            if !isAdaptedToPresent { adaptToPresent() }
+            currentFrame = nil
+            frameView.highlights = []
+            setFrameVisible(false)
+            timePill.title = "Now"
+            return
+        }
+        let date = layout.date(at: playheadOffset)
+        timePill.title = MomentFormatter.string(for: exactFrame?.date ?? date, relativeTo: now)
+        if playheadOffset < 600, !hasLoadedEverything {
+            Task { await loadEarlier() }
+        }
+        frameTask?.cancel()
+        frameTask = Task {
+            var frame = exactFrame
+            if frame == nil { frame = try? await services.library.frame(at: date) }
+            guard let frame, !Task.isCancelled else { return }
+            guard frame.id != currentFrame?.id else { return }
+            guard let image = try? await services.imageProvider.image(for: frame), !Task.isCancelled else { return }
+            currentFrame = frame
+            frameView.show(image)
+            adaptToBackdrop(image)
+            isAdaptedToPresent = false
+            setFrameVisible(true)
+        }
+    }
+
+    /// Turns everything that floats over the picture light or dark to suit what is
+    /// behind it: the edge under the timeline with the timeline drawn on it, and each
+    /// glass control and the search panel by the part of the picture it covers, so a
+    /// control over a dark corner is dark while another over a white page is light.
+    private func adaptToBackdrop(_ image: CGImage) {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        // The picture is a capture of this screen and fills the view.
+        func region(_ frame: CGRect) -> CGRect {
+            CGRect(
+                x: frame.minX / bounds.width, y: frame.minY / bounds.height,
+                width: frame.width / bounds.width, height: frame.height / bounds.height
+            )
+        }
+        func region(of subview: NSView) -> CGRect { region(subview.convert(subview.bounds, to: view)) }
+        edgeTone.adapt(to: image, in: region(of: edgeEffect))
+        edgeEffect.isLight = edgeTone.isLight
+        stripView.appearance = edgeEffect.appearance
+        for control in adaptiveControls {
+            var tone = controlTones[ObjectIdentifier(control)] ?? BackdropTone()
+            tone.adapt(to: image, in: region(of: control))
+            controlTones[ObjectIdentifier(control)] = tone
+            if control.appearance?.name != tone.appearanceName { control.appearance = NSAppearance(named: tone.appearanceName) }
+        }
+        // The search panel is measured where it rests when open, also while it is closed
+        // or growing out of its button, so it opens on the right side.
+        searchTone.adapt(to: image, in: region(searchPanel.restingFrame))
+        if searchPanel.appearance?.name != searchTone.appearanceName {
+            searchPanel.appearance = NSAppearance(named: searchTone.appearanceName)
+        }
+        // A popover is a window of its own; it takes the side of the control it opens from.
+        if datePopover.isShown { datePopover.appearance = timePill.effectiveAppearance }
+    }
+
+    /// At "Now" the live desktop is behind the edge and the controls. The newest recorded frame is the
+    /// closest picture of it there is.
+    private func adaptToPresent() {
+        isAdaptedToPresent = true
+        Task {
+            guard let frame = try? await services.library.frame(at: Date()),
+                  let image = try? await services.imageProvider.image(for: frame), isAtNow
+            else { return }
+            adaptToBackdrop(image)
+        }
+    }
+
+    /// Fades the recorded frame in over the live desktop, or back out at "Now".
+    private func setFrameVisible(_ isVisible: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            frameView.animator().alphaValue = isVisible ? 1 : 0
+        }
+    }
+
+    private func jump(to date: Date) {
+        Task {
+            // A chosen time may fall in a pause; show the first thing recorded from then on.
+            let target = min((try? await services.library.firstFrameDate(onOrAfter: date)) ?? date, now)
+            if target < loadedStart { await loadEarlier(until: target) }
+            frameView.highlights = []
+            setPlayheadOffset(layout.offset(for: target))
+        }
+    }
+
+    /// Returns to the present. The timeline is there at once and its drawing glides over,
+    /// as when crossing a pause.
+    @objc private func returnToNow() {
+        stripView.skip(to: layout.duration)
+    }
+
+    /// Scrubs the timeline with a scroll event, or zooms it with a pinch, from anywhere on
+    /// the overlay. Returns `false` for gestures that belong to the search panel.
+    func handleGesture(_ event: NSEvent) -> Bool {
+        let location = view.convert(event.locationInWindow, from: nil)
+        if isSearchExpanded, searchPanel.frame.contains(location) { return false }
+        if event.type == .magnify {
+            zoom(byMagnification: event.magnification, around: location)
+            return true
+        }
+        // Option-scrolling zooms the timeline. It is the pinch for input that cannot pinch:
+        // a mouse, or a remote session that does not forward trackpad gestures.
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.option] {
+            let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            // One event changes the scale by at most a quarter, whatever the device reports.
+            if delta != 0 { zoom(byMagnification: min(max(delta / 100, -0.25), 0.25), around: location) }
+            return true
+        }
+        // Everything else is ordinary scrolling, handed to the timeline's scroll view.
+        stripView.scroll(with: event)
+        return true
+    }
+
+    /// Scrolls the timeline by an amount received before the overlay was key, from the open gesture.
+    func scrub(byPoints points: CGFloat) {
+        let destination = playheadOffset - TimeInterval(points / pointsPerSecond)
+        setPlayheadOffset(layout.skippingGaps(from: playheadOffset, to: destination))
+    }
+
+    /// Zooms the timeline by a relative amount: positive zooms in, negative zooms out.
+    /// - Parameter location: A point in the view, the pointer's during a pinch. The moment
+    ///   at its horizontal position stays where it is, and the timeline grows or shrinks
+    ///   around it. Without one, the moment under the playhead stays put.
+    private func zoom(byMagnification magnification: CGFloat, around location: NSPoint? = nil) {
+        let distanceFromPlayhead = location.map { stripView.convert($0, from: view).x - stripView.bounds.midX } ?? 0
+        let anchorOffset = playheadOffset + TimeInterval(distanceFromPlayhead / pointsPerSecond)
+        // The slider holds the base-2 logarithm of the scale, so a relative change in
+        // scale is an addition here; the slider's range clamps it.
+        zoomControl.value += log2(max(1 + Double(magnification), 0.1))
+        zoomDidChange()
+        guard distanceFromPlayhead != 0 else { return }
+        setPlayheadOffset(anchorOffset - TimeInterval(distanceFromPlayhead / pointsPerSecond))
+    }
+
+    private func zoomDidChange() {
+        services.preferences.timelineZoom = zoomControl.value
+        stripView.pointsPerSecond = pointsPerSecond
+    }
+
+    @objc private func toggleTextHighlight() {
+        frameView.isSelectableTextHighlighted = textButton.state == .on
+    }
+
+
+    // MARK: Search
+
+    /// The search button's frame in the overlay, where the panel grows from and shrinks to.
+    private var searchPillFrame: NSRect {
+        view.layoutSubtreeIfNeeded()
+        return searchPill.convert(searchPill.bounds, to: view)
+    }
+
+    /// Sets the search button's title, followed by the shortcut that opens search, dimmed
+    /// the way a menu shows a key equivalent beside its item.
+    private func updateSearchPillTitle(_ title: String) {
+        let font = searchPill.font ?? .systemFont(ofSize: NSFont.systemFontSize(for: searchPill.controlSize))
+        let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        text.append(NSAttributedString(
+            string: "  " + Shortcut.find.displayString, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        ))
+        searchPill.attributedTitle = text
+        // Read out as the title alone; the shortcut is a hint for the eye.
+        searchPill.setAccessibilityTitle(title)
+    }
+
+    @objc private func expandSearch() {
+        guard !isSearchExpanded else { return searchPanel.focus() }
+        isSearchExpanded = true
+        searchPill.isHidden = true
+        searchPanel.expand(from: searchPillFrame)
+        searchPanel.focus()
+    }
+
+    /// Escape in the search field closes the overlay, as Escape does everywhere else on it.
+    private func cancelSearch() {
+        onClose?()
+    }
+
+    /// Shrinks the search panel into the search button. Never closes the overlay.
+    private func collapseSearch() {
+        guard isSearchExpanded else { return }
+        isSearchExpanded = false
+        let text = searchPanel.query.text
+        updateSearchPillTitle(text.isEmpty ? "Search" : text)
+        view.window?.makeFirstResponder(self)
+        searchPanel.collapse(to: searchPillFrame) { [self] in
+            // A quick re-expand may have happened while the panel was shrinking.
+            searchPill.isHidden = isSearchExpanded
+        }
+    }
+
+    /// Scrubbing puts an unused search panel away, as the original does.
+    private func collapseSearchIfIdle() {
+        guard searchPanel.query.isEmpty else { return }
+        collapseSearch()
+    }
+
+    private func show(_ result: SearchResult) {
+        Task {
+            if result.date < loadedStart { await loadEarlier(until: result.date) }
+            collapseSearch()
+            setPlayheadOffset(layout.offset(for: result.date), showing: result.frame)
+            frameView.highlights = result.matches
+        }
+    }
+
+    // MARK: Keyboard
+
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Performs the overlay's keys. The window offers every key press no view has used,
+    /// so the keys work whether or not anything holds the keyboard focus; a text field
+    /// with the focus uses the arrow keys itself.
+    func performKey(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch (event.keyCode, modifiers) {
+        case (53, _): // Escape
+            if !isSearchExpanded, !searchPanel.query.isEmpty { searchPanel.clear() }
+            onClose?()
+        // The arrow keys move the timeline a fixed distance on screen, whatever the zoom,
+        // like the arrow keys of any scrolling view.
+        case (123, []): nudgeTimeline(forward: false) // Left arrow
+        case (124, []): nudgeTimeline(forward: true) // Right arrow
+        default: return false
+        }
+        return true
+    }
+
+    private func nudgeTimeline(forward: Bool) {
+        stripView.scroll(byPoints: forward ? Self.arrowKeyDistance : -Self.arrowKeyDistance)
+    }
+
+    /// Performs the overlay's Command shortcuts. The window offers them here first, so
+    /// they work whatever has keyboard focus, including the search field.
+    func performShortcut(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch (UInt32(event.keyCode), modifiers) {
+        case (Shortcut.find.keyCode, Shortcut.find.modifiers): expandSearch()
+        case (24, [.command]), (24, [.command, .shift]): zoom(byMagnification: 0.5) // ⌘+
+        case (27, [.command]): zoom(byMagnification: -1.0 / 3) // ⌘−, the inverse step
+        case (Shortcut.copyImage.keyCode, Shortcut.copyImage.modifiers): copyImage()
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: Moment actions
+
+    @objc private func showMoreMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, shortcut: Shortcut? = nil, isEnabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
+            item.target = self
+            item.isEnabled = isEnabled
+            item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
+            menu.addItem(item)
+        }
+        let hasFrame = currentFrame != nil
+        add(isMomentStarred ? "Unstar Moment" : "Star Moment", #selector(toggleStar),
+            // The global shortcut, which stars the moment in view while the overlay is open.
+            shortcut: services.preferences.starShortcut)
+        add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
+        add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
+        menu.addItem(.separator())
+        let isCapturing = services.capture.state != .paused
+        add(isCapturing ? "Pause Screen Capture" : "Resume Screen Capture", #selector(toggleCapture))
+        add("Settings…", #selector(openSettings))
+        menu.addItem(.separator())
+        // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
+        add("Close Timeline", #selector(closeOverlay), shortcut: .closeOverlay)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
+    }
+
+    @objc private func closeOverlay() {
+        onClose?()
+    }
+
+    /// Stars the moment under the playhead, or removes the star that is there. A star
+    /// marks the time itself, so it appears exactly at the playhead. At "Now" the present
+    /// moment is starred.
+    @objc func toggleStar() {
+        Task {
+            if isAtNow {
+                try? await services.library.addStar(at: Date())
+                ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+                // The present moment is later than the end of this timeline, which is when
+                // the overlay opened. Bring the timeline up to date so the star can be
+                // seen, searched for and opened right away.
+                await extendToPresent()
+            } else if isMomentStarred {
+                let range = starRange
+                try? await services.library.removeStars(from: range.lowerBound, to: range.upperBound)
+                ToastPresenter.shared.show(symbolName: "star.slash", title: "Unstarred")
+            } else {
+                try? await services.library.addStar(at: layout.date(at: playheadOffset))
+                ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+            }
+            await reloadStars()
+            searchPanel.refresh()
+        }
+    }
+
+    /// Moves the end of the timeline from when the overlay opened to this moment, making
+    /// everything captured since then viewable. The playhead stays at "Now" if it was there.
+    private func extendToPresent() async {
+        let wasAtNow = isAtNow
+        let playheadDate = layout.date(at: playheadOffset)
+        await services.capture.sealForViewing()
+        now = Date()
+        await reloadSegments()
+        if wasAtNow {
+            setPlayheadOffset(layout.duration)
+        } else {
+            playheadOffset = layout.offset(for: playheadDate)
+            stripView.playheadOffset = playheadOffset
+        }
+    }
+
+    @objc private func copyImage() {
+        guard let image = frameView.image else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
+        ToastPresenter.shared.show(symbolName: "doc.on.doc.fill", title: "Copied")
+    }
+
+    @objc private func saveImage() {
+        guard let image = frameView.image, let frame = currentFrame else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Computer History \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted))).png"
+        // The save panel takes focus, which closes the overlay; the image is already in hand.
+        panel.begin { response in
+            guard response == .OK, let url = panel.url,
+                  let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+            try? data.write(to: url)
+        }
+    }
+
+    @objc private func toggleCapture() {
+        services.capture.setCaptureEnabled(services.capture.state == .paused)
+    }
+
+    @objc private func openSettings() {
+        onClose?()
+        onOpenSettings?()
+    }
+
+    // MARK: Date picker
+
+    @objc private func showDatePicker() {
+        let controller = DateJumpViewController(
+            library: services.library, date: layout.date(at: playheadOffset), now: now
+        )
+        controller.onJump = { [weak self] in self?.jump(to: $0) }
+        datePopover.contentViewController = controller
+        datePopover.behavior = .transient
+        datePopover.appearance = timePill.effectiveAppearance
+        datePopover.show(relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)
+    }
+}

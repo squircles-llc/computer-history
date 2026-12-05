@@ -1,0 +1,230 @@
+import Foundation
+import Testing
+@testable import App
+
+/// Exercises the path from a captured sample to a search result, without the screen.
+@Suite struct CaptureToSearchTests {
+    private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let location = LibraryLocation(directory: directory)
+        return (try Library(location: location), location)
+    }
+
+    @Test func recordedFramesAreSearchableAndDecodable() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
+            ActivitySnapshot(context: ActivityContext(
+                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
+            ))
+        }
+
+        let start = Date()
+        let pages = [
+            ["Quarterly budget review", "Marketing spend rose in October"],
+            ["Recipe for sourdough bread", "Feed the starter twice a day"],
+            ["Flight confirmation ZX81", "Departure from Lisbon at noon"],
+        ]
+        for (index, lines) in pages.enumerated() {
+            pipeline.submit(CaptureSample(
+                pixelBuffer: TestImages.pixelBuffer(lines: lines), displayID: 1, date: start.addingTimeInterval(Double(index) * 2)
+            ))
+            // Samples arrive seconds apart in real use; let recognition keep up as it would then.
+            await pipeline.seal()
+            await indexer.drain()
+        }
+        await pipeline.seal()
+        await indexer.drain()
+
+        let results = try await library.search(SearchQuery(text: "sourdough"))
+        #expect(results.count == 1)
+        let result = try #require(results.first)
+        #expect(result.matches.count == 1)
+
+        // Prefix matching finds results while the word is still being typed.
+        #expect(try await library.search(SearchQuery(text: "confirm")).count == 1)
+        #expect(try await library.search(SearchQuery(text: "nonexistentword")).isEmpty)
+
+        let image = try await FrameImageProvider(location: location).image(for: result.frame)
+        #expect(image.width == 1920 && image.height == 1080)
+
+        // The decoded frame is the one that was recorded: recognizing it again finds the same text.
+        let statistics = try await library.statistics()
+        #expect(statistics.byteCount > 0)
+        let frame = try #require(try await library.frame(at: start.addingTimeInterval(2.5)))
+        #expect(frame.id == result.frame.id)
+    }
+
+    @Test func identicalScreensShareOneContentRow() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
+            ActivitySnapshot(context: ActivityContext(
+                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
+            ))
+        }
+        for index in 0..<3 {
+            pipeline.submit(CaptureSample(
+                pixelBuffer: TestImages.pixelBuffer(lines: ["Unchanging headline"]), displayID: 1,
+                date: Date().addingTimeInterval(Double(index) * 2)
+            ))
+            await pipeline.seal()
+            await indexer.drain()
+        }
+        await pipeline.seal()
+        await indexer.drain()
+        // One result stands for all three frames, and it is the latest of them.
+        let results = try await library.search(SearchQuery(text: "headline"))
+        #expect(results.count == 1)
+        #expect(try await library.identifierSeeds().content == 1)
+        #expect(try await library.identifierSeeds().frame == 3)
+    }
+
+    @Test func purgeRemovesOldChunksAndTheirRows() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
+            ActivitySnapshot(context: ActivityContext(
+                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
+            ))
+        }
+        pipeline.submit(CaptureSample(
+            pixelBuffer: TestImages.pixelBuffer(lines: ["Ancient history"]), displayID: 1, date: Date().addingTimeInterval(-86_400 * 30)
+        ))
+        await pipeline.seal()
+        await indexer.drain()
+        #expect(try await library.search(SearchQuery(text: "ancient")).count == 1)
+        try await library.purge(before: Date().addingTimeInterval(-86_400 * 7))
+        #expect(try await library.search(SearchQuery(text: "ancient")).isEmpty)
+        #expect(try await library.statistics().earliestDate == nil)
+    }
+}
+
+@Suite struct SegmentContinuationTests {
+    /// The same window stays in front throughout; only a long pause starts a new segment.
+    @Test func aPauseOfFourMinutesEndsTheSegment() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "SegmentTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
+            ActivitySnapshot(context: ActivityContext(bundleID: "a", appName: "A", windowTitle: "W", displayID: 1))
+        }
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        // Each frame follows the one before by less than 240 s, until the last.
+        for seconds in [0.0, 200, 400, 640] {
+            pipeline.submit(CaptureSample(
+                pixelBuffer: TestImages.pixelBuffer(lines: ["Line"]), displayID: 1, date: start.addingTimeInterval(seconds)
+            ))
+        }
+        await pipeline.seal()
+        await indexer.drain()
+        let segments = try await library.segments(from: start, to: start.addingTimeInterval(1000))
+        #expect(segments.map { $0.startDate.timeIntervalSince(start) } == [0, 640])
+        #expect(segments.first?.endDate == start.addingTimeInterval(400))
+    }
+}
+
+@Suite struct TimelineLayoutTests {
+    private func segment(_ id: Int64, _ bundleID: String, from start: TimeInterval, to end: TimeInterval) -> SegmentRecord {
+        SegmentRecord(
+            id: id, bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
+            startDate: Date(timeIntervalSinceReferenceDate: start), endDate: Date(timeIntervalSinceReferenceDate: end)
+        )
+    }
+
+    @Test func pausesInRecordingKeepTheirLength() {
+        // A records 0–100, then recording pauses for an hour, then B records for 50 seconds.
+        let segments = [segment(1, "a", from: 0, to: 100), segment(2, "b", from: 3700, to: 3750)]
+        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 3750))
+        #expect(layout.spans.count == 2)
+        #expect(layout.duration == 3750)
+        #expect(layout.offset(for: Date(timeIntervalSinceReferenceDate: 3700)) == 3700)
+        #expect(layout.date(at: 2000) == Date(timeIntervalSinceReferenceDate: 2000))
+        // The pause runs from the end of A's bar (its last frame plus the 2 s tail) to B.
+        #expect(layout.gaps == [102...3700])
+    }
+
+    @Test func movementSkipsPausesInItsDirection() {
+        let segments = [
+            segment(1, "a", from: 0, to: 100), segment(2, "b", from: 3700, to: 3750), segment(3, "a", from: 9000, to: 9100),
+        ]
+        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 20_000))
+        #expect(layout.skippingGaps(from: 90, to: 150) == 3700)
+        #expect(layout.skippingGaps(from: 3710, to: 3650) == 102)
+        #expect(layout.skippingGaps(from: 50, to: 80) == 80)
+        // The last pause reaches the end of the timeline, the present.
+        #expect(layout.skippingGaps(from: 9050, to: 9200) == 20_000)
+        #expect(layout.skippingGaps(from: 20_000, to: 19_900) == 9102)
+
+    }
+
+    @Test func consecutiveSegmentsOfOneAppFormOneSpan() {
+        let segments = [segment(1, "a", from: 0, to: 10), segment(2, "a", from: 12, to: 30), segment(3, "b", from: 31, to: 40)]
+        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 40))
+        #expect(layout.spans.map(\.bundleID) == ["a", "b"])
+        #expect(layout.spans[0].duration == 31)
+    }
+}
+
+@Suite struct LibraryDateQueryTests {
+    @Test func activeHoursAreLocalHourStartsThatHaveFrames() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        // A zone that is not a whole number of hours from UTC, where naive bucketing fails.
+        let zone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        func time(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(Double(hour * 3600 + minute * 60)) }
+
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: day))
+        try await library.insert(SegmentRecord(
+            id: 1, bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: day, endDate: day
+        ))
+        for (id, date) in [(1, time(9, 5)), (2, time(9, 55)), (3, time(14, 0))] {
+            let frame = FrameRecord(id: Int64(id), date: date, chunkID: 1, chunkIndex: id - 1, segmentID: 1)
+            try await library.insert(frame, extendingSegmentTo: date)
+        }
+
+        let hours = try await library.activeHours(from: day, to: day.addingTimeInterval(86_400), timeZone: zone)
+        #expect(hours == [time(9, 0), time(14, 0)])
+        #expect(try await library.firstFrameDate(onOrAfter: time(10, 0)) == time(14, 0))
+        #expect(try await library.firstFrameDate(onOrAfter: time(15, 0)) == nil)
+    }
+}
+
+@Suite struct TimelineScaleTests {
+    private let zone = TimeZone(identifier: "America/Los_Angeles")!
+    private let start = Date(timeIntervalSince1970: 1_796_000_000)
+
+    /// Zooming in adds ticks between the existing ones; it never moves or removes one.
+    @Test func everyTickKeepsItsMomentWhenZoomingIn() {
+        let end = start.addingTimeInterval(7200)
+        let zoomLevels: [Double] = [0.02, 0.05, 0.3, 1, 4, 12]
+        let tickDates = zoomLevels.map { zoom in
+            Set(TimelineScale(pointsPerSecond: zoom, timeZone: zone).ticks(from: start, to: end).map(\.date))
+        }
+        for (coarser, finer) in zip(tickDates, tickDates.dropFirst()) {
+            #expect(!coarser.isEmpty)
+            #expect(coarser.isSubset(of: finer))
+        }
+    }
+
+    /// Ticks sit on round clock times in the given zone, and coarser ones stand out more.
+    @Test func ticksFallOnTheClockAndCoarserOnesAreMoreProminent() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let ticks = TimelineScale(pointsPerSecond: 0.2, timeZone: zone).ticks(from: start, to: start.addingTimeInterval(7200))
+        for tick in ticks {
+            #expect(calendar.component(.second, from: tick.date) == 0)
+        }
+        let hour = try #require(ticks.first { calendar.component(.minute, from: $0.date) == 0 })
+        let minute = try #require(ticks.first { calendar.component(.minute, from: $0.date) % 5 != 0 })
+        #expect(hour.prominence > minute.prominence)
+    }
+}

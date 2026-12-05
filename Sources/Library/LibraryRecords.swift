@@ -1,0 +1,203 @@
+import CoreGraphics
+import Foundation
+
+/// One movie file holding consecutive frames of a single display.
+nonisolated struct ChunkRecord: Sendable {
+    /// Frames are stored at this nominal rate, so frame `n` sits at `n / frameRate` seconds.
+    static let frameRate: Int32 = 30
+
+    let id: Int64
+    let relativePath: String
+    let displayID: UInt32
+    let width: Int
+    let height: Int
+    let startDate: Date
+}
+
+/// A stretch of time during which one window of one app was frontmost.
+nonisolated struct SegmentRecord: Sendable, Identifiable {
+    let id: Int64
+    let bundleID: String
+    let appName: String
+    let windowTitle: String?
+    let url: String?
+    let displayID: UInt32
+    let startDate: Date
+    var endDate: Date
+}
+
+nonisolated struct FrameRecord: Sendable {
+    let id: Int64
+    let date: Date
+    let chunkID: Int64
+    let chunkIndex: Int
+    let segmentID: Int64
+}
+
+/// The recognized text of a frame: one line per entry, with its box in the image.
+nonisolated struct FrameContent: Sendable, Equatable {
+    struct Line: Sendable, Equatable {
+        let text: String
+        /// Unit rectangle with a top-left origin.
+        let box: CGRect
+        /// Whether the line lies in the frontmost window rather than behind or beside it.
+        var isInFrontWindow = false
+    }
+
+    /// Lines of the frontmost window first, then the rest; each group in reading order.
+    let lines: [Line]
+
+    /// The text of the frontmost window, one line per row.
+    var frontText: String { text(inFrontWindow: true) }
+    /// The text outside the frontmost window, one line per row.
+    var otherText: String { text(inFrontWindow: false) }
+
+    private func text(inFrontWindow: Bool) -> String {
+        lines.filter { $0.isInFrontWindow == inFrontWindow }.map(\.text).joined(separator: "\n")
+    }
+
+    /// Boxes packed as four little-endian `UInt16` per line (x, y, width, height over 65535).
+    var packedBoxes: Data {
+        var data = Data(capacity: lines.count * 8)
+        for line in lines {
+            for value in [line.box.minX, line.box.minY, line.box.width, line.box.height] {
+                let scaled = UInt16((min(max(value, 0), 1) * 65535).rounded())
+                withUnsafeBytes(of: scaled.littleEndian) { data.append(contentsOf: $0) }
+            }
+        }
+        return data
+    }
+
+    init(lines: [Line]) {
+        self.lines = lines.filter(\.isInFrontWindow) + lines.filter { !$0.isInFrontWindow }
+    }
+
+    /// Marks each line as inside or outside the frontmost window. A line belongs to the
+    /// window when more than half of its box lies inside.
+    /// - Parameter window: The window as a unit rectangle with a top-left origin.
+    func partitioned(byFrontWindow window: CGRect?) -> FrameContent {
+        FrameContent(lines: lines.map { line in
+            var line = line
+            let overlap = window.map { line.box.intersection($0) } ?? .null
+            let area = line.box.width * line.box.height
+            line.isInFrontWindow = !overlap.isNull && area > 0 && overlap.width * overlap.height / area > 0.5
+            return line
+        })
+    }
+
+    init(frontText: String, otherText: String, packedBoxes: Data) {
+        func rows(_ text: String, isInFrontWindow: Bool) -> [(String, Bool)] {
+            text.isEmpty ? [] : text.components(separatedBy: "\n").map { ($0, isInFrontWindow) }
+        }
+        let texts = rows(frontText, isInFrontWindow: true) + rows(otherText, isInFrontWindow: false)
+        let values = packedBoxes.withUnsafeBytes { buffer in
+            stride(from: 0, to: buffer.count - 1, by: 2).map {
+                CGFloat(UInt16(littleEndian: buffer.loadUnaligned(fromByteOffset: $0, as: UInt16.self))) / 65535
+            }
+        }
+        lines = texts.enumerated().compactMap { index, row in
+            let base = index * 4
+            guard base + 3 < values.count else { return nil }
+            return Line(
+                text: row.0, box: CGRect(x: values[base], y: values[base + 1], width: values[base + 2], height: values[base + 3]),
+                isInFrontWindow: row.1
+            )
+        }
+    }
+}
+
+/// Everything needed to show a frame: where its image lives and what was frontmost.
+nonisolated struct FrameReference: Sendable, Identifiable, Equatable {
+    let id: Int64
+    let date: Date
+    let chunkRelativePath: String
+    let chunkIndex: Int
+    let bundleID: String
+    let appName: String
+    let windowTitle: String?
+    let url: String?
+}
+
+nonisolated struct SearchQuery: Sendable, Equatable {
+    var text = ""
+    var bundleIDs: Set<String> = []
+    var isStarredOnly = false
+
+    var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && !isStarredOnly
+    }
+
+    /// Lowercased words of the query, used for matching lines and building the full-text expression.
+    var terms: [String] {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+}
+
+/// A content that the semantic index found close in meaning to a query.
+nonisolated struct RelatedContent: Sendable, Equatable {
+    let contentID: Int64
+    /// Cosine similarity between the query and the closest passage of the content.
+    let score: Float
+}
+
+/// The text of one content and what it was shown in, from which its vectors are made.
+nonisolated struct EmbeddingSource: Sendable {
+    let contentID: Int64
+    let title: String
+    let frontText: String
+    let otherText: String
+    let appName: String
+}
+
+/// One stored vector: a unit vector as signed bytes (each component times 127).
+nonisolated struct StoredEmbedding: Sendable {
+    let rowID: Int64
+    let contentID: Int64
+    let vector: Data
+}
+
+/// How an app looks: what stands for it when it is no longer installed.
+nonisolated struct ApplicationAppearance: Sendable, Equatable {
+    /// The app's icon as PNG data.
+    let icon: Data
+    /// The sRGB components of the color that stands for the app on the timeline.
+    let red: Double
+    let green: Double
+    let blue: Double
+}
+
+nonisolated struct SearchResult: Sendable, Identifiable {
+    let frame: FrameReference
+    /// The moment the result stands for: the star's time for a starred moment, otherwise
+    /// the frame's.
+    let date: Date
+    /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
+    let matches: [CGRect]
+
+    var id: Int64 { frame.id }
+
+    /// Whether two results would look like the same thing in the list. Two
+    /// rules: the matched lines have the same size, or the same window was showing within
+    /// five minutes.
+    func isLookAlike(of other: SearchResult) -> Bool {
+        if let match = matches.first, let otherMatch = other.matches.first,
+           abs(match.width - otherMatch.width) + abs(match.height - otherMatch.height) < 0.01 {
+            return true
+        }
+        return frame.bundleID == other.frame.bundleID && frame.windowTitle == other.frame.windowTitle
+            && abs(frame.date.timeIntervalSince(other.frame.date)) <= 300
+    }
+}
+
+nonisolated struct LibraryStatistics: Sendable {
+    let byteCount: Int64
+    let earliestDate: Date?
+}
+
+/// Highest identifiers in use, from which the capture pipeline continues numbering.
+nonisolated struct IdentifierSeeds: Sendable {
+    let chunk: Int64
+    let segment: Int64
+    let frame: Int64
+    let content: Int64
+}

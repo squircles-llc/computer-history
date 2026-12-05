@@ -1,0 +1,543 @@
+import AppKit
+import QuartzCore
+
+/// The floating search panel of the timeline: a field, filters, and a grid of results.
+///
+/// The panel is compact while the query is empty and grows when there are results. It can
+/// be dragged; `anchor` is the point at the middle of its top edge, in the superview.
+final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    var onSelectResult: ((SearchResult) -> Void)?
+    /// Called when the user presses the collapse button: the panel should shrink to its pill.
+    var onCollapse: (() -> Void)?
+    /// Called when the user presses Escape in the field.
+    var onCancel: (() -> Void)?
+    /// Called for a left (`false`) or right (`true`) arrow key pressed in the empty search
+    /// field, where there is no text for the key to move through.
+    var onArrowKey: ((_ isRight: Bool) -> Void)?
+    var onAnchorChange: ((CGPoint) -> Void)?
+
+    private(set) var query = SearchQuery()
+    var anchor = CGPoint.zero { didSet { updateFrame() } }
+    /// Space kept free at the bottom of the superview, where other glass controls live.
+    var bottomInset: CGFloat = 0
+
+    /// The compact panel's width, and its height before the first layout; after that the
+    /// height is measured from the rows (see `compactHeight`).
+    private static let compactSize = NSSize(width: 340, height: 92)
+    private static let expandedSize = NSSize(width: 900, height: 500)
+    private static let padding: CGFloat = 16
+    private static let rowSpacing: CGFloat = 12
+    private static let cornerButtonSide: CGFloat = 20
+    /// Insets of the collapse button from the panel's top and right edges. The symbol's
+    /// drawn shape is half a point narrower than it is tall, so the right inset is half a
+    /// point smaller; the shape itself then sits 16 points from both edges, matching the
+    /// panel's padding. `SearchPanelLayoutTests` measures this on rendered pixels.
+    private static let cornerButtonTopInset: CGFloat = 12
+    private static let cornerButtonTrailingInset: CGFloat = 11.5
+    private static let cornerRadius: CGFloat = 22
+
+    private let library: Library
+    private let imageProvider: FrameImageProvider
+    private let semanticIndex: SemanticIndex
+    private let searchModel: EmbeddingModelStore
+    /// Shown among the filters until the search model is installed: search is limited to
+    /// matching words, and this is where to change that.
+    private let modelButton = NSButton(title: "Search Model", target: nil, action: nil)
+    private let modelPopover = NSPopover()
+    private let field = NSTextField()
+    private let glass = NSGlassEffectView()
+    private let content = NSView()
+    private let appsButton = NSButton(title: "Apps", target: nil, action: nil)
+    private let appFilterPopover = NSPopover()
+    private let starredButton = NSButton(title: "Starred", target: nil, action: nil)
+    private let collectionView = NSCollectionView()
+    private let scrollView = NSScrollView()
+    private let emptyLabel = NSTextField(labelWithString: "No results")
+    private let fieldRow = NSStackView()
+    private let filterRow = NSStackView()
+    /// The line between the search field and the results, where results scroll under.
+    private let resultsDivider = NSBox()
+    private var results: [SearchResult] = []
+    private var searchTask: Task<Void, Never>?
+    private var dragOffset: CGPoint?
+    /// The guide lines, in the superview under the panel while it is being dragged.
+    private var guideView: SearchPanelGuideView?
+    /// Within this distance of a guide line, the dragged panel sits on the line.
+    private static let snapDistance: CGFloat = 10
+
+    /// Where the panel's anchor is until the user moves it, and where the guide lines cross.
+    static func defaultAnchor(in bounds: NSRect) -> CGPoint {
+        CGPoint(x: bounds.midX, y: bounds.maxY * 0.78)
+    }
+    /// True while the panel is growing out of or shrinking into the search button.
+    private var isTransitioning = false
+    private var transitionGeneration = 0
+
+    init(library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, searchModel: EmbeddingModelStore) {
+        self.library = library
+        self.imageProvider = imageProvider
+        self.semanticIndex = semanticIndex
+        self.searchModel = searchModel
+        super.init(frame: NSRect(origin: .zero, size: Self.compactSize))
+        // The glass resizes by taking a new frame on every step of an animation, not by
+        // having its layer animated. The panel must change the same way, or the two run on
+        // separate clocks and the glass slides about inside the panel while it resizes.
+        // This policy is what makes AppKit step a view's frame.
+        layerContentsRedrawPolicy = .duringViewResize
+        glass.cornerRadius = Self.cornerRadius
+        glass.contentView = content
+        glass.frame = bounds
+        addSubview(glass)
+        buildSubviews()
+        NotificationCenter.default.addObserver(forName: .embeddingModelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.searchModelDidChange() }
+        }
+        searchModelDidChange()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func buildSubviews() {
+        let searchIcon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
+        searchIcon.symbolConfiguration = .init(pointSize: 17, weight: .medium)
+        searchIcon.contentTintColor = .secondaryLabelColor
+        searchIcon.setContentHuggingPriority(.required, for: .horizontal)
+
+        field.placeholderString = "Search"
+        field.font = .systemFont(ofSize: 20, weight: .regular)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = self
+
+        let collapseButton = NSButton(
+            image: NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "Collapse")!,
+            target: self, action: #selector(collapseButtonPressed)
+        )
+        collapseButton.isBordered = false
+        collapseButton.contentTintColor = .secondaryLabelColor
+        collapseButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        for (button, symbolName, action) in [
+            (appsButton, "square.grid.2x2", #selector(showAppFilter)), (starredButton, "star", #selector(toggleStarred)),
+            (modelButton, "arrow.down.circle", #selector(showSearchModel)),
+        ] {
+            button.bezelStyle = .push
+            button.borderShape = .capsule
+            button.controlSize = .small
+            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.target = self
+            button.action = action
+        }
+        starredButton.setButtonType(.pushOnPushOff)
+
+        fieldRow.setViews([searchIcon, field], in: .leading)
+        fieldRow.spacing = 8
+        filterRow.setViews([appsButton, starredButton, modelButton], in: .leading)
+        filterRow.spacing = 8
+
+        let layout = NSCollectionViewFlowLayout()
+        layout.itemSize = SearchResultItem.size
+        layout.minimumInteritemSpacing = 20
+        layout.minimumLineSpacing = 20
+        layout.sectionInset = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
+        collectionView.collectionViewLayout = layout
+        collectionView.register(SearchResultItem.self, forItemWithIdentifier: SearchResultItem.identifier)
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.isSelectable = true
+        collectionView.backgroundColors = [.clear]
+        scrollView.documentView = collectionView
+        scrollView.hasVerticalScroller = true
+        // Results are content, not controls: they sit on an opaque surface that fills the
+        // panel below the search field, so they scroll out of sight at the panel's own
+        // edges and under the hairline at the top, never at an invisible line.
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .controlBackgroundColor
+        scrollView.isHidden = true
+        resultsDivider.boxType = .separator
+        resultsDivider.isHidden = true
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.isHidden = true
+
+        for subview in [fieldRow, filterRow, collapseButton, scrollView, resultsDivider, emptyLabel] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(subview)
+        }
+        // Trailing and bottom edges give way only to required constraints, so the layout
+        // stays valid while the panel is briefly as small as the search button during the
+        // transition, and holds against everything else the rest of the time.
+        func yielding(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
+            constraint.priority = NSLayoutConstraint.Priority(999)
+            return constraint
+        }
+        NSLayoutConstraint.activate([
+            fieldRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
+            yielding(fieldRow.trailingAnchor.constraint(equalTo: collapseButton.leadingAnchor, constant: -8)),
+            // The collapse button is a square with its symbol centered, pinned to the corner
+            // so that the symbol's drawn shape sits equally far from the top and right edges.
+            collapseButton.widthAnchor.constraint(equalToConstant: Self.cornerButtonSide),
+            collapseButton.heightAnchor.constraint(equalToConstant: Self.cornerButtonSide),
+            collapseButton.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.cornerButtonTopInset),
+            yielding(collapseButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.cornerButtonTrailingInset)),
+            fieldRow.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.padding),
+            filterRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
+            filterRow.topAnchor.constraint(equalTo: fieldRow.bottomAnchor, constant: Self.rowSpacing),
+            // Results begin one padding below the filters: the same space the filters keep
+            // from the panel's left edge, and from its bottom edge when the panel is compact.
+            scrollView.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            yielding(scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
+            yielding(scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor)),
+            resultsDivider.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            resultsDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            yielding(resultsDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
+            resultsDivider.heightAnchor.constraint(equalToConstant: 1),
+            emptyLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            emptyLabel.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding + 48),
+        ])
+    }
+
+    // MARK: Layout
+
+    private var isExpanded: Bool { !query.isEmpty }
+
+    /// The compact panel's height: just tall enough for the field and the filters, with the
+    /// same padding below the filters as beside them.
+    private var compactHeight: CGFloat {
+        // From the rows' own sizes, so it does not depend on the panel's current layout.
+        Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
+    }
+
+    /// The frame the panel should have at rest, given its anchor, its contents and the room available.
+    var restingFrame: NSRect {
+        guard let superview else { return frame }
+        var available = superview.bounds.insetBy(dx: 20, dy: 20)
+        available.origin.y += bottomInset
+        available.size.height -= bottomInset
+        var size = isExpanded ? Self.expandedSize : NSSize(width: Self.compactSize.width, height: compactHeight)
+        size.width = min(size.width, available.width)
+        size.height = min(size.height, available.height)
+        // Keep the top edge where the user put it, as far as the panel still fits on screen.
+        let top = min(max(anchor.y, available.minY + size.height), available.maxY)
+        let x = min(max(anchor.x - size.width / 2, available.minX), available.maxX - size.width)
+        return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+    }
+
+    private func updateFrame(animated: Bool = false) {
+        guard superview != nil, !isTransitioning else { return }
+        let target = restingFrame
+        guard animated, target.size != frame.size else {
+            frame = target
+            return
+        }
+        animate(duration: 0.22) { self.frame = target }
+    }
+
+    /// Animates changes to the panel's frame and content. The panel, its glass and the
+    /// content inside take each step of the animation together (see the redraw policy set
+    /// in `init`), so they cannot drift apart.
+    private func animate(duration: TimeInterval, _ changes: () -> Void, completion: @escaping @MainActor () -> Void = {}) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            changes()
+            layoutSubtreeIfNeeded()
+        }, completionHandler: {
+            MainActor.assumeIsolated(completion)
+        })
+    }
+
+    // The glass always fills the panel. It keeps a capsule shape while the panel is small
+    // and settles at the panel's radius as it grows, so it can start and end as the
+    // search button's shape.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        glass.frame = bounds
+        glass.cornerRadius = min(Self.cornerRadius, newSize.height / 2)
+    }
+
+    // MARK: Transition
+
+    /// Puts the panel on screen in its resting state at once, abandoning any transition
+    /// still under way. Used whenever the panel must be shown from a clean slate.
+    func showAtRest() {
+        transitionGeneration += 1
+        isTransitioning = false
+        isHidden = false
+        settle(frame: restingFrame, contentAlpha: 1)
+    }
+
+    /// Shows the panel by growing it out of `sourceFrame`, the frame of the search button
+    /// in the superview's coordinates, so the button appears to become the panel.
+    func expand(from sourceFrame: NSRect) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return showAtRest() }
+        let generation = beginTransition()
+        isHidden = false
+        settle(frame: sourceFrame, contentAlpha: 0)
+        // The starting frame must reach the screen before the animation is set up, or the
+        // animation would start from wherever the panel was shown last.
+        CATransaction.flush()
+        let target = restingFrame
+        animate(duration: 0.3) {
+            self.frame = target
+            self.content.alphaValue = 1
+        } completion: {
+            guard generation == self.transitionGeneration else { return }
+            self.isTransitioning = false
+            self.updateFrame()
+        }
+    }
+
+    /// Hides the panel by shrinking it into `destinationFrame`, the frame of the search
+    /// button, then calls `completion` so the button can take its place.
+    func collapse(to destinationFrame: NSRect, completion: @escaping () -> Void) {
+        let generation = beginTransition()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            isTransitioning = false
+            isHidden = true
+            return completion()
+        }
+        animate(duration: 0.26) {
+            self.frame = destinationFrame
+            self.content.alphaValue = 0
+        } completion: {
+            // A newer transition, or `showAtRest()`, owns the panel now; leave it alone.
+            if generation == self.transitionGeneration {
+                self.isTransitioning = false
+                self.isHidden = true
+                self.settle(frame: self.restingFrame, contentAlpha: 1)
+            }
+            completion()
+        }
+    }
+
+    /// Starts a transition and returns its number. A transition's completion applies only
+    /// if no other transition has started since.
+    private func beginTransition() -> Int {
+        transitionGeneration += 1
+        isTransitioning = true
+        return transitionGeneration
+    }
+
+    /// Sets the frame and the content's opacity immediately, without animation.
+    private func settle(frame: NSRect, contentAlpha: CGFloat) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            self.frame = frame
+            content.alphaValue = contentAlpha
+            layoutSubtreeIfNeeded()
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        updateFrame()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let location = superview?.convert(event.locationInWindow, from: nil) ?? .zero
+        dragOffset = CGPoint(x: anchor.x - location.x, y: anchor.y - location.y)
+    }
+
+    // While dragged, the panel shows where its home position is and snaps to it, one
+    // axis at a time: centered horizontally, and at the default height.
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragOffset, let superview else { return }
+        let location = superview.convert(event.locationInWindow, from: nil)
+        let guidePoint = Self.defaultAnchor(in: superview.bounds)
+        var point = CGPoint(x: location.x + dragOffset.x, y: location.y + dragOffset.y)
+        var snappedAxes: Set<NSEvent.GestureAxis> = []
+        if abs(point.x - guidePoint.x) <= Self.snapDistance {
+            point.x = guidePoint.x
+            snappedAxes.insert(.horizontal)
+        }
+        if abs(point.y - guidePoint.y) <= Self.snapDistance {
+            point.y = guidePoint.y
+            snappedAxes.insert(.vertical)
+        }
+        let guideView = guideView ?? {
+            let view = SearchPanelGuideView()
+            view.fadeIn(in: superview, below: self)
+            self.guideView = view
+            return view
+        }()
+        // A tap on the trackpad each time the panel catches on a line.
+        if !snappedAxes.subtracting(guideView.snappedAxes).isEmpty {
+            TrackpadHaptics.performAlignment()
+        }
+        guideView.homeFrame = NSRect(x: guidePoint.x - frame.width / 2, y: guidePoint.y - frame.height, width: frame.width, height: frame.height)
+        guideView.snappedAxes = snappedAxes
+        anchor = point
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragOffset != nil else { return }
+        dragOffset = nil
+        guideView?.fadeOut()
+        guideView = nil
+        onAnchorChange?(anchor)
+    }
+
+    // MARK: Query
+
+    func focus() {
+        window?.makeFirstResponder(field)
+        // Whatever was recorded since the last pass should be findable by the time a query is typed.
+        searchModel.indexPending()
+    }
+
+    /// Runs the current query again, after something it may match has changed.
+    func refresh() {
+        guard !query.isEmpty else { return }
+        queryDidChange(debounced: false)
+    }
+
+    func clear() {
+        field.stringValue = ""
+        query = SearchQuery()
+        starredButton.state = .off
+        appsButton.title = "Apps"
+        queryDidChange(debounced: false)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        query.text = field.stringValue
+        queryDidChange(debounced: true)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onCancel?()
+            return true
+        }
+        let isLeft = commandSelector == #selector(NSResponder.moveLeft(_:))
+        if isLeft || commandSelector == #selector(NSResponder.moveRight(_:)), control.stringValue.isEmpty {
+            onArrowKey?(!isLeft)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            queryDidChange(debounced: false)
+            return true
+        }
+        return false
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if appFilterPopover.isShown { appFilterPopover.appearance = effectiveAppearance }
+    }
+
+    @objc private func collapseButtonPressed() {
+        onCollapse?()
+    }
+
+    @objc private func toggleStarred() {
+        query.isStarredOnly = starredButton.state == .on
+        queryDidChange(debounced: false)
+    }
+
+    @objc private func showSearchModel() {
+        guard !modelPopover.isShown else { return modelPopover.close() }
+        let controller = NSViewController()
+        let status = SearchModelView(store: searchModel, width: 260, offersDeletion: false)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(status)
+        NSLayoutConstraint.activate([
+            status.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+            status.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
+            status.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            status.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+        ])
+        controller.view = container
+        modelPopover.contentViewController = controller
+        modelPopover.behavior = .transient
+        modelPopover.appearance = effectiveAppearance
+        modelPopover.show(relativeTo: modelButton.bounds, of: modelButton, preferredEdge: .minY)
+    }
+
+    /// The button stands among the filters while there is something to say: the model is
+    /// missing or on its way. Once installed, search simply finds more and the button goes.
+    private func searchModelDidChange() {
+        switch searchModel.state {
+        case .notDownloaded:
+            modelButton.title = "Search Model"
+            modelButton.isHidden = false
+        case .downloading(let fraction):
+            modelButton.title = "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))"
+            modelButton.isHidden = false
+        case .installing:
+            modelButton.title = "Preparing…"
+            modelButton.isHidden = false
+        case .installed:
+            modelButton.isHidden = true
+            if !query.isEmpty { queryDidChange(debounced: false) }
+        }
+    }
+
+    @objc private func showAppFilter() {
+        Task { [weak self] in
+            guard let self else { return }
+            let applications = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
+            let controller = AppFilterViewController(applications: applications, selection: query.bundleIDs)
+            controller.onChange = { [weak self] in
+                self?.query.bundleIDs = $0
+                self?.appsDidChange()
+            }
+            appFilterPopover.contentViewController = controller
+            appFilterPopover.behavior = .transient
+            // A popover is a window of its own; it takes the panel's light or dark side.
+            appFilterPopover.appearance = effectiveAppearance
+            appFilterPopover.show(relativeTo: appsButton.bounds, of: appsButton, preferredEdge: .minY)
+        }
+    }
+
+    private func appsDidChange() {
+        appsButton.title = query.bundleIDs.isEmpty ? "Apps" : "Apps (\(query.bundleIDs.count))"
+        queryDidChange(debounced: false)
+    }
+
+    private func queryDidChange(debounced: Bool) {
+        searchTask?.cancel()
+        let query = query
+        searchTask = Task {
+            if debounced { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            let related = query.isStarredOnly ? [] : await semanticIndex.related(to: query.text)
+            guard !Task.isCancelled else { return }
+            let results = (try? await library.search(query, related: related)) ?? []
+            guard !Task.isCancelled else { return }
+            self.results = results
+            scrollView.isHidden = results.isEmpty
+            resultsDivider.isHidden = results.isEmpty
+            emptyLabel.isHidden = !results.isEmpty || query.isEmpty
+            updateFrame(animated: true)
+            collectionView.reloadData()
+        }
+    }
+
+    // MARK: Results
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        results.count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
+        item.configure(with: results[indexPath.item], imageProvider: imageProvider)
+        return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        guard let indexPath = indexPaths.first else { return }
+        collectionView.deselectItems(at: indexPaths)
+        onSelectResult?(results[indexPath.item])
+    }
+}

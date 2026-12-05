@@ -1,0 +1,10 @@
+// Interface walkthrough tests. They launch the real app and drive it like a user.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = llc.squircles.computer-history.uitests
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+TEST_TARGET_NAME = App
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated

@@ -1,0 +1,98 @@
+import AppKit
+import OSLog
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var services: AppServices!
+    private var statusItemController: StatusItemController!
+    private var timelineWindowController: TimelineWindowController!
+    private lazy var settingsWindowController = SettingsWindowController(services: services)
+    private let scrollGestureMonitor = ScrollGestureMonitor()
+    private var retentionTimer: Timer?
+    private var indexingTimer: Timer?
+    private let logger = Logger(subsystem: "Application", category: "AppDelegate")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.make(target: self, settingsAction: #selector(openSettings))
+        Task { await launch() }
+    }
+
+    private func launch() async {
+        let preferences = Preferences()
+        do {
+            let library = try Library(location: .standard)
+            await ChunkRecovery.sealInterruptedChunks(in: library)
+            services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
+            await AppCatalog.shared.restore(from: library)
+        } catch {
+            logger.fault("Could not open the library: \(error)")
+            let alert = NSAlert(error: error)
+            alert.messageText = "Computer History could not open its library."
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+
+        timelineWindowController = TimelineWindowController(services: services)
+        timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings() }
+        statusItemController = StatusItemController(services: services)
+        statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
+        statusItemController.onStarMoment = { [weak self] in self?.timelineWindowController.starMoment() }
+        statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
+        scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
+
+        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyPreferences() }
+        }
+        applyPreferences()
+        services.capture.restart(after: .zero)
+
+        // Old recordings are removed at launch and then a few times a day.
+        retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyRetention() }
+        }
+        // Text recorded since the last pass gets its vectors in batches, so the embedding
+        // model is loaded now and then instead of staying in memory all day. Opening
+        // search also starts a pass.
+        indexingTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.services.searchModel.indexPending() }
+        }
+    }
+
+    /// Brings shortcuts, the Dock icon and retention in line with the preferences.
+    private func applyPreferences() {
+        let preferences = services.preferences
+        NSApp.setActivationPolicy(preferences.showsInDock ? .regular : .accessory)
+        GlobalShortcutCenter.shared.set(preferences.timelineShortcut, for: .toggleTimeline) { [weak self] in
+            self?.timelineWindowController.toggle()
+        }
+        GlobalShortcutCenter.shared.set(preferences.starShortcut, for: .starMoment) { [weak self] in
+            self?.timelineWindowController.starMoment()
+        }
+        scrollGestureMonitor.isEnabled = preferences.opensWithScrollGesture
+        applyRetention()
+    }
+
+    private func applyRetention() {
+        guard let cutoff = services.preferences.retentionPeriod.cutoff() else { return }
+        Task { [library = services.library] in try? await library.purge(before: cutoff) }
+    }
+
+    @objc private func openSettings() {
+        settingsWindowController.show()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        timelineWindowController?.show()
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let services else { return .terminateNow }
+        // Finish the open movie files before exiting so no frames are lost.
+        Task {
+            await services.capture.shutDown()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}

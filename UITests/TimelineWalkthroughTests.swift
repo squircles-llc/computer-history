@@ -1,0 +1,198 @@
+import XCTest
+
+final class TimelineWalkthroughTests: Walkthrough {
+    @MainActor func testStatusMenu() {
+        pause(2)
+        statusItem.click()
+        pause(0.5)
+        capture("menu")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    @MainActor func testScrubbingAndSearch() {
+        pause(6) // Let a few frames be captured.
+        openTimeline()
+        capture("timeline-now")
+
+        let size = screenSize
+        let center = screenPoint(x: size.width / 2, y: size.height / 2)
+        center.scroll(byDeltaX: 0, deltaY: 400)
+        pause(1.5)
+        capture("timeline-scrubbed")
+
+        app.typeKey(.leftArrow, modifierFlags: [])
+        pause(1)
+        capture("timeline-stepped")
+
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("search")
+        pause(2.5)
+        capture("search-results")
+
+        app.typeKey(.escape, modifierFlags: [])
+        pause(0.5)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    @MainActor func testCollapsingSearchKeepsTheOverlayOpen() {
+        pause(3)
+        openTimeline()
+        app.buttons["Collapse"].firstMatch.click()
+        pause(0.12)
+        capture("search-collapsing")
+        pause(0.8)
+        capture("search-collapsed")
+        // The overlay is still there: its controls exist and the search pill has appeared.
+        XCTAssertTrue(app.buttons["More"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Search"].firstMatch.exists)
+
+        app.buttons["Search"].firstMatch.click()
+        pause(0.12)
+        capture("search-expanding")
+        pause(0.8)
+        capture("search-expanded")
+        XCTAssertTrue(app.buttons["Collapse"].firstMatch.exists)
+    }
+
+    @MainActor func testStarringAtNowStarsThePresentMoment() {
+        pause(4)
+        openTimeline()
+        app.buttons["More"].firstMatch.click()
+        let star = app.menuItems["Star Moment"].firstMatch
+        XCTAssertTrue(star.isEnabled, "Starring is available at Now")
+        star.click()
+        pause(0.4)
+        capture("star-toast-now")
+
+        // The moment just starred is in the Starred results right away, without reopening.
+        pause(1.5)
+        app.checkBoxes["Starred"].firstMatch.click()
+        pause(2)
+        capture("starred-just-now")
+        let newest = app.staticTexts.matching(NSPredicate(format: "value ENDSWITH 'seconds ago' OR value ENDSWITH 'second ago'")).firstMatch
+        XCTAssertTrue(newest.exists, "The newest starred result is from seconds ago")
+    }
+
+    @MainActor func testClickingTheTimelineBarJumpsThere() {
+        pause(3)
+        openTimeline()
+        let size = screenSize
+        // A point on the bar well left of the playhead, in the past.
+        screenPoint(x: size.width * 0.3, y: size.height - 38).click()
+        pause(1.5)
+        capture("bar-clicked")
+        XCTAssertTrue(app.buttons["Return to Now"].firstMatch.exists, "Clicking the bar should leave Now")
+    }
+
+    @MainActor func testOptionScrollAndKeysZoomTheTimeline() {
+        pause(3)
+        openTimeline()
+        app.buttons["Zoom"].firstMatch.click()
+        let slider = app.sliders.firstMatch
+        func zoomLevel() -> Double { (slider.value as? Double) ?? Double("\(slider.value ?? "")") ?? .nan }
+        let initial = zoomLevel()
+
+        let size = screenSize
+        XCUIElement.perform(withKeyModifiers: .option) {
+            screenPoint(x: size.width * 0.3, y: size.height - 38).scroll(byDeltaX: 0, deltaY: -100)
+        }
+        pause(0.5)
+        let afterScroll = zoomLevel()
+        XCTAssertNotEqual(afterScroll, initial, "Option-scroll should change the zoom")
+
+        app.typeKey("-", modifierFlags: .command)
+        pause(0.3)
+        XCTAssertLessThan(zoomLevel(), afterScroll, "Command-minus should zoom out")
+        app.typeKey("=", modifierFlags: .command)
+        pause(0.3)
+        XCTAssertEqual(zoomLevel(), afterScroll, accuracy: 0.01, "Command-plus should undo Command-minus")
+        capture("zoomed")
+    }
+
+    @MainActor func testTimelineControls() {
+        pause(3)
+        openTimeline()
+        let size = screenSize
+        screenPoint(x: size.width / 2, y: size.height / 2).scroll(byDeltaX: 0, deltaY: 600)
+        pause(1.5)
+
+        app.buttons["Zoom"].firstMatch.click()
+        pause(0.5)
+        capture("zoom-slider")
+
+        // Highlighting needs the frame's text analysis, which follows the frame by a moment.
+        app.checkBoxes["Highlight Text"].firstMatch.click()
+        pause(2)
+        capture("text-highlighted")
+        app.checkBoxes["Highlight Text"].firstMatch.click()
+
+        app.buttons["More"].firstMatch.click()
+        pause(0.5)
+        capture("more-menu")
+        app.typeKey(.escape, modifierFlags: [])
+        pause(0.3)
+
+        // The time pill is the button whose title ends in "ago".
+        app.buttons.matching(NSPredicate(format: "title ENDSWITH 'ago' OR title BEGINSWITH 'Today'")).firstMatch.click()
+        pause(0.8)
+        capture("date-picker")
+
+        // Choosing the earliest hour that has recordings moves the timeline there.
+        let timePill = app.buttons.matching(NSPredicate(format: "title ENDSWITH 'ago' OR title BEGINSWITH 'Today'")).firstMatch
+        let before = timePill.title
+        let hours = app.buttons.matching(NSPredicate(format: "(title ENDSWITH 'AM' OR title ENDSWITH 'PM') AND enabled == true"))
+        XCTAssertGreaterThan(hours.count, 0, "Some hour of today has recordings")
+        hours.firstMatch.click()
+        pause(1.5)
+        capture("date-picker-hour-chosen")
+        XCTAssertNotEqual(timePill.title, before, "Choosing an hour should move the timeline")
+    }
+}
+
+final class SearchWalkthroughTests: Walkthrough {
+    @MainActor func testOpeningAResultAndStarring() {
+        pause(3)
+        openTimeline()
+        app.typeText("search")
+        pause(2.5)
+        // The first thumbnail sits at the top left of the results grid.
+        let grid = app.collectionViews.firstMatch
+        grid.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 110, dy: 80)).click()
+        pause(2)
+        capture("result-opened")
+
+        // Starred through the menu: the keyboard shortcut is global and may also belong
+        // to another running app.
+        app.buttons["More"].firstMatch.click()
+        app.menuItems.matching(NSPredicate(format: "title ENDSWITH 'Star Moment' OR title == 'Unstar Moment'")).firstMatch.click()
+        pause(0.4)
+        capture("star-toast")
+        pause(1.2)
+        app.buttons["More"].firstMatch.click()
+        pause(0.5)
+        capture("more-menu-starred")
+        app.typeKey(.escape, modifierFlags: [])
+
+        app.buttons.matching(NSPredicate(format: "title == 'search'")).firstMatch.click()
+        pause(0.8)
+        capture("search-reopened")
+        app.checkBoxes["Starred"].firstMatch.click()
+        pause(2)
+        capture("starred-filter")
+    }
+}
+
+final class SettingsWalkthroughTests: Walkthrough {
+    @MainActor func testEveryPane() {
+        pause(2)
+        statusItem.click()
+        // The main menu has a Settings item too; this is the one in the status menu.
+        statusItem.menuItems["Settings…"].firstMatch.click()
+        pause(1)
+        for pane in ["General", "Screen", "Storage", "Shortcuts"] {
+            app.toolbars.buttons[pane].firstMatch.click()
+            pause(0.8)
+            capture("settings-" + pane.lowercased())
+        }
+    }
+}

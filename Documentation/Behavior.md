@@ -1,0 +1,70 @@
+# Behavior
+
+What the app is required to do, where the code alone would not tell a requirement from an accident. Look here before changing how something behaves. How it is built is in [Architecture.md](Architecture.md).
+
+## Timeline
+
+- The timeline is uniform in time. Pauses in recording keep their real length.
+- Scrolling skips a pause: the scroll position jumps to the far edge at once and only the drawing travels there, so the scroll keeps its momentum. Dragging does not skip pauses.
+- A skip button stands on the timeline at each edge of a pause: the one that goes back across it at its end, the one that goes forward at its start. They have no keyboard version.
+- The timeline scrolls like a native scroll view and moves exactly the distance one moves. Holding Shift does not speed it up.
+- A drag moves the timeline by exactly the pointer's travel, measured in window coordinates from where the press began. A press released within 3 points is a click.
+- A click glides to the clicked moment over 0.3 s; a click in a pause goes to the nearest recording. The Now button and the skip buttons glide the same way (`TimelineStripView.skip(to:)`).
+- ← and → move the timeline a fixed distance on screen (24 points), not an amount of time, and without the glide. They work with the search panel open; with text in the search field they move the insertion point.
+- A pinch zooms around the moment under the pointer, which stays where it is. Option-scroll, ⌘+, ⌘− and the slider zoom around the moment shown.
+- A tick always stands for the same moment whatever the zoom. `TimelineScale` places ticks at fixed clock times on nested intervals (1 s, 5 s, 15 s, 1 min, 5 min, 15 min, 1 h, 3 h, 1 day); zoom only decides which levels show, and new levels fade in. Ticks are 1.5 points wide and reach the bottom boundary with no gap.
+- There is no playhead. The tick of the scale nearest the middle is drawn tall (2.5 points wide, behind the bars) and marks the moment shown. The moment shown is continuous: the scroll position does not snap to ticks.
+- Ticks leave a trail. A tick's settling starts when the middle leaves its reach (half a step either side), from the mark's full height, width and opacity, over 0.4 s. Off under Reduce Motion.
+- A star is a time, not a frame: a row of the `star` table. The tick that stands for a starred moment is one of the regular ticks, colored yellow, chosen by the same rule that picks the tall mark (`TimelineScale.mark(for:)`), so a yellow mark and a filled star button always agree.
+- Each session's bar is an `NSGlassEffectView` in the clear style, tinted with the app's color, all in one container with spacing 0. Bars have no hover highlight.
+- Bar colors share one lightness: the hue and chroma of the app's icon at OKLCH lightness 0.7 (`OKLCHColor`).
+- The timeline sits on a soft edge 32 points tall that covers only the ticks, not on a glass platter. It turns light or dark with what is behind it.
+
+## Overlay and controls
+
+- Glass controls, the search panel and the time picker turn light or dark with the picture behind them. `BackdropTone` averages the brightness of the part of the frame a control covers (light above 0.62, dark below 0.42, side kept in between). Each control decides for itself; a popover takes the side of what it opens from. At "Now" the newest recorded frame stands for the desktop.
+- The overlay cannot be moved or resized.
+- Escape always closes the overlay, also from the search field, and never beeps.
+- Opened by the scroll gesture, the overlay starts at the present. Opened any other way within 30 s of closing, it resumes where it was left.
+- The zoom control is the leftmost of its group. Clicked, it expands leftward into a glass platter with the slider on the left and the icon on the right; the icon stays in the same place in both states.
+- The overlay has its own "Highlight Text" toggle for selectable text.
+- The date and time picker is this app's own: a month calendar beside an hour list, with only days and hours that have recordings enabled.
+- The Search button and the search panel morph into each other. The panel's collapse button does not close the overlay.
+- The Search button shows ⌘F after its title.
+- The "…" menu has "Close Timeline".
+- The menu bar menu has no version item.
+- Starring, unstarring and copying are confirmed on screen by `ToastPresenter`, also with the overlay closed. Starring at "Now" seals the open chunks first, so the star shows up in Starred at once.
+- This app is never recorded. While it is frontmost the probe reports the previous app.
+
+## Search
+
+- Dragging the panel shows dashed guide lines, snaps to them and taps the trackpad. The lines fade in and out.
+- The Apps filter is a popover with a checklist that shows icons and stays open while apps are ticked. The list has the same space above its first row as below its last.
+- Icons and timeline colors of recorded apps are saved in the library (table `application`). An installed app's live icon is used and the saved one updated when it differs; otherwise the saved one is used.
+- The panel stays visually stable while it resizes: glass and content step together.
+- Results are ranked by relevance, and a result that would look the same as one of the 20 before it is dropped. Look-alike removal is not applied to the Starred filter.
+- The last word of a query matches as a prefix, so results appear while typing.
+- Results end at the panel's edges, under a hairline at the top.
+- While the search model is missing, search works by words alone and the panel says so with a "Search Model" button.
+
+## Shortcuts
+
+- ⌃⌥Space opens the timeline, ⌃⌥S stars, and ⌃⌥-scroll opens the timeline by scrolling.
+- Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus.
+
+## Capture
+
+- The lock screen and the login window are recorded.
+- An idle screen costs nothing: no frames, no encoding, no text recognition.
+- No temporary image files; frames go from capture to the encoder without copies.
+- Text is stored once per distinct screen content.
+
+## Copywriting precedents
+
+The precedent found for each user-visible string, as `AGENTS.md` asks.
+
+- "Close Timeline" (⎋). Apple's bundles use "Close" plus the thing's name for something that goes away ("Close Quick Look", "Close Window"), "Exit" for leaving a mode the window stays in, "Hide" for parts of a window, "Quit" for apps. No ellipsis: it acts at once.
+- "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
+- "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
+- "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" is this app's own name for the thing; no precedent was found for it.
+- A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.

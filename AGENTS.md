@@ -1,0 +1,80 @@
+# Instructions for agents
+
+You are working on a macOS app that records the screen and makes it searchable. Read `README.md` first, then `Documentation/Behavior.md` for what the app is required to do, and `Documentation/Architecture.md` for how it is built.
+
+An instruction marked `[owner]` came from the owner, quoted where possible; only the owner changes it. The rest are agents' conventions: change them when there is a better way.
+
+## Approach
+
+- `[owner]` "Keep the code and system design tidy. When something unexpected happens like a bug, try to solve it from the root rather than jumping onto making patches. Think high level from first principles at all time."
+- `[owner]` Follow "the latest Swift and macOS app development conventions and best practices". Target "the latest minor stable release of macOS".
+- No third-party dependencies without a clear reason, recorded in `Documentation/Lessons.md`.
+- Before changing how something behaves, look it up in `Documentation/Behavior.md`: what is listed there is a requirement, not an accident.
+
+## Naming
+
+- `[owner]` Refer to the app that inspired this one as "the original Rewind".
+- `[owner]` The app is named Computer History, but "do not mention the product name in any file name or symbol name". It appears only in `Configuration/App.xcconfig` and in user-visible strings.
+- `[owner]` The bundle identifier is `llc.squircles.computer-history`.
+- `[owner]` Follow "the Swift ecosystem's naming conventions for files, folders, and symbol naming".
+- One primary type per file, named after it.
+
+## Interface
+
+- `[owner]` It "should feel native, and technically should be using as native APIs as possible." Use the system control that already has the behavior (a real `NSScrollView` for anything that scrolls) instead of rebuilding it from raw events.
+- `[owner]` AppKit over SwiftUI "unless SwiftUI has evident advantage".
+- `[owner]` Adopt the design principles of macOS 26 and 27 around Liquid Glass. `Documentation/LiquidGlass.md` holds what Apple's guidance says and how this app applies it.
+- `[owner]` "Feel free to use private APIs." Try the public way first. Look private classes and functions up by name, keep a fallback for when they are missing, and record the use in `Documentation/Lessons.md`.
+- `[owner]` No content cut off by nothing: "Either extend to the top and bottom where there is a visible boundary, or fade out."
+- `[owner]` For user-visible text, "check Apple Style Guide or first party bundles for the copywriting — make this a rule to follow". Note the precedent for each new string in `Documentation/Behavior.md`.
+- `[owner]` "Once you've seen the captures of the UI you can notice issues in spacing, layout, alignment, animation — basic design issues. fix them. make it aesthetic." How to capture the interface is under "Verifying the interface".
+
+## Code
+
+- Swift 6 language mode with complete concurrency checking, no deprecated calls, and a build free of warnings.
+- Before adding a background type or passing data between actors, read "Concurrency model" in `Documentation/Architecture.md` and follow it.
+- Schema changes are new entries appended to `Library.migrations`; never edit an existing entry.
+- Comments explain why, not what. Doc comments on types and non-obvious members.
+
+## Project format
+
+- `[owner]` Use "the latest Xcode project structure, the JSON project file".
+- `App.xcodeproj/project.xcproj` is Xcode's JSON project. `Sources/`, `Resources/` and `Tests/` are synchronized folders: a file added there joins its target automatically.
+- Build settings live in `Configuration/*.xcconfig`, not in the project file.
+- `[owner]` Marketing versions are whole numbers: "1, 2, 3, and so on". The version is `MARKETING_VERSION` in `Configuration/App.xcconfig`.
+
+## Build and test
+
+- The commands to build, run and test are in `README.md`.
+- One unit test runs the real embedding model and is skipped unless `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of an installed one (`Models/<identifier>` in the library's folder).
+- The unit tests are hosted by the app. `Sources/Application/main.swift` keeps the app inert when it hosts tests, which is why they never touch the real library or start capture.
+
+## Running the app
+
+- Quit the app cleanly so open chunks are sealed: `osascript -e 'tell application id "llc.squircles.computer-history" to quit'`.
+- macOS ties the Screen Recording permission to the signing identity. The team is set in `Configuration/Local.xcconfig`, which is not checked in (see `README.md`); leave it and the other signing settings as they are.
+
+## Verifying the interface
+
+Build, then drive the app with the UI tests in `UITests/` and look at the screenshots they attach:
+
+```bash
+xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:UITests -resultBundlePath /path/to/result.xcresult
+xcrun xcresulttool export attachments --path /path/to/result.xcresult --output-path /path/to/shots
+```
+
+- What the UI tests do to the Mac is in `README.md` under "Tests". Do not run them while the user is using the Mac (it may be in use remotely): ask first, or rely on unit tests until they say it is free. Relaunch the app afterwards.
+- Add a walkthrough step and a `capture("name")` for every interface change, then review the screenshot for spacing, alignment and legibility before calling the change done.
+- Screenshots show the whole screen, including the user's other windows. Keep them in a scratch folder, never in the repository.
+- Custom-drawn views can be reviewed through unit tests: set `TEST_RUNNER_PREVIEW_DIRECTORY=/some/folder` and `TimelineStripPreviewTests` writes images of the timeline strip there.
+- Before writing interface code or a test of it, read "AppKit and glass" and "Tests and tools" in `Documentation/Lessons.md`.
+- The overlay covers the whole screen and closes on Escape or when it loses focus; do not leave it open on the user's screen.
+
+## Documents
+
+- The documents here stay close to the code: `README.md` about the project, this file for agents, `Documentation/Architecture.md` for how the app is built, `Documentation/Behavior.md` for what it is required to do, `Documentation/Lessons.md` for what was learned building it, and `Documentation/LiquidGlass.md` for Apple's design guidance and how the app applies it.
+- `[owner]` In Markdown files, "no line breaks in paragraphs etc. … let the text flow naturally." One paragraph or list item is one line.
+- `[owner]` "is there is duplicated content in any of the md files, keep one and only one. decide where is the best place to have it."
+- `[owner]` It is "not the code repo's README's job to inform about how to use the app."
+- Keep `README.md`, `Documentation/Architecture.md` and `Documentation/Behavior.md` true as the code changes. When a requirement or lesson is overturned, replace it instead of adding to it (the history is in git).
+- State requirements and findings plainly. Plans, proposals and the reasons a product choice was made are not kept in this repository.

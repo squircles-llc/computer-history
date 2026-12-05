@@ -1,0 +1,86 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    { "name": "Debug", "file": "Configuration/Build.xcconfig" },
+    { "name": "Release", "file": "Configuration/Build.xcconfig" }
+  ],
+  "localizations": {
+    "development": "en"
+  },
+  "files": [
+    { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
+    { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
+    {
+      "kind": "group",
+      "path": "Configuration",
+      "children": [
+        { "path": "Build.xcconfig" },
+        { "path": "App.xcconfig" },
+        { "path": "App.entitlements" },
+        { "path": "Tests.xcconfig" },
+        { "path": "UITests.xcconfig" }
+      ]
+    },
+    {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/Computer History.app", "id": "A00000000000000000000001", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Tests.xctest", "id": "A00000000000000000000003", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/UITests.xctest", "id": "A00000000000000000000005", "type": "wrapper.cfbundle", "index": false }
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "name": "App",
+      "id": "A00000000000000000000002",
+      "product": "id:A00000000000000000000001",
+      "product-type": "application",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/App.xcconfig" },
+        { "name": "Release", "file": "Configuration/App.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ]
+    },
+    {
+      "name": "Tests",
+      "id": "A00000000000000000000004",
+      "product": "id:A00000000000000000000003",
+      "product-type": "bundle.unit-test",
+      "test-host-target": "App",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/Tests.xcconfig" },
+        { "name": "Release", "file": "Configuration/Tests.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ]
+    },
+    {
+      "name": "UITests",
+      "id": "A00000000000000000000006",
+      "product": "id:A00000000000000000000005",
+      "product-type": "bundle.ui-testing",
+      "test-host-target": "App",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/UITests.xcconfig" },
+        { "name": "Release", "file": "Configuration/UITests.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources"
+      ]
+    }
+  ],
+  "last-upgrade": "27.2"
+}

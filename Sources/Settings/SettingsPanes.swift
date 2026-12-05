@@ -1,0 +1,316 @@
+import AppKit
+import ServiceManagement
+
+/// Builds the label-and-control grid used by every settings pane.
+private func makeForm(_ rows: [[NSView]]) -> NSGridView {
+    let grid = NSGridView(views: rows)
+    grid.rowSpacing = 14
+    grid.columnSpacing = 8
+    grid.column(at: 0).xPlacement = .trailing
+    grid.rowAlignment = .firstBaseline
+    return grid
+}
+
+private func makeLabel(_ string: String) -> NSTextField {
+    let label = NSTextField(labelWithString: string)
+    label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+    return label
+}
+
+private func makeNote(_ string: String) -> NSTextField {
+    let note = NSTextField(wrappingLabelWithString: string)
+    note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    note.textColor = .secondaryLabelColor
+    note.preferredMaxLayoutWidth = 420
+    return note
+}
+
+/// A settings pane: a titled tab whose content is centered with standard margins.
+class SettingsPaneViewController: NSViewController {
+    let services: AppServices
+
+    init(services: AppServices, title: String, symbolName: String) {
+        self.services = services
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+        tabImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private(set) var tabImage: NSImage?
+
+    /// The pane's content, built once by each subclass.
+    func makeContent() -> NSView { NSView() }
+
+    override func loadView() {
+        let content = makeContent()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
+            content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -24),
+            content.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            content.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
+            container.widthAnchor.constraint(equalToConstant: 650),
+        ])
+        view = container
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        preferredContentSize = view.fittingSize
+    }
+}
+
+final class GeneralSettingsViewController: SettingsPaneViewController {
+    override func makeContent() -> NSView {
+        let login = NSButton(checkboxWithTitle: "Open Computer History at login", target: self, action: #selector(loginDidChange(_:)))
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let dock = NSButton(checkboxWithTitle: "Show in Dock", target: self, action: #selector(dockDidChange(_:)))
+        dock.state = services.preferences.showsInDock ? .on : .off
+        return makeForm([[makeLabel("Login:"), login], [makeLabel("Application:"), dock]])
+    }
+
+    @objc private func loginDidChange(_ sender: NSButton) {
+        do {
+            if sender.state == .on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            presentError(error)
+        }
+    }
+
+    @objc private func dockDidChange(_ sender: NSButton) {
+        services.preferences.showsInDock = sender.state == .on
+    }
+}
+
+final class ScreenSettingsViewController: SettingsPaneViewController, NSTableViewDataSource, NSTableViewDelegate {
+    private struct Application {
+        let bundleID: String
+        let name: String
+    }
+
+    private var applications: [Application] = []
+    private let tableView = NSTableView()
+
+    override func makeContent() -> NSView {
+        applications = Self.installedApplications(including: services.preferences.excludedBundleIDs)
+        let headline = makeLabel("Screen recordings are stored locally and never leave this Mac.")
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("application"))
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.rowHeight = 28
+        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.dataSource = self
+        tableView.delegate = self
+        let scrollView = NSScrollView()
+        scrollView.documentView = tableView
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .bezelBorder
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        scrollView.heightAnchor.constraint(equalToConstant: 170).isActive = true
+        let excludeNote = makeNote("Select which apps you do not want recorded. Their windows are left out of every frame.")
+        let exclude = NSStackView(views: [excludeNote, scrollView])
+        exclude.orientation = .vertical
+        exclude.alignment = .leading
+
+        let languages = NSPopUpButton()
+        languages.addItems(withTitles: ["Standard", "Additional Languages"])
+        languages.selectItem(at: services.preferences.usesAdditionalLanguages ? 1 : 0)
+        languages.target = self
+        languages.action = #selector(languagesDidChange(_:))
+        let recognition = NSStackView(views: [languages, makeNote("Additional language support uses more system resources.")])
+        recognition.orientation = .vertical
+        recognition.alignment = .leading
+
+        let form = makeForm([[makeLabel("Exclude Apps:"), exclude], [makeLabel("Text Recognition:"), recognition]])
+        let stack = NSStackView(views: [headline, form])
+        stack.orientation = .vertical
+        stack.spacing = 18
+        return stack
+    }
+
+    /// Apps in the standard application folders, plus excluded apps that are no longer installed.
+    private static func installedApplications(including excludedBundleIDs: Set<String>) -> [Application] {
+        var names: [String: String] = [:]
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        for folder in folders {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") {
+                guard let bundle = Bundle(path: folder + "/" + name), let bundleID = bundle.bundleIdentifier else { continue }
+                names[bundleID] = FileManager.default.displayName(atPath: bundle.bundlePath).replacingOccurrences(of: ".app", with: "")
+            }
+        }
+        for bundleID in excludedBundleIDs where names[bundleID] == nil { names[bundleID] = bundleID }
+        names[Bundle.main.bundleIdentifier ?? ""] = nil
+        return names.map { Application(bundleID: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { applications.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let application = applications[row]
+        let checkbox = NSButton(checkboxWithTitle: "", target: self, action: #selector(exclusionDidChange(_:)))
+        checkbox.tag = row
+        checkbox.state = services.preferences.excludedBundleIDs.contains(application.bundleID) ? .on : .off
+        checkbox.setAccessibilityLabel(application.name)
+        let icon = AppCatalog.shared.icon(for: application.bundleID).copy() as! NSImage
+        icon.size = NSSize(width: 18, height: 18)
+        let row = NSStackView(views: [checkbox, NSImageView(image: icon), NSTextField(labelWithString: application.name)])
+        row.spacing = 6
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+        return row
+    }
+
+    @objc private func exclusionDidChange(_ sender: NSButton) {
+        var excluded = services.preferences.excludedBundleIDs
+        let bundleID = applications[sender.tag].bundleID
+        if sender.state == .on { excluded.insert(bundleID) } else { excluded.remove(bundleID) }
+        services.preferences.excludedBundleIDs = excluded
+    }
+
+    @objc private func languagesDidChange(_ sender: NSPopUpButton) {
+        services.preferences.usesAdditionalLanguages = sender.indexOfSelectedItem == 1
+    }
+}
+
+final class StorageSettingsViewController: SettingsPaneViewController {
+    private let usageLabel = NSTextField(labelWithString: "Calculating…")
+    private let retention = NSPopUpButton()
+
+    override func makeContent() -> NSView {
+        retention.addItems(withTitles: RetentionPeriod.allCases.map(\.title))
+        retention.selectItem(at: RetentionPeriod.allCases.firstIndex(of: services.preferences.retentionPeriod) ?? 0)
+        retention.target = self
+        retention.action = #selector(retentionDidChange)
+        let retentionStack = NSStackView(views: [
+            retention,
+            makeNote("If you reduce the retention period, you will save more space. This will also limit how far back you can search."),
+        ])
+        retentionStack.orientation = .vertical
+        retentionStack.alignment = .leading
+        let delete = NSButton(title: "Delete All Data…", target: self, action: #selector(deleteAllData))
+        delete.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        delete.imagePosition = .imageLeading
+        return makeForm([
+            [makeLabel("Current Disk Space Used:"), usageLabel],
+            [makeLabel("Retention Period:"), retentionStack],
+            [NSGridCell.emptyContentView, delete],
+        ])
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refreshUsage()
+    }
+
+    private func refreshUsage() {
+        Task {
+            guard let statistics = try? await services.library.statistics() else { return }
+            var string = ByteCountFormatter.string(fromByteCount: statistics.byteCount, countStyle: .file)
+            if let earliest = statistics.earliestDate {
+                string += "  (since \(earliest.formatted(date: .abbreviated, time: .omitted)))"
+            }
+            usageLabel.stringValue = string
+        }
+    }
+
+    @objc private func retentionDidChange() {
+        let period = RetentionPeriod.allCases[retention.indexOfSelectedItem]
+        let previous = services.preferences.retentionPeriod
+        guard period != previous else { return }
+        guard period.cutoff() != nil else {
+            services.preferences.retentionPeriod = period
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "This will delete all data older than \(period.title). Are you sure you want to proceed?"
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: view.window!) { [self] response in
+            if response == .alertFirstButtonReturn {
+                services.preferences.retentionPeriod = period
+                refreshUsage()
+            } else {
+                retention.selectItem(at: RetentionPeriod.allCases.firstIndex(of: previous) ?? 0)
+            }
+        }
+    }
+
+    @objc private func deleteAllData() {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Are you sure you want to permanently delete all Computer History screen recordings?"
+        alert.informativeText = "This cannot be undone."
+        alert.addButton(withTitle: "Delete All Data")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: view.window!) { [self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task {
+                // Capture restarts on its own afterwards if it was enabled.
+                await services.capture.shutDown()
+                try? await services.library.deleteAll()
+                await services.semanticIndex.reset()
+                services.capture.restart(after: .zero)
+                refreshUsage()
+            }
+        }
+    }
+}
+
+final class SearchSettingsViewController: SettingsPaneViewController {
+    override func makeContent() -> NSView {
+        makeForm([[makeLabel("Search Model:"), SearchModelView(store: services.searchModel, width: 380, offersDeletion: true)]])
+    }
+}
+
+final class ShortcutsSettingsViewController: SettingsPaneViewController {
+    override func makeContent() -> NSView {
+        let preferences = services.preferences
+        func row(_ title: String, _ shortcut: Shortcut?, default defaultShortcut: Shortcut, set: @escaping (Shortcut?) -> Void) -> [NSView] {
+            let recorder = ShortcutRecorderButton(shortcut: shortcut, onChange: set)
+            let restore = RestoreButton(title: "Restore Default") {
+                recorder.shortcut = defaultShortcut
+                set(defaultShortcut)
+            }
+            return [makeLabel(title), recorder, restore]
+        }
+        let scroll = NSButton(
+            checkboxWithTitle: "Use Control + Option + Scroll to open Computer History", target: self, action: #selector(scrollDidChange(_:))
+        )
+        scroll.state = preferences.opensWithScrollGesture ? .on : .off
+        let form = makeForm([
+            row("Search Computer History:", preferences.timelineShortcut, default: .defaultTimeline) { preferences.timelineShortcut = $0 },
+            row("Star Moment:", preferences.starShortcut, default: .defaultStar) { preferences.starShortcut = $0 },
+            [makeLabel("Scroll to open:"), scroll],
+        ])
+        form.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2), verticalRange: NSRange(location: 2, length: 1))
+        return form
+    }
+
+    @objc private func scrollDidChange(_ sender: NSButton) {
+        services.preferences.opensWithScrollGesture = sender.state == .on
+    }
+}
+
+/// A push button that runs a closure.
+private final class RestoreButton: NSButton {
+    private var handler: (() -> Void)?
+
+    convenience init(title: String, handler: @escaping () -> Void) {
+        self.init(title: title, target: nil, action: nil)
+        self.handler = handler
+        target = self
+        action = #selector(run)
+    }
+
+    @objc private func run() { handler?() }
+}

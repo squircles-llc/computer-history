@@ -1,0 +1,10 @@
+// Unit tests, hosted by the app so they can exercise its internal types.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = llc.squircles.computer-history.tests
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+BUNDLE_LOADER = $(TEST_HOST)
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/Computer History.app/Contents/MacOS/Computer History

@@ -1,0 +1,71 @@
+# Computer History
+
+A Mac app inspired by [the discontinued Rewind app](https://web.archive.org/web/20250409143016/https://www.rewind.ai/), referred to in this project as the original Rewind. It records the screen continuously, recognizes the text in every frame, and lets you scrub back through time or search for anything you have seen. Everything runs and stays on the Mac: no account, no subscription, no server. The one thing it fetches, and only when you ask for it, is the model that lets search find text by meaning.
+
+## Installing
+
+```bash
+brew tap squircles-llc/computer-history https://github.com/squircles-llc/computer-history
+```
+
+```bash
+brew install --cask squircles-llc/computer-history/computer-history
+```
+
+If Homebrew refuses to load the cask from an untrusted tap, run `brew trust squircles-llc/computer-history` and install again. This installs the latest signed and notarized release. It needs an Apple silicon Mac running macOS 27.2 or later. Releases are also on the [releases page](https://github.com/squircles-llc/computer-history/releases).
+
+## Building and running
+
+Xcode 27 or later is needed. The app is signed with your own development team: create `Configuration/Local.xcconfig`, which git ignores, with one line:
+
+```
+DEVELOPMENT_TEAM = <your team ID>
+```
+
+macOS ties the Screen Recording permission to the signing identity, so keep the same team from build to build or the permission has to be granted again.
+
+```bash
+xcodebuild build -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build
+```
+
+```bash
+open "build/Build/Products/Debug/Computer History.app"
+```
+
+Or open `App.xcodeproj` in Xcode and run the `App` scheme.
+
+On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows.
+
+## Tests
+
+Unit tests:
+
+```bash
+xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:Tests
+```
+
+Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries and never start capture.
+
+The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the real app with your real library, add to it, take over the pointer and keyboard while they run, and quit the app at the end.
+
+## License
+
+[PolyForm Strict License 1.0.0](LICENSE).
+
+## Documentation
+
+To read:
+
+| Document | Contents |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Instructions for agents working in this repository |
+| [Documentation/Behavior.md](Documentation/Behavior.md) | What the app is required to do, where the code alone would not say |
+| [Documentation/Architecture.md](Documentation/Architecture.md) | How it is built, and where its data is kept |
+| [Documentation/Lessons.md](Documentation/Lessons.md) | What was learned about AppKit, glass, the system and testing while building |
+
+To look things up in:
+
+| Document | Contents |
+| --- | --- |
+| [Documentation/LiquidGlass.md](Documentation/LiquidGlass.md) | Apple's Liquid Glass guidance with sources; section 5 is how this app applies it |
+

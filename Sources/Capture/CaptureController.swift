@@ -1,0 +1,114 @@
+import AppKit
+import OSLog
+
+extension Notification.Name {
+    static let captureStateDidChange = Notification.Name("CaptureController.stateDidChange")
+}
+
+/// Starts and stops screen capture in response to the user, preferences, and the system.
+final class CaptureController {
+    enum State: Equatable {
+        case paused
+        case capturing
+        /// Capture is wanted but macOS has not granted screen recording access.
+        case needsPermission
+    }
+
+    private(set) var state: State = .paused {
+        didSet {
+            guard state != oldValue else { return }
+            NotificationCenter.default.post(name: .captureStateDidChange, object: self)
+        }
+    }
+
+    private let preferences: Preferences
+    private let pipeline: CapturePipeline
+    private let indexer: TextIndexer
+    private var recorder: ScreenRecorder!
+    private var restartTask: Task<Void, Never>?
+    private let logger = Logger(subsystem: "Capture", category: "CaptureController")
+
+    init(library: Library, seeds: IdentifierSeeds, preferences: Preferences) {
+        self.preferences = preferences
+        indexer = TextIndexer(library: library, lastContentID: seeds.content)
+        let probe = ActivityProbe()
+        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds) { probe.snapshot() }
+        recorder = ScreenRecorder(
+            sink: { [pipeline] in pipeline.submit($0) },
+            onInterruption: { [weak self] in Task { @MainActor in self?.restart(after: .seconds(2)) } }
+        )
+        let center = NotificationCenter.default
+        center.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restart(after: .zero) }
+        }
+        center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+        }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            // A newly launched excluded app is only left out once the streams are rebuilt.
+            let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = application?.bundleIdentifier
+            MainActor.assumeIsolated {
+                guard let self, let bundleID, self.preferences.excludedBundleIDs.contains(bundleID) else { return }
+                self.restart(after: .zero)
+            }
+        }
+        workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+        }
+    }
+
+    /// Applies the user's choice to capture or pause, and remembers it for the next launch.
+    func setCaptureEnabled(_ isEnabled: Bool) {
+        preferences.isCaptureEnabled = isEnabled
+    }
+
+    /// Brings capture in line with the preferences. Called at launch and whenever they change.
+    func restart(after delay: Duration) {
+        restartTask?.cancel()
+        restartTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await synchronize()
+        }
+    }
+
+    /// Makes every captured frame readable from disk, for the timeline.
+    func sealForViewing() async {
+        await pipeline.seal()
+    }
+
+    /// Stops capture and finishes all files, before quitting or deleting data.
+    func shutDown() async {
+        restartTask?.cancel()
+        await recorder.stop()
+        await pipeline.seal()
+        await indexer.drain()
+        state = .paused
+    }
+
+    private func synchronize() async {
+        await indexer.setUsesAdditionalLanguages(preferences.usesAdditionalLanguages)
+        guard preferences.isCaptureEnabled else {
+            await recorder.stop()
+            await pipeline.seal()
+            state = .paused
+            return
+        }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            state = .needsPermission
+            return
+        }
+        do {
+            let configuration = CaptureConfiguration(
+                interval: preferences.captureInterval, excludedBundleIDs: preferences.excludedBundleIDs
+            )
+            try await recorder.start(configuration)
+            state = .capturing
+        } catch {
+            logger.error("Could not start capture: \(error.localizedDescription)")
+            state = .needsPermission
+        }
+    }
+}

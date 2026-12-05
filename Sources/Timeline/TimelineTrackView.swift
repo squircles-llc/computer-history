@@ -1,0 +1,306 @@
+import AppKit
+
+/// The visible part of the timeline: one rounded bar of tinted glass per app session,
+/// the app icons and the tick scale, on which starred moments stand out in yellow.
+/// There is no separate playhead: the moment shown is the one in the middle of the
+/// view, and the tick of the scale nearest to it stands tall to mark it.
+///
+/// The scale is drawn; the bars are glass views kept in a pool and placed before each redraw,
+/// one for each session in view; the icons are drawn by a view above them.
+///
+/// The view is as large as the visible area and draws whatever lies at the scroll position
+/// of the timeline's scroll view: `x = leadingInset + offset × pointsPerSecond − scrollX` (less `displayShift` during a glide).
+/// The scrolled content itself is an empty view of the timeline's full length, which can
+/// be weeks at many points per second, far more than a view can hold as a drawing.
+final class TimelineTrackView: NSView {
+    var layout = TimelineLayout() { didSet { invalidate() } }
+    var pointsPerSecond: CGFloat = 8 { didSet { invalidate() } }
+    /// Empty space before the first and after the last moment, so that either end can be
+    /// scrolled under the playhead in the middle of the visible area.
+    var leadingInset: CGFloat = 0 { didSet { invalidate() } }
+    /// How far the timeline is scrolled, in points.
+    var scrollX: CGFloat = 0 { didSet { invalidate() } }
+    /// How far the drawing lags behind the scroll position while the timeline glides
+    /// across a pause: what is drawn is what lies at `scrollX + displayShift`.
+    var displayShift: CGFloat = 0 { didSet { invalidate() } }
+    /// The width of the whole timeline with the insets at both ends.
+    var contentWidth: CGFloat { leadingInset * 2 + CGFloat(layout.duration) * pointsPerSecond }
+    /// Called while the user drags the timeline, with the scroll position to move to.
+    var onDrag: ((CGFloat) -> Void)?
+    /// Offsets of the starred moments. The tick of the scale that stands for a starred
+    /// moment is yellow.
+    var starredOffsets: [TimeInterval] = [] { didSet { needsDisplay = true } }
+    /// Called with the offset the user clicked.
+    var onSelectOffset: ((TimeInterval) -> Void)?
+
+    private static let barHeight: CGFloat = 8
+    private static let iconSize: CGFloat = 22
+    private static let dragThreshold: CGFloat = 3
+    private static let tickWidth: CGFloat = 1.5
+    private static let minorTickHeight: CGFloat = 4
+    private static let majorTickHeight: CGFloat = 11
+    /// The tick nearest the middle of the view marks the moment shown: it is wider than
+    /// the others and nearly as tall as the view.
+    private static let currentTickWidth: CGFloat = 2.5
+    private static let currentTickTopInset: CGFloat = 5
+    /// The raised ticks the playhead leaves behind as it moves (see `TimelineTickWake`).
+    private var wake = TimelineTickWake()
+    /// The moment under the playhead when the wake last heard of it.
+    private var wakeMoment: Date?
+    /// Redraws the scale while raised ticks settle.
+    private var wakeLink: CADisplayLink?
+    /// Where a press began and how far the timeline was scrolled then.
+    private var dragOrigin: (pointerX: CGFloat, scrollX: CGFloat)?
+    private var isDragging = false
+
+    /// The icons, drawn above the glass bars.
+    private final class IconsView: NSView {
+        var drawIcons: (() -> Void)?
+        override func draw(_ dirtyRect: NSRect) { drawIcons?() }
+    }
+
+    /// One app session in view: where its bar goes and, if the bar is long enough, its icon.
+    private struct Bar {
+        var span: TimelineLayout.Span
+        var rect: NSRect
+        var iconRect: NSRect?
+    }
+
+    private let barContainer = NSGlassEffectContainerView()
+    private let barHolder = NSView()
+    private let iconsView = IconsView()
+    /// The glass bars in use, by the offset of the session each shows.
+    private var barViews: [TimeInterval: NSGlassEffectView] = [:]
+    /// Glass bars scrolled out of view, kept for the next session that comes into view.
+    private var spareBarViews: [NSGlassEffectView] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // Neighboring bars stay separate shapes instead of flowing into one another.
+        barContainer.spacing = 0
+        barContainer.contentView = barHolder
+        iconsView.drawIcons = { [weak self] in self?.drawIcons() }
+        for subview in [barContainer, iconsView] {
+            subview.frame = bounds
+            subview.autoresizingMask = [.width, .height]
+            addSubview(subview)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func x(for offset: TimeInterval) -> CGFloat {
+        leadingInset + CGFloat(offset) * pointsPerSecond - scrollX - displayShift
+    }
+
+    func offset(atX x: CGFloat) -> TimeInterval {
+        TimeInterval((x + scrollX + displayShift - leadingInset) / pointsPerSecond)
+    }
+
+    private func invalidate() {
+        needsDisplay = true
+        iconsView.needsDisplay = true
+    }
+
+    // The bars and icons are scenery; every press and drag is the track's own.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    // MARK: Bars
+
+    /// The sessions in view.
+    private var visibleBars: [Bar] {
+        let visibleRect = bounds
+        let visible = offset(atX: visibleRect.minX)...offset(atX: visibleRect.maxX)
+        return layout.spans.lazy
+            .filter { $0.offset <= visible.upperBound && $0.offset + $0.duration >= visible.lowerBound }
+            .map { [self] span in
+                let minX = max(x(for: span.offset), visibleRect.minX - 20)
+                let maxX = min(x(for: span.offset + span.duration), visibleRect.maxX + 20)
+                // A one-point inset on each side leaves a visible gap between neighbors.
+                let rect = NSRect(
+                    x: minX + 1, y: bounds.midY - Self.barHeight / 2, width: max(maxX - minX - 2, 2), height: Self.barHeight
+                )
+                var iconRect: NSRect?
+                if CGFloat(span.duration) * pointsPerSecond >= Self.iconSize + 10 {
+                    // Keep the icon on the visible part of long bars.
+                    let centerX = min(
+                        max(x(for: span.offset + span.duration / 2), rect.minX + Self.iconSize / 2 + 2),
+                        rect.maxX - Self.iconSize / 2 - 2
+                    )
+                    iconRect = NSRect(
+                        x: centerX - Self.iconSize / 2, y: bounds.midY - Self.iconSize / 2,
+                        width: Self.iconSize, height: Self.iconSize
+                    )
+                }
+                return Bar(span: span, rect: rect, iconRect: iconRect)
+            }
+    }
+
+    /// Gives every session in view a glass bar in its app's color, just before each
+    /// redraw. A bar keeps its view for as long as it is in view, so scrolling only
+    /// moves views.
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        let bars = visibleBars
+        let offsets = Set(bars.map(\.span.offset))
+        for (offset, view) in barViews where !offsets.contains(offset) {
+            view.isHidden = true
+            spareBarViews.append(view)
+            barViews[offset] = nil
+        }
+        for bar in bars {
+            let view = barViews[bar.span.offset] ?? spareBarViews.popLast() ?? makeBarView()
+            if barViews[bar.span.offset] == nil {
+                barViews[bar.span.offset] = view
+                view.tintColor = AppCatalog.shared.color(for: bar.span.bundleID)
+                view.isHidden = false
+            }
+            view.frame = bar.rect
+        }
+    }
+
+    private func makeBarView() -> NSGlassEffectView {
+        let view = NSGlassEffectView()
+        // Clear glass carries a tint at full strength, where regular glass grays it.
+        view.style = .clear
+        view.cornerRadius = Self.barHeight / 2
+        barHolder.addSubview(view)
+        return view
+    }
+
+    private func drawIcons() {
+        for bar in visibleBars {
+            guard let iconRect = bar.iconRect else { continue }
+            AppCatalog.shared.icon(for: bar.span.bundleID).draw(in: iconRect)
+        }
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let visibleRect = bounds
+        let visible = offset(atX: visibleRect.minX)...offset(atX: visibleRect.maxX)
+        let time = CACurrentMediaTime()
+        updateWake(at: time)
+        drawScale(visible: visible, time: time)
+    }
+
+    /// Tells the wake where the playhead is. Called from drawing, which is when position,
+    /// zoom and layout have all settled for the frame, and keeps the scale redrawing for
+    /// as long as raised ticks are settling.
+    private func updateWake(at time: TimeInterval) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return wake.reset() }
+        // The playhead stands in the middle, at `leadingInset`.
+        let moment = layout.date(at: offset(atX: leadingInset))
+        // Farther than half the bar in one frame is a jump: nothing was seen passing.
+        if let wakeMoment, abs(moment.timeIntervalSince(wakeMoment)) * pointsPerSecond > bounds.width / 2 { wake.reset() }
+        wake.move(to: moment, at: time)
+        wakeMoment = moment
+        if wake.isActive(at: time), wakeLink == nil, window != nil {
+            wakeLink = displayLink(target: self, selector: #selector(advanceWake))
+            wakeLink?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func advanceWake() {
+        needsDisplay = true
+        if !wake.isActive(at: CACurrentMediaTime()) {
+            wakeLink?.invalidate()
+            wakeLink = nil
+        }
+    }
+
+    /// A scale of tick marks rising from the bottom edge, like the ruler of a dial. Each
+    /// tick stands at a fixed moment of clock time (see `TimelineScale`); coarser ticks are
+    /// taller and stronger. The scale runs evenly along the whole timeline, through
+    /// pauses in recording too.
+    private func drawScale(visible: ClosedRange<TimeInterval>, time: TimeInterval) {
+        let from = max(visible.lowerBound, 0)
+        let to = min(visible.upperBound, layout.duration)
+        guard from <= to else { return }
+        let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
+        let ticks = scale.ticks(from: layout.date(at: from), to: layout.date(at: to))
+        // The moment shown moves continuously and the ticks are discrete, so the tick
+        // nearest the middle marks it; frames between two ticks share a tick. A tick
+        // that is still fading in is too faint to be the mark.
+        let middle = layout.date(at: offset(atX: leadingInset))
+        let markable = ticks.filter { $0.opacity >= 0.5 }
+        let current = markable.min { abs($0.date.timeIntervalSince(middle)) < abs($1.date.timeIntervalSince(middle)) }
+        // A tick is the mark while the middle is within half a step of it.
+        let reach = zip(markable, markable.dropFirst()).map { $1.date.timeIntervalSince($0.date) }.min().map { $0 / 2 }
+        let currentHeight = bounds.height - Self.currentTickTopInset
+        // A star has no tick of its own: the regular tick that stands for its moment is
+        // yellow, also while it is the mark or settling from it.
+        let starred = Set(starredOffsets.compactMap { scale.mark(for: layout.date(at: $0)) })
+        for tick in ticks where tick != current {
+            // A tick that has just handed the mark on starts as tall, wide and bright
+            // as the mark and settles from there, so the mark seems to leave a trail
+            // instead of jumping from tick to tick. It handed over when the middle left
+            // its reach, on whichever side that was last.
+            var strength = 0.0
+            if let reach, tick.opacity >= 0.5 {
+                strength = max(
+                    wake.strength(of: tick.date.addingTimeInterval(-reach), at: time),
+                    wake.strength(of: tick.date.addingTimeInterval(reach), at: time)
+                )
+            }
+            let height = Self.minorTickHeight + (Self.majorTickHeight - Self.minorTickHeight) * CGFloat(tick.prominence)
+            let width = Self.tickWidth + (Self.currentTickWidth - Self.tickWidth) * CGFloat(strength)
+            let opacity = (0.2 + 0.3 * tick.prominence) * tick.opacity
+            if starred.contains(tick.date) {
+                NSColor.systemYellow.setFill()
+            } else {
+                NSColor.labelColor.withAlphaComponent(opacity + (1 - opacity) * strength).setFill()
+            }
+            // Flush with the bottom edge: the ticks grow out of the bar's boundary.
+            NSRect(
+                x: x(for: layout.offset(for: tick.date)) - width / 2, y: 0, width: width,
+                height: height + (currentHeight - height) * CGFloat(strength)
+            ).fill()
+        }
+        if let current {
+            // It passes behind the glass bars.
+            (starred.contains(current.date) ? NSColor.systemYellow : NSColor.labelColor).setFill()
+            NSRect(
+                x: x(for: layout.offset(for: current.date)) - Self.currentTickWidth / 2, y: 0,
+                width: Self.currentTickWidth, height: currentHeight
+            ).fill()
+        }
+    }
+
+    // MARK: Pointer
+
+    // A press becomes a drag once the pointer has moved a little; the timeline then moves
+    // exactly as far as the pointer does, through pauses in recording as well. A press
+    // released in place is a click, which jumps to that point.
+    override func mouseDown(with event: NSEvent) {
+        dragOrigin = (event.locationInWindow.x, scrollX)
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragOrigin else { return }
+        let distance = event.locationInWindow.x - dragOrigin.pointerX
+        if !isDragging, abs(distance) >= Self.dragThreshold {
+            isDragging = true
+            NSCursor.closedHand.push()
+        }
+        guard isDragging else { return }
+        // Dragging right brings earlier content under the pointer, like dragging paper.
+        let maximumX = max(contentWidth - bounds.width, 0)
+        onDrag?(min(max(dragOrigin.scrollX - distance, 0), maximumX))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDragging {
+            NSCursor.pop()
+        } else {
+            onSelectOffset?(offset(atX: convert(event.locationInWindow, from: nil).x))
+        }
+        isDragging = false
+        dragOrigin = nil
+    }
+}
