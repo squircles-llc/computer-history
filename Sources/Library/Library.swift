@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import OSLog
 
@@ -214,6 +215,14 @@ actor Library {
         // Empty for chunks recorded before this was stored.
         """
         ALTER TABLE chunk ADD COLUMN scale REAL;
+        """,
+        // Text kept once however often it appears, named by the records that show it.
+        """
+        CREATE TABLE block (
+            id INTEGER PRIMARY KEY,
+            hash BLOB NOT NULL UNIQUE,
+            text TEXT NOT NULL
+        );
         """,
     ]
 
@@ -777,6 +786,22 @@ actor Library {
         )
     }
 
+    /// Stores blocks of text, each once, and returns their rows in the order given.
+    func blockIDs(for texts: [String]) throws -> [Int64] {
+        try database.transaction {
+            try texts.map { text in
+                let hash = Data(SHA256.hash(data: Data(text.utf8)).prefix(16))
+                try database.run("INSERT OR IGNORE INTO block (hash, text) VALUES (?, ?)", hash, text)
+                return try database.query("SELECT id FROM block WHERE hash = ?", [hash]) { $0.integer(0) }.first ?? 0
+            }
+        }
+    }
+
+    /// The text of blocks, in the order asked for. A block that is gone gives nothing.
+    func blockTexts(_ ids: [Int64]) throws -> [String] {
+        try ids.compactMap { id in try database.query("SELECT text FROM block WHERE id = ?", [id]) { $0.text(0) }.first }
+    }
+
     func insert(_ event: EventRecord) throws {
         try database.run(
             "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
@@ -906,10 +931,17 @@ actor Library {
         logger.info("Purged \(chunks.count) chunks older than \(cutoff)")
     }
 
-    /// Deletes text that no frame refers to any more, and the looks of apps of which no
+    /// Deletes text that no frame or span refers to any more, and the looks of apps of which no
     /// window is on record.
     private func deleteOrphanedRows() throws {
         try database.run("DELETE FROM content WHERE id NOT IN (SELECT contentID FROM frame WHERE contentID IS NOT NULL)")
+        try database.run(
+            """
+            DELETE FROM block WHERE id NOT IN (
+                SELECT named.value FROM span, json_each(span.value, '$.blocks') AS named WHERE span.kind = 'windowContent'
+            )
+            """
+        )
         try database.run(
             """
             DELETE FROM application
@@ -927,7 +959,7 @@ actor Library {
     func deleteAll() throws {
         try database.transaction {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
-            for table in ["frame", "content", "chunk", "application", "span", "event", "star"] {
+            for table in ["frame", "content", "chunk", "application", "span", "event", "star", "block"] {
                 try database.execute("DELETE FROM \(table)")
             }
         }

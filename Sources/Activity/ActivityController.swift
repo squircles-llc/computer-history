@@ -26,16 +26,19 @@ final class ActivityController {
     private let recorder: ActivityRecorder
     private let session = SessionStateSource()
     private let windows = WindowStateSource()
+    private let windowContent: WindowContentSource
     private let input: InputEventRecorder
     private let inputMonitor: InputEventMonitor
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     init(library: Library, preferences: Preferences) {
         self.preferences = preferences
+        let windowContent = WindowContentSource { [library] blocks in try? await library.blockIDs(for: blocks) }
+        self.windowContent = windowContent
         recorder = ActivityRecorder(
             library: library,
             sources: [
-                session, windows, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
+                session, windows, windowContent, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
                 SystemStateSource(),
             ]
         )
@@ -114,6 +117,7 @@ final class ActivityController {
 
     private func applyPreferences() {
         recorder.configure(isPaused: !preferences.isCaptureEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
+        windowContent.setExcludedBundleIDs(preferences.excludedBundleIDs)
         Task { [input, preferences] in
             await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
         }

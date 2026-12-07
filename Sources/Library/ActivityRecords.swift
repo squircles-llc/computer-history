@@ -80,3 +80,15 @@ nonisolated struct FrontWindowRecord: Sendable, Identifiable, Equatable {
     /// Which part of the app recorded the span.
     let source: String
 }
+
+/// The value of a span of kind `windowContent`: the text of the window in front, as the
+/// blocks it is made of, in order.
+nonisolated struct WindowContentValue: Codable, Sendable, Equatable {
+    var bundleID: String
+    /// Rows of the `block` table.
+    var blocks: [Int64]
+    /// How many elements of the accessibility tree were read.
+    var elementCount: Int
+    /// Whether the read ended at a limit, before the whole window was seen.
+    var isTruncated: Bool?
+}

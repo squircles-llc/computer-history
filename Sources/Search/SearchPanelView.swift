@@ -215,7 +215,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     /// The frame the panel should have at rest, given its anchor, its contents and the room available.
     var restingFrame: NSRect {
-        guard let superview else { return frame }
+        // Before the first layout the superview has no size, and insetting an empty
+        // rectangle gives the null rectangle, whose origin is infinite.
+        guard let superview, superview.bounds.width > 40, superview.bounds.height > 40 else { return frame }
         var available = superview.bounds.insetBy(dx: 20, dy: 20)
         available.origin.y += bottomInset
         available.size.height -= bottomInset

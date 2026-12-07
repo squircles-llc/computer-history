@@ -79,6 +79,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Every window on screen is recorded, not only the one in front: its app, title, display and frame.
 - No source needs another source. A source that cannot work leaves the others working.
 - A permission that is missing is recorded as a stretch in which its source was not available.
+- The text of the window in front is recorded from what the app tells assistive software, where the app tells it. It is stored once however long it stays the same, and a small change stores only what changed.
 - The text that is selected is recorded for as long as it stays selected.
 - Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key.
 - Passwords are not recorded: nothing typed into a password field or while secure input is on, and nothing a password manager marks as concealed on the pasteboard. What looks like a secret in typed or copied text is replaced by "[redacted]" before it is stored.

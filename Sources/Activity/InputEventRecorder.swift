@@ -76,6 +76,8 @@ actor InputEventRecorder {
     private let log: ActivityRecorder
     /// Reports the app in front, which an event belongs to.
     private let frontBundleID: @Sendable () async -> String?
+    /// Stands in for asking the system whether what is typed now is a secret, in tests.
+    private let isSecureEntry: (@Sendable () -> Bool)?
     private var recordsTypedText = true
     private var recordsClipboard = true
     private var typing: Typing?
@@ -83,8 +85,11 @@ actor InputEventRecorder {
     private var press: (button: InputEvent.MouseButton, location: CGPoint)?
     private let systemWide = AXUIElementCreateSystemWide()
 
-    init(log: ActivityRecorder, frontBundleID: @escaping @Sendable () async -> String?) {
+    init(
+        log: ActivityRecorder, isSecureEntry: (@Sendable () -> Bool)? = nil, frontBundleID: @escaping @Sendable () async -> String?
+    ) {
         self.log = log
+        self.isSecureEntry = isSecureEntry
         self.frontBundleID = frontBundleID
         // Another app that is slow to answer must not hold up the events behind this one.
         AXUIElementSetMessagingTimeout(systemWide, 0.1)
@@ -181,7 +186,7 @@ actor InputEventRecorder {
         }
         guard recordsTypedText, isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
         if typing == nil {
-            guard !IsSecureEventInputEnabled(), !isPasswordFieldFocused() else { return }
+            guard !(isSecureEntry?() ?? (IsSecureEventInputEnabled() || isPasswordFieldFocused())) else { return }
             typing = Typing(start: date, last: date, bundleID: await frontBundleID())
         }
         if isDelete {

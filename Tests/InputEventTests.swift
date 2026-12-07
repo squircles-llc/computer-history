@@ -17,14 +17,14 @@ import Testing
         }
     }
 
-    private func makeLog(frontBundleID: String? = "com.example.editor") async throws -> Log {
+    private func makeLog(frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false) async throws -> Log {
         let directory = FileManager.default.temporaryDirectory.appending(path: "InputEventTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let library = try Library(location: location)
         let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"))
         recorder.start()
         await recorder.drain()
-        return Log(library: library, location: location, recorder: recorder, input: InputEventRecorder(log: recorder) { frontBundleID })
+        return Log(library: library, location: location, recorder: recorder, input: InputEventRecorder(log: recorder, isSecureEntry: { isSecureEntry }) { frontBundleID })
     }
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -44,6 +44,14 @@ import Testing
 
     private func text(of event: App.EventRecord) throws -> String? {
         (try JSONSerialization.jsonObject(with: Data(event.value.utf8)) as? [String: Any])?["text"] as? String
+    }
+
+    @Test func nothingTypedIsKeptWhileEntryIsSecure() async throws {
+        let log = try await makeLog(isSecureEntry: true)
+        defer { try? FileManager.default.removeItem(at: log.location.directory) }
+        await type("hunter2", into: log.input)
+        await log.input.finishTyping()
+        #expect(try await log.events().isEmpty)
     }
 
     @Test func typingIsOneEventWithDeletionsApplied() async throws {

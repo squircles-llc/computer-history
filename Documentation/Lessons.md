@@ -10,6 +10,9 @@ What was learned while building, that the next change should not have to learn a
 
 ## System behavior
 
+- **Ask for an element's attributes in one message.** `AXUIElementCopyMultipleAttributeValues` answers for six attributes in about the time one `AXUIElementCopyAttributeValue` takes. Read that way, the whole tree of a long web page (10,000 to 15,000 elements) took 0.4 to 0.95 s in Safari, Chrome and Firefox, and Mail's main window 0.5 s.
+- **Chrome and an Electron app gave their whole tree without being switched on.** With `AXEnhancedUserInterface` reading false (and `AXManualAccessibility` false in the Electron app), a Chrome instance launched a moment before still answered with the whole page. Seen on one Mac; nothing is set by this app.
+
 - The lock state has no public API. The session dictionary's `CGSSessionScreenIsLocked` key and the distributed notifications `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked` are undocumented names. The key is read on every pass, so the notifications only make the time exact; if they stop coming, the state is still found within one pass.
 - Core Audio's list of processes says which app uses the microphone and which plays sound, but only for this Mac's own devices. Sound sent to an AirPlay speaker does not show there.
 - Camera use is read from the devices (`kCMIODevicePropertyDeviceIsRunningSomewhere`); which app uses the camera is not available.
@@ -41,6 +44,8 @@ What was learned while building, that the next change should not have to learn a
 - **⌃⌥Space** is the system's "Select next source in Input menu", which is off by default.
 
 ## AppKit and glass
+
+- **Insetting a rectangle that is too small gives the null rectangle.** `insetBy(dx:dy:)` on a rectangle narrower than twice the inset does not give a negative size: it gives `CGRect.null`, whose origin is infinite. A frame computed from a superview's bounds before the first layout then makes AppKit log "Invalid view geometry: x is infinity". Check the size before insetting.
 
 - **Overlapping glass does not fuse.** A glass view behind a glass button in the same container renders over the button's symbol and shows as two shapes when pressed. One glass view per visible surface.
 - **Do not constrain a glass view's `contentView` to the glass.** Put the control in a wrapper and constrain inside it.
