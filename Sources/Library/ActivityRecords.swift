@@ -85,8 +85,8 @@ nonisolated struct FrontWindowRecord: Sendable, Identifiable, Equatable {
 /// blocks it is made of, in order.
 nonisolated struct WindowContentValue: Codable, Sendable, Equatable {
     var bundleID: String
-    /// Rows of the `block` table.
-    var blocks: [Int64]
+    /// The row of the reading that holds the window's text.
+    var reading: Int64
     /// How many elements of the accessibility tree were read.
     var elementCount: Int
     /// Whether the read ended at a limit, before the whole window was seen.

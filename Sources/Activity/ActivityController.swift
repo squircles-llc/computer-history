@@ -33,7 +33,7 @@ final class ActivityController {
 
     init(library: Library, preferences: Preferences) {
         self.preferences = preferences
-        let windowContent = WindowContentSource { [library] blocks in try? await library.blockIDs(for: blocks) }
+        let windowContent = WindowContentSource { [library] reading in try? await library.store(reading) }
         self.windowContent = windowContent
         recorder = ActivityRecorder(
             library: library,

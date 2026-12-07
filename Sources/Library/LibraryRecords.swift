@@ -144,26 +144,17 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     }
 }
 
-/// A content that the semantic index found close in meaning to a query.
-nonisolated struct RelatedContent: Sendable, Equatable {
-    let contentID: Int64
-    /// Cosine similarity between the query and the closest passage of the content.
+/// A passage that the semantic index found close in meaning to a query.
+nonisolated struct RelatedPassage: Sendable, Equatable {
+    let passageID: Int64
+    /// Cosine similarity between the query and the passage.
     let score: Float
-}
-
-/// The text of one content and what it was shown in, from which its vectors are made.
-nonisolated struct EmbeddingSource: Sendable {
-    let contentID: Int64
-    let title: String
-    let frontText: String
-    let otherText: String
-    let appName: String
 }
 
 /// One stored vector: a unit vector as signed bytes (each component times 127).
 nonisolated struct StoredEmbedding: Sendable {
     let rowID: Int64
-    let contentID: Int64
+    let passageID: Int64
     let vector: Data
 }
 
@@ -209,5 +200,4 @@ nonisolated struct LibraryStatistics: Sendable {
 nonisolated struct IdentifierSeeds: Sendable {
     let chunk: Int64
     let frame: Int64
-    let content: Int64
 }

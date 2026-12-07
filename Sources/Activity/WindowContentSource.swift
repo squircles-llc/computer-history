@@ -3,7 +3,7 @@ import ApplicationServices
 import Synchronization
 
 /// Reports the text of the window in front, read from its accessibility tree. The text is
-/// stored as blocks, each kept once; the state names the blocks. Needs the Accessibility
+/// stored as a reading; the state names it. Needs the Accessibility
 /// permission; without it, it reports nothing.
 nonisolated final class WindowContentSource: StateSource {
     static let kind = "windowContent"
@@ -18,14 +18,14 @@ nonisolated final class WindowContentSource: StateSource {
     }
 
     private let reader = WindowContentReader()
-    /// Stores blocks of text and returns their identifiers, or `nil` when it cannot.
-    private let store: @Sendable ([String]) async -> [Int64]?
+    /// Stores a reading and returns its identifier, or `nil` when it cannot.
+    private let store: @Sendable (TextReading) async -> Int64?
     private let lastRead = Mutex<LastRead?>(nil)
     private let excludedBundleIDs = Mutex<Set<String>>([])
     /// The processes that were asked to build their tree.
     private let askedProcesses = Mutex<Set<pid_t>>([])
 
-    init(store: @escaping @Sendable ([String]) async -> [Int64]?) {
+    init(store: @escaping @Sendable (TextReading) async -> Int64?) {
         self.store = store
     }
 
@@ -51,12 +51,11 @@ nonisolated final class WindowContentSource: StateSource {
         let duration = Date().timeIntervalSince(now)
         var reading: StateReading?
         if let content, !content.lines.isEmpty {
-            let blocks = TextBlocks.split(content.lines).map(SecretRedactor.redact)
-            if let identifiers = await store(blocks) {
+            if let identifier = await store(TextReading(windowLines: content.lines, redactingWith: SecretRedactor.redact)) {
                 reading = StateReading(
                     kind: Self.kind,
                     value: WindowContentValue(
-                        bundleID: bundleID, blocks: identifiers, elementCount: content.elementCount,
+                        bundleID: bundleID, reading: identifier, elementCount: content.elementCount,
                         isTruncated: content.isTruncated ? true : nil
                     ),
                     bundleID: bundleID

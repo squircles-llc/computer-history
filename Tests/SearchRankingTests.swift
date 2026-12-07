@@ -29,7 +29,7 @@ struct SearchRankingTests {
         ))
         let frame = FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id)
         try await library.insert(frame)
-        try await library.setContent(id: id, inserting: (content, title), forFrame: id)
+        try await library.setReading(content.reading(title: title), forFrame: id)
     }
 
     @Test func linesMostlyInsideTheFrontWindowComeFirstAndSurviveStorage() {

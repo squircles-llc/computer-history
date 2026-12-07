@@ -15,40 +15,22 @@ struct SemanticSearchTests {
         return values
     }
 
-    @Test func theIndexReturnsEachContentOnceByItsClosestVector() {
+    @Test func theIndexReturnsThePassagesClosestToTheQuery() {
         var index = VectorIndex(dimension: 8)
         let stored: [(Int64, [Float])] = [
-            (10, vector(axis: 0, tilt: 0.6)), (10, vector(axis: 0, tilt: 0.1)), (20, vector(axis: 0, tilt: 0.3)),
+            (40, vector(axis: 0, tilt: 0.6)), (10, vector(axis: 0, tilt: 0.1)), (20, vector(axis: 0, tilt: 0.3)),
             (30, vector(axis: 4)),
         ]
-        for (row, (contentID, values)) in stored.enumerated() {
-            index.append(StoredEmbedding(rowID: Int64(row + 1), contentID: contentID, vector: VectorIndex.quantized(values)))
+        for (row, (passageID, values)) in stored.enumerated() {
+            index.append(StoredEmbedding(rowID: Int64(row + 1), passageID: passageID, vector: VectorIndex.quantized(values)))
         }
         #expect(index.lastRowID == 4)
         let hits = index.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 1, limit: 10)
-        #expect(hits.map(\.contentID) == [10, 20])
+        #expect(hits.map(\.passageID) == [10, 20, 40])
         #expect(abs(hits[0].score - 0.995) < 0.01)
         // Only what is close to the best match counts, however much clears the minimum.
-        #expect(index.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 0.02, limit: 10).map(\.contentID) == [10])
+        #expect(index.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 0.02, limit: 10).map(\.passageID) == [10])
         #expect(index.nearest(to: vector(axis: 2), minimumScore: 0.5, margin: 1, limit: 10).isEmpty)
-    }
-
-    @Test func textIsCutIntoPassagesAtLineEndsUnderAHeader() {
-        let lines = (1...30).map { "line \($0) " + String(repeating: "x", count: 40) }
-        let source = EmbeddingSource(
-            contentID: 1, title: "Notes", frontText: lines.prefix(20).joined(separator: "\n"),
-            otherText: lines.suffix(10).joined(separator: "\n"), appName: "Editor"
-        )
-        let passages = source.passages(ofLength: 300)
-        #expect(passages.count > 3)
-        #expect(passages.allSatisfy { $0.hasPrefix("Editor — Notes\n") && $0.count <= 300 + "Editor — Notes\n".count })
-        let body = passages.map { $0.dropFirst("Editor — Notes\n".count) }.joined(separator: "\n")
-        #expect(body == lines.joined(separator: "\n"))
-
-        let long = EmbeddingSource(contentID: 2, title: "", frontText: String(repeating: "y", count: 700), otherText: "", appName: "")
-        #expect(long.passages(ofLength: 300).map(\.count) == [299, 299, 102])
-        let empty = EmbeddingSource(contentID: 3, title: "Empty", frontText: "", otherText: "", appName: "Editor")
-        #expect(empty.passages(ofLength: 300) == ["Editor — Empty"])
     }
 
     /// A library with three screens: two mention "budget", one is about money in other words.
@@ -71,44 +53,45 @@ struct SemanticSearchTests {
             let content = FrameContent(lines: [
                 FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1, width: width, height: 0.02)),
             ]).partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1))
-            try await library.setContent(id: id, inserting: (content, "Window \(id)"), forFrame: id)
+            try await library.setReading(content.reading(title: "Window \(id)"), forFrame: id)
         }
         return (library, directory)
     }
 
-    @Test func relatedContentsJoinWordMatchesAndAgreementRisesToTheTop() async throws {
+    @Test func relatedPassagesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
         let (library, directory) = try await makeLibrary()
         defer { try? FileManager.default.removeItem(at: directory) }
         let query = SearchQuery(text: "budget")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
 
         // The index finds the screen without the word, and prefers the second of the two with it.
-        let related = [RelatedContent(contentID: 3, score: 0.8), RelatedContent(contentID: 2, score: 0.75)]
+        // Each screen stored its window's title, then its text: the texts are passages 2, 4 and 6.
+        let related = [RelatedPassage(passageID: 6, score: 0.8), RelatedPassage(passageID: 4, score: 0.75)]
         let merged = try await library.search(query, related: related)
         #expect(merged.count == 3)
         #expect(merged.first?.frame.id == 2)
         #expect(Set(merged.map(\.frame.id)) == [1, 2, 3])
         #expect(merged.first { $0.frame.id == 3 }?.matches.isEmpty == true)
 
-        // Filters apply to related contents too, and one that is gone is passed over.
+        // Filters apply to related passages too, and one that is gone is passed over.
         let filtered = try await library.search(
-            SearchQuery(text: "budget", bundleIDs: ["a"]), related: related + [RelatedContent(contentID: 99, score: 0.7)]
+            SearchQuery(text: "budget", bundleIDs: ["a"]), related: related + [RelatedPassage(passageID: 99, score: 0.7)]
         )
         #expect(filtered.map(\.frame.id) == [1])
     }
 
-    @Test func vectorsAreStoredPerContentAndDiscardedWhenTheModelChanges() async throws {
+    @Test func vectorsAreStoredPerPassageAndDiscardedWhenTheModelChanges() async throws {
         let (library, directory) = try await makeLibrary()
         defer { try? FileManager.default.removeItem(at: directory) }
         try await library.prepareEmbeddings(forModel: "first")
-        #expect(try await library.contentsAwaitingEmbedding(limit: 10).map(\.contentID) == [3, 2, 1])
-        let source = try #require(try await library.contentsAwaitingEmbedding(limit: 1).first)
-        #expect(source.appName == "c" && source.title == "Window 3" && source.frontText == "spending plan and costs")
-        try await library.insertEmbeddings([Data([1, 2]), Data([3, 4])], forContent: 3)
-        #expect(try await library.contentsAwaitingEmbedding(limit: 10).map(\.contentID) == [2, 1])
-        #expect(try await library.embeddings(after: 0).map(\.contentID) == [3, 3])
+        #expect(try await library.passagesAwaitingEmbedding(limit: 10).map(\.id) == [6, 5, 4, 3, 2, 1])
+        #expect(try await library.passagesAwaitingEmbedding(limit: 1).first?.text == "spending plan and costs")
+        try await library.insertEmbedding(Data([1, 2]), forPassage: 6)
+        try await library.insertEmbedding(Data([3, 4]), forPassage: 4)
+        #expect(try await library.passagesAwaitingEmbedding(limit: 10).map(\.id) == [5, 3, 2, 1])
+        #expect(try await library.embeddings(after: 0).map(\.passageID) == [6, 4])
         #expect(try await library.embeddings(after: 1).map(\.vector) == [Data([3, 4])])
-        #expect(try await library.embeddingProgress() == (1, 3))
+        #expect(try await library.embeddingProgress() == (2, 6))
 
         try await library.prepareEmbeddings(forModel: "first")
         #expect(try await library.embeddings(after: 0).count == 2)
@@ -164,11 +147,11 @@ struct SemanticSearchTests {
         for (offset, passage) in passages.enumerated() {
             let vector = try await embedder.embed(passage, as: .passage)
             #expect(vector.count == EmbeddingModel.dimension)
-            index.append(StoredEmbedding(rowID: Int64(offset + 1), contentID: Int64(offset + 1), vector: VectorIndex.quantized(vector)))
+            index.append(StoredEmbedding(rowID: Int64(offset + 1), passageID: Int64(offset + 1), vector: VectorIndex.quantized(vector)))
         }
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
             let hits = index.nearest(to: try await embedder.embed(query, as: .query), minimumScore: 0, margin: 2, limit: 3)
-            #expect(hits.first?.contentID == Int64(expected), "\(query): \(hits)")
+            #expect(hits.first?.passageID == Int64(expected), "\(query): \(hits)")
         }
     }
 }

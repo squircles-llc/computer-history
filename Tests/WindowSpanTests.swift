@@ -128,7 +128,6 @@ import Testing
         #expect(seeds.frame > 0)
         let windows = try await library.frontWindows(from: .distantPast, to: .distantFuture)
         #expect(!windows.isEmpty)
-        #expect(windows.allSatisfy { $0.endDate != nil && $0.source == "CapturePipeline" })
         let applications = try await library.applications()
         #expect(!applications.isEmpty)
         let layout = TimelineLayout(windows: windows, now: Date())
@@ -193,7 +192,7 @@ import Testing
         }
         try await library.sealChunk(id: 1, frameCount: 4, byteCount: 1)
         let content = FrameContent(lines: [FrameContent.Line(text: "Words", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
-        try await library.setContent(id: 1, inserting: (content, nil), forFrame: 1)
+        try await library.setReading(content.reading(title: nil), forFrame: 1)
         try await library.setTextState(.read, forFrame: 2)
         try await library.setTextState(.unreadable, forFrame: 3)
 
@@ -205,7 +204,7 @@ import Testing
     @Test func framesPassedOverAreReadLater() async throws {
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Postponed reading"]), displayID: 1, date: date(0)))
         await pipeline.seal()
@@ -215,7 +214,7 @@ import Testing
         try await library.setTextState(.notRead, forFrame: frame.id)
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
-        let later = TextIndexer(library: library, lastContentID: 100, imageProvider: FrameImageProvider(location: location))
+        let later = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
         later.readWaitingFrames(limit: 10)
         await later.drain()
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)

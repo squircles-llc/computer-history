@@ -23,40 +23,58 @@ import Testing
             == ["TextField: Password"])
     }
 
-    @Test func blocksElsewhereStayWhenOnePlaceChanges() {
+    @Test func passagesElsewhereStayWhenOnePlaceChanges() {
         let lines = (0..<400).map { "line number \($0) of the document" }
         var changed = lines
         changed[200] = "a line that was rewritten"
         changed.insert("a line that was added", at: 201)
-        let before = TextBlocks.split(lines)
-        let after = TextBlocks.split(changed)
+        let before = TextPassages.split(lines)
+        let after = TextPassages.split(changed)
         #expect(before.joined(separator: "\n") == lines.joined(separator: "\n"))
         #expect(before.count > 6)
-        // All but the blocks around the change are the same text, so they are stored once.
+        #expect(before.allSatisfy { $0.count <= TextPassages.maximumLength })
+        // All but the passages around the change are the same text, so they are stored once.
         #expect(Set(after).subtracting(before).count <= 2)
     }
 
-    @Test func aBlockIsStoredOnceAndGoesWithItsSpan() async throws {
+    @Test func aLineLongerThanAPassageIsCutAtSpaces() {
+        let long = (0..<600).map { "word\($0)" }.joined(separator: " ")
+        let pieces = TextPassages.breakingLongLines(["short", long])
+        #expect(pieces.count > 3 && pieces[0] == "short")
+        #expect(pieces.allSatisfy { $0.count <= TextPassages.maximumLength })
+        #expect(pieces.dropFirst().joined() == long)
+    }
+
+    @Test func aReadingAndItsPassagesAreStoredOnceAndGoWithTheirSpan() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "WindowContentTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Library(location: LibraryLocation(directory: directory))
-        let first = try await library.blockIDs(for: ["alpha", "beta"])
-        let second = try await library.blockIDs(for: ["beta", "gamma", "alpha"])
-        #expect(second == [first[1], second[1], first[0]])
-        #expect(try await library.blockTexts(second) == ["beta", "gamma", "alpha"])
+        func reading(_ texts: [String]) -> TextReading {
+            TextReading(source: .accessibility, passages: texts.map { TextReading.Passage(part: .frontWindow, text: $0) })
+        }
+        let first = try await library.store(reading(["alpha", "beta"]))
+        let second = try await library.store(reading(["beta", "gamma", "alpha"]))
+        #expect(try await library.store(reading(["alpha", "beta"])) == first)
+        #expect(second != first)
+        #expect(try await library.reading(id: second) == reading(["beta", "gamma", "alpha"]))
+        // Five passages were named and three are kept.
+        #expect(try await library.embeddingProgress().total == 3)
 
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let value = WindowContentValue(bundleID: "com.example.editor", blocks: [first[0]], elementCount: 3, isTruncated: nil)
+        let value = WindowContentValue(bundleID: "com.example.editor", reading: first, elementCount: 3, isTruncated: nil)
         _ = try await library.insert(SpanRecord(
             kind: WindowContentSource.kind, deviceID: device, startDate: date, endDate: date.addingTimeInterval(10), resolution: 5,
             identifier: nil, value: StateReading.encoded(value), source: "test"
         ))
-        // Deleting old recordings keeps the block a remaining span names and drops the rest.
+        // Deleting old recordings keeps the reading a remaining span names and drops the rest.
         try await library.purge(before: date)
-        #expect(try await library.blockTexts(second) == ["alpha"])
+        #expect(try await library.reading(id: first) != nil)
+        #expect(try await library.reading(id: second) == nil)
+        #expect(try await library.embeddingProgress().total == 2)
         try await library.purge(before: date.addingTimeInterval(60))
-        #expect(try await library.blockTexts(second).isEmpty)
+        #expect(try await library.reading(id: first) == nil)
+        #expect(try await library.embeddingProgress().total == 0)
     }
 
     @Test func aWindowIsReadAgainOnlyWhenItMayHaveChanged() {
@@ -68,5 +86,47 @@ import Testing
         // An app that took long to answer is asked less often.
         #expect(!WindowContentSource.isDue(sinceLastRead: 5, lastDuration: 0.3, sinceLastInput: 1))
         #expect(WindowContentSource.isDue(sinceLastRead: 12, lastDuration: 0.3, sinceLastInput: 1))
+    }
+}
+
+/// Search over the text of windows.
+@Suite struct WindowTextSearchTests {
+    private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
+
+    @Test func textOfAWindowLeadsToTheMomentItWasThere() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+        for id in [Int64(1), 2, 3] {
+            try await library.insert(FrameRecord(id: id, date: date(Double(id) * 400), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 1, frameCount: 3, byteCount: 1)
+        // On screen in frame 1; in a window, out of view, when frames 2 and 3 were taken.
+        let content = FrameContent(lines: [FrameContent.Line(text: "The zeppelin landed", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
+        try await library.setReading(content.reading(title: nil), forFrame: 1)
+        // Later a window held the word out of view, from before frame 2 until after frame 3.
+        let far = (0..<60).map { "StaticText: filler line number \($0) of a long page" }
+        let reading = try await library.store(TextReading(windowLines: ["StaticText: A paragraph far down about the zeppelin"] + far + ["StaticText: and its mooring mast"]))
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let value = WindowContentValue(bundleID: "com.example.browser", reading: reading, elementCount: 62, isTruncated: nil)
+        _ = try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(500), endDate: date(1210), resolution: 5,
+            identifier: nil, value: StateReading.encoded(value), source: "test"
+        ))
+        try await library.addStar(at: date(1205))
+
+        let both = try await library.search(SearchQuery(text: "zeppelin"))
+        // Text of the window in front counts for more than text elsewhere on screen.
+        try #require(both.map(\.frame.id) == [3, 1])
+        #expect(both[0].matches.isEmpty && both[1].matches.count == 1)
+        // Words that were never on screen are found too, also when they stood far apart.
+        #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame.id) == [3])
+        // A starred moment is found by what its window held, and only by that.
+        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "landed", isStarredOnly: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "zeppelin", bundleIDs: ["com.example.browser"])).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "submarine")).isEmpty)
     }
 }

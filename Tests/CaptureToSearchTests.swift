@@ -13,7 +13,7 @@ import Testing
     @Test func recordedFramesAreSearchableAndDecodable() async throws {
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -57,7 +57,7 @@ import Testing
     @Test func identicalScreensShareOneContentRow() async throws {
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -74,14 +74,15 @@ import Testing
         // One result stands for all three frames, and it is the latest of them.
         let results = try await library.search(SearchQuery(text: "headline"))
         #expect(results.count == 1)
-        #expect(try await library.identifierSeeds().content == 1)
+        #expect(try await library.reading(id: 1) != nil)
+        #expect(try await library.reading(id: 2) == nil)
         #expect(try await library.identifierSeeds().frame == 3)
     }
 
     @Test func purgeRemovesOldChunksAndTheirRows() async throws {
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -103,7 +104,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Library(location: LibraryLocation(directory: directory))
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "a", appName: "A", title: "W", at: date)
         }
@@ -126,7 +127,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Library(location: LibraryLocation(directory: directory))
-        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Line"]), displayID: 1, date: start))

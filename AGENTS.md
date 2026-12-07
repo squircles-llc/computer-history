@@ -7,9 +7,10 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 ## Approach
 
 - `[owner]` "Keep the code and system design tidy. When something unexpected happens like a bug, try to solve it from the root rather than jumping onto making patches. Think high level from first principles at all time."
+- This holds for new features and for existing designs, not only for bugs. Before adding a table, a type or a code path, decide what the design would be if the app were built from the start today, then change what exists to fit it. That something works today is not a reason to keep it. One concept has one shape in storage and in code; do not add a second beside the first.
 - `[owner]` Follow "the latest Swift and macOS app development conventions and best practices". Target "the latest minor stable release of macOS".
 - No third-party dependencies without a clear reason, recorded in `Documentation/Lessons.md`.
-- Before changing how something behaves, look it up in `Documentation/Behavior.md`: what is listed there is a requirement, not an accident.
+- Before changing how something behaves, look it up in `Documentation/Behavior.md`: what is listed there is a requirement on what the user gets. It is not a requirement on how the code or the storage is shaped.
 
 ## Naming
 

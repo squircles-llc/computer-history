@@ -40,7 +40,7 @@ final class CaptureController {
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.preferences = preferences
-        indexer = TextIndexer(library: library, lastContentID: seeds.content, imageProvider: imageProvider)
+        indexer = TextIndexer(library: library, imageProvider: imageProvider)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }

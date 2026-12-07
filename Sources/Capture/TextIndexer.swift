@@ -35,16 +35,14 @@ actor TextIndexer {
     private let commands: AsyncStream<Command>.Continuation
     private let pendingJobCount = Atomic<Int>(0)
     private var recognizer = TextRecognizer()
-    private var nextContentID: Int64
-    /// The last content stored per display. Consecutive frames often show the same text
-    /// (a moving pointer, a playing video), and then share one content row.
+    /// The last reading stored per display. Consecutive frames often show the same text
+    /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
-    init(library: Library, lastContentID: Int64, imageProvider: FrameImageProvider? = nil) {
+    init(library: Library, imageProvider: FrameImageProvider? = nil) {
         self.library = library
         self.imageProvider = imageProvider
-        nextContentID = lastContentID + 1
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
         Task(priority: .utility) { [weak self] in
@@ -104,12 +102,10 @@ actor TextIndexer {
             }
             let content = recognized.partitioned(byFrontWindow: job.frontWindow)
             if let latest = latestContent[job.displayID], latest.content.isSameScreen(as: content) {
-                try await library.setContent(id: latest.id, forFrame: job.frameID)
+                try await library.setReading(id: latest.id, forFrame: job.frameID)
             } else {
-                let id = nextContentID
-                nextContentID += 1
+                let id = try await library.setReading(content.reading(title: job.title), forFrame: job.frameID)
                 latestContent[job.displayID] = (id, content)
-                try await library.setContent(id: id, inserting: (content, job.title), forFrame: job.frameID)
             }
         } catch {
             logger.error("Text recognition failed: \(error.localizedDescription)")
@@ -135,10 +131,8 @@ actor TextIndexer {
                 // still there; without it no line counts as the front window's.
                 let display = CGDisplayBounds(item.displayID)
                 let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
-                let id = nextContentID
-                nextContentID += 1
-                try await library.setContent(
-                    id: id, inserting: (recognized.partitioned(byFrontWindow: window), item.frame.windowTitle), forFrame: item.frame.id
+                try await library.setReading(
+                    recognized.partitioned(byFrontWindow: window).reading(title: item.frame.windowTitle), forFrame: item.frame.id
                 )
             } catch {
                 logger.error("Could not read a stored frame: \(error.localizedDescription)")
