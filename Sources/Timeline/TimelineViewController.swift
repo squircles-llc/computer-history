@@ -44,6 +44,9 @@ final class TimelineViewController: NSViewController {
     private var isLoadingEarlier = false
     private var playheadOffset: TimeInterval = 0
     private(set) var currentFrame: FrameReference?
+    /// The moment whose picture is wanted next, and the exact frame when it is known.
+    /// Only the newest is kept: a position scrolled past before its turn is never decoded.
+    private var requestedMoment: (date: Date, frame: FrameReference?)?
     private var frameTask: Task<Void, Never>?
     private let datePopover = NSPopover()
     /// Whether search is shown as the panel (true) or as the search button (false).
@@ -262,7 +265,7 @@ final class TimelineViewController: NSViewController {
         // There is no recorded frame, and so no text to highlight, at "Now".
         textButton.isEnabled = !isAtNow
         if isAtNow {
-            frameTask?.cancel()
+            requestedMoment = nil
             if !isAdaptedToPresent { adaptToPresent() }
             currentFrame = nil
             frameView.highlights = []
@@ -275,13 +278,33 @@ final class TimelineViewController: NSViewController {
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
-        frameTask?.cancel()
-        frameTask = Task {
-            var frame = exactFrame
-            if frame == nil { frame = try? await services.library.frame(at: date) }
-            guard let frame, !Task.isCancelled else { return }
-            guard frame.id != currentFrame?.id else { return }
-            guard let image = try? await services.imageProvider.image(for: frame), !Task.isCancelled else { return }
+        requestedMoment = (date, exactFrame)
+        if frameTask == nil {
+            frameTask = Task {
+                await showRequestedMoments()
+                frameTask = nil
+            }
+        }
+    }
+
+    /// Shows the picture of the requested moment, then of whichever moment was requested
+    /// meanwhile, until none is waiting.
+    ///
+    /// Decoding a frame takes several times longer than the interval between scroll
+    /// events. A decode that was started is therefore finished and shown even when the
+    /// playhead has moved on, so the picture follows a scroll at the rate frames can be
+    /// decoded. Abandoning it for each newer position would show nothing until the
+    /// scrolling stopped.
+    private func showRequestedMoments() async {
+        while let moment = requestedMoment {
+            requestedMoment = nil
+            var frame = moment.frame
+            if frame == nil { frame = try? await services.library.frame(at: moment.date) }
+            guard let frame, frame.id != currentFrame?.id,
+                  let image = try? await services.imageProvider.image(for: frame),
+                  // The playhead may have reached "Now" meanwhile, where no frame is shown.
+                  !isAtNow
+            else { continue }
             currentFrame = frame
             frameView.show(image)
             adaptToBackdrop(image)

@@ -14,11 +14,30 @@ actor FrameImageProvider {
     }
 
     func image(for frame: FrameReference) async throws -> CGImage {
-        let generator = AVAssetImageGenerator(asset: asset(forChunkAt: frame.chunkRelativePath))
+        let path = frame.chunkRelativePath
+        do {
+            return try await image(at: frame.chunkIndex, in: asset(forChunkAt: path))
+        } catch {
+            // An asset knows only the frames its file held when it was first read, and the
+            // chunk being recorded has grown since. Read the file again.
+            assets.removeAll { $0.path == path }
+            let asset = asset(forChunkAt: path)
+            // The newest few frames are in the library before their movie fragment reaches
+            // the disk. Until it does, the last frame that can be read stands in for them.
+            let duration = try await asset.load(.duration)
+            let readableCount = Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded())
+            guard readableCount > 0 else { throw error }
+            if frame.chunkIndex >= readableCount { assets.removeAll { $0.path == path } }
+            return try await image(at: min(frame.chunkIndex, readableCount - 1), in: asset)
+        }
+    }
+
+    private func image(at index: Int, in asset: AVURLAsset) async throws -> CGImage {
+        let generator = AVAssetImageGenerator(asset: asset)
         // Every stored frame is a distinct moment, so the exact frame is required.
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let time = CMTime(value: CMTimeValue(frame.chunkIndex), timescale: ChunkRecord.frameRate)
+        let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
         return try await generator.image(at: time).image
     }
 
