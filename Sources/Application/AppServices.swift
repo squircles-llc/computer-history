@@ -5,6 +5,7 @@ final class AppServices {
     let preferences: Preferences
     let library: Library
     let capture: CaptureController
+    let activity: ActivityController
     let imageProvider: FrameImageProvider
     let semanticIndex: SemanticIndex
     let searchModel: EmbeddingModelStore
@@ -12,7 +13,9 @@ final class AppServices {
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds) {
         self.preferences = preferences
         self.library = library
-        capture = CaptureController(library: library, seeds: seeds, preferences: preferences)
+        let activity = ActivityController(library: library, preferences: preferences)
+        self.activity = activity
+        capture = CaptureController(library: library, seeds: seeds, preferences: preferences) { await activity.frontWindow(at: $0) }
         imageProvider = FrameImageProvider(location: library.location)
         semanticIndex = SemanticIndex(library: library)
         searchModel = EmbeddingModelStore(location: library.location, index: semanticIndex)

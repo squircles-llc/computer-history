@@ -14,24 +14,13 @@ nonisolated struct ChunkRecord: Sendable {
     let startDate: Date
 }
 
-/// A stretch of time during which one window of one app was frontmost.
-nonisolated struct SegmentRecord: Sendable, Identifiable {
-    let id: Int64
-    let bundleID: String
-    let appName: String
-    let windowTitle: String?
-    let url: String?
-    let displayID: UInt32
-    let startDate: Date
-    var endDate: Date
-}
-
 nonisolated struct FrameRecord: Sendable {
     let id: Int64
     let date: Date
     let chunkID: Int64
     let chunkIndex: Int
-    let segmentID: Int64
+    /// The span of the window that was in front, when one was recorded.
+    let windowSpanID: Int64?
 }
 
 /// The recognized text of a frame: one line per entry, with its box in the image.
@@ -197,7 +186,6 @@ nonisolated struct LibraryStatistics: Sendable {
 /// Highest identifiers in use, from which the capture pipeline continues numbering.
 nonisolated struct IdentifierSeeds: Sendable {
     let chunk: Int64
-    let segment: Int64
     let frame: Int64
     let content: Int64
 }

@@ -14,10 +14,8 @@ import Testing
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
         let indexer = TextIndexer(library: library, lastContentID: 0)
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
-            ActivitySnapshot(context: ActivityContext(
-                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
-            ))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
 
         let start = Date()
@@ -60,10 +58,8 @@ import Testing
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
         let indexer = TextIndexer(library: library, lastContentID: 0)
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
-            ActivitySnapshot(context: ActivityContext(
-                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
-            ))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
         for index in 0..<3 {
             pipeline.submit(CaptureSample(
@@ -86,10 +82,8 @@ import Testing
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }
         let indexer = TextIndexer(library: library, lastContentID: 0)
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
-            ActivitySnapshot(context: ActivityContext(
-                bundleID: "com.example.editor", appName: "Editor", windowTitle: "Untitled", displayID: 1
-            ))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
         pipeline.submit(CaptureSample(
             pixelBuffer: TestImages.pixelBuffer(lines: ["Ancient history"]), displayID: 1, date: Date().addingTimeInterval(-86_400 * 30)
@@ -103,34 +97,50 @@ import Testing
     }
 }
 
-@Suite struct SegmentContinuationTests {
-    /// The same window stays in front throughout; only a long pause starts a new segment.
-    @Test func aPauseOfFourMinutesEndsTheSegment() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SegmentTests-\(UUID().uuidString)")
+@Suite struct FrontWindowTests {
+    /// Frames point to the span of the window that was in front, however far apart they are.
+    @Test func framesPointToTheWindowInFront() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Library(location: LibraryLocation(directory: directory))
         let indexer = TextIndexer(library: library, lastContentID: 0)
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) {
-            ActivitySnapshot(context: ActivityContext(bundleID: "a", appName: "A", windowTitle: "W", displayID: 1))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            try? await library.frontWindow(bundleID: "a", appName: "A", title: "W", at: date)
         }
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        // Each frame follows the one before by less than 240 s, until the last.
-        for seconds in [0.0, 200, 400, 640] {
+        for seconds in [0.0, 200, 640] {
             pipeline.submit(CaptureSample(
                 pixelBuffer: TestImages.pixelBuffer(lines: ["Line"]), displayID: 1, date: start.addingTimeInterval(seconds)
             ))
         }
         await pipeline.seal()
         await indexer.drain()
-        let segments = try await library.segments(from: start, to: start.addingTimeInterval(1000))
-        #expect(segments.map { $0.startDate.timeIntervalSince(start) } == [0, 640])
-        #expect(segments.first?.endDate == start.addingTimeInterval(400))
+        let windows = try await library.frontWindows(from: start, to: start.addingTimeInterval(1000))
+        #expect(windows.map(\.startDate) == [start])
+        let frame = try #require(try await library.frame(at: start.addingTimeInterval(700)))
+        #expect(frame.bundleID == "a" && frame.windowTitle == "W")
+    }
+
+    /// A frame recorded with no window on record is still shown.
+    @Test func aFrameWithoutAWindowIsShown() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Line"]), displayID: 1, date: start))
+        await pipeline.seal()
+        await indexer.drain()
+        let frame = try #require(try await library.frame(at: start))
+        #expect(frame.bundleID.isEmpty && frame.windowTitle == nil)
+        #expect(try await library.search(SearchQuery(text: "line")).count == 1)
     }
 }
 
 @Suite struct TimelineLayoutTests {
-    private func segment(_ id: Int64, _ bundleID: String, from start: TimeInterval, to end: TimeInterval) -> SegmentRecord {
-        SegmentRecord(
+    private func window(_ id: Int64, _ bundleID: String, from start: TimeInterval, to end: TimeInterval) -> FrontWindowRecord {
+        frontWindow(
             id: id, bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
             startDate: Date(timeIntervalSinceReferenceDate: start), endDate: Date(timeIntervalSinceReferenceDate: end)
         )
@@ -138,8 +148,8 @@ import Testing
 
     @Test func pausesInRecordingKeepTheirLength() {
         // A records 0–100, then recording pauses for an hour, then B records for 50 seconds.
-        let segments = [segment(1, "a", from: 0, to: 100), segment(2, "b", from: 3700, to: 3750)]
-        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 3750))
+        let windows = [window(1, "a", from: 0, to: 100), window(2, "b", from: 3700, to: 3750)]
+        let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 3750))
         #expect(layout.spans.count == 2)
         #expect(layout.duration == 3750)
         #expect(layout.offset(for: Date(timeIntervalSinceReferenceDate: 3700)) == 3700)
@@ -149,10 +159,10 @@ import Testing
     }
 
     @Test func movementSkipsPausesInItsDirection() {
-        let segments = [
-            segment(1, "a", from: 0, to: 100), segment(2, "b", from: 3700, to: 3750), segment(3, "a", from: 9000, to: 9100),
+        let windows = [
+            window(1, "a", from: 0, to: 100), window(2, "b", from: 3700, to: 3750), window(3, "a", from: 9000, to: 9100),
         ]
-        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 20_000))
+        let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 20_000))
         #expect(layout.skippingGaps(from: 90, to: 150) == 3700)
         #expect(layout.skippingGaps(from: 3710, to: 3650) == 102)
         #expect(layout.skippingGaps(from: 50, to: 80) == 80)
@@ -162,11 +172,31 @@ import Testing
 
     }
 
-    @Test func consecutiveSegmentsOfOneAppFormOneSpan() {
-        let segments = [segment(1, "a", from: 0, to: 10), segment(2, "a", from: 12, to: 30), segment(3, "b", from: 31, to: 40)]
-        let layout = TimelineLayout(segments: segments, now: Date(timeIntervalSinceReferenceDate: 40))
+    @Test func consecutiveWindowsOfOneAppFormOneSpan() {
+        let windows = [window(1, "a", from: 0, to: 10), window(2, "a", from: 12, to: 30), window(3, "b", from: 31, to: 40)]
+        let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 40))
         #expect(layout.spans.map(\.bundleID) == ["a", "b"])
         #expect(layout.spans[0].duration == 31)
+    }
+
+    /// A window stays in front while the Mac sleeps; the sleep is a gap in its bar.
+    @Test func anUnrecordedStretchCutsTheBar() {
+        func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: seconds) }
+        let window = frontWindow(
+            id: 1, bundleID: "a", appName: "a", windowTitle: nil, url: nil, displayID: 1, startDate: date(0), endDate: nil
+        )
+        let layout = TimelineLayout(
+            windows: [window],
+            unrecorded: [
+                DateInterval(start: date(1000), end: date(5000)), DateInterval(start: date(4000), end: date(6000)),
+                // Too short to be a gap.
+                DateInterval(start: date(7000), end: date(7100)),
+            ],
+            now: date(9000)
+        )
+        #expect(layout.gaps == [1000...6000])
+        #expect(layout.spans.map(\.offset) == [0, 6000])
+        #expect(layout.spans.map(\.duration) == [1000, 3000])
     }
 }
 
@@ -183,12 +213,12 @@ import Testing
         func time(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(Double(hour * 3600 + minute * 60)) }
 
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: day))
-        try await library.insert(SegmentRecord(
+        try await library.insert(frontWindow(
             id: 1, bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: day, endDate: day
         ))
         for (id, date) in [(1, time(9, 5)), (2, time(9, 55)), (3, time(14, 0))] {
-            let frame = FrameRecord(id: Int64(id), date: date, chunkID: 1, chunkIndex: id - 1, segmentID: 1)
-            try await library.insert(frame, extendingSegmentTo: date)
+            let frame = FrameRecord(id: Int64(id), date: date, chunkID: 1, chunkIndex: id - 1, windowSpanID: 1)
+            try await library.insert(frame)
         }
 
         let hours = try await library.activeHours(from: day, to: day.addingTimeInterval(86_400), timeZone: zone)

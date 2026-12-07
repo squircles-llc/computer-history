@@ -5,6 +5,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Timeline
 
 - The timeline is uniform in time. Pauses in recording keep their real length.
+- A pause is a stretch of at least 240 s in which the screen was not recorded: the Mac or its displays were asleep, recording was paused, the app was not running, or no window was on record. A screen that did not change is not a pause: the bar continues and the last frame taken is shown. A stretch shorter than 240 s is not drawn as a pause.
 - Scrolling moves through a pause like through anything else, at its real length: nothing on the timeline changes how far a scroll moves it or how its momentum feels. A swipe does not come to rest in a pause: when its momentum begins, an end that would fall inside a pause is moved to the nearer edge of that pause, and the scroll view shapes the momentum to arrive there. A swipe that begins in a pause ends at the edge it heads for, whatever its strength: from one edge it crosses to the other, as a flick in a paging scroll view goes to the next page, and one that begins partway across (fingers put down during the momentum of the last swipe) goes the way it is swiped, even when the other edge is nearer. A scroll that stops in a pause without momentum glides to an edge by the same rule. A pinch or Option-scroll that leaves the playhead in a pause is followed by a glide to the nearer edge. Dragging can rest in a pause.
 - While the playhead is in a pause no frame is shown. In its place are the frames from either side of the pause, blurred beyond recognition and dimmed, with "No Recording" and the pause's length in the middle. The picture changes with the playhead's position: the frame before fades into the frame after, each drifts in size by 12%, and the dimming is deepest in the middle of the pause. A longer pause is dimmed more (from 4 minutes to a day, on a logarithmic scale). Within 80 points of an edge the picture fades into the frame recorded at that edge. The controls turn dark over it, and the text button is off.
 - A skip button stands on the timeline at each edge of a pause: the one that goes back across it at its end, the one that goes forward at its start. They have no keyboard version.
@@ -61,11 +62,33 @@ What the app is required to do, where the code alone would not tell a requiremen
 - No temporary image files; frames go from capture to the encoder without copies.
 - Text is stored once per distinct screen content.
 
+## Activity log
+
+- A state of the Mac is recorded as a stretch of time with a start and an end, not as two separate marks.
+- A value is stored as it was at the time. If the thing is later renamed or removed, the record does not change. Where the system gives an identifier, it is stored beside the name.
+- Only what the system reports is stored. "No input for a while" is recorded as that, never as "away".
+- A time that is not exact carries its uncertainty.
+- While recording is paused, nothing is added to the log, and the pause is itself recorded. The same holds for the time the app was not running.
+- Excluded apps do not appear in the log.
+- Deleting recordings deletes the log for the same time, and the stars that marked it.
+- Every window on screen is recorded, not only the one in front: its app, title, display and frame.
+- No source needs another source. A source that cannot work leaves the others working.
+
+## Accuracy
+
+- A search that failed says so; it does not show "No results".
+- Starring, unstarring and copying are confirmed only once they have happened. One that failed gives the system's alert sound instead.
+- At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
+- A starred result shows the star's time.
+- The menu bar icon shows a warning both when the permission is missing and when recording cannot start or frames cannot be stored. "Allow Screen Recording…" is offered only for the first.
+- "Current Disk Space Used" is the size of everything in the library's folder.
+
 ## Copywriting precedents
 
 The precedent found for each user-visible string, as `AGENTS.md` asks.
 
 - "Close Timeline" (⎋). Apple's bundles use "Close" plus the thing's name for something that goes away ("Close Quick Look", "Close Window"), "Exit" for leaving a mode the window stays in, "Hide" for parts of a window, "Quit" for apps. No ellipsis: it acts at once.
+- "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
 - "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
 - "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" is this app's own name for the thing; no precedent was found for it.

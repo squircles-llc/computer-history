@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         applyPreferences()
+        // The log starts first, so the first frame finds the window in front on record.
+        services.activity.start()
         services.capture.restart(after: .zero)
 
         // Old recordings are removed at launch and then a few times a day.
@@ -91,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Finish the open movie files before exiting so no frames are lost.
         Task {
             await services.capture.shutDown()
+            await services.activity.shutDown()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

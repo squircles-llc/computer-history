@@ -10,11 +10,11 @@ import Testing
         guard let directory = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] else { return }
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let apps = ["com.apple.Safari", "com.apple.finder", "com.apple.mail", "com.apple.Notes", "com.apple.dt.Xcode"]
-        var segments: [SegmentRecord] = []
+        var windows: [FrontWindowRecord] = []
         var time: TimeInterval = 0
         for (index, duration) in [40.0, 12, 25, 6, 30, 18, 22, 9].enumerated() {
             let bundleID = apps[index % apps.count]
-            segments.append(SegmentRecord(
+            windows.append(frontWindow(
                 id: Int64(index), bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
                 startDate: start.addingTimeInterval(time), endDate: start.addingTimeInterval(time + duration)
             ))
@@ -22,7 +22,7 @@ import Testing
             time += duration + (index == 4 ? 300 : 0)
         }
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
-        strip.layout = TimelineLayout(segments: segments, now: start.addingTimeInterval(time))
+        strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(time))
         strip.pointsPerSecond = 2
         strip.starredOffsets = [70, 430]
         strip.playheadOffset = 190

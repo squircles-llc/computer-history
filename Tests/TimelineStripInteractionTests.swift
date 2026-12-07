@@ -10,7 +10,7 @@ import Testing
     /// A strip showing an hour of one app, in a window that is never shown.
     private func makeStrip() -> (TimelineStripView, NSWindow) {
         let start = Date(timeIntervalSinceReferenceDate: 0)
-        let segment = SegmentRecord(
+        let segment = frontWindow(
             id: 1, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
             startDate: start, endDate: start.addingTimeInterval(3600)
         )
@@ -18,7 +18,7 @@ import Testing
         window.isReleasedWhenClosed = false
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
         window.contentView?.addSubview(strip)
-        strip.layout = TimelineLayout(segments: [segment], now: start.addingTimeInterval(3600))
+        strip.layout = TimelineLayout(windows: [segment], now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = pointsPerSecond
         strip.playheadOffset = 1800
         return (strip, window)
@@ -89,14 +89,14 @@ import Testing
     private func makeStripWithGap() -> (TimelineStripView, NSWindow) {
         let (strip, window) = makeStrip()
         let start = Date(timeIntervalSinceReferenceDate: 0)
-        func segment(_ id: Int64, from: TimeInterval, to: TimeInterval) -> SegmentRecord {
-            SegmentRecord(
+        func recording(_ id: Int64, from: TimeInterval, to: TimeInterval) -> FrontWindowRecord {
+            frontWindow(
                 id: id, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
                 startDate: start.addingTimeInterval(from), endDate: start.addingTimeInterval(to)
             )
         }
         strip.layout = TimelineLayout(
-            segments: [segment(1, from: 0, to: 100), segment(2, from: 3700, to: 3800)], now: start.addingTimeInterval(3800)
+            windows: [recording(1, from: 0, to: 100), recording(2, from: 3700, to: 3800)], now: start.addingTimeInterval(3800)
         )
         return (strip, window)
     }

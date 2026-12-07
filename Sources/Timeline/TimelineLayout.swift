@@ -6,7 +6,7 @@ import Foundation
 /// so a pause in recording is as long on the timeline as it was on the clock. Pauses are
 /// listed as `gaps`, which scrolling jumps across.
 nonisolated struct TimelineLayout {
-    /// A run of consecutive segments of the same app, drawn as one bar.
+    /// A stretch in which windows of one app were in front, drawn as one bar.
     struct Span {
         let bundleID: String
         let appName: String
@@ -18,10 +18,10 @@ nonisolated struct TimelineLayout {
         var duration: TimeInterval { end.timeIntervalSince(start) }
     }
 
-    /// A pause in recording longer than this is a gap. The same interval ends a segment
-    /// while recording.
-    private static let gapThreshold = CapturePipeline.segmentContinuationInterval
-    /// A segment that ends at a gap is drawn this much past its last frame.
+    /// A stretch without recording shorter than this is not a gap: the bar runs through
+    /// it, and the picture shown there is the last one recorded before it.
+    static let gapThreshold: TimeInterval = 240
+    /// A bar that ends at a gap is drawn this much past its last moment.
     private static let tail: TimeInterval = 2
 
     private(set) var spans: [Span] = []
@@ -34,35 +34,62 @@ nonisolated struct TimelineLayout {
     init() {}
 
     /// - Parameters:
-    ///   - segments: Segments in chronological order.
-    ///   - now: The end of the timeline. Recording that reaches close to it is extended up to it.
-    init(segments: [SegmentRecord], now: Date) {
-        start = segments.first?.startDate ?? now
+    ///   - windows: The stretches during which a window was in front, in chronological order.
+    ///   - unrecorded: Stretches during which the screen was not recorded although a
+    ///     window stayed in front: the Mac or its displays asleep, recording paused, the
+    ///     app not running.
+    ///   - now: The end of the timeline. A window still in front runs up to it.
+    init(windows: [FrontWindowRecord], unrecorded: [DateInterval] = [], now: Date) {
+        start = windows.first?.startDate ?? now
         duration = max(now.timeIntervalSince(start), 0)
+        var bars: [Span] = []
+        var pauses: [ClosedRange<TimeInterval>] = unrecorded.compactMap { interval in
+            let range = offset(for: interval.start)...offset(for: interval.end)
+            return range.upperBound - range.lowerBound >= Self.gapThreshold ? range : nil
+        }
         var index = 0
-        while index < segments.count {
-            let first = segments[index]
-            var end = first.endDate
-            // Absorb following segments of the same app that continue without a gap.
+        while index < windows.count {
+            let first = windows[index]
+            var end = first.endDate ?? now
+            // Absorb following windows of the same app that continue without a gap.
             var next = index + 1
-            while next < segments.count, segments[next].bundleID == first.bundleID,
-                  segments[next].startDate.timeIntervalSince(end) < Self.gapThreshold {
-                end = max(end, segments[next].endDate)
+            while next < windows.count, windows[next].bundleID == first.bundleID,
+                  windows[next].startDate.timeIntervalSince(end) < Self.gapThreshold {
+                end = max(end, windows[next].endDate ?? now)
                 next += 1
             }
-            // The bar runs until the next app takes over, unless recording paused in between.
-            let following = next < segments.count ? segments[next].startDate : now
+            // The bar runs until the next app takes over, unless nothing was in front for long.
+            let following = next < windows.count ? windows[next].startDate : now
             let isFollowedByGap = following.timeIntervalSince(end) >= Self.gapThreshold
-            end = isFollowedByGap ? min(end + Self.tail, following) : following
-            let span = Span(
-                bundleID: first.bundleID, appName: first.appName, start: first.startDate, end: max(end, first.startDate),
+            end = max(isFollowedByGap ? min(end + Self.tail, following) : following, first.startDate)
+            bars.append(Span(
+                bundleID: first.bundleID, appName: first.appName, start: first.startDate, end: end,
                 offset: first.startDate.timeIntervalSince(start)
-            )
-            spans.append(span)
+            ))
             if isFollowedByGap {
-                gaps.append((span.offset + span.duration)...following.timeIntervalSince(start))
+                pauses.append(end.timeIntervalSince(start)...following.timeIntervalSince(start))
             }
             index = next
+        }
+        // Pauses that touch or overlap are one gap.
+        for pause in pauses.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = gaps.last, pause.lowerBound <= last.upperBound {
+                gaps[gaps.count - 1] = last.lowerBound...max(last.upperBound, pause.upperBound)
+            } else {
+                gaps.append(pause)
+            }
+        }
+        // A bar shows only where there was recording: gaps are cut out of it.
+        for bar in bars {
+            var lower = bar.offset
+            let upper = bar.offset + bar.duration
+            for gap in gaps where gap.upperBound > lower && gap.lowerBound < upper {
+                if gap.lowerBound > lower { spans.append(bar.cut(from: lower, to: gap.lowerBound, layoutStart: start)) }
+                lower = max(lower, gap.upperBound)
+            }
+            if lower < upper || (bar.duration == 0 && lower == bar.offset) {
+                spans.append(bar.cut(from: lower, to: upper, layoutStart: start))
+            }
         }
     }
 
@@ -104,5 +131,15 @@ nonisolated struct TimelineLayout {
             if predicate(elements[middle]) { low = middle + 1 } else { high = middle }
         }
         return low > 0 ? low - 1 : nil
+    }
+}
+
+private nonisolated extension TimelineLayout.Span {
+    /// The part of the bar between two offsets.
+    func cut(from lower: TimeInterval, to upper: TimeInterval, layoutStart: Date) -> TimelineLayout.Span {
+        TimelineLayout.Span(
+            bundleID: bundleID, appName: appName, start: layoutStart.addingTimeInterval(lower),
+            end: layoutStart.addingTimeInterval(upper), offset: lower
+        )
     }
 }

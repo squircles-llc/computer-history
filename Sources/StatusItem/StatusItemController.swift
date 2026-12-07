@@ -28,6 +28,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .capturing: ("backward.fill", "Recording")
         case .paused: ("pause.fill", "Paused")
         case .needsPermission: ("exclamationmark.triangle.fill", "Screen Recording permission needed")
+        case .failed: ("exclamationmark.triangle.fill", "Not recording")
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
     }

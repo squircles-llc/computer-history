@@ -35,7 +35,7 @@ final class SearchResultItem: NSCollectionViewItem {
     func configure(with result: SearchResult, imageProvider: FrameImageProvider) {
         iconView.image = AppCatalog.shared.icon(for: result.frame.bundleID)
         nameLabel.stringValue = result.frame.appName
-        dateLabel.stringValue = MomentFormatter.string(for: result.frame.date)
+        dateLabel.stringValue = MomentFormatter.string(for: result.date)
         thumbnailView.image = nil
         thumbnailTask?.cancel()
         let scale = view.window?.backingScaleFactor ?? 2

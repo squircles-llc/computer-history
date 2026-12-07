@@ -157,8 +157,12 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             viewController.toggleStar()
         } else {
             Task {
-                try? await services.library.addStar(at: Date())
-                ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+                do {
+                    try await services.library.addStar(at: Date())
+                    ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+                } catch {
+                    NSSound.beep()
+                }
             }
         }
     }

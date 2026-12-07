@@ -106,7 +106,7 @@ final class PauseView: NSView {
         dimmingLayer.opacity = Float(deepestDimming * (0.7 + 0.3 * sin(.pi * progress)))
     }
 
-    private static let context = CIContext()
+    private nonisolated static let context = CIContext()
 
     /// A small, heavily blurred copy of a frame, to be drawn at the frame's size.
     nonisolated static func blurred(_ image: CGImage) -> CGImage? {

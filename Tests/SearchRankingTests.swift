@@ -19,16 +19,16 @@ struct SearchRankingTests {
         return (library, directory)
     }
 
-    /// Records one frame with its own segment and content, `minutes` after the start.
+    /// Records one frame with its own window and content, `minutes` after the start.
     private func record(
         _ id: Int64, in library: Library, minutes: Double, app: String = "a", title: String?, content: FrameContent
     ) async throws {
         let date = start.addingTimeInterval(minutes * 60)
-        try await library.insert(SegmentRecord(
+        try await library.insert(frontWindow(
             id: id, bundleID: app, appName: app, windowTitle: title, url: nil, displayID: 1, startDate: date, endDate: date
         ))
-        let frame = FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), segmentID: id)
-        try await library.insert(frame, extendingSegmentTo: date)
+        let frame = FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id)
+        try await library.insert(frame)
         try await library.setContent(id: id, inserting: (content, title), forFrame: id)
     }
 

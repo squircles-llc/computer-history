@@ -63,12 +63,11 @@ struct SemanticSearchTests {
         for (offset, (app, text, width)) in screens.enumerated() {
             let id = Int64(offset + 1)
             let date = start.addingTimeInterval(Double(offset) * 3600)
-            try await library.insert(SegmentRecord(
+            try await library.insert(frontWindow(
                 id: id, bundleID: app, appName: app, windowTitle: "Window \(id)", url: nil, displayID: 1, startDate: date, endDate: date
             ))
             try await library.insert(
-                FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), segmentID: id), extendingSegmentTo: date
-            )
+                FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
             let content = FrameContent(lines: [
                 FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1, width: width, height: 0.02)),
             ]).partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1))

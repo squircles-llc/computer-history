@@ -512,8 +512,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             guard !Task.isCancelled else { return }
             let related = query.isStarredOnly ? [] : await semanticIndex.related(to: query.text)
             guard !Task.isCancelled else { return }
-            let results = (try? await library.search(query, related: related)) ?? []
+            // A search that failed is not a search that found nothing, and must not read as one.
+            let found = try? await library.search(query, related: related)
             guard !Task.isCancelled else { return }
+            let results = found ?? []
+            emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"
             self.results = results
             scrollView.isHidden = results.isEmpty
             resultsDivider.isHidden = results.isEmpty

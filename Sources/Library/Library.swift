@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 /// The on-disk record of everything captured: chunks of video, the frames inside them,
-/// the app segments they belong to, and their searchable text.
+/// their searchable text, and the activity log.
 ///
 /// The capture pipeline is the only writer. It allocates identifiers itself (seeded from
 /// `identifierSeeds()`), so rows can be written in order without waiting for the database.
@@ -11,12 +11,13 @@ actor Library {
     private let database: SQLiteDatabase
     private let logger = Logger(subsystem: "Library", category: "Library")
 
-    init(location: LibraryLocation) throws {
+    /// - Parameter device: The Mac the library is on, for rows a migration writes.
+    init(location: LibraryLocation, device: DeviceIdentity = .current) throws {
         self.location = location
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         database = try SQLiteDatabase(url: location.databaseURL)
         try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
-        try Self.migrate(database)
+        try Self.migrate(database, device: device)
     }
 
     // MARK: Schema
@@ -129,9 +130,86 @@ actor Library {
         CREATE INDEX embedding_contentID ON embedding(contentID);
         CREATE TABLE property (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
         """,
+        // The activity log: states that held over a stretch of time (spans) and things that
+        // happened at one moment (events), each with the device it was recorded on. A value
+        // is stored as it was at the time, beside the system's identifier where there is one.
+        """
+        CREATE TABLE device (
+            id INTEGER PRIMARY KEY,
+            identifier TEXT NOT NULL UNIQUE,
+            model TEXT NOT NULL
+        );
+        CREATE TABLE span (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            deviceID INTEGER NOT NULL REFERENCES device(id),
+            startDate REAL NOT NULL,
+            endDate REAL,
+            resolution REAL NOT NULL,
+            identifier TEXT,
+            value TEXT NOT NULL,
+            source TEXT NOT NULL
+        );
+        CREATE INDEX span_startDate ON span(startDate);
+        CREATE INDEX span_open ON span(id) WHERE endDate IS NULL;
+        CREATE TABLE event (
+            id INTEGER PRIMARY KEY,
+            kind TEXT NOT NULL,
+            deviceID INTEGER NOT NULL REFERENCES device(id),
+            date REAL NOT NULL,
+            identifier TEXT,
+            value TEXT NOT NULL,
+            source TEXT NOT NULL
+        );
+        CREATE INDEX event_date ON event(date);
+        """,
+        // Which window was in front is a window span like any other window's, not a table
+        // of its own. Each segment becomes the span of its window, and frames point to it.
+        // `temp.thisDevice` is filled in by `migrate`.
+        """
+        INSERT OR IGNORE INTO device (identifier, model) SELECT identifier, model FROM temp.thisDevice;
+        CREATE TEMP TABLE spanOffset AS SELECT COALESCE(MAX(id), 0) AS value FROM span;
+        INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+        SELECT segment.id + (SELECT value FROM spanOffset), 'window',
+            (SELECT device.id FROM device JOIN temp.thisDevice USING (identifier)),
+            startDate, endDate, 0, NULL,
+            json_patch('{}', json_object(
+                'applicationName', appName, 'bundleID', bundleID, 'displayID', displayID,
+                'isFront', json('true'), 'title', windowTitle, 'url', url
+            )),
+            'CapturePipeline'
+        FROM segment;
+        CREATE TABLE frameNew (
+            id INTEGER PRIMARY KEY,
+            date REAL NOT NULL,
+            chunkID INTEGER NOT NULL REFERENCES chunk(id),
+            chunkIndex INTEGER NOT NULL,
+            contentID INTEGER REFERENCES content(id),
+            windowSpanID INTEGER REFERENCES span(id)
+        );
+        INSERT INTO frameNew (id, date, chunkID, chunkIndex, contentID, windowSpanID)
+        SELECT id, date, chunkID, chunkIndex, contentID, segmentID + (SELECT value FROM spanOffset) FROM frame;
+        DROP TABLE frame;
+        ALTER TABLE frameNew RENAME TO frame;
+        CREATE INDEX frame_date ON frame(date);
+        CREATE INDEX frame_chunkID ON frame(chunkID);
+        CREATE INDEX frame_contentID ON frame(contentID);
+        CREATE INDEX frame_windowSpanID ON frame(windowSpanID);
+        DROP TABLE segment;
+        DROP TABLE spanOffset;
+        CREATE INDEX span_frontWindow ON span(startDate) WHERE kind = 'window' AND json_extract(value, '$.isFront');
+        CREATE INDEX span_windowBundleID ON span(json_extract(value, '$.bundleID')) WHERE kind = 'window';
+        """,
+        // Text has one store whatever it came from; each row says where it came from.
+        """
+        ALTER TABLE content ADD COLUMN source TEXT NOT NULL DEFAULT 'recognition';
+        """,
     ]
 
-    private static func migrate(_ database: SQLiteDatabase) throws {
+    private static func migrate(_ database: SQLiteDatabase, device: DeviceIdentity) throws {
+        try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
+        try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
+        defer { try? database.execute("DROP TABLE temp.thisDevice") }
         let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
         for (index, migration) in migrations.enumerated().dropFirst(version) {
             try database.transaction {
@@ -148,7 +226,7 @@ actor Library {
             try database.query("SELECT COALESCE(MAX(id), 0) FROM \(table)") { $0.integer(0) }.first ?? 0
         }
         return try IdentifierSeeds(
-            chunk: maximum("chunk"), segment: maximum("segment"), frame: maximum("frame"), content: maximum("content")
+            chunk: maximum("chunk"), frame: maximum("frame"), content: maximum("content")
         )
     }
 
@@ -178,25 +256,11 @@ actor Library {
         try database.query("SELECT id, relativePath FROM chunk WHERE isSealed = 0") { ($0.integer(0), $0.text(1)) }
     }
 
-    func insert(_ segment: SegmentRecord) throws {
+    func insert(_ frame: FrameRecord) throws {
         try database.run(
-            """
-            INSERT INTO segment (id, bundleID, appName, windowTitle, url, displayID, startDate, endDate)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            segment.id, segment.bundleID, segment.appName, segment.windowTitle, segment.url,
-            Int64(segment.displayID), segment.startDate, segment.endDate
+            "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
+            frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
         )
-    }
-
-    func insert(_ frame: FrameRecord, extendingSegmentTo endDate: Date) throws {
-        try database.transaction {
-            try database.run(
-                "INSERT INTO frame (id, date, chunkID, chunkIndex, segmentID) VALUES (?, ?, ?, ?, ?)",
-                frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.segmentID
-            )
-            try database.run("UPDATE segment SET endDate = ? WHERE id = ?", endDate, frame.segmentID)
-        }
     }
 
     /// Attaches recognized text to a frame. Pass `new` only the first time an identifier
@@ -235,8 +299,14 @@ actor Library {
 
     private static let frameColumns = """
         frame.id, frame.date, chunk.relativePath, frame.chunkIndex,
-        segment.bundleID, segment.appName, segment.windowTitle, segment.url
+        COALESCE(json_extract(window.value, '$.bundleID'), ''), COALESCE(json_extract(window.value, '$.applicationName'), ''),
+        json_extract(window.value, '$.title'), json_extract(window.value, '$.url')
         """
+    /// Holds for a frame of the display that the front window was on. A frame recorded
+    /// with no window in front counts for every display.
+    private static let isOfActiveDisplay =
+        "(window.id IS NULL OR chunk.displayID = json_extract(window.value, '$.displayID'))"
+    private static let isFrontWindow = "kind = 'window' AND json_extract(value, '$.isFront')"
 
     /// What `search` reads for each candidate: the frame, its text, the date it stands for
     /// and the content it shows.
@@ -250,7 +320,7 @@ actor Library {
 
     private static let frameJoins = """
         JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-        JOIN segment ON segment.id = frame.segmentID
+        LEFT JOIN span AS window ON window.id = frame.windowSpanID
         """
 
     private static func frameReference(_ row: SQLiteRow) -> FrameReference {
@@ -260,17 +330,22 @@ actor Library {
         )
     }
 
-    func segments(from start: Date, to end: Date) throws -> [SegmentRecord] {
+    /// The stretches during which a window was in front, within a range, in order.
+    func frontWindows(from start: Date, to end: Date) throws -> [FrontWindowRecord] {
         try database.query(
             """
-            SELECT id, bundleID, appName, windowTitle, url, displayID, startDate, endDate FROM segment
-            WHERE endDate >= ? AND startDate <= ? ORDER BY startDate
+            SELECT id, json_extract(value, '$.bundleID'), json_extract(value, '$.applicationName'),
+                json_extract(value, '$.title'), json_extract(value, '$.url'), json_extract(value, '$.displayID'),
+                startDate, endDate, source
+            FROM span WHERE \(Self.isFrontWindow) AND startDate <= ? AND (endDate IS NULL OR endDate >= ?)
+            ORDER BY startDate, id
             """,
-            [start, end]
+            [end, start]
         ) { row in
-            SegmentRecord(
+            FrontWindowRecord(
                 id: row.integer(0), bundleID: row.text(1), appName: row.text(2), windowTitle: row.optionalText(3),
-                url: row.optionalText(4), displayID: UInt32(row.integer(5)), startDate: row.date(6), endDate: row.date(7)
+                url: row.optionalText(4), displayID: UInt32(row.integer(5)), startDate: row.date(6),
+                endDate: row.isNull(7) ? nil : row.date(7), source: row.text(8)
             )
         }
     }
@@ -281,7 +356,7 @@ actor Library {
         let before = try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.date <= ? AND chunk.displayID = segment.displayID ORDER BY frame.date DESC LIMIT 1
+            WHERE frame.date <= ? AND \(Self.isOfActiveDisplay) ORDER BY frame.date DESC LIMIT 1
             """,
             [date], map: Self.frameReference
         ).first
@@ -289,7 +364,7 @@ actor Library {
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.date > ? AND chunk.displayID = segment.displayID ORDER BY frame.date LIMIT 1
+            WHERE frame.date > ? AND \(Self.isOfActiveDisplay) ORDER BY frame.date LIMIT 1
             """,
             [date], map: Self.frameReference
         ).first
@@ -333,7 +408,10 @@ actor Library {
     /// Apps that have been recorded, most recently used first.
     func applications() throws -> [(bundleID: String, name: String)] {
         try database.query(
-            "SELECT bundleID, appName FROM segment GROUP BY bundleID ORDER BY MAX(startDate) DESC"
+            """
+            SELECT json_extract(value, '$.bundleID') AS bundleID, json_extract(value, '$.applicationName'), MAX(startDate)
+            FROM span WHERE \(Self.isFrontWindow) GROUP BY bundleID ORDER BY MAX(startDate) DESC
+            """
         ) { ($0.text(0), $0.text(1)) }
     }
 
@@ -351,7 +429,8 @@ actor Library {
         try database.run(
             """
             INSERT INTO application (bundleID, icon, red, green, blue)
-            SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM segment WHERE bundleID = ?)
+            SELECT ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM span WHERE kind = 'window' AND json_extract(value, '$.bundleID') = ?)
             ON CONFLICT (bundleID) DO UPDATE SET icon = excluded.icon, red = excluded.red, green = excluded.green, blue = excluded.blue
             WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green OR blue IS NOT excluded.blue
             """,
@@ -377,7 +456,7 @@ actor Library {
         var applicationCondition: String?
         var applicationBindings: [(any SQLiteBindable)?] = []
         if !query.bundleIDs.isEmpty {
-            applicationCondition = "segment.bundleID IN (\(query.bundleIDs.map { _ in "?" }.joined(separator: ", ")))"
+            applicationCondition = "json_extract(window.value, '$.bundleID') IN (\(query.bundleIDs.map { _ in "?" }.joined(separator: ", ")))"
             applicationBindings = query.bundleIDs.sorted()
             conditions.append(applicationCondition!)
             bindings.append(contentsOf: applicationBindings)
@@ -388,7 +467,7 @@ actor Library {
         // Text search yields one result per distinct screen content (its latest frame), best
         // match first: text in the frontmost window counts fully, text elsewhere 0.3 and the
         // window title 3 times (the weights are the index's rank setting). App-only
-        // search yields the latest frame of each segment, newest first. Starred search
+        // search yields the latest frame of each stretch a window was in front, newest first. Starred search
         // goes through the stars instead: each star with the frame shown at its time.
         let source: String
         var order = "frame.date DESC"
@@ -398,8 +477,10 @@ actor Library {
                 FROM star JOIN frame ON frame.id = (
                     SELECT shown.id FROM frame AS shown
                     JOIN chunk AS shownChunk ON shownChunk.id = shown.chunkID
-                    JOIN segment AS shownSegment ON shownSegment.id = shown.segmentID
-                    WHERE shown.date <= star.date AND shownChunk.displayID = shownSegment.displayID
+                    LEFT JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID
+                    WHERE shown.date <= star.date AND (
+                        shownWindow.id IS NULL OR shownChunk.displayID = json_extract(shownWindow.value, '$.displayID')
+                    )
                     ORDER BY shown.date DESC LIMIT 1
                 )
                 """ + (terms.isEmpty ? "" : " JOIN contentSearch ON contentSearch.rowid = frame.contentID")
@@ -412,7 +493,8 @@ actor Library {
                 """
             order = "contentSearch.rank, frame.id DESC"
         } else {
-            source = "FROM segment AS latest JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE segmentID = latest.id)"
+            source = "FROM span AS latest JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id)"
+            conditions.append("latest.kind = 'window'")
         }
         var rows = try database.query(
             """
@@ -517,14 +599,17 @@ actor Library {
     private static let lookAlikeLookback = 20
 
     func statistics() throws -> LibraryStatistics {
-        let row = try database.query("SELECT COALESCE(SUM(byteCount), 0), MIN(startDate) FROM chunk") {
-            ($0.integer(0), $0.isNull(1) ? nil : $0.date(1))
-        }.first
-        let databaseSize = ["", "-wal"].reduce(Int64(0)) { total, suffix in
-            let path = location.databaseURL.path + suffix
-            return total + ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0)
+        let earliest = try database.query("SELECT MIN(startDate) FROM chunk") { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        // What the library takes on disk is everything in its folder: chunks still being
+        // written, the database and its journal, and downloaded models.
+        var byteCount: Int64 = 0
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        let files = FileManager.default.enumerator(at: location.directory, includingPropertiesForKeys: Array(keys))
+        while let url = files?.nextObject() as? URL {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            byteCount += Int64(values.totalFileAllocatedSize ?? 0)
         }
-        return LibraryStatistics(byteCount: (row?.0 ?? 0) + databaseSize, earliestDate: row?.1)
+        return LibraryStatistics(byteCount: byteCount, earliestDate: earliest)
     }
 
     // MARK: Embeddings
@@ -545,7 +630,7 @@ actor Library {
         try database.query(
             """
             SELECT content.id, content.title, content.text, content.otherText, COALESCE((
-                SELECT segment.appName FROM frame JOIN segment ON segment.id = frame.segmentID
+                SELECT json_extract(span.value, '$.applicationName') FROM frame JOIN span ON span.id = frame.windowSpanID
                 WHERE frame.contentID = content.id LIMIT 1
             ), '')
             FROM content WHERE NOT EXISTS (SELECT 1 FROM embedding WHERE embedding.contentID = content.id)
@@ -582,6 +667,127 @@ actor Library {
         ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
     }
 
+    // MARK: Activity log
+
+    /// The row of a device, made on first use. A device is known by the identifier of its
+    /// hardware; its name is a value that changes and is recorded in spans.
+    func deviceID(identifier: String, model: String) throws -> Int64 {
+        try database.run("INSERT OR IGNORE INTO device (identifier, model) VALUES (?, ?)", identifier, model)
+        return try database.query("SELECT id FROM device WHERE identifier = ?", [identifier]) { $0.integer(0) }.first ?? 0
+    }
+
+    /// Stores a span and returns its identifier. A span that still holds has no end date.
+    @discardableResult
+    func insert(_ span: SpanRecord) throws -> Int64 {
+        try database.transaction {
+            try database.run(
+                """
+                INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+                VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                span.id, span.kind, span.deviceID, span.startDate, span.endDate, span.resolution, span.identifier, span.value, span.source
+            )
+            return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+        }
+    }
+
+    /// Ends a span. Its resolution becomes the coarser of its start's and its end's.
+    func endSpan(id: Int64, at date: Date, resolution: TimeInterval) throws {
+        try database.run(
+            "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
+            date, resolution, id
+        )
+    }
+
+    func insert(_ event: EventRecord) throws {
+        try database.run(
+            "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
+            event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
+        )
+    }
+
+    /// Notes that the activity log was writing at `checkpoint`, for `resumeActivity` to
+    /// find after a launch.
+    func setActivityCheckpoint(_ checkpoint: ActivityCheckpoint) throws {
+        try database.run(
+            "INSERT OR REPLACE INTO property (name, value) VALUES ('activityCheckpoint', ?)",
+            "\(checkpoint.date.timeIntervalSince1970) \(checkpoint.resolution)"
+        )
+    }
+
+    func activityCheckpoint() throws -> ActivityCheckpoint? {
+        let stored = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'") { $0.text(0) }.first
+        let parts = stored?.split(separator: " ").compactMap { Double($0) } ?? []
+        guard parts.count == 2 else { return nil }
+        return ActivityCheckpoint(date: Date(timeIntervalSince1970: parts[0]), resolution: parts[1])
+    }
+
+    /// Puts the log in order when the app starts writing it again at `date`. Spans left
+    /// open by a run that ended without closing them are ended at the last checkpoint, and
+    /// the stretch from that checkpoint to `date` is stored as one during which the log
+    /// was not available, so that it does not read as a stretch where nothing happened.
+    func resumeActivity(at date: Date, deviceID: Int64, source: String) throws {
+        try database.transaction {
+            guard let checkpoint = try activityCheckpoint() else {
+                try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ?", deviceID)
+                return
+            }
+            try database.run(
+                """
+                UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
+                WHERE endDate IS NULL AND deviceID = ?
+                """,
+                checkpoint.date, checkpoint.resolution, deviceID
+            )
+            guard date > checkpoint.date else { return }
+            try database.run(
+                """
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+                VALUES (?, ?, ?, ?, ?, 'activity', '{"reason":"notRunning"}', ?)
+                """,
+                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, source
+            )
+        }
+    }
+
+    /// The spans that held at any time within a range, in order of their start.
+    /// - Parameter kinds: The kinds wanted; `nil` for all.
+    func spans(from start: Date, to end: Date, kinds: Set<String>? = nil) throws -> [SpanRecord] {
+        // The kinds travel as one JSON array, so the statement is the same whatever their number.
+        let kindList = kinds.map { StateReading.encoded($0.sorted()) }
+        return try database.query(
+            """
+            SELECT id, kind, deviceID, startDate, endDate, resolution, identifier, value, source FROM span
+            WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?)
+                AND (?3 IS NULL OR kind IN (SELECT value FROM json_each(?3)))
+            ORDER BY startDate, id
+            """,
+            [end, start, kindList]
+        ) { row in
+            SpanRecord(
+                id: row.integer(0), kind: row.text(1), deviceID: row.integer(2), startDate: row.date(3),
+                endDate: row.isNull(4) ? nil : row.date(4), resolution: row.double(5), identifier: row.optionalText(6),
+                value: row.text(7), source: row.text(8)
+            )
+        }
+    }
+
+    /// The events within a range, in order.
+    func events(from start: Date, to end: Date) throws -> [EventRecord] {
+        try database.query(
+            """
+            SELECT id, kind, deviceID, date, identifier, value, source FROM event
+            WHERE date >= ? AND date <= ? ORDER BY date, id
+            """,
+            [start, end]
+        ) { row in
+            EventRecord(
+                id: row.integer(0), kind: row.text(1), deviceID: row.integer(2), date: row.date(3),
+                identifier: row.optionalText(4), value: row.text(5), source: row.text(6)
+            )
+        }
+    }
+
     // MARK: Deleting
 
     /// Deletes every sealed chunk whose frames are all older than `cutoff`, with its rows.
@@ -593,26 +799,45 @@ actor Library {
             """,
             [cutoff, cutoff]
         ) { ($0.integer(0), $0.text(1)) }
-        guard !chunks.isEmpty else { return }
         try database.transaction {
             for (id, _) in chunks {
                 try database.run("DELETE FROM frame WHERE chunkID = ?", id)
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
             }
+            // The activity log goes by the same cutoff: events, and spans that ended before
+            // it. The span of a window stays while a remaining frame shows that window.
+            try database.run(
+                """
+                DELETE FROM span WHERE endDate IS NOT NULL AND endDate < ?
+                    AND id NOT IN (SELECT windowSpanID FROM frame WHERE windowSpanID IS NOT NULL)
+                """,
+                cutoff
+            )
+            try database.run("DELETE FROM event WHERE date < ?", cutoff)
+            // A star goes with the recordings it marked: one from before the cutoff with
+            // no frame left at or before it.
+            try database.run(
+                "DELETE FROM star WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff
+            )
             try deleteOrphanedRows()
         }
+        guard !chunks.isEmpty else { return }
         for (_, relativePath) in chunks {
             try? FileManager.default.removeItem(at: location.chunkURL(relativePath: relativePath))
         }
         logger.info("Purged \(chunks.count) chunks older than \(cutoff)")
     }
 
-    /// Deletes text and segments that no frame refers to any more, and the looks of apps
-    /// left without segments.
+    /// Deletes text that no frame refers to any more, and the looks of apps of which no
+    /// window is on record.
     private func deleteOrphanedRows() throws {
         try database.run("DELETE FROM content WHERE id NOT IN (SELECT contentID FROM frame WHERE contentID IS NOT NULL)")
-        try database.run("DELETE FROM segment WHERE id NOT IN (SELECT segmentID FROM frame)")
-        try database.run("DELETE FROM application WHERE bundleID NOT IN (SELECT bundleID FROM segment)")
+        try database.run(
+            """
+            DELETE FROM application
+            WHERE bundleID NOT IN (SELECT json_extract(value, '$.bundleID') FROM span WHERE kind = 'window')
+            """
+        )
     }
 
     /// Removes rows left without frames after interrupted chunks were trimmed at launch.
@@ -620,10 +845,11 @@ actor Library {
         try database.transaction { try deleteOrphanedRows() }
     }
 
-    /// Deletes all recordings. Capture must be stopped first.
+    /// Deletes all recordings. Capture and the activity log must be stopped first.
     func deleteAll() throws {
         try database.transaction {
-            for table in ["frame", "content", "segment", "chunk", "application"] {
+            try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
+            for table in ["frame", "content", "chunk", "application", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }
         }

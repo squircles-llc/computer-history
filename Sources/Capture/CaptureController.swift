@@ -12,6 +12,8 @@ final class CaptureController {
         case capturing
         /// Capture is wanted but macOS has not granted screen recording access.
         case needsPermission
+        /// Capture is wanted and allowed, but it could not start or frames cannot be stored.
+        case failed
     }
 
     private(set) var state: State = .paused {
@@ -26,13 +28,21 @@ final class CaptureController {
     private let indexer: TextIndexer
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
+    /// Whether the screen streams are running, whatever becomes of their frames.
+    private var isStreaming = false
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
 
-    init(library: Library, seeds: IdentifierSeeds, preferences: Preferences) {
+    /// - Parameter frontWindow: Reports the window in front at the time a frame was taken.
+    init(
+        library: Library, seeds: IdentifierSeeds, preferences: Preferences,
+        frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
+    ) {
         self.preferences = preferences
         indexer = TextIndexer(library: library, lastContentID: seeds.content)
-        let probe = ActivityProbe()
-        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds) { probe.snapshot() }
+        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
+        pipeline.observeStorage { [weak self] isStoring in
+            Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
+        }
         recorder = ScreenRecorder(
             sink: { [pipeline] in pipeline.submit($0) },
             onInterruption: { [weak self] in Task { @MainActor in self?.restart(after: .seconds(2)) } }
@@ -85,7 +95,14 @@ final class CaptureController {
         await recorder.stop()
         await pipeline.seal()
         await indexer.drain()
+        isStreaming = false
         state = .paused
+    }
+
+    /// Frames stopped being stored, or are stored again, while the streams run.
+    private func storageDidChange(isStoring: Bool) {
+        if state == .capturing, !isStoring { state = .failed }
+        if state == .failed, isStoring, isStreaming { state = .capturing }
     }
 
     private func synchronize() async {
@@ -93,10 +110,12 @@ final class CaptureController {
         guard preferences.isCaptureEnabled else {
             await recorder.stop()
             await pipeline.seal()
+            isStreaming = false
             state = .paused
             return
         }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            isStreaming = false
             state = .needsPermission
             return
         }
@@ -105,10 +124,13 @@ final class CaptureController {
                 interval: preferences.captureInterval, excludedBundleIDs: preferences.excludedBundleIDs
             )
             try await recorder.start(configuration)
+            isStreaming = true
             state = .capturing
         } catch {
             logger.error("Could not start capture: \(error.localizedDescription)")
-            state = .needsPermission
+            isStreaming = false
+            // The permission can be withdrawn while the app runs; anything else is a failure.
+            state = CGPreflightScreenCaptureAccess() ? .failed : .needsPermission
         }
     }
 }

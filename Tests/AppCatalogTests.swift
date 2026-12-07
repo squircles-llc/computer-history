@@ -7,7 +7,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         for (index, bundleID) in bundleIDs.enumerated() {
-            try await library.insert(SegmentRecord(
+            try await library.insert(frontWindow(
                 id: Int64(index + 1), bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
                 startDate: Date(timeIntervalSince1970: 0), endDate: Date(timeIntervalSince1970: 10)
             ))
@@ -84,8 +84,8 @@ import Testing
         try await library.save(second, forApplication: "com.example.gone")
         #expect(try await library.applicationAppearances() == ["com.example.gone": second])
 
-        // The segment has no frames, so the clean-up removes it, and the look with it.
-        try await library.cleanUpAfterRecovery()
+        // Once the app's windows are older than what is kept, they go, and the look with them.
+        try await library.purge(before: Date(timeIntervalSince1970: 100))
         #expect(try await library.applicationAppearances().isEmpty)
     }
 }

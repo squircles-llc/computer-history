@@ -40,7 +40,7 @@ final class TimelineViewController: NSViewController {
     private var layout = TimelineLayout()
     /// The end of the timeline: the moment the overlay was opened.
     private var now = Date()
-    /// Start of the range whose segments are loaded. Earlier ones load as the playhead nears them.
+    /// Start of the range whose recordings are loaded. Earlier ones load as the playhead nears them.
     private var loadedStart = Date()
     /// The starred moments within the loaded range.
     private var starDates: [Date] = []
@@ -186,7 +186,7 @@ final class TimelineViewController: NSViewController {
             loadedStart = now.addingTimeInterval(-Self.loadingInterval)
             hasLoadedEverything = false
         }
-        await reloadSegments()
+        await reloadLayout()
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
         zoomControl.setExpanded(false, animated: false)
         if !isResuming {
@@ -208,15 +208,20 @@ final class TimelineViewController: NSViewController {
         searchPanel.focus()
     }
 
-    private func reloadSegments() async {
-        let segments = (try? await services.library.segments(from: loadedStart, to: now)) ?? []
-        layout = TimelineLayout(segments: segments, now: now)
+    private func reloadLayout() async {
+        let windows = (try? await services.library.frontWindows(from: loadedStart, to: now)) ?? []
+        let unrecorded = (try? await services.library.spans(from: loadedStart, to: now, kinds: ActivityController.unrecordedKinds)) ?? []
+        layout = TimelineLayout(
+            windows: windows, unrecorded: unrecorded.map { DateInterval(start: $0.startDate, end: max($0.endDate ?? now, $0.startDate)) },
+            now: now
+        )
         stripView.layout = layout
         await reloadStars()
     }
 
     private func reloadStars() async {
-        starDates = (try? await services.library.starDates(from: loadedStart, to: now)) ?? []
+        // A star from before the loaded recordings has no place on this timeline yet.
+        starDates = (try? await services.library.starDates(from: max(loadedStart, layout.start), to: now)) ?? []
         stripView.starredOffsets = starDates.map { layout.offset(for: $0) }
     }
 
@@ -242,7 +247,7 @@ final class TimelineViewController: NSViewController {
         let playheadDate = layout.spans.isEmpty ? nil : layout.date(at: playheadOffset)
         let spanCount = layout.spans.count
         loadedStart = min(date ?? loadedStart, loadedStart).addingTimeInterval(-Self.loadingInterval)
-        await reloadSegments()
+        await reloadLayout()
         if layout.spans.count == spanCount {
             let earliest = (try? await services.library.statistics().earliestDate) ?? now
             hasLoadedEverything = earliest >= loadedStart
@@ -662,23 +667,32 @@ final class TimelineViewController: NSViewController {
     /// moment is starred.
     @objc func toggleStar() {
         Task {
-            if isAtNow {
-                try? await services.library.addStar(at: Date())
-                ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
-                // The present moment is later than the end of this timeline, which is when
-                // the overlay opened. Bring the timeline up to date so the star can be
-                // seen, searched for and opened right away.
-                await extendToPresent()
-            } else if isMomentStarred {
-                let range = starRange
-                try? await services.library.removeStars(from: range.lowerBound, to: range.upperBound)
-                ToastPresenter.shared.show(symbolName: "star.slash", title: "Unstarred")
-            } else {
-                try? await services.library.addStar(at: layout.date(at: playheadOffset))
-                ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+            // The toast says what happened, so it is shown only once it has.
+            do {
+                try await toggleStar(in: services.library)
+            } catch {
+                NSSound.beep()
             }
             await reloadStars()
             searchPanel.refresh()
+        }
+    }
+
+    private func toggleStar(in library: Library) async throws {
+        if isAtNow {
+            try await library.addStar(at: Date())
+            ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+            // The present moment is later than the end of this timeline, which is when
+            // the overlay opened. Bring the timeline up to date so the star can be
+            // seen, searched for and opened right away.
+            await extendToPresent()
+        } else if isMomentStarred {
+            let range = starRange
+            try await library.removeStars(from: range.lowerBound, to: range.upperBound)
+            ToastPresenter.shared.show(symbolName: "star.slash", title: "Unstarred")
+        } else {
+            try await library.addStar(at: layout.date(at: playheadOffset))
+            ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
         }
     }
 
@@ -688,7 +702,7 @@ final class TimelineViewController: NSViewController {
         let wasAtNow = isAtNow
         await services.capture.sealForViewing()
         now = Date()
-        await reloadSegments()
+        await reloadLayout()
         if wasAtNow {
             setPlayheadOffset(layout.duration)
         } else {
@@ -697,7 +711,11 @@ final class TimelineViewController: NSViewController {
     }
 
     @objc private func copyImage() {
-        guard let image = frameView.image else { return }
+        // At "Now" the live desktop shows, not a frame; the frame view still holds an older one.
+        guard !isAtNow, let image = frameView.image else {
+            NSSound.beep()
+            return
+        }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
         ToastPresenter.shared.show(symbolName: "doc.on.doc.fill", title: "Copied")

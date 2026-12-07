@@ -257,8 +257,10 @@ final class StorageSettingsViewController: SettingsPaneViewController {
             Task {
                 // Capture restarts on its own afterwards if it was enabled.
                 await services.capture.shutDown()
+                await services.activity.shutDown()
                 try? await services.library.deleteAll()
                 await services.semanticIndex.reset()
+                services.activity.start()
                 services.capture.restart(after: .zero)
                 refreshUsage()
             }

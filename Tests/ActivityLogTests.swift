@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+@testable import App
+
+/// The activity log's bookkeeping: readings into spans, and what is stored when the log
+/// stops, resumes or is paused.
+@Suite struct ActivityLogTests {
+    private struct Value: Encodable {
+        let name: String
+    }
+
+    /// A source whose state the test sets.
+    private final class Source: StateSource, @unchecked Sendable {
+        let kinds: Set<String> = ["test"]
+        var readings: [StateReading] = []
+        func read() async -> [StateReading] { readings }
+    }
+
+    private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ActivityTests-\(UUID().uuidString)")
+        let location = LibraryLocation(directory: directory)
+        return (try Library(location: location), location)
+    }
+
+    private let device = DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1")
+
+    @Test func aChangedValueEndsOneSpanAndBeginsAnother() {
+        var tracker = SpanTracker()
+        let first = StateReading(kind: "power", value: Value(name: "Battery"))
+        let second = StateReading(kind: "power", value: Value(name: "AC"))
+        let other = StateReading(kind: "display", identifier: "A", value: Value(name: "Built-in"))
+
+        #expect(tracker.update(to: [first, other], kinds: ["power", "display"]) == [.begin(other), .begin(first)])
+        #expect(tracker.update(to: [first, other], kinds: ["power", "display"]).isEmpty)
+        #expect(tracker.update(to: [second, other], kinds: ["power", "display"]) == [.end(first), .begin(second)])
+        // Kinds that were not read are left as they are.
+        #expect(tracker.update(to: [], kinds: ["power"]) == [.end(second)])
+        #expect(tracker.open == [other])
+    }
+
+    @Test func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device)
+
+        source.readings = [StateReading(kind: "test", identifier: "ID-1", value: Value(name: "Laptop"))]
+        recorder.start()
+        await recorder.drain()
+        source.readings = [StateReading(kind: "test", identifier: "ID-1", value: Value(name: "Laptop (2024)"))]
+        recorder.refresh(announcing: ["test"])
+        await recorder.stop()
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture).filter { $0.kind == "test" }
+        #expect(spans.map(\.identifier) == ["ID-1", "ID-1"])
+        #expect(spans.map(\.value) == [#"{"name":"Laptop"}"#, #"{"name":"Laptop (2024)"}"#])
+        #expect(spans.allSatisfy { $0.endDate != nil })
+        // The first span began by asking and ended on an announcement: it is as exact as
+        // its coarser end. The second began on the announcement.
+        #expect(spans.map(\.resolution) == [ActivityRecorder.pollingInterval, 0])
+    }
+
+    @Test func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        _ = try await library.insert(SpanRecord(
+            kind: "test", deviceID: deviceID, startDate: start, endDate: nil, resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
+
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, source: "test")
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        let left = try #require(spans.first { $0.kind == "test" })
+        #expect(left.endDate == start.addingTimeInterval(120))
+        #expect(left.resolution == 60)
+        let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
+        #expect(gap.startDate == start.addingTimeInterval(120))
+        #expect(gap.endDate == start.addingTimeInterval(900))
+        #expect(gap.value == #"{"reason":"notRunning"}"#)
+    }
+
+    @Test func aPauseEndsEverySpanAndIsStoredAsOne() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let source = Source()
+        source.readings = [StateReading(kind: "test", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")]
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device)
+
+        recorder.start()
+        recorder.configure(isPaused: true, excludedBundleIDs: [])
+        recorder.record(event: "launched", identifier: "com.example.app", value: Value(name: "App"))
+        recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.app"])
+        recorder.record(event: "launched", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")
+        recorder.record(event: "launched", identifier: "com.example.other", value: Value(name: "Other"), bundleID: "com.example.other")
+        await recorder.stop()
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        // One span before the pause; none after it, because the app is then excluded.
+        #expect(spans.filter { $0.kind == "test" }.count == 1)
+        let pause = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
+        #expect(pause.value == #"{"reason":"paused"}"# && pause.endDate != nil && pause.resolution == 0)
+        // Nothing is recorded during a pause or about an excluded app.
+        #expect(try await library.events(from: .distantPast, to: .distantFuture).map(\.identifier) == ["com.example.other"])
+    }
+
+    @Test func theSystemSourcesAnswer() async {
+        // Reads the real state of this Mac. What it is cannot be asserted; that every
+        // source answers with readings of its own kinds can.
+        let sources: [any StateSource] = [
+            SessionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(), SystemStateSource(),
+        ]
+        for source in sources {
+            let readings = await source.read()
+            #expect(readings.allSatisfy { source.kinds.contains($0.kind) })
+        }
+        let system = await SystemStateSource().read()
+        #expect(system.contains { $0.kind == SystemStateSource.systemKind })
+        #expect(system.contains { $0.kind == SystemStateSource.powerKind })
+        #expect(!DeviceIdentity.current.identifier.isEmpty)
+    }
+}
