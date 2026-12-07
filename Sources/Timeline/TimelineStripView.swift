@@ -9,15 +9,25 @@ import QuartzCore
 /// scroll view's content is an empty view as long as the timeline; `TimelineTrackView`
 /// lies over the scroll view and draws what is at the scroll position.
 ///
-/// Scrolling skips pauses in recording, so a swipe travels through what was recorded: a
-/// scroll that enters a pause carries on at its far side with all its momentum, and the
-/// drawing glides there. Dragging does not: the timeline
-/// follows the pointer through everything. Each pause wide enough has a
-/// `TimelineGapButton` at either edge that goes across it.
+/// Pauses in recording scroll by like everything else, at their real length. A swipe is
+/// only kept from coming to rest in one: when its momentum begins, the scroll view asks
+/// where it should end, and an end inside a pause is moved to the nearer edge of that
+/// pause. A scroll that begins in the pause ends at the edge it heads for instead: from
+/// one edge it crosses to the other, as a flick in a paging scroll view goes to the
+/// next page, and one that turns back partway goes back. A scroll that stops in a
+/// pause without momentum glides to an edge by the same rule, and zooming that leaves
+/// the playhead in a pause is followed by a glide to the nearer edge. Dragging does
+/// neither: the timeline follows the pointer and stays where it is let go. Each pause
+/// wide enough has a `TimelineGapButton` at either edge that goes across it.
 final class TimelineStripView: NSView {
     var layout: TimelineLayout {
         get { track.layout }
-        set { preservingPlayheadOffset { track.layout = newValue } }
+        set {
+            // Offsets count from the start of the timeline, which a new layout may move.
+            let moment = track.layout.date(at: playheadOffset)
+            preservingPlayheadOffset { track.layout = newValue }
+            place(at: newValue.offset(for: moment))
+        }
     }
 
     var pointsPerSecond: CGFloat {
@@ -30,11 +40,19 @@ final class TimelineStripView: NSView {
     var playheadOffset: TimeInterval {
         get { TimeInterval(scrollView.contentView.bounds.minX / track.pointsPerSecond) }
         set {
-            isScrollingProgrammatically = true
-            defer { isScrollingProgrammatically = false }
-            scrollView.contentView.scroll(to: NSPoint(x: CGFloat(newValue) * track.pointsPerSecond, y: 0))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            let origin = scrollView.contentView.bounds.minX
+            place(at: newValue)
+            // Nothing was seen passing on the way there.
+            if abs(scrollView.contentView.bounds.minX - origin) >= 1 { track.endWake() }
         }
+    }
+
+    /// Scrolls to an offset without taking it for scrolling by the user.
+    private func place(at offset: TimeInterval) {
+        isScrollingProgrammatically = true
+        defer { isScrollingProgrammatically = false }
+        scrollView.contentView.scroll(to: NSPoint(x: CGFloat(offset) * track.pointsPerSecond, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     var starredOffsets: [TimeInterval] {
@@ -63,6 +81,8 @@ final class TimelineStripView: NSView {
     private var gapButtons: [TimelineGapButton.Direction: [TimelineGapButton]] = [:]
     /// The offset before the latest scroll, which tells the direction of the next one.
     private var previousOffset: TimeInterval = 0
+    /// Where the scroll under way, or the latest one, began.
+    private var liveScrollOrigin: TimeInterval?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -92,6 +112,20 @@ final class TimelineStripView: NSView {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.clipViewDidScroll() }
         }
+        NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveScrollNotification, object: scrollView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.liveScrollOrigin = self?.playheadOffset }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSScrollView.didEndLiveScrollNotification, object: scrollView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settleOutOfPause(scrolledFrom: self?.liveScrollOrigin) }
+        }
+        // The scroll view's delegate is asked where momentum should end. The property is
+        // not public; without it, a scroll that stops in a pause still settles afterwards.
+        let setDelegate = NSSelectorFromString("setDelegate:")
+        if scrollView.responds(to: setDelegate) { scrollView.perform(setDelegate, with: self) }
         updateGeometry()
     }
 
@@ -128,11 +162,15 @@ final class TimelineStripView: NSView {
     /// Scrolls the timeline with a scroll-wheel event received elsewhere, as if the event
     /// had happened over the timeline. Vertical scrolling moves the timeline as well.
     func scroll(with event: NSEvent) {
+        // Fingers that come down while the momentum of the last swipe is still running
+        // begin a new scroll, which the scroll view does not announce as one.
+        if event.phase == .began { liveScrollOrigin = playheadOffset }
         scrollView.scrollWheel(with: Self.horizontal(event))
     }
 
-    /// Scrolls the timeline by a distance, for the arrow keys. Like the user's own
-    /// scrolling it skips pauses in recording and reports the new position.
+    /// Scrolls the timeline by a distance, for the arrow keys. A step that lands in a
+    /// pause in recording lands at its far side instead. The new position is reported
+    /// like the user's own scrolling.
     func scroll(byPoints points: CGFloat) {
         let clipView = scrollView.contentView
         let maximumX = max(track.contentWidth - bounds.width, 0)
@@ -153,23 +191,23 @@ final class TimelineStripView: NSView {
         isScrollingProgrammatically = true
         change()
         extent.setFrameSize(NSSize(width: track.contentWidth, height: bounds.height))
-        playheadOffset = offset
+        place(at: offset)
         placeGapButtons()
     }
 
     /// Goes to an offset with a glide, and reports it like a scroll by the user.
     func skip(to offset: TimeInterval) {
         let origin = track.scrollX
-        playheadOffset = min(max(offset, 0), layout.duration)
+        // The drawing travels the distance, so the ticks on the way are passed.
+        place(at: min(max(offset, 0), layout.duration))
         glide(from: origin)
         onScroll?(playheadOffset)
     }
 
     /// Lets the drawing catch up with a scroll position that has just jumped.
     ///
-    /// The scroll position itself moves at once, so the scroll view never stops: a swipe
-    /// keeps its momentum across a pause, and the frame shown is already the one arrived
-    /// at. Only the picture of the timeline travels the distance.
+    /// The scroll position itself moves at once, so the frame shown is already the one
+    /// arrived at. Only the picture of the timeline travels the distance.
     /// - Parameter origin: The scroll position before the jump.
     private func glide(from origin: CGFloat) {
         // Without a window on screen there is no display to pace the glide.
@@ -239,17 +277,50 @@ final class TimelineStripView: NSView {
             placeGapButtons()
         }
         guard !isScrollingProgrammatically else { return }
-        if !isDragging {
-            // A scroll that enters a pause carries on from the pause's far side, where
-            // the scroll view applies the rest of the gesture; the drawing glides there.
+        if isStepping {
             let destination = layout.skippingGaps(from: previousOffset, to: playheadOffset)
-            if destination != playheadOffset {
-                let origin = track.scrollX
-                playheadOffset = destination
-                if !isStepping { glide(from: origin) }
-            }
+            if destination != playheadOffset { playheadOffset = destination }
         }
         onScroll?(playheadOffset)
+    }
+
+    /// Where the momentum of a swipe should end, asked by the scroll view when the
+    /// momentum begins. An end inside a pause in recording is moved to an edge of the
+    /// pause, and the scroll view shapes the momentum to arrive there.
+    ///
+    /// This is the scroll view's own delegate method, which AppKit does not declare
+    /// publicly. It has the meaning of `scrollViewWillEndDragging(_:withVelocity:targetContentOffset:)`
+    /// in UIKit.
+    @objc(scrollViewBeganMomentum:withVelocity:targetContentOffset:)
+    func scrollViewBeganMomentum(
+        _ scrollView: NSScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        let offset = TimeInterval(targetContentOffset.pointee.x / track.pointsPerSecond)
+        guard let resting = restingOffset(for: offset, scrolledFrom: liveScrollOrigin) else { return }
+        targetContentOffset.pointee.x = CGFloat(resting) * track.pointsPerSecond
+    }
+
+    /// Where a scroll that would stop at `offset` rests instead, if `offset` is inside a
+    /// pause in recording. A scroll that came into the pause from outside rests at the
+    /// nearer edge. One that began in the pause, at an edge or between the two, rests at
+    /// the edge it is heading for.
+    private func restingOffset(for offset: TimeInterval, scrolledFrom origin: TimeInterval?) -> TimeInterval? {
+        // Past either end the scroll view bounces back by itself.
+        guard offset > 0, offset < layout.duration, let gap = layout.gap(containing: offset) else { return nil }
+        // Scroll positions are whole points.
+        let tolerance = TimeInterval(1 / track.pointsPerSecond)
+        if let origin, origin >= gap.lowerBound - tolerance, origin <= gap.upperBound + tolerance, abs(offset - origin) > tolerance {
+            return offset > origin ? gap.upperBound : gap.lowerBound
+        }
+        return layout.nearestRecordedOffset(to: offset)
+    }
+
+    /// Glides out of a pause in recording that the timeline has stopped in.
+    /// - Parameter origin: Where the scroll that stopped there began. Without one, as
+    ///   after zooming, the timeline goes to the nearer edge.
+    func settleOutOfPause(scrolledFrom origin: TimeInterval? = nil) {
+        guard !isDragging, let resting = restingOffset(for: playheadOffset, scrolledFrom: origin) else { return }
+        skip(to: resting)
     }
 
     /// The same event with its vertical movement turned into horizontal movement when
@@ -273,7 +344,7 @@ final class TimelineStripView: NSView {
 
 /// The scroll view's content: nothing but the timeline's length.
 private final class ExtentView: NSView {
-    // The scroll view must move its content while events arrive, not ahead of them on
-    // its own, so that a scroll can be redirected across a pause as it happens.
+    // The scroll view scrolls on the main thread, where it asks its delegate where
+    // momentum should end.
     override class var isCompatibleWithResponsiveScrolling: Bool { false }
 }

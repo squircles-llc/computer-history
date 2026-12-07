@@ -219,7 +219,7 @@ import Testing
     @Test func ticksFallOnTheClockAndCoarserOnesAreMoreProminent() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let ticks = TimelineScale(pointsPerSecond: 0.2, timeZone: zone).ticks(from: start, to: start.addingTimeInterval(7200))
+        let ticks = TimelineScale(pointsPerSecond: 0.1, timeZone: zone).ticks(from: start, to: start.addingTimeInterval(7200))
         for tick in ticks {
             #expect(calendar.component(.second, from: tick.date) == 0)
         }

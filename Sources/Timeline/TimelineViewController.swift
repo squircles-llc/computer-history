@@ -9,6 +9,10 @@ final class TimelineViewController: NSViewController {
 
     private let services: AppServices
     private let frameView = FrameView()
+    private let pauseView = PauseView()
+    /// The pause whose picture `pauseView` holds or is being given.
+    private var shownPause: ClosedRange<TimeInterval>?
+    private var isAdaptedToPause = false
     private let stripView = TimelineStripView()
     /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
     private let edgeEffect = TimelineEdgeEffectView()
@@ -78,6 +82,10 @@ final class TimelineViewController: NSViewController {
         frameView.autoresizingMask = [.width, .height]
         frameView.alphaValue = 0
         root.addSubview(frameView)
+        pauseView.frame = frameView.frame
+        pauseView.autoresizingMask = [.width, .height]
+        pauseView.alphaValue = 0
+        root.addSubview(pauseView)
 
         // The timeline runs along the bottom edge of the screen, from side to side. Its
         // ticks rise from the screen's own edge, on a low soft edge that blurs and tints
@@ -239,10 +247,9 @@ final class TimelineViewController: NSViewController {
             let earliest = (try? await services.library.statistics().earliestDate) ?? now
             hasLoadedEverything = earliest >= loadedStart
         }
-        if let playheadDate {
-            playheadOffset = layout.offset(for: playheadDate)
-            stripView.playheadOffset = playheadOffset
-        }
+        // The timeline keeps its moment through a new layout, and may have been scrolled
+        // on while this one loaded: its position is taken, not set.
+        if playheadDate != nil { playheadOffset = stripView.playheadOffset }
     }
 
     // MARK: Position
@@ -270,11 +277,20 @@ final class TimelineViewController: NSViewController {
             currentFrame = nil
             frameView.highlights = []
             setFrameVisible(false)
+            pauseView.alphaValue = 0
             timePill.title = "Now"
             return
         }
-        let date = layout.date(at: playheadOffset)
+        var date = layout.date(at: playheadOffset)
         timePill.title = MomentFormatter.string(for: exactFrame?.date ?? date, relativeTo: now)
+        let pause = layout.gap(containing: playheadOffset)
+        showPause(pause)
+        if let pause, exactFrame == nil {
+            // Behind the pause's picture lies the frame at the nearer edge, which the
+            // picture gives way to there.
+            let isNearerEnd = playheadOffset - pause.lowerBound > pause.upperBound - playheadOffset
+            date = layout.date(at: isNearerEnd ? pause.upperBound : pause.lowerBound)
+        }
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
@@ -307,10 +323,75 @@ final class TimelineViewController: NSViewController {
             else { continue }
             currentFrame = frame
             frameView.show(image)
-            adaptToBackdrop(image)
+            if !isAdaptedToPause { adaptToBackdrop(image) }
             isAdaptedToPresent = false
             setFrameVisible(true)
         }
+    }
+
+    /// How far into a pause, in points on the timeline, its picture has fully replaced
+    /// the frame at the edge.
+    private static let pauseFadeDistance: CGFloat = 80
+
+    /// Shows the picture of a pause over the frame while the playhead is in one, and
+    /// prepares the picture of a pause the playhead is close to.
+    private func showPause(_ pause: ClosedRange<TimeInterval>?) {
+        // A pause that the playhead can reach within moments.
+        let reach = TimeInterval(view.bounds.width / 2 / pointsPerSecond)
+        let near = pause ?? layout.gap(containing: playheadOffset - reach) ?? layout.gap(containing: playheadOffset + reach)
+        if let near, near != shownPause { preparePause(near) }
+        guard let pause, pause == shownPause else {
+            pauseView.alphaValue = 0
+            textButton.isEnabled = true
+            if isAdaptedToPause {
+                isAdaptedToPause = false
+                if let image = frameView.image { adaptToBackdrop(image) }
+            }
+            return
+        }
+        pauseView.progress = (playheadOffset - pause.lowerBound) / (pause.upperBound - pause.lowerBound)
+        // At an edge of the pause the frame recorded there shows; the pause's picture
+        // comes over it within a short distance.
+        let distance = CGFloat(min(playheadOffset - pause.lowerBound, pause.upperBound - playheadOffset)) * pointsPerSecond
+        let presence = min(distance / Self.pauseFadeDistance, 1)
+        pauseView.alphaValue = presence * presence * (3 - 2 * presence)
+        // There is no text to select in a pause.
+        textButton.isEnabled = false
+        frameView.highlights = []
+        let isDark = presence > 0.5
+        if isDark != isAdaptedToPause {
+            isAdaptedToPause = isDark
+            if isDark { adaptToDarkBackdrop() } else if let image = frameView.image { adaptToBackdrop(image) }
+        }
+    }
+
+    /// Loads the frames on either side of a pause and gives their blurred pictures to `pauseView`.
+    private func preparePause(_ pause: ClosedRange<TimeInterval>) {
+        shownPause = pause
+        pauseView.show(before: nil, after: nil, duration: pause.upperBound - pause.lowerBound)
+        let before = layout.date(at: pause.lowerBound), after = layout.date(at: pause.upperBound)
+        Task {
+            func picture(at date: Date) async -> CGImage? {
+                guard let frame = try? await services.library.frame(at: date),
+                      let image = try? await services.imageProvider.image(for: frame)
+                else { return nil }
+                return await Task.detached { PauseView.blurred(image) }.value
+            }
+            let pictures = await (picture(at: before), picture(at: after))
+            guard shownPause == pause else { return }
+            pauseView.show(before: pictures.0, after: pictures.1, duration: pause.upperBound - pause.lowerBound)
+        }
+    }
+
+    /// Turns everything that floats over the picture dark, for the dimmed picture of a pause.
+    private func adaptToDarkBackdrop() {
+        let space = CGColorSpaceCreateDeviceGray()
+        guard let context = CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return }
+        context.setFillColor(gray: 0.1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        if let image = context.makeImage() { adaptToBackdrop(image) }
     }
 
     /// Turns everything that floats over the picture light or dark to suit what is
@@ -390,6 +471,8 @@ final class TimelineViewController: NSViewController {
         if isSearchExpanded, searchPanel.frame.contains(location) { return false }
         if event.type == .magnify {
             zoom(byMagnification: event.magnification, around: location)
+            // Zooming around the pointer can bring a pause under the playhead.
+            if event.phase == .ended || event.phase == .cancelled { stripView.settleOutOfPause() }
             return true
         }
         // Option-scrolling zooms the timeline. It is the pinch for input that cannot pinch:
@@ -398,6 +481,10 @@ final class TimelineViewController: NSViewController {
             let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
             // One event changes the scale by at most a quarter, whatever the device reports.
             if delta != 0 { zoom(byMagnification: min(max(delta / 100, -0.25), 0.25), around: location) }
+            // A trackpad's scroll ends with its momentum, or with the fingers when there is none.
+            if event.momentumPhase == .ended || event.momentumPhase == .cancelled || event.phase == .ended {
+                stripView.settleOutOfPause()
+            }
             return true
         }
         // Everything else is ordinary scrolling, handed to the timeline's scroll view.
@@ -599,15 +686,13 @@ final class TimelineViewController: NSViewController {
     /// everything captured since then viewable. The playhead stays at "Now" if it was there.
     private func extendToPresent() async {
         let wasAtNow = isAtNow
-        let playheadDate = layout.date(at: playheadOffset)
         await services.capture.sealForViewing()
         now = Date()
         await reloadSegments()
         if wasAtNow {
             setPlayheadOffset(layout.duration)
         } else {
-            playheadOffset = layout.offset(for: playheadDate)
-            stripView.playheadOffset = playheadOffset
+            playheadOffset = stripView.playheadOffset
         }
     }
 

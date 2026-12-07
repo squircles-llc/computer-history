@@ -41,4 +41,24 @@ import Testing
         wake.move(to: moment(500), at: 15.1)
         #expect(wake.strength(of: moment(300), at: 15.1) == 0 && !wake.isActive(at: 15.1))
     }
+
+    /// A movement is one at any speed: everything crossed between two frames is raised,
+    /// however far apart the frames found the playhead.
+    @Test func aFastMoveRaisesEverythingItCrossed() {
+        var wake = TimelineTickWake()
+        for step in 0...5 { wake.move(to: moment(Double(step) * 10_000), at: 10 + Double(step) * 0.016) }
+        #expect(wake.strength(of: moment(45_000), at: 10.08) > 0.9)
+        #expect(wake.strength(of: moment(5_000), at: 10.08) > 0.5)
+        #expect(wake.isActive(at: 10.08))
+    }
+
+    /// A frame that comes late does not end the trail: what was raised stays raised.
+    @Test func aLateFrameKeepsTheTrail() {
+        var wake = TimelineTickWake()
+        for step in 0...5 { wake.move(to: moment(Double(step) * 10), at: 10 + Double(step) * 0.016) }
+        // Three frames are missed.
+        wake.move(to: moment(100), at: 10.08 + 0.064)
+        #expect(wake.strength(of: moment(45), at: 10.15) > 0.4)
+        #expect(wake.strength(of: moment(75), at: 10.15) > 0.8)
+    }
 }

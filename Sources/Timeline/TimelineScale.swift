@@ -2,8 +2,8 @@ import Foundation
 
 /// The tick marks of the timeline's scale.
 ///
-/// Ticks stand at fixed moments of clock time: every second, every 5 seconds, every
-/// minute, every hour and so on. Zooming never moves a tick to another moment; it only
+/// Ticks stand at fixed moments of clock time: every second, every 2 seconds, every
+/// 10 seconds, every minute, every hour and so on. Zooming never moves a tick to another moment; it only
 /// decides how fine the finest ticks shown are, and how prominent each level is.
 nonisolated struct TimelineScale {
     struct Tick: Equatable {
@@ -16,7 +16,13 @@ nonisolated struct TimelineScale {
 
     /// Tick intervals in seconds. Each divides the next, so a coarser tick always falls on
     /// a finer one and a moment keeps its tick at every zoom.
-    static let intervals: [TimeInterval] = [1, 5, 15, 60, 300, 900, 3600, 10800, 86400]
+    ///
+    /// The steps between them are kept small, because the finest ticks shown are as far
+    /// apart as the step to the next finer interval allows, and the tick that marks a
+    /// moment can be half that distance from it. Sixty has a factor of five, so seconds
+    /// and minutes each need one step of five: 2 to 10. For minutes it lies at a scale
+    /// smaller than the timeline zooms out to.
+    static let intervals: [TimeInterval] = [1, 2, 10, 30, 60, 120, 600, 1800, 3600, 7200, 21600, 43200, 86400]
 
     /// Ticks closer together than this are not drawn; they fade in up to `fullSpacing`.
     private static let minimumSpacing: Double = 4

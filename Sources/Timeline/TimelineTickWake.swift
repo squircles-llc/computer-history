@@ -11,8 +11,6 @@ import Foundation
 nonisolated struct TimelineTickWake {
     /// How long a tick takes to settle after the playhead crossed it.
     static let duration: TimeInterval = 0.4
-    /// A move that follows a rest this long is a new one, not a slow stretch of the last.
-    private static let restInterval: TimeInterval = 0.05
 
     /// Where the playhead was and when, oldest first.
     private var path: [(time: TimeInterval, moment: Date)] = []
@@ -21,8 +19,11 @@ nonisolated struct TimelineTickWake {
     mutating func move(to moment: Date, at time: TimeInterval) {
         if let last = path.last {
             guard last.moment != moment else { return }
-            // After a rest the playhead set off just now, not when it arrived there.
-            if time - last.time > Self.restInterval { path = [(time, last.moment)] }
+            // After a rest the playhead set off just now, not when it arrived there. A
+            // rest is told from a late frame by its length: once every tick has
+            // settled nothing of the old path shows, while a move heard of late, because
+            // a frame or two were missed, continues the path it belongs to.
+            if time - last.time >= Self.duration { path = [(time, last.moment)] }
         }
         path.append((time, moment))
         // Stretches that ended a whole duration ago have no raised ticks left.

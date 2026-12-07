@@ -8,12 +8,12 @@ import Testing
     /// A moment is stood for by the nearest tick that is at least half faded in, and
     /// that is always one of the ticks the scale draws.
     @Test func aMomentIsStoodForByTheNearestClearTick() throws {
-        // At 2 points per second the 1 s ticks are 2 points apart and not drawn; the
-        // 5 s ticks, 10 points apart, are the finest clear ones.
+        // At 2 points per second the 2 s ticks are 4 points apart and only beginning to
+        // show; the 10 s ticks, 20 points apart, are the finest clear ones.
         let scale = TimelineScale(pointsPerSecond: 2, timeZone: utc)
-        #expect(scale.markStep == 5)
-        let mark = try #require(scale.mark(for: Date(timeIntervalSince1970: 1_000_003)))
-        #expect(mark == Date(timeIntervalSince1970: 1_000_005))
+        #expect(scale.markStep == 10)
+        let mark = try #require(scale.mark(for: Date(timeIntervalSince1970: 1_000_007)))
+        #expect(mark == Date(timeIntervalSince1970: 1_000_010))
         let ticks = scale.ticks(from: Date(timeIntervalSince1970: 999_990), to: Date(timeIntervalSince1970: 1_000_020))
         #expect(ticks.contains { $0.date == mark && $0.opacity >= 0.5 })
     }

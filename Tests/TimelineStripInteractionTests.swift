@@ -125,43 +125,103 @@ import Testing
         #expect(abs(strip.playheadOffset - 40) <= 5)
     }
 
-    /// Scrolling that enters a pause carries on at the other side of it at once, so the
-    /// gesture keeps its momentum, while the drawing glides there frame by frame.
-    @Test func scrollingCrossesPausesAtOnceAndTheDrawingGlides() async throws {
+    /// A pause scrolls by like anything else: nothing on the timeline changes how far a
+    /// scroll moves it.
+    @Test func scrollingMovesThroughPauses() {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
-        // The glide is driven by the display; this window is on screen but all but invisible.
-        window.alphaValue = 0.02
-        window.orderFrontRegardless()
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
         var reported: [TimeInterval] = []
         strip.onScroll = { reported.append($0) }
         strip.playheadOffset = 3720
-
-        // The scroll view moves 40 s back, into the pause. The timeline is at once where
-        // the earlier recording ends (its last frame plus the 2 s tail).
         strip.scrollView.contentView.scroll(to: NSPoint(x: 3680 * pointsPerSecond, y: 0))
-        #expect(strip.playheadOffset == 102)
-        #expect(reported == [102])
-        // The drawing starts where it was, at 3720 s under the playhead in the middle.
-        #expect(abs(track.x(for: 3720) - 450) < 0.001)
-        // From there it only ever closes in. (How many steps are seen depends on how busy
-        // the main thread is with other tests, so their number is not checked.)
-        var shifts = [abs(track.displayShift)]
-        #expect(shifts[0] > 0)
-        while track.displayShift != 0 {
-            shifts.append(abs(track.displayShift))
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(shifts == shifts.sorted(by: >) || Set(shifts).count == 1)
-        #expect(abs(track.x(for: 102) - 450) < 0.001)
-        // Scrolling was never held up: the position moved only by the jump.
-        #expect(strip.playheadOffset == 102)
+        #expect(strip.playheadOffset == 3680)
+        strip.scrollView.contentView.scroll(to: NSPoint(x: 2000 * pointsPerSecond, y: 0))
+        #expect(strip.playheadOffset == 2000)
+        #expect(reported == [3680, 2000])
+    }
 
-        // And forward again, out of the earlier recording into the pause.
-        strip.scrollView.contentView.scroll(to: NSPoint(x: 110 * pointsPerSecond, y: 0))
+    /// The scroll view asks the strip where a swipe's momentum should end. An end inside
+    /// a pause (102 s to 3700 s) is moved to the nearer edge; any other is left alone.
+    @Test func momentumThatWouldEndInAPauseEndsAtItsNearerEdge() {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        #expect(strip.scrollView.value(forKey: "delegate") as? TimelineStripView === strip)
+        #expect(momentumEnd(of: strip, from: 60, proposed: 500) == 102)
+        #expect(momentumEnd(of: strip, from: 60, proposed: 3000) == 3700)
+        #expect(momentumEnd(of: strip, from: 3750, proposed: 3000) == 3700)
+        #expect(momentumEnd(of: strip, from: 3750, proposed: 500) == 102)
+        #expect(momentumEnd(of: strip, from: 60, proposed: 90) == 90)
+        #expect(momentumEnd(of: strip, from: 60, proposed: 3750) == 3750)
+        // Past the ends the scroll view bounces back by itself.
+        #expect(momentumEnd(of: strip, from: 60, proposed: -20) == -20)
+        #expect(momentumEnd(of: strip, from: 3750, proposed: 3900) == 3900)
+    }
+
+    /// A swipe that begins at an edge of a pause and goes into it crosses the pause,
+    /// however little momentum it has.
+    @Test func aSwipeFromTheEdgeOfAPauseCrossesIt() {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        #expect(momentumEnd(of: strip, from: 102, proposed: 130) == 3700)
+        #expect(momentumEnd(of: strip, from: 3700, proposed: 3650) == 102)
+        // Away from the pause it is a swipe like any other.
+        #expect(momentumEnd(of: strip, from: 102, proposed: 40) == 40)
+        #expect(momentumEnd(of: strip, from: 3700, proposed: 3760) == 3760)
+        // A swipe that begins a little before the edge stops at it.
+        #expect(momentumEnd(of: strip, from: 95, proposed: 130) == 102)
+    }
+
+    /// A swipe that begins inside a pause, as one that turns back partway across, ends
+    /// at the edge it heads for, even when the other edge is nearer.
+    @Test func aSwipeThatBeginsInAPauseEndsAtTheEdgeItHeadsFor() {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        #expect(momentumEnd(of: strip, from: 500, proposed: 700) == 3700)
+        #expect(momentumEnd(of: strip, from: 3000, proposed: 2800) == 102)
+        #expect(momentumEnd(of: strip, from: 500, proposed: 50) == 50)
+    }
+
+    /// Zooming can leave the playhead in a pause; asked to settle, the timeline goes to
+    /// the nearer edge.
+    @Test func settlingWithoutAScrollGoesToTheNearerEdge() {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        strip.playheadOffset = 3000
+        strip.settleOutOfPause()
         #expect(strip.playheadOffset == 3700)
-        #expect(reported == [102, 3700])
+        strip.playheadOffset = 50
+        strip.settleOutOfPause()
+        #expect(strip.playheadOffset == 50)
+    }
+
+    /// Where the strip has a swipe's momentum end, for a swipe that begins at one offset
+    /// and would carry to another.
+    private func momentumEnd(of strip: TimelineStripView, from origin: TimeInterval, proposed offset: TimeInterval) -> TimeInterval {
+        strip.playheadOffset = origin
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: strip.scrollView)
+        var target = CGPoint(x: offset * pointsPerSecond, y: 0)
+        strip.scrollViewBeganMomentum(strip.scrollView, withVelocity: .zero, targetContentOffset: &target)
+        return target.x / pointsPerSecond
+    }
+
+    /// A scroll without momentum can stop in a pause. When it has ended, the timeline goes
+    /// to an edge of the pause by the same rule as momentum.
+    @Test func aScrollThatStopsInAPauseSettlesAtAnEdge() {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        // In an unshown window nothing glides, so positions are final at once.
+        func stop(at offset: TimeInterval, from origin: TimeInterval) -> TimeInterval {
+            strip.playheadOffset = origin
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: strip.scrollView)
+            strip.scrollView.contentView.scroll(to: NSPoint(x: offset * pointsPerSecond, y: 0))
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: strip.scrollView)
+            return strip.playheadOffset
+        }
+        #expect(stop(at: 300, from: 60) == 102)
+        #expect(stop(at: 3000, from: 60) == 3700)
+        #expect(stop(at: 130, from: 102) == 3700)
+        #expect(stop(at: 3650, from: 3700) == 102)
+        #expect(stop(at: 50, from: 60) == 50)
     }
 
     /// A pause has a button at each edge that goes across it: forward from where recording
@@ -197,8 +257,8 @@ import Testing
         #expect(button(.backward) == nil && button(.forward) == nil)
     }
 
-    /// The arrow keys' movement: a distance on screen, which skips pauses like a scroll
-    /// and stops at the ends.
+    /// The arrow keys' movement: a distance on screen, which crosses a pause it would land
+    /// in and stops at the ends.
     @Test func scrollingByADistanceMovesThatFarAndSkipsPauses() {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }

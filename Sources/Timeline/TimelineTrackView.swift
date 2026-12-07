@@ -45,8 +45,6 @@ final class TimelineTrackView: NSView {
     private static let currentTickTopInset: CGFloat = 5
     /// The raised ticks the playhead leaves behind as it moves (see `TimelineTickWake`).
     private var wake = TimelineTickWake()
-    /// The moment under the playhead when the wake last heard of it.
-    private var wakeMoment: Date?
     /// Redraws the scale while raised ticks settle.
     private var wakeLink: CADisplayLink?
     /// Where a press began and how far the timeline was scrolled then.
@@ -114,11 +112,37 @@ final class TimelineTrackView: NSView {
     private var visibleBars: [Bar] {
         let visibleRect = bounds
         let visible = offset(atX: visibleRect.minX)...offset(atX: visibleRect.maxX)
+        // Recording between two pauses is drawn from tick to tick: from the tick that
+        // stands for the moment it began to the one that stands for the moment it
+        // stopped. Those are the ticks that mark the moment shown when the timeline
+        // rests at either edge of a pause, so the mark stands at the end of the bars,
+        // not inside or beside them. A bar at such an edge is stretched or cut to the
+        // tick, and bars that lie wholly beyond it are left out.
+        let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
+        let reach = (scale.markStep ?? 0) / 2
+        func tickX(at offset: TimeInterval) -> CGFloat {
+            let date = layout.date(at: offset)
+            return x(for: (scale.mark(for: date) ?? date).timeIntervalSince(layout.start))
+        }
+        // Only edges near the visible part can change anything in it.
+        let pauses = layout.gaps.filter { $0.lowerBound <= visible.upperBound + reach && $0.upperBound >= visible.lowerBound - reach }
         return layout.spans.lazy
-            .filter { $0.offset <= visible.upperBound && $0.offset + $0.duration >= visible.lowerBound }
-            .map { [self] span in
-                let minX = max(x(for: span.offset), visibleRect.minX - 20)
-                let maxX = min(x(for: span.offset + span.duration), visibleRect.maxX + 20)
+            .filter { $0.offset <= visible.upperBound + reach && $0.offset + $0.duration >= visible.lowerBound - reach }
+            .compactMap { [self] span -> Bar? in
+                let end = span.offset + span.duration
+                let before = pauses.last { $0.upperBound <= span.offset + 0.001 }
+                let after = pauses.first { $0.lowerBound >= end - 0.001 }
+                let low = before.map { tickX(at: $0.upperBound) } ?? -.infinity
+                let high = after.map { tickX(at: $0.lowerBound) } ?? .infinity
+                let isFirst = before.map { span.offset - $0.upperBound < 0.001 } ?? false
+                let isLast = after.map { $0.lowerBound - end < 0.001 } ?? false
+                let startX = isFirst ? low : min(max(x(for: span.offset), low), high)
+                let endX = isLast ? high : min(max(x(for: end), low), high)
+                // Recording shorter than the ticks are apart can begin and end on one
+                // tick. Its first bar stays, as small as a bar gets.
+                guard endX > startX || (isFirst && low == high) else { return nil }
+                let minX = max(startX, visibleRect.minX - 20)
+                let maxX = min(endX, visibleRect.maxX + 20)
                 // A one-point inset on each side leaves a visible gap between neighbors.
                 let rect = NSRect(
                     x: minX + 1, y: bounds.midY - Self.barHeight / 2, width: max(maxX - minX - 2, 2), height: Self.barHeight
@@ -195,14 +219,20 @@ final class TimelineTrackView: NSView {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return wake.reset() }
         // The playhead stands in the middle, at `leadingInset`.
         let moment = layout.date(at: offset(atX: leadingInset))
-        // Farther than half the bar in one frame is a jump: nothing was seen passing.
-        if let wakeMoment, abs(moment.timeIntervalSince(wakeMoment)) * pointsPerSecond > bounds.width / 2 { wake.reset() }
         wake.move(to: moment, at: time)
-        wakeMoment = moment
         if wake.isActive(at: time), wakeLink == nil, window != nil {
             wakeLink = displayLink(target: self, selector: #selector(advanceWake))
             wakeLink?.add(to: .main, forMode: .common)
         }
+    }
+
+    /// Forgets the playhead's path, so that no tick is raised for what lay between the
+    /// last position and the next. For a change of position that is a jump, however
+    /// short: a scroll is a movement at any speed, and at a speed that crosses the
+    /// whole view between two frames the raised ticks behind the playhead are all that
+    /// shows it.
+    func endWake() {
+        wake.reset()
     }
 
     @objc private func advanceWake() {
