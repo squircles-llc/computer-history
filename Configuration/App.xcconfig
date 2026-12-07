@@ -3,8 +3,8 @@ APP_DISPLAY_NAME = Computer History
 APP_BUNDLE_IDENTIFIER = llc.squircles.computer-history
 // The build number is a whole number that rises by one with every released build and
 // never starts over, whatever the marketing version does.
-MARKETING_VERSION = 0.1
-CURRENT_PROJECT_VERSION = 2
+MARKETING_VERSION = 0.2
+CURRENT_PROJECT_VERSION = 3
 
 SDKROOT = macosx
 SUPPORTED_PLATFORMS = macosx
