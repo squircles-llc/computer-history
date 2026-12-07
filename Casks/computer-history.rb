@@ -1,6 +1,6 @@
 cask "computer-history" do
-  version "0.1"
-  sha256 "4e33d5b6f5558db9a867b77fd8636d40b07374bbe8732a6edee3cc57a48a30a0"
+  version "0.2"
+  sha256 "9fab666386b645b6c9bad0e99b24390f00feea257df429fcf3cb3efed374e874"
 
   url "https://github.com/squircles-llc/computer-history/releases/download/v#{version}/Computer-History-#{version}.zip"
   name "Computer History"
