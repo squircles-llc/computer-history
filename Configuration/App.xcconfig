@@ -1,8 +1,10 @@
 // Product identity, versioning, signing, and Info.plist keys for the app target.
 APP_DISPLAY_NAME = Computer History
 APP_BUNDLE_IDENTIFIER = llc.squircles.computer-history
-MARKETING_VERSION = 1
-CURRENT_PROJECT_VERSION = $(MARKETING_VERSION)
+// The build number is a whole number that rises by one with every released build and
+// never starts over, whatever the marketing version does.
+MARKETING_VERSION = 0.1
+CURRENT_PROJECT_VERSION = 2
 
 SDKROOT = macosx
 SUPPORTED_PLATFORMS = macosx
