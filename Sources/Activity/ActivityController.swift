@@ -11,6 +11,12 @@ final class ActivityController {
         SpanRecord.unavailableKind, SessionStateSource.asleepKind, SessionStateSource.displaysAsleepKind,
     ]
 
+    /// Whether a span of one of `unrecordedKinds` is a stretch without pictures. A missing
+    /// permission for something else than the screen leaves the screen recorded.
+    nonisolated static func isUnrecorded(_ span: SpanRecord) -> Bool {
+        span.kind != SpanRecord.unavailableKind || span.identifier != PermissionStateSource.accessibilityIdentifier
+    }
+
     private nonisolated struct ApplicationValue: Encodable {
         let name: String
         let version: String?
@@ -20,20 +26,30 @@ final class ActivityController {
     private let recorder: ActivityRecorder
     private let session = SessionStateSource()
     private let windows = WindowStateSource()
+    private let input: InputEventRecorder
+    private let inputMonitor: InputEventMonitor
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     init(library: Library, preferences: Preferences) {
         self.preferences = preferences
         recorder = ActivityRecorder(
             library: library,
-            sources: [session, windows, InputIdleSource(), AudioStateSource(), CameraStateSource(), SystemStateSource()]
+            sources: [
+                session, windows, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
+                SystemStateSource(),
+            ]
         )
+        input = InputEventRecorder(log: recorder) {
+            await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+        }
+        inputMonitor = InputEventMonitor(recorder: input)
     }
 
     /// Begins the log and starts listening for the system's announcements.
     func start() {
         applyPreferences()
         recorder.start()
+        inputMonitor.start()
         guard observers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
@@ -61,8 +77,10 @@ final class ActivityController {
         observe(.default, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.displayKind])
         }
-        observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder] _ in
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder, input] _ in
             recorder.refresh(announcing: [SpanRecord.windowKind])
+            // What was typed belongs to the app it was typed in.
+            Task { await input.finishTyping() }
         }
         observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [recorder] notification in
             Self.record(Self.applicationLaunchedKind, from: notification, with: recorder)
@@ -89,11 +107,16 @@ final class ActivityController {
 
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
+        inputMonitor.stop()
+        await input.finishTyping()
         await recorder.stop()
     }
 
     private func applyPreferences() {
         recorder.configure(isPaused: !preferences.isCaptureEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
+        Task { [input, preferences] in
+            await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
+        }
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, handler: @escaping @Sendable (Notification) -> Void) {

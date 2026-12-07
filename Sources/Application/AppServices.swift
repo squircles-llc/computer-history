@@ -15,8 +15,11 @@ final class AppServices {
         self.library = library
         let activity = ActivityController(library: library, preferences: preferences)
         self.activity = activity
-        capture = CaptureController(library: library, seeds: seeds, preferences: preferences) { await activity.frontWindow(at: $0) }
-        imageProvider = FrameImageProvider(location: library.location)
+        let imageProvider = FrameImageProvider(location: library.location)
+        self.imageProvider = imageProvider
+        capture = CaptureController(library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider) {
+            await activity.frontWindow(at: $0)
+        }
         semanticIndex = SemanticIndex(library: library)
         searchModel = EmbeddingModelStore(location: library.location, index: semanticIndex)
     }

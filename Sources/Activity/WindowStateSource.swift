@@ -13,8 +13,9 @@ nonisolated final class WindowStateSource: StateSource {
 
     let kinds: Set<String> = [SpanRecord.windowKind]
 
-    /// The last browser lookup, reused while the same window keeps the same title.
-    private let cachedURL = Mutex<(windowID: CGWindowID, title: String?, url: String?)?>(nil)
+    /// What the front window was last found to show, reused while the same window keeps
+    /// the same title.
+    private let cachedContent = Mutex<(windowID: CGWindowID, title: String?, url: String?, document: String?)?>(nil)
     /// The window that was in front the last time it was not one of this app's. This app's
     /// windows are never recorded, so while it is frontmost the screen still shows whatever
     /// was in use before.
@@ -52,12 +53,13 @@ nonisolated final class WindowStateSource: StateSource {
                 displayID: Self.display(of: frame), frame: [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) },
                 isFront: isFront
             )
-            if isFront, Self.browserBundleIDs.contains(application.bundleID), AXIsProcessTrusted() {
-                value.url = cachedURL.withLock { cached in
-                    if let cached, cached.windowID == id, cached.title == title { return cached.url }
-                    let url = browserURL(of: pid)
-                    cached = (id, title, url)
-                    return url
+            if isFront, AXIsProcessTrusted() {
+                let isBrowser = Self.browserBundleIDs.contains(application.bundleID)
+                (value.url, value.document) = cachedContent.withLock { cached in
+                    if let cached, cached.windowID == id, cached.title == title { return (cached.url, cached.document) }
+                    let content = content(ofFocusedWindowOf: pid, isBrowser: isBrowser)
+                    cached = (id, title, content.url, content.document)
+                    return content
                 }
             }
             return StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID)
@@ -85,12 +87,18 @@ nonisolated final class WindowStateSource: StateSource {
         return found ? display : CGMainDisplayID()
     }
 
-    /// Finds the web page shown in the focused window by walking its accessibility tree.
-    private func browserURL(of pid: pid_t) -> String? {
+    /// What the focused window of an app shows: the file it names as its document, and in
+    /// a browser the web page, found by walking the window's accessibility tree.
+    private func content(ofFocusedWindowOf pid: pid_t, isBrowser: Bool) -> (url: String?, document: String?) {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.25)
-        guard let window = attribute(kAXFocusedWindowAttribute, of: application) else { return nil }
-        var queue = [window as! AXUIElement]
+        guard let window = attribute(kAXFocusedWindowAttribute, of: application) else { return (nil, nil) }
+        let document = attribute(kAXDocumentAttribute, of: window as! AXUIElement) as? String
+        return (isBrowser ? browserURL(in: window as! AXUIElement) : nil, document.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    private func browserURL(in window: AXUIElement) -> String? {
+        var queue = [window]
         var visited = 0
         while !queue.isEmpty, visited < 400 {
             let element = queue.removeFirst()

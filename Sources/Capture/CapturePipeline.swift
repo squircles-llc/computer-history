@@ -124,7 +124,7 @@ actor CapturePipeline {
     }
 
     /// A rectangle in global display coordinates as a unit rectangle of one display.
-    private static func unitRect(of rect: CGRect, in display: CGRect) -> CGRect {
+    static func unitRect(of rect: CGRect, in display: CGRect) -> CGRect {
         guard display.width > 0, display.height > 0 else { return .null }
         return CGRect(
             x: (rect.minX - display.minX) / display.width, y: (rect.minY - display.minY) / display.height,
@@ -147,7 +147,7 @@ actor CapturePipeline {
         nextChunkID += 1
         let record = ChunkRecord(
             id: id, relativePath: library.location.chunkRelativePath(id: id, startDate: sample.date),
-            displayID: sample.displayID, width: width, height: height, startDate: sample.date
+            displayID: sample.displayID, width: width, height: height, startDate: sample.date, scale: sample.scale
         )
         let writer = try ChunkWriter(
             url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height

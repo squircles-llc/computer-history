@@ -10,6 +10,13 @@ final class TimelineViewController: NSViewController {
     private let services: AppServices
     private let frameView = FrameView()
     private let pauseView = PauseView()
+    /// Stands in for the frame when it cannot be read, and for the timeline when it
+    /// cannot be loaded.
+    private let noticeView = PauseView()
+    /// The frame that was found unreadable, so that it is not tried again at every movement.
+    private var unreadableFrame: FrameReference?
+    /// Whether the last attempt to load the timeline failed.
+    private var hasLoadFailed = false
     /// The pause whose picture `pauseView` holds or is being given.
     private var shownPause: ClosedRange<TimeInterval>?
     private var isAdaptedToPause = false
@@ -86,6 +93,10 @@ final class TimelineViewController: NSViewController {
         pauseView.autoresizingMask = [.width, .height]
         pauseView.alphaValue = 0
         root.addSubview(pauseView)
+        noticeView.frame = frameView.frame
+        noticeView.autoresizingMask = [.width, .height]
+        noticeView.alphaValue = 0
+        root.addSubview(noticeView)
 
         // The timeline runs along the bottom edge of the screen, from side to side. Its
         // ticks rise from the screen's own edge, on a low soft edge that blurs and tints
@@ -209,8 +220,19 @@ final class TimelineViewController: NSViewController {
     }
 
     private func reloadLayout() async {
-        let windows = (try? await services.library.frontWindows(from: loadedStart, to: now)) ?? []
-        let unrecorded = (try? await services.library.spans(from: loadedStart, to: now, kinds: ActivityController.unrecordedKinds)) ?? []
+        var windows: [FrontWindowRecord] = []
+        var unrecorded: [SpanRecord] = []
+        do {
+            windows = try await services.library.frontWindows(from: loadedStart, to: now)
+            unrecorded = try await services.library.spans(from: loadedStart, to: now, kinds: ActivityController.unrecordedKinds)
+                .filter(ActivityController.isUnrecorded)
+            hasLoadFailed = false
+        } catch {
+            // An empty timeline would say that nothing was recorded.
+            hasLoadFailed = true
+            noticeView.show(title: "Unable to Load Timeline", detail: "The library can’t be read.", before: nil, after: nil)
+        }
+        updateNotice()
         layout = TimelineLayout(
             windows: windows, unrecorded: unrecorded.map { DateInterval(start: $0.startDate, end: max($0.endDate ?? now, $0.startDate)) },
             now: now
@@ -280,6 +302,8 @@ final class TimelineViewController: NSViewController {
             requestedMoment = nil
             if !isAdaptedToPresent { adaptToPresent() }
             currentFrame = nil
+            unreadableFrame = nil
+            updateNotice()
             frameView.highlights = []
             setFrameVisible(false)
             pauseView.alphaValue = 0
@@ -321,17 +345,52 @@ final class TimelineViewController: NSViewController {
             requestedMoment = nil
             var frame = moment.frame
             if frame == nil { frame = try? await services.library.frame(at: moment.date) }
-            guard let frame, frame.id != currentFrame?.id,
-                  let image = try? await services.imageProvider.image(for: frame),
-                  // The playhead may have reached "Now" meanwhile, where no frame is shown.
-                  !isAtNow
-            else { continue }
+            guard let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id else { continue }
+            guard let image = try? await services.imageProvider.image(for: frame) else {
+                if !isAtNow { await showUnreadable(frame) }
+                continue
+            }
+            // The playhead may have reached "Now" meanwhile, where no frame is shown.
+            guard !isAtNow else { continue }
+            unreadableFrame = nil
+            updateNotice()
             currentFrame = frame
-            frameView.show(image)
+            frameView.show(image, scale: frame.scale)
             if !isAdaptedToPause { adaptToBackdrop(image) }
             isAdaptedToPresent = false
             setFrameVisible(true)
         }
+    }
+
+    /// Says that a frame cannot be shown, over the blurred frames from before and after
+    /// it. The frame view is emptied: the picture it held is of another moment.
+    private func showUnreadable(_ frame: FrameReference) async {
+        unreadableFrame = frame
+        currentFrame = nil
+        frameView.show(nil)
+        frameView.highlights = []
+        // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
+        noticeView.show(title: "Unable to Load Recording", before: nil, after: nil)
+        updateNotice()
+        let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
+        func picture(of candidates: [FrameReference]) async -> CGImage? {
+            for candidate in candidates {
+                guard let image = try? await services.imageProvider.image(for: candidate) else { continue }
+                return await Task.detached { PauseView.blurred(image) }.value
+            }
+            return nil
+        }
+        let pictures = await (picture(of: neighbors.before), picture(of: neighbors.after))
+        guard unreadableFrame?.id == frame.id else { return }
+        noticeView.show(title: "Unable to Load Recording", before: pictures.0, after: pictures.1)
+    }
+
+    /// Shows the notice while there is something to say, and turns the controls dark over it.
+    private func updateNotice() {
+        let isShown = hasLoadFailed || unreadableFrame != nil
+        guard isShown != (noticeView.alphaValue > 0) else { return }
+        noticeView.alphaValue = isShown ? 1 : 0
+        if isShown { adaptToDarkBackdrop() } else if let image = frameView.image { adaptToBackdrop(image) }
     }
 
     /// How far into a pause, in points on the timeline, its picture has fully replaced

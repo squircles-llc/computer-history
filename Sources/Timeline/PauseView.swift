@@ -1,7 +1,8 @@
 import AppKit
 import CoreImage
 
-/// What is shown while the playhead is in a pause in recording, where there is no frame:
+/// What is shown where there is no frame to show: in a pause in recording, at a frame that
+/// cannot be read, and when the timeline cannot be loaded. For a pause:
 /// the frames on either side of the pause, blurred beyond recognition and dimmed, one
 /// turning into the other as the playhead travels across, with a caption that says how
 /// long recording was paused.
@@ -82,6 +83,18 @@ final class PauseView: NSView {
         let length = log(max(duration, 240) / 240) / log(86400 / 240)
         deepestDimming = 0.45 + 0.2 * CGFloat(min(length, 1))
         update()
+    }
+
+    /// Sets a notice about something that cannot be shown, over the blurred pictures of
+    /// what lies on either side of it, blended evenly.
+    func show(title: String, detail: String = "", before: CGImage?, after: CGImage?) {
+        titleLabel.stringValue = title
+        durationLabel.stringValue = detail
+        durationLabel.isHidden = detail.isEmpty
+        beforeLayer.contents = before
+        afterLayer.contents = after
+        deepestDimming = 0.5
+        progress = 0.5
     }
 
     override func layout() {

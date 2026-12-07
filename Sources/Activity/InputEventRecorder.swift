@@ -1,0 +1,231 @@
+import ApplicationServices
+import Carbon
+import Foundation
+
+/// Turns the user's input into events of the activity log: clicks and drags with what
+/// was under the pointer, key presses that are commands, what was typed, and what was
+/// copied.
+///
+/// Typed characters are gathered and written as one event when typing stops for a few
+/// seconds or the user does something else. Nothing is gathered while the system's
+/// secure input is on or a password field has the keyboard, and text that looks like a
+/// secret is replaced before it is stored.
+actor InputEventRecorder {
+    static let clickKind = "click"
+    static let dragKind = "drag"
+    static let keyPressKind = "keyPress"
+    static let typedTextKind = "typedText"
+    static let clipboardKind = "clipboardChanged"
+
+    /// Typing that stops for this long is written.
+    private static let typingPause: Duration = .seconds(3)
+    /// A press that moves at least this far before the release is a drag.
+    private static let dragDistance: CGFloat = 8
+    /// Copied text beyond this length is cut; the event says so.
+    private static let maximumClipboardLength = 20_000
+
+    private struct Element: Encodable {
+        var role: String?
+        var subrole: String?
+        var title: String?
+        var identifier: String?
+    }
+
+    private struct ClickValue: Encodable {
+        let button: InputEvent.MouseButton
+        let clickCount: Int
+        let modifiers: String?
+        let x: Double
+        let y: Double
+        let target: Element?
+    }
+
+    private struct DragValue: Encodable {
+        let button: InputEvent.MouseButton
+        let fromX: Double
+        let fromY: Double
+        let toX: Double
+        let toY: Double
+    }
+
+    private struct KeyPressValue: Encodable {
+        let keys: String
+    }
+
+    private struct TypedTextValue: Encodable {
+        let text: String
+        /// How many characters from before this typing were deleted with the delete key.
+        let deletedBefore: Int?
+        let duration: Double
+    }
+
+    private struct ClipboardValue: Encodable {
+        let types: [String]
+        let text: String?
+        let isTruncated: Bool?
+    }
+
+    private struct Typing {
+        var text = ""
+        var deletedBefore = 0
+        let start: Date
+        var last: Date
+        let bundleID: String?
+    }
+
+    private let log: ActivityRecorder
+    /// Reports the app in front, which an event belongs to.
+    private let frontBundleID: @Sendable () async -> String?
+    private var recordsTypedText = true
+    private var recordsClipboard = true
+    private var typing: Typing?
+    private var typingTimeout: Task<Void, Never>?
+    private var press: (button: InputEvent.MouseButton, location: CGPoint)?
+    private let systemWide = AXUIElementCreateSystemWide()
+
+    init(log: ActivityRecorder, frontBundleID: @escaping @Sendable () async -> String?) {
+        self.log = log
+        self.frontBundleID = frontBundleID
+        // Another app that is slow to answer must not hold up the events behind this one.
+        AXUIElementSetMessagingTimeout(systemWide, 0.1)
+    }
+
+    func configure(recordsTypedText: Bool, recordsClipboard: Bool) {
+        self.recordsTypedText = recordsTypedText
+        self.recordsClipboard = recordsClipboard
+        if !recordsTypedText { typing = nil }
+    }
+
+    func handle(_ event: InputEvent, at date: Date) async {
+        switch event {
+        case .mouseDown(let button, let location, let clickCount, let modifiers):
+            await finishTyping()
+            press = (button, location)
+            log.record(
+                event: Self.clickKind, identifier: nil,
+                value: ClickValue(
+                    button: button, clickCount: clickCount, modifiers: modifiers.isEmpty ? nil : modifiers,
+                    x: location.x, y: location.y, target: element(at: location)
+                ),
+                bundleID: await frontBundleID(), at: date
+            )
+        case .mouseUp(let button, let location):
+            guard let press, press.button == button else { return }
+            self.press = nil
+            guard hypot(location.x - press.location.x, location.y - press.location.y) >= Self.dragDistance else { return }
+            log.record(
+                event: Self.dragKind, identifier: nil,
+                value: DragValue(button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y),
+                bundleID: await frontBundleID(), at: date
+            )
+        case .keyDown(let characters, let name, let keyCode, let modifiers, let isCommand, let isRepeat):
+            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isCommand: isCommand, isRepeat: isRepeat, at: date)
+        case .clipboard(let types, let text):
+            guard recordsClipboard else { return }
+            let redacted = text.map(SecretRedactor.redact)
+            let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength
+            log.record(
+                event: Self.clipboardKind, identifier: nil,
+                value: ClipboardValue(
+                    types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil
+                ),
+                bundleID: await frontBundleID(), at: date
+            )
+        }
+    }
+
+    /// Writes what was typed so far, as when the app in front changes.
+    func finishTyping() async {
+        typingTimeout?.cancel()
+        typingTimeout = nil
+        guard let typing else { return }
+        self.typing = nil
+        guard !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
+        log.record(
+            event: Self.typedTextKind, identifier: nil,
+            value: TypedTextValue(
+                text: SecretRedactor.redact(typing.text), deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
+                duration: typing.last.timeIntervalSince(typing.start)
+            ),
+            bundleID: typing.bundleID, at: typing.start
+        )
+    }
+
+    private func keyDown(
+        characters: String, name: String, keyCode: UInt16, modifiers: String, isCommand: Bool, isRepeat: Bool, at date: Date
+    ) async {
+        let scalar = characters.unicodeScalars.first
+        let isDelete = keyCode == UInt16(kVK_Delete)
+        // Keys that do something rather than type: with Command or Control held, and
+        // Return, Tab and Escape.
+        let named: String? = switch Int(keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter: "↩"
+        case kVK_Tab: "⇥"
+        case kVK_Escape: "⎋"
+        default: nil
+        }
+        if isCommand || named != nil {
+            await finishTyping()
+            guard !isRepeat else { return }
+            log.record(
+                event: Self.keyPressKind, identifier: nil, value: KeyPressValue(keys: modifiers + (named ?? name)),
+                bundleID: await frontBundleID(), at: date
+            )
+            return
+        }
+        // Arrows and function keys move about; what is typed after them is elsewhere.
+        let isFunctionKey = scalar.map { (0xF700...0xF8FF).contains($0.value) } ?? false
+        if isFunctionKey {
+            await finishTyping()
+            return
+        }
+        guard recordsTypedText, isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
+        if typing == nil {
+            guard !IsSecureEventInputEnabled(), !isPasswordFieldFocused() else { return }
+            typing = Typing(start: date, last: date, bundleID: await frontBundleID())
+        }
+        if isDelete {
+            if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
+        } else {
+            typing?.text += characters
+        }
+        typing?.last = date
+        typingTimeout?.cancel()
+        typingTimeout = Task { [weak self] in
+            try? await Task.sleep(for: Self.typingPause)
+            guard !Task.isCancelled else { return }
+            await self?.finishTyping()
+        }
+    }
+
+    // MARK: Accessibility
+
+    private static func string(_ attribute: String, of element: AXUIElement) -> String? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return (value as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
+    }
+
+    /// What is under a point of the screen, as far as the app there tells.
+    private func element(at location: CGPoint) -> Element? {
+        guard AXIsProcessTrusted() else { return nil }
+        var found: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &found) == .success,
+              let found else { return nil }
+        let subrole = Self.string(kAXSubroleAttribute, of: found)
+        return Element(
+            role: Self.string(kAXRoleAttribute, of: found), subrole: subrole,
+            // What a password field shows is its dots; its name is enough.
+            title: Self.string(kAXTitleAttribute, of: found) ?? Self.string(kAXDescriptionAttribute, of: found),
+            identifier: Self.string(kAXIdentifierAttribute, of: found)
+        )
+    }
+
+    private func isPasswordFieldFocused() -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        var focused: AnyObject?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        return Self.string(kAXSubroleAttribute, of: focused as! AXUIElement) == (kAXSecureTextFieldSubrole as String)
+    }
+}

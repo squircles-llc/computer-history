@@ -204,6 +204,17 @@ actor Library {
         """
         ALTER TABLE content ADD COLUMN source TEXT NOT NULL DEFAULT 'recognition';
         """,
+        // Whether a frame's text was read, so that "no text" does not also mean "not read yet".
+        """
+        ALTER TABLE frame ADD COLUMN textState INTEGER NOT NULL DEFAULT 0;
+        UPDATE frame SET textState = 1 WHERE contentID IS NOT NULL;
+        CREATE INDEX frame_notRead ON frame(id) WHERE textState = 0;
+        """,
+        // Pixels per point of the display, so a frame can be shown at the size it had.
+        // Empty for chunks recorded before this was stored.
+        """
+        ALTER TABLE chunk ADD COLUMN scale REAL;
+        """,
     ]
 
     private static func migrate(_ database: SQLiteDatabase, device: DeviceIdentity) throws {
@@ -232,8 +243,8 @@ actor Library {
 
     func insert(_ chunk: ChunkRecord) throws {
         try database.run(
-            "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate) VALUES (?, ?, ?, ?, ?, ?)",
-            chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate
+            "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, scale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
         )
     }
 
@@ -275,8 +286,38 @@ actor Library {
                     contentID, new.content.frontText, new.content.otherText, new.title ?? "", new.content.packedBoxes
                 )
             }
-            try database.run("UPDATE frame SET contentID = ? WHERE id = ?", contentID, frameID)
+            try database.run(
+                "UPDATE frame SET contentID = ?, textState = ? WHERE id = ?", contentID, FrameTextState.read.rawValue, frameID
+            )
         }
+    }
+
+    /// Notes that a frame was read and had no text, or that reading it was given up.
+    func setTextState(_ state: FrameTextState, forFrame frameID: Int64) throws {
+        try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID)
+    }
+
+    /// The newest viewable frames whose text nobody has read.
+    func framesAwaitingText(limit: Int) throws -> [FrameAwaitingText] {
+        try database.query(
+            """
+            SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
+            WHERE frame.textState = 0 ORDER BY frame.id DESC LIMIT ?
+            """,
+            [limit]
+        ) { row in
+            let window = row.isNull(Self.frameColumnCount + 1) ? nil
+                : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount + 1).utf8))
+            let frame = window?.frame.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
+            return FrameAwaitingText(frame: Self.frameReference(row), displayID: UInt32(row.integer(Self.frameColumnCount)), windowFrame: frame)
+        }
+    }
+
+    /// How many frames have been read for text, out of how many there are.
+    func textProgress() throws -> (read: Int, total: Int) {
+        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE textState != 0), (SELECT COUNT(*) FROM frame)") {
+            (Int($0.integer(0)), Int($0.integer(1)))
+        }.first ?? (0, 0)
     }
 
     // MARK: Stars
@@ -297,15 +338,21 @@ actor Library {
 
     // MARK: Reading
 
+    /// How many columns `frameColumns` has. Columns a query adds come after them.
+    private static let frameColumnCount: Int32 = 9
     private static let frameColumns = """
         frame.id, frame.date, chunk.relativePath, frame.chunkIndex,
         COALESCE(json_extract(window.value, '$.bundleID'), ''), COALESCE(json_extract(window.value, '$.applicationName'), ''),
-        json_extract(window.value, '$.title'), json_extract(window.value, '$.url')
+        json_extract(window.value, '$.title'), json_extract(window.value, '$.url'), chunk.scale
         """
-    /// Holds for a frame of the display that the front window was on. A frame recorded
-    /// with no window in front counts for every display.
-    private static let isOfActiveDisplay =
-        "(window.id IS NULL OR chunk.displayID = json_extract(window.value, '$.displayID'))"
+    /// The display that was active at a moment: the one holding the window that was in
+    /// front then, or last before then. `NULL` when no window is on record up to then.
+    private static func activeDisplay(at date: String) -> String {
+        """
+        (SELECT json_extract(value, '$.displayID') FROM span
+         WHERE \(isFrontWindow) AND startDate <= \(date) ORDER BY startDate DESC LIMIT 1)
+        """
+    }
     private static let isFrontWindow = "kind = 'window' AND json_extract(value, '$.isFront')"
 
     /// What `search` reads for each candidate: the frame, its text, the date it stands for
@@ -313,9 +360,10 @@ actor Library {
     private typealias Candidate = (frame: FrameReference, content: FrameContent?, date: Date, contentID: Int64?)
 
     private static func candidate(_ row: SQLiteRow) -> Candidate {
-        let content = row.isNull(8)
-            ? nil : FrameContent(frontText: row.text(8), otherText: row.text(9), packedBoxes: row.data(10))
-        return (frameReference(row), content, row.date(11), row.optionalInteger(12))
+        let first = frameColumnCount
+        let content = row.isNull(first)
+            ? nil : FrameContent(frontText: row.text(first), otherText: row.text(first + 1), packedBoxes: row.data(first + 2))
+        return (frameReference(row), content, row.date(first + 3), row.optionalInteger(first + 4))
     }
 
     private static let frameJoins = """
@@ -326,7 +374,8 @@ actor Library {
     private static func frameReference(_ row: SQLiteRow) -> FrameReference {
         FrameReference(
             id: row.integer(0), date: row.date(1), chunkRelativePath: row.text(2), chunkIndex: Int(row.integer(3)),
-            bundleID: row.text(4), appName: row.text(5), windowTitle: row.optionalText(6), url: row.optionalText(7)
+            bundleID: row.text(4), appName: row.text(5), windowTitle: row.optionalText(6), url: row.optionalText(7),
+            scale: row.isNull(8) ? nil : row.double(8)
         )
     }
 
@@ -350,24 +399,55 @@ actor Library {
         }
     }
 
-    /// The frame showing what the frontmost display looked like at `date`: the latest frame
-    /// at or before it from the display that was active then, or the earliest one after it.
+    /// The frame showing what the active display looked like at `date`: the latest frame
+    /// of that display at or before the moment, or its earliest one after it.
+    ///
+    /// Which display was active is asked of the moment itself, not of the frame. A display
+    /// gives a frame only when its picture changes, so its latest frame can be from long
+    /// before the user's attention came to it, and is still what it showed.
     func frame(at date: Date) throws -> FrameReference? {
-        let before = try database.query(
-            """
-            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.date <= ? AND \(Self.isOfActiveDisplay) ORDER BY frame.date DESC LIMIT 1
-            """,
-            [date], map: Self.frameReference
-        ).first
-        if let before { return before }
-        return try database.query(
-            """
-            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.date > ? AND \(Self.isOfActiveDisplay) ORDER BY frame.date LIMIT 1
-            """,
-            [date], map: Self.frameReference
-        ).first
+        func frame(_ comparison: String, order: String, onActiveDisplay: Bool) throws -> FrameReference? {
+            try database.query(
+                """
+                SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+                WHERE frame.date \(comparison) ?1
+                \(onActiveDisplay ? "AND chunk.displayID = \(Self.activeDisplay(at: "?1"))" : "")
+                ORDER BY frame.date \(order) LIMIT 1
+                """,
+                [date], map: Self.frameReference
+            ).first
+        }
+        // A display that has no frames at all (its identifier changed, or nothing is on
+        // record about windows) leaves the frames of the others.
+        return try frame("<=", order: "DESC", onActiveDisplay: true) ?? frame(">", order: "ASC", onActiveDisplay: true)
+            ?? frame("<=", order: "DESC", onActiveDisplay: false) ?? frame(">", order: "ASC", onActiveDisplay: false)
+    }
+
+    /// The frames of the same display nearest to a frame in time, for standing in for it:
+    /// on each side the frame next to it, then the nearest one kept in another chunk, in
+    /// case the whole chunk cannot be read.
+    func neighbors(of frame: FrameReference) throws -> (before: [FrameReference], after: [FrameReference]) {
+        func nearest(_ comparison: String, order: String, inAnotherChunk: Bool) throws -> FrameReference? {
+            try database.query(
+                """
+                SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+                WHERE frame.date \(comparison) ?1 AND frame.id != ?2
+                    AND chunk.displayID = (SELECT displayID FROM chunk WHERE relativePath = ?3)
+                    \(inAnotherChunk ? "AND chunk.relativePath != ?3" : "")
+                ORDER BY frame.date \(order) LIMIT 1
+                """,
+                [frame.date, frame.id, frame.chunkRelativePath], map: Self.frameReference
+            ).first
+        }
+        func candidates(_ comparison: String, order: String) throws -> [FrameReference] {
+            var found: [FrameReference] = []
+            for inAnotherChunk in [false, true] {
+                if let candidate = try nearest(comparison, order: order, inAnotherChunk: inAnotherChunk),
+                   !found.contains(candidate) { found.append(candidate) }
+            }
+            return found
+        }
+        return (try candidates("<=", order: "DESC"), try candidates(">=", order: "ASC"))
     }
 
     func frame(id: Int64) throws -> FrameReference? {
@@ -477,10 +557,8 @@ actor Library {
                 FROM star JOIN frame ON frame.id = (
                     SELECT shown.id FROM frame AS shown
                     JOIN chunk AS shownChunk ON shownChunk.id = shown.chunkID
-                    LEFT JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID
-                    WHERE shown.date <= star.date AND (
-                        shownWindow.id IS NULL OR shownChunk.displayID = json_extract(shownWindow.value, '$.displayID')
-                    )
+                    WHERE shown.date <= star.date
+                        AND shownChunk.displayID = COALESCE(\(Self.activeDisplay(at: "star.date")), shownChunk.displayID)
                     ORDER BY shown.date DESC LIMIT 1
                 )
                 """ + (terms.isEmpty ? "" : " JOIN contentSearch ON contentSearch.rowid = frame.contentID")

@@ -11,6 +11,8 @@ final class FrameView: NSView {
     private var analysisTask: Task<Void, Never>?
 
     private(set) var image: CGImage?
+    /// Pixels per point of the display the image was recorded on, where that is known.
+    private var scale: Double?
     /// Unit rectangles (top-left origin) of the text to call out, typically search matches.
     var highlights: [CGRect] = [] { didSet { updateHighlights() } }
     /// Whether all the selectable text in the frame is highlighted, to show what can be
@@ -43,8 +45,9 @@ final class FrameView: NSView {
 
     /// Shows an image. Text selection becomes available shortly after the image settles,
     /// so that scrubbing does not analyze every frame passing by.
-    func show(_ image: CGImage?) {
+    func show(_ image: CGImage?, scale: Double? = nil) {
         self.image = image
+        self.scale = scale
         imageLayer.contents = image
         textOverlay.analysis = nil
         analysisTask?.cancel()
@@ -64,15 +67,26 @@ final class FrameView: NSView {
 
     /// The part of the view covered by the image.
     private var imageRect: CGRect {
-        guard let image, image.width > 0, image.height > 0 else { return bounds }
-        let scale = min(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
-        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        guard let image else { return bounds }
+        let size = Self.fittedSize(
+            pixelWidth: image.width, pixelHeight: image.height,
+            scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: bounds.size
+        )
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The size at which an image is shown: the size it had on its display, in points,
+    /// made smaller in proportion where that does not fit. It is never enlarged.
+    static func fittedSize(pixelWidth: Int, pixelHeight: Int, scale: Double, in available: CGSize) -> CGSize {
+        guard pixelWidth > 0, pixelHeight > 0, scale > 0 else { return available }
+        let natural = CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale)
+        let factor = min(1, available.width / natural.width, available.height / natural.height)
+        return CGSize(width: natural.width * factor, height: natural.height * factor)
     }
 
     override func layout() {
         super.layout()
-        imageLayer.frame = bounds
+        imageLayer.frame = imageRect
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
         textOverlay.frame = imageRect

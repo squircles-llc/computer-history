@@ -1,0 +1,58 @@
+import AppKit
+import ApplicationServices
+import Carbon
+
+/// Reports the text selected in the element that has keyboard focus. Needs the
+/// Accessibility permission; without it, it reports nothing.
+nonisolated struct SelectionStateSource: StateSource {
+    static let kind = "selection"
+
+    /// Longer selections are cut here; "Select All" in a long document is not worth its size.
+    static let maximumLength = 20_000
+
+    let kinds: Set<String> = [kind]
+
+    struct Value: Codable, Equatable {
+        var text: String
+        var isTruncated: Bool?
+        /// The accessibility role of the element that holds the selection.
+        var role: String?
+    }
+
+    func read() async -> [StateReading] {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return [] }
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.25)
+        guard let focused = Self.attribute(kAXFocusedUIElementAttribute, of: systemWide),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return [] }
+        let element = focused as! AXUIElement
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return [] }
+        let reading = Self.reading(
+            text: Self.attribute(kAXSelectedTextAttribute, of: element) as? String,
+            role: Self.attribute(kAXRoleAttribute, of: element) as? String,
+            subrole: Self.attribute(kAXSubroleAttribute, of: element) as? String,
+            bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        )
+        return reading.map { [$0] } ?? []
+    }
+
+    /// The reading for a selection, or `nil` when there is nothing to record: no text
+    /// selected, or a password field.
+    static func reading(text: String?, role: String?, subrole: String?, bundleID: String?) -> StateReading? {
+        guard let text, !text.allSatisfy(\.isWhitespace), subrole != (kAXSecureTextFieldSubrole as String) else { return nil }
+        let redacted = SecretRedactor.redact(text)
+        let isTruncated = redacted.count > maximumLength
+        return StateReading(
+            kind: kind,
+            value: Value(text: String(redacted.prefix(maximumLength)), isTruncated: isTruncated ? true : nil, role: role),
+            bundleID: bundleID
+        )
+    }
+
+    private static func attribute(_ name: String, of element: AXUIElement) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+}

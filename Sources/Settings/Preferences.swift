@@ -44,6 +44,8 @@ final class Preferences {
             Key.captureInterval: 2.0,
             Key.retentionPeriod: RetentionPeriod.forever.rawValue,
             Key.opensWithScrollGesture: true,
+            Key.recordsTypedText: true,
+            Key.recordsClipboard: true,
             Key.timelineShortcut: Shortcut.defaultTimeline.storedValue,
             Key.starShortcut: Shortcut.defaultStar.storedValue,
         ])
@@ -61,6 +63,8 @@ final class Preferences {
         static let starShortcut = "starShortcut"
         static let searchPanelOrigin = "searchPanelOrigin"
         static let timelineZoom = "timelineZoom"
+        static let recordsTypedText = "recordsTypedText"
+        static let recordsClipboard = "recordsClipboard"
     }
 
     var isCaptureEnabled: Bool {
@@ -98,6 +102,18 @@ final class Preferences {
     var opensWithScrollGesture: Bool {
         get { defaults.bool(forKey: Key.opensWithScrollGesture) }
         set { set(newValue, for: Key.opensWithScrollGesture) }
+    }
+
+    /// Whether what the user types is kept in the activity log.
+    var recordsTypedText: Bool {
+        get { defaults.bool(forKey: Key.recordsTypedText) }
+        set { set(newValue, for: Key.recordsTypedText) }
+    }
+
+    /// Whether what the user copies is kept in the activity log.
+    var recordsClipboard: Bool {
+        get { defaults.bool(forKey: Key.recordsClipboard) }
+        set { set(newValue, for: Key.recordsClipboard) }
     }
 
     var timelineShortcut: Shortcut? {

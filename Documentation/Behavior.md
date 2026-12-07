@@ -8,6 +8,8 @@ What the app is required to do, where the code alone would not tell a requiremen
 - A pause is a stretch of at least 240 s in which the screen was not recorded: the Mac or its displays were asleep, recording was paused, the app was not running, or no window was on record. A screen that did not change is not a pause: the bar continues and the last frame taken is shown. A stretch shorter than 240 s is not drawn as a pause.
 - Scrolling moves through a pause like through anything else, at its real length: nothing on the timeline changes how far a scroll moves it or how its momentum feels. A swipe does not come to rest in a pause: when its momentum begins, an end that would fall inside a pause is moved to the nearer edge of that pause, and the scroll view shapes the momentum to arrive there. A swipe that begins in a pause ends at the edge it heads for, whatever its strength: from one edge it crosses to the other, as a flick in a paging scroll view goes to the next page, and one that begins partway across (fingers put down during the momentum of the last swipe) goes the way it is swiped, even when the other edge is nearer. A scroll that stops in a pause without momentum glides to an edge by the same rule. A pinch or Option-scroll that leaves the playhead in a pause is followed by a glide to the nearer edge. Dragging can rest in a pause.
 - While the playhead is in a pause no frame is shown. In its place are the frames from either side of the pause, blurred beyond recognition and dimmed, with "No Recording" and the pause's length in the middle. The picture changes with the playhead's position: the frame before fades into the frame after, each drifts in size by 12%, and the dimming is deepest in the middle of the pause. A longer pause is dimmed more (from 4 minutes to a day, on a logarithmic scale). Within 80 points of an edge the picture fades into the frame recorded at that edge. The controls turn dark over it, and the text button is off.
+- A frame that cannot be decoded is shown like a pause: the frames before and after it, blurred and dimmed, with "Unable to Load Recording" in the middle. The previous picture is never left standing in its place.
+- When the timeline cannot be loaded from the library, it says "Unable to Load Timeline" and "The library can’t be read." instead of showing an empty timeline.
 - A skip button stands on the timeline at each edge of a pause: the one that goes back across it at its end, the one that goes forward at its start. They have no keyboard version.
 - The timeline scrolls like a native scroll view and moves exactly the distance one moves. Holding Shift does not speed it up.
 - A drag moves the timeline by exactly the pointer's travel, measured in window coordinates from where the press began. A press released within 3 points is a click.
@@ -61,6 +63,9 @@ What the app is required to do, where the code alone would not tell a requiremen
 - An idle screen costs nothing: no frames, no encoding, no text recognition.
 - No temporary image files; frames go from capture to the encoder without copies.
 - Text is stored once per distinct screen content.
+- A frame whose text could not be read when it was taken is read later. No frame is left without text because the Mac was busy.
+- With more than one display, every display is recorded. At each moment the timeline shows the display that held the front window at that moment. Text of every display can be found by search.
+- A frame is shown at the size it had on its display, in points. One recorded on a smaller display is not enlarged; one recorded on a larger display is made smaller in proportion until it fits. It is never stretched. For recordings that do not say how many pixels their display had per point, one pixel of the frame is one pixel of the screen.
 
 ## Activity log
 
@@ -73,6 +78,11 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Deleting recordings deletes the log for the same time, and the stars that marked it.
 - Every window on screen is recorded, not only the one in front: its app, title, display and frame.
 - No source needs another source. A source that cannot work leaves the others working.
+- A permission that is missing is recorded as a stretch in which its source was not available.
+- The text that is selected is recorded for as long as it stays selected.
+- Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key.
+- Passwords are not recorded: nothing typed into a password field or while secure input is on, and nothing a password manager marks as concealed on the pasteboard. What looks like a secret in typed or copied text is replaced by "[redacted]" before it is stored.
+- Typed text and the clipboard can each be turned off.
 
 ## Accuracy
 
@@ -81,7 +91,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
 - A starred result shows the star's time.
 - The menu bar icon shows a warning both when the permission is missing and when recording cannot start or frames cannot be stored. "Allow Screen Recording…" is offered only for the first.
-- "Current Disk Space Used" is the size of everything in the library's folder.
+- "Current Disk Space Used" is the size of everything in the library's folder, and is read again after old recordings are deleted.
 
 ## Copywriting precedents
 
@@ -89,6 +99,8 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 
 - "Close Timeline" (⎋). Apple's bundles use "Close" plus the thing's name for something that goes away ("Close Quick Look", "Close Window"), "Exit" for leaving a mode the window stays in, "Hide" for parts of a window, "Quit" for apps. No ellipsis: it acts at once.
 - "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
+- "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
+- "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
 - "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
 - "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" is this app's own name for the thing; no precedent was found for it.

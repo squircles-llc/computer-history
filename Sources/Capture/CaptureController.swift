@@ -3,6 +3,8 @@ import OSLog
 
 extension Notification.Name {
     static let captureStateDidChange = Notification.Name("CaptureController.stateDidChange")
+    /// Posted after recordings older than the retention period were deleted.
+    static let libraryDidDeleteRecordings = Notification.Name("Library.didDeleteRecordings")
 }
 
 /// Starts and stops screen capture in response to the user, preferences, and the system.
@@ -34,11 +36,11 @@ final class CaptureController {
 
     /// - Parameter frontWindow: Reports the window in front at the time a frame was taken.
     init(
-        library: Library, seeds: IdentifierSeeds, preferences: Preferences,
+        library: Library, seeds: IdentifierSeeds, preferences: Preferences, imageProvider: FrameImageProvider,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.preferences = preferences
-        indexer = TextIndexer(library: library, lastContentID: seeds.content)
+        indexer = TextIndexer(library: library, lastContentID: seeds.content, imageProvider: imageProvider)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
@@ -66,6 +68,22 @@ final class CaptureController {
         }
         workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+        }
+    }
+
+    /// How often stored frames that nobody has read yet are read, and how many at a time.
+    private static let waitingFramesInterval: Duration = .seconds(600)
+    private static let waitingFramesBatch = 60
+
+    /// Reads the stored frames whose text was passed over, a batch now and then, for as
+    /// long as the app runs.
+    func readWaitingFramesPeriodically() {
+        Task(priority: .utility) { [indexer] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                indexer.readWaitingFrames(limit: Self.waitingFramesBatch)
+                try? await Task.sleep(for: Self.waitingFramesInterval)
+            }
         }
     }
 

@@ -6,7 +6,8 @@ import Synchronization
 ///
 /// Recognition is the most expensive step of capture, so it runs at low priority, one frame
 /// at a time. When frames arrive faster than they can be read, new ones are skipped and
-/// stay without text.
+/// stay without text for the time being: the library keeps them as not read, and they are
+/// read later from their chunks, a few at a time, while nothing new is waiting.
 actor TextIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -18,6 +19,7 @@ actor TextIndexer {
 
     private enum Command: Sendable {
         case index(Job)
+        case readWaitingFrames(limit: Int)
         case drain(CheckedContinuation<Void, Never>)
     }
 
@@ -28,6 +30,8 @@ actor TextIndexer {
     private static let maximumRecognitionDuration: Duration = .seconds(10)
 
     private let library: Library
+    /// Decodes stored frames, for reading the ones that were passed over.
+    private let imageProvider: FrameImageProvider?
     private let commands: AsyncStream<Command>.Continuation
     private let pendingJobCount = Atomic<Int>(0)
     private var recognizer = TextRecognizer()
@@ -37,8 +41,9 @@ actor TextIndexer {
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
-    init(library: Library, lastContentID: Int64) {
+    init(library: Library, lastContentID: Int64, imageProvider: FrameImageProvider? = nil) {
         self.library = library
+        self.imageProvider = imageProvider
         nextContentID = lastContentID + 1
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
@@ -47,6 +52,8 @@ actor TextIndexer {
                 switch command {
                 case .index(let job):
                     await self?.index(job)
+                case .readWaitingFrames(let limit):
+                    await self?.readWaitingFrames(limit: limit)
                 case .drain(let continuation):
                     continuation.resume()
                 }
@@ -69,6 +76,12 @@ actor TextIndexer {
         )))
     }
 
+    /// Reads up to `limit` stored frames that nobody has read yet, newest first. It stops
+    /// as soon as a newly captured frame waits: those come first.
+    nonisolated func readWaitingFrames(limit: Int) {
+        commands.yield(.readWaitingFrames(limit: limit))
+    }
+
     /// Returns once every frame enqueued so far has been recognized and stored.
     nonisolated func drain() async {
         await withCheckedContinuation { commands.yield(.drain($0)) }
@@ -81,7 +94,14 @@ actor TextIndexer {
     private func index(_ job: Job) async {
         defer { pendingJobCount.subtract(1, ordering: .relaxed) }
         do {
-            guard let recognized = try await recognize(job.pixelBuffer), !recognized.lines.isEmpty else { return }
+            guard let recognized = try await recognize({ try await $0.recognize(job.pixelBuffer) }) else {
+                try await library.setTextState(.unreadable, forFrame: job.frameID)
+                return
+            }
+            guard !recognized.lines.isEmpty else {
+                try await library.setTextState(.read, forFrame: job.frameID)
+                return
+            }
             let content = recognized.partitioned(byFrontWindow: job.frontWindow)
             if let latest = latestContent[job.displayID], latest.content.isSameScreen(as: content) {
                 try await library.setContent(id: latest.id, forFrame: job.frameID)
@@ -93,12 +113,45 @@ actor TextIndexer {
             }
         } catch {
             logger.error("Text recognition failed: \(error.localizedDescription)")
+            try? await library.setTextState(.unreadable, forFrame: job.frameID)
+        }
+    }
+
+    private func readWaitingFrames(limit: Int) async {
+        guard let imageProvider, let waiting = try? await library.framesAwaitingText(limit: limit) else { return }
+        for item in waiting {
+            guard pendingJobCount.load(ordering: .relaxed) == 0 else { return }
+            do {
+                let image = try await imageProvider.image(for: item.frame)
+                guard let recognized = try await recognize({ try await $0.recognize(image) }) else {
+                    try await library.setTextState(.unreadable, forFrame: item.frame.id)
+                    continue
+                }
+                guard !recognized.lines.isEmpty else {
+                    try await library.setTextState(.read, forFrame: item.frame.id)
+                    continue
+                }
+                // Where the window lay on the display is known only if the display is
+                // still there; without it no line counts as the front window's.
+                let display = CGDisplayBounds(item.displayID)
+                let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
+                let id = nextContentID
+                nextContentID += 1
+                try await library.setContent(
+                    id: id, inserting: (recognized.partitioned(byFrontWindow: window), item.frame.windowTitle), forFrame: item.frame.id
+                )
+            } catch {
+                logger.error("Could not read a stored frame: \(error.localizedDescription)")
+                try? await library.setTextState(.unreadable, forFrame: item.frame.id)
+            }
         }
     }
 
     /// Recognizes the text of a frame, or returns `nil` when that takes too long.
-    private func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent? {
-        let recognition = Task(priority: .utility) { [recognizer] in try await recognizer.recognize(pixelBuffer) }
+    private func recognize(
+        _ work: @escaping @Sendable (TextRecognizer) async throws -> FrameContent
+    ) async throws -> FrameContent? {
+        let recognition = Task(priority: .utility) { [recognizer] in try await work(recognizer) }
         let timeLimit = Task {
             try await Task.sleep(for: Self.maximumRecognitionDuration)
             recognition.cancel()

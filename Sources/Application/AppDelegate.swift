@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The log starts first, so the first frame finds the window in front on record.
         services.activity.start()
         services.capture.restart(after: .zero)
+        services.capture.readWaitingFramesPeriodically()
 
         // Old recordings are removed at launch and then a few times a day.
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
@@ -76,7 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyRetention() {
         guard let cutoff = services.preferences.retentionPeriod.cutoff() else { return }
-        Task { [library = services.library] in try? await library.purge(before: cutoff) }
+        Task { [library = services.library] in
+            try? await library.purge(before: cutoff)
+            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
+        }
     }
 
     @objc private func openSettings() {

@@ -8,6 +8,8 @@ nonisolated struct CaptureSample: Sendable {
     let pixelBuffer: CVReadOnlyPixelBuffer
     let displayID: CGDirectDisplayID
     let date: Date
+    /// Pixels per point of the display.
+    var scale: Double? = nil
 }
 
 nonisolated struct CaptureConfiguration: Sendable, Equatable {
@@ -65,7 +67,7 @@ actor ScreenRecorder {
             streamConfiguration.showsCursor = true
             let menuBarHeight = (menuBarHeights[display.displayID] ?? 0) * CGFloat(filter.pointPixelScale)
             let output = StreamOutput(
-                displayID: display.displayID, changeFilter: ChangeFilter(menuBarHeight: menuBarHeight),
+                displayID: display.displayID, scale: Double(filter.pointPixelScale), changeFilter: ChangeFilter(menuBarHeight: menuBarHeight),
                 sink: sink, onInterruption: onInterruption
             )
             let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: output)
@@ -98,6 +100,7 @@ actor ScreenRecorder {
 
 private nonisolated final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let displayID: CGDirectDisplayID
+    private let scale: Double
     private let sink: @Sendable (CaptureSample) -> Void
     private let onInterruption: @Sendable () -> Void
     private let isSilenced = OSAllocatedUnfairLock(initialState: false)
@@ -105,11 +108,13 @@ private nonisolated final class StreamOutput: NSObject, SCStreamOutput, SCStream
 
     init(
         displayID: CGDirectDisplayID,
+        scale: Double,
         changeFilter: ChangeFilter,
         sink: @escaping @Sendable (CaptureSample) -> Void,
         onInterruption: @escaping @Sendable () -> Void
     ) {
         self.displayID = displayID
+        self.scale = scale
         self.changeFilter = OSAllocatedUnfairLock(initialState: changeFilter)
         self.sink = sink
         self.onInterruption = onInterruption
@@ -134,7 +139,7 @@ private nonisolated final class StreamOutput: NSObject, SCStreamOutput, SCStream
         guard sampleBuffer.imageBuffer != nil else { return }
         nonisolated(unsafe) let imageBuffer = sampleBuffer.imageBuffer!
         let pixelBuffer = CVReadOnlyPixelBuffer(unsafeBuffer: imageBuffer)
-        sink(CaptureSample(pixelBuffer: pixelBuffer, displayID: displayID, date: Date()))
+        sink(CaptureSample(pixelBuffer: pixelBuffer, displayID: displayID, date: Date(), scale: scale))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {

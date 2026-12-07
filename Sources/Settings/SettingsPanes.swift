@@ -182,6 +182,7 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
 
 final class StorageSettingsViewController: SettingsPaneViewController {
     private let usageLabel = NSTextField(labelWithString: "Calculating…")
+    private var deletionObserver: (any NSObjectProtocol)?
     private let retention = NSPopUpButton()
 
     override func makeContent() -> NSView {
@@ -208,6 +209,13 @@ final class StorageSettingsViewController: SettingsPaneViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         refreshUsage()
+        guard deletionObserver == nil else { return }
+        // Old recordings are deleted a moment after the retention period changes.
+        deletionObserver = NotificationCenter.default.addObserver(
+            forName: .libraryDidDeleteRecordings, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshUsage() }
+        }
     }
 
     private func refreshUsage() {

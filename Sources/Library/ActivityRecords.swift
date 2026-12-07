@@ -56,6 +56,8 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     var title: String?
     /// The address of the page shown, for a browser window in front.
     var url: String?
+    /// The file the window shows, as the app names it, for a window in front.
+    var document: String?
     var displayID: UInt32
     /// The window's frame in global display coordinates: x, y, width, height.
     var frame: [Double]?

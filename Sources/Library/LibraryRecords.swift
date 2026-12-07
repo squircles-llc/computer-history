@@ -12,6 +12,8 @@ nonisolated struct ChunkRecord: Sendable {
     let width: Int
     let height: Int
     let startDate: Date
+    /// Pixels per point of the display when the chunk was recorded, where that is known.
+    var scale: Double? = nil
 }
 
 nonisolated struct FrameRecord: Sendable {
@@ -21,6 +23,24 @@ nonisolated struct FrameRecord: Sendable {
     let chunkIndex: Int
     /// The span of the window that was in front, when one was recorded.
     let windowSpanID: Int64?
+}
+
+/// What is known about the text of a frame.
+nonisolated enum FrameTextState: Int64, Sendable {
+    /// Nobody has read the frame yet: it waits, or it was passed over while others were read.
+    case notRead = 0
+    /// The frame was read. It has the text that was found, or none because none was found.
+    case read = 1
+    /// Reading was tried and given up: it took too long, or the frame cannot be decoded.
+    case unreadable = 2
+}
+
+/// A frame whose text has not been read, with what reading it needs.
+nonisolated struct FrameAwaitingText: Sendable {
+    let frame: FrameReference
+    let displayID: UInt32
+    /// The front window's frame in global display coordinates, when it is on record.
+    let windowFrame: CGRect?
 }
 
 /// The recognized text of a frame: one line per entry, with its box in the image.
@@ -105,6 +125,8 @@ nonisolated struct FrameReference: Sendable, Identifiable, Equatable {
     let appName: String
     let windowTitle: String?
     let url: String?
+    /// Pixels per point of the display the frame was recorded on, where that is known.
+    var scale: Double? = nil
 }
 
 nonisolated struct SearchQuery: Sendable, Equatable {

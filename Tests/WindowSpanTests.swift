@@ -140,3 +140,100 @@ import Testing
         print("Migrated library: \(seeds.frame) frames, \(windows.count) windows, \(applications.count) apps, \(layout.spans.count) bars, \(layout.gaps.count) gaps")
     }
 }
+
+/// Which frame stands for a moment when more than one display is recorded, and what is
+/// known about a frame's text.
+@Suite struct FrameQueryTests {
+    private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "FrameQueryTests-\(UUID().uuidString)")
+        let location = LibraryLocation(directory: directory)
+        return (try Library(location: location), location)
+    }
+
+    private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
+
+    /// Two displays. Display 2 last changed long before the user's window moved to it.
+    @Test func theFrameShownIsTheActiveDisplaysLatest() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        for display in [Int64(1), 2] {
+            try await library.insert(ChunkRecord(
+                id: display, relativePath: "\(display).mov", displayID: UInt32(display), width: 10, height: 10, startDate: date(0)
+            ))
+        }
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: date(0), endDate: date(100)
+        ))
+        try await library.insert(frontWindow(
+            id: 2, bundleID: "b", appName: "B", windowTitle: nil, url: nil, displayID: 2, startDate: date(100), endDate: nil
+        ))
+        // Display 2 gave one frame at 10 s, while the window in front was on display 1.
+        try await library.insert(FrameRecord(id: 1, date: date(10), chunkID: 2, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: date(90), chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        // After the move, display 1 changes again; display 2 still shows what it showed.
+        try await library.insert(FrameRecord(id: 3, date: date(110), chunkID: 1, chunkIndex: 1, windowSpanID: 2))
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+
+        #expect(try await library.frame(at: date(95))?.id == 2)
+        #expect(try await library.frame(at: date(120))?.id == 1)
+        // Before anything is on record, the first frame there is.
+        #expect(try await library.frame(at: date(-5))?.id == 1)
+
+        let neighbors = try await library.neighbors(of: try #require(try await library.frame(id: 2)))
+        #expect(neighbors.before.isEmpty && neighbors.after.map(\.id) == [3])
+    }
+
+    @Test func aFrameSaysWhetherItsTextWasRead() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+        for id in [Int64(1), 2, 3, 4] {
+            try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 1, frameCount: 4, byteCount: 1)
+        let content = FrameContent(lines: [FrameContent.Line(text: "Words", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
+        try await library.setContent(id: 1, inserting: (content, nil), forFrame: 1)
+        try await library.setTextState(.read, forFrame: 2)
+        try await library.setTextState(.unreadable, forFrame: 3)
+
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [4])
+        #expect(try await library.textProgress() == (read: 3, total: 4))
+    }
+
+    /// A frame that was passed over when it was captured is read later from its chunk.
+    @Test func framesPassedOverAreReadLater() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let indexer = TextIndexer(library: library, lastContentID: 0)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Postponed reading"]), displayID: 1, date: date(0)))
+        await pipeline.seal()
+        await indexer.drain()
+        // Forget that the frame was read, to stand for one that was passed over.
+        let frame = try #require(try await library.frame(at: date(0)))
+        try await library.setTextState(.notRead, forFrame: frame.id)
+        #expect(try await library.framesAwaitingText(limit: 10).count == 1)
+
+        let later = TextIndexer(library: library, lastContentID: 100, imageProvider: FrameImageProvider(location: location))
+        later.readWaitingFrames(limit: 10)
+        await later.drain()
+        #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
+    }
+}
+
+@Suite struct FrameSizeTests {
+    @Test func aFrameOfTheSameDisplayFillsIt() {
+        #expect(FrameView.fittedSize(pixelWidth: 3024, pixelHeight: 1964, scale: 2, in: CGSize(width: 1512, height: 982)) == CGSize(width: 1512, height: 982))
+    }
+
+    @Test func aSmallerFrameKeepsItsSize() {
+        #expect(FrameView.fittedSize(pixelWidth: 1920, pixelHeight: 1080, scale: 1, in: CGSize(width: 2560, height: 1440)) == CGSize(width: 1920, height: 1080))
+    }
+
+    @Test func aLargerFrameIsFittedInProportion() {
+        let size = FrameView.fittedSize(pixelWidth: 5120, pixelHeight: 2880, scale: 2, in: CGSize(width: 1512, height: 982))
+        #expect(abs(size.width - 1512) < 0.001 && abs(size.height - 850.5) < 0.001)
+    }
+}
