@@ -723,8 +723,10 @@ actor Library {
     }
 
     /// The readings whose passages hold the words, best first: those holding every word,
-    /// then, when asked for, those holding some. A reading's score is the sum over the
-    /// words found of how well the passage matches, weighted by the part it stood in.
+    /// then, when asked for, those holding some. A reading's score is that of its best
+    /// passage: the sum over the words found in that passage of how well it matches,
+    /// weighted by the part the passage stood in. Words count where they stand together; a
+    /// long reading would otherwise win by holding each word somewhere.
     /// - Parameter readingIDs: When given, only these readings are looked at.
     private func readingHits(
         for terms: [String], includingPartial: Bool, among readingIDs: [Int64]? = nil, limit: Int
@@ -740,12 +742,18 @@ actor Library {
             .map { "WHEN \($0.rawValue) THEN \($0.weight)" }.joined(separator: " ")
         return try database.query(
             """
-            WITH hit(passageID, term, score) AS MATERIALIZED (\(hits))
-            SELECT use.readingID, COUNT(DISTINCT hit.term) AS termCount, SUM(hit.score * CASE use.part \(weights) END) AS score
-            FROM hit JOIN readingPassage AS use ON use.passageID = hit.passageID
-            \(readingIDs == nil ? "" : "WHERE use.readingID IN (SELECT value FROM json_each(?))")
-            GROUP BY use.readingID \(includingPartial ? "" : "HAVING termCount = \(terms.count)")
-            ORDER BY termCount DESC, score DESC, use.readingID DESC LIMIT ?
+            WITH hit(passageID, term, score) AS MATERIALIZED (\(hits)),
+            found(readingID, position, term, score) AS MATERIALIZED (
+                SELECT use.readingID, use.position, hit.term, hit.score * CASE use.part \(weights) END
+                FROM hit JOIN readingPassage AS use ON use.passageID = hit.passageID
+                \(readingIDs == nil ? "" : "WHERE use.readingID IN (SELECT value FROM json_each(?))")
+            ),
+            place(readingID, score) AS (SELECT readingID, SUM(score) FROM found GROUP BY readingID, position)
+            SELECT held.readingID, held.termCount, best.score
+            FROM (SELECT readingID, COUNT(DISTINCT term) AS termCount FROM found GROUP BY readingID) AS held
+            JOIN (SELECT readingID, MAX(score) AS score FROM place GROUP BY readingID) AS best ON best.readingID = held.readingID
+            \(includingPartial ? "" : "WHERE held.termCount = \(terms.count)")
+            ORDER BY held.termCount = \(terms.count) DESC, best.score DESC, held.readingID DESC LIMIT ?
             """,
             bindings
         ) { ($0.integer(0), Int($0.integer(1))) }
