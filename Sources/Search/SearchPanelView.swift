@@ -139,6 +139,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         fieldRow.spacing = 8
         filterRow.setViews([appsButton, starredButton, modelButton], in: .leading)
         filterRow.spacing = 8
+        compactHeight = Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
 
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = SearchResultItem.size
@@ -208,10 +209,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     /// The compact panel's height: just tall enough for the field and the filters, with the
     /// same padding below the filters as beside them.
-    private var compactHeight: CGFloat {
-        // From the rows' own sizes, so it does not depend on the panel's current layout.
-        Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
-    }
+    ///
+    /// Measured once, when the rows are built. Measuring a view lays it out, and this height
+    /// is asked for at any time, also in the middle of a layout pass, where AppKit does not
+    /// allow another one to start.
+    private var compactHeight: CGFloat = 0
 
     /// The frame the panel should have at rest, given its anchor, its contents and the room available.
     var restingFrame: NSRect {

@@ -694,8 +694,8 @@ actor Library {
                 for: terms, includingPartial: includesPartial,
                 limit: limit * (query.bundleIDs.isEmpty ? 1 : Self.applicationFilterAllowance)
             )
-            let exact = hits.filter { $0.termCount == terms.count }.map(\.readingID)
-            let partial = hits.filter { $0.termCount < terms.count }.prefix(Self.partialMatchLimit).map(\.readingID)
+            let exact = hits.filter(\.holdsEveryWord).map(\.readingID)
+            let partial = hits.filter { !$0.holdsEveryWord }.prefix(Self.partialMatchLimit).map(\.readingID)
             let order = related.isEmpty ? exact : try merging(exact + partial, with: related)
             let moments = try moments(of: order, bundleIDs: query.bundleIDs)
             candidates = order.compactMap { moments[$0] }
@@ -723,40 +723,75 @@ actor Library {
     }
 
     /// The readings whose passages hold the words, best first: those holding every word,
-    /// then, when asked for, those holding some. A reading's score is that of its best
-    /// passage: the sum over the words found in that passage of how well it matches,
-    /// weighted by the part the passage stood in. Words count where they stand together; a
-    /// long reading would otherwise win by holding each word somewhere.
+    /// then, when asked for, those holding some.
+    ///
+    /// A word weighs by how rare it is among all passages. A reading's score is that of its
+    /// best passage: the sum of the weights of the words found in that passage, times the
+    /// weight of the part the passage stood in. Words count where they stand together; a
+    /// long reading would otherwise win by holding each word somewhere. A short passage
+    /// counts for more than a long one that holds the same words.
+    ///
+    /// Only readings that hold the rarest word are looked at, since no other can hold every
+    /// word; with partial matches, those that hold one of the few rarest words.
+    ///
+    /// A word found in more than a tenth of all passages says nothing about a reading: a
+    /// reading almost surely holds it somewhere. Such a word is neither required nor
+    /// scored, unless the query has no other word; then the rarest one stands.
     /// - Parameter readingIDs: When given, only these readings are looked at.
     private func readingHits(
         for terms: [String], includingPartial: Bool, among readingIDs: [Int64]? = nil, limit: Int
-    ) throws -> [(readingID: Int64, termCount: Int)] {
+    ) throws -> [(readingID: Int64, holdsEveryWord: Bool)] {
+        let expressions = terms.enumerated().map { index, term in "\"\(term)\"" + (index == terms.count - 1 ? "*" : "") }
+        let counted = try database.query(
+            "SELECT (SELECT COUNT(*) FROM passage), "
+                + expressions.map { _ in "(SELECT COUNT(*) FROM passageSearch WHERE passageSearch MATCH ?)" }.joined(separator: ", "),
+            expressions
+        ) { row in (Double(row.integer(0)), expressions.indices.map { Double(row.integer(Int32($0) + 1)) }) }.first
+        guard let (passageCount, counts) = counted, passageCount > 0 else { return [] }
+        // A word that is nowhere rules out a reading that holds every word.
+        let isEveryWordSomewhere = !counts.contains(0)
+        guard includingPartial || isEveryWordSomewhere else { return [] }
+        let found = expressions.indices.filter { counts[$0] > 0 }.sorted { counts[$0] < counts[$1] }
+        guard let rarest = found.first else { return [] }
+        let telling = found.filter { counts[$0] <= passageCount * Self.commonWordShare }
+        // Rarest first; each word has one bit in a passage's set of words.
+        let words = Array((telling.isEmpty ? [rarest] : telling).prefix(Self.maximumTermCount))
         var bindings: [(any SQLiteBindable)?] = []
-        let hits = terms.enumerated().map { index, term in
-            bindings.append("\"\(term)\"" + (index == terms.count - 1 ? "*" : ""))
-            return "SELECT rowid, \(index), -bm25(passageSearch) FROM passageSearch WHERE passageSearch MATCH ?"
+        let hits = words.enumerated().map { position, index in
+            bindings.append(expressions[index])
+            let weight = log(1 + (passageCount - counts[index] + 0.5) / (counts[index] + 0.5))
+            return "SELECT rowid, \(position), \(weight) FROM passageSearch WHERE passageSearch MATCH ?"
         }.joined(separator: " UNION ALL ")
         if let readingIDs { bindings.append(Self.jsonArray(readingIDs)) }
         bindings.append(includingPartial ? limit + Self.partialMatchLimit : limit)
-        let weights = [TextReading.Part.title, .frontWindow, .elsewhere]
+        let parts = [TextReading.Part.title, .frontWindow, .elsewhere]
             .map { "WHEN \($0.rawValue) THEN \($0.weight)" }.joined(separator: " ")
+        let wordCount = words.indices.map { "MAX(scored.words >> \($0) & 1)" }.joined(separator: " + ")
+        let leading = includingPartial ? min(Self.leadingTermCount, words.count) : 1
         return try database.query(
             """
-            WITH hit(passageID, term, score) AS MATERIALIZED (\(hits)),
-            found(readingID, position, term, score) AS MATERIALIZED (
-                SELECT use.readingID, use.position, hit.term, hit.score * CASE use.part \(weights) END
-                FROM hit JOIN readingPassage AS use ON use.passageID = hit.passageID
-                \(readingIDs == nil ? "" : "WHERE use.readingID IN (SELECT value FROM json_each(?))")
+            WITH hit(passageID, word, weight) AS MATERIALIZED (\(hits)),
+            candidate(readingID) AS MATERIALIZED (
+                SELECT DISTINCT use.readingID FROM hit JOIN readingPassage AS use ON use.passageID = hit.passageID
+                WHERE hit.word < \(leading)
+                \(readingIDs == nil ? "" : "AND use.readingID IN (SELECT value FROM json_each(?))")
             ),
-            place(readingID, score) AS (SELECT readingID, SUM(score) FROM found GROUP BY readingID, position)
-            SELECT held.readingID, held.termCount, best.score
-            FROM (SELECT readingID, COUNT(DISTINCT term) AS termCount FROM found GROUP BY readingID) AS held
-            JOIN (SELECT readingID, MAX(score) AS score FROM place GROUP BY readingID) AS best ON best.readingID = held.readingID
-            \(includingPartial ? "" : "WHERE held.termCount = \(terms.count)")
-            ORDER BY held.termCount = \(terms.count) DESC, best.score DESC, held.readingID DESC LIMIT ?
+            place(readingID, passageID, part) AS MATERIALIZED (
+                SELECT use.readingID, use.passageID, use.part
+                FROM candidate JOIN readingPassage AS use ON use.readingID = candidate.readingID
+            ),
+            scored(passageID, words, score) AS MATERIALIZED (
+                SELECT hit.passageID, SUM(1 << hit.word),
+                    SUM(hit.weight) / (0.25 + 0.75 * (SELECT LENGTH(text) FROM passage WHERE id = hit.passageID) / \(Self.typicalPassageLength))
+                FROM hit WHERE hit.passageID IN (SELECT passageID FROM place) GROUP BY hit.passageID
+            )
+            SELECT place.readingID, \(wordCount) AS wordCount, MAX(scored.score * CASE place.part \(parts) END) AS score
+            FROM place JOIN scored ON scored.passageID = place.passageID
+            GROUP BY place.readingID \(includingPartial ? "" : "HAVING wordCount = \(words.count)")
+            ORDER BY wordCount = \(words.count) DESC, score DESC, place.readingID DESC LIMIT ?
             """,
             bindings
-        ) { ($0.integer(0), Int($0.integer(1))) }
+        ) { ($0.integer(0), isEveryWordSomewhere && Int($0.integer(1)) == words.count) }
     }
 
     /// The moment each reading stands for: the last frame that showed it, or the frame at
@@ -885,6 +920,14 @@ actor Library {
 
     /// The constant of reciprocal rank fusion: how quickly a list's vote falls with position.
     private static let fusionOffset = 60
+    /// The length of a passage, in characters, at which its length neither raises nor lowers its score.
+    private static let typicalPassageLength = 600.0
+    /// A word found in more than this share of all passages is too common to tell readings apart.
+    private static let commonWordShare = 0.1
+    /// How many words of a query are followed to their readings; of a longer query, the rarest.
+    private static let maximumTermCount = 60
+    /// How many of the query's rarest words bring in readings that hold only some of the words.
+    private static let leadingTermCount = 3
     /// How many readings holding only some of the query's words take part in the merge.
     private static let partialMatchLimit = 100
     /// How many readings come in through passages close in meaning.

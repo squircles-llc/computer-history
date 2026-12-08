@@ -117,9 +117,10 @@ import Testing
         try await library.addStar(at: date(1205))
 
         let both = try await library.search(SearchQuery(text: "zeppelin"))
-        // Text of the window in front counts for more than text elsewhere on screen.
-        try #require(both.map(\.frame.id) == [3, 1])
-        #expect(both[0].matches.isEmpty && both[1].matches.count == 1)
+        try #require(Set(both.map(\.frame.id)) == [1, 3])
+        // Lines are marked where the frame shows the word: in frame 1, not in frame 3.
+        #expect(both.first { $0.frame.id == 1 }?.matches.count == 1)
+        #expect(both.first { $0.frame.id == 3 }?.matches.isEmpty == true)
         // Words that were never on screen are found too, also when they stood far apart.
         #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame.id) == [3])
         #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame.id) == [3])

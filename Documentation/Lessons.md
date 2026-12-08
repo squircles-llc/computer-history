@@ -70,3 +70,6 @@ What was learned while building, that the next change should not have to learn a
 - **Offscreen renders cannot show glass or backdrop layers.** `TimelineStripPreviewTests` images lack the bars. To see glass, put a scratch window on screen at floating level and capture that region.
 - **Walkthrough coordinates are in points**, from the screen's frame, not from a screenshot's pixels.
 - **Two "Settings…" items exist** (main menu and status menu); tests query the status item's own menu.
+- `fittingSize` lays the view out. Called on a view while a layout pass is under way, AppKit logs "It's not legal to call -layoutSubtreeIfNeeded on a view which is already being laid out". A size that is asked for at any time is measured once, when the view's content is built.
+- FTS5's `bm25()` is computed per row returned, and a query of many common words returns most of the table once per word. Copying those rows into a common table expression and following each to the rows that refer to it costs more than the search itself. Count each word's rows first (that is fast), leave out the words that are nearly everywhere, and start from the rarest.
+- A full-text match with `rowid IN (subquery)` runs the match again for each row of the subquery. It is not a way to restrict a match to some rows.

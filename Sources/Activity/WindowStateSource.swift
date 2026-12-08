@@ -5,12 +5,6 @@ import Synchronization
 /// Reports every window on screen, and which of them is in front. Safe to call from any
 /// thread.
 nonisolated final class WindowStateSource: StateSource {
-    private static let browserBundleIDs: Set<String> = [
-        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
-        "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser", "com.microsoft.edgemac",
-        "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "com.kagi.kagimacOS",
-    ]
-
     let kinds: Set<String> = [SpanRecord.windowKind]
 
     /// What the front window was last found to show, reused while the same window keeps
@@ -54,10 +48,9 @@ nonisolated final class WindowStateSource: StateSource {
                 isFront: isFront
             )
             if isFront, AXIsProcessTrusted() {
-                let isBrowser = Self.browserBundleIDs.contains(application.bundleID)
                 (value.url, value.document) = cachedContent.withLock { cached in
                     if let cached, cached.windowID == id, cached.title == title { return (cached.url, cached.document) }
-                    let content = content(ofFocusedWindowOf: pid, isBrowser: isBrowser)
+                    let content = content(ofFocusedWindowOf: pid)
                     cached = (id, title, content.url, content.document)
                     return content
                 }
@@ -87,31 +80,42 @@ nonisolated final class WindowStateSource: StateSource {
         return found ? display : CGMainDisplayID()
     }
 
-    /// What the focused window of an app shows: the file it names as its document, and in
-    /// a browser the web page, found by walking the window's accessibility tree.
-    private func content(ofFocusedWindowOf pid: pid_t, isBrowser: Bool) -> (url: String?, document: String?) {
+    /// What the focused window of an app shows: the file it names as its document, and the
+    /// address of the web page in it, if it holds one.
+    private func content(ofFocusedWindowOf pid: pid_t) -> (url: String?, document: String?) {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.25)
         guard let window = attribute(kAXFocusedWindowAttribute, of: application) else { return (nil, nil) }
         let document = attribute(kAXDocumentAttribute, of: window as! AXUIElement) as? String
-        return (isBrowser ? browserURL(in: window as! AXUIElement) : nil, document.flatMap { $0.isEmpty ? nil : $0 })
+        return (pageAddress(in: window as! AXUIElement), document.flatMap { $0.isEmpty ? nil : $0 })
     }
 
-    private func browserURL(in window: AXUIElement) -> String? {
+    /// The address of the first web page found in a window. Every web engine presents a
+    /// page as an element with the web area role that carries its address, so this needs
+    /// no list of browsers and also finds the page of an app that is built on a web view.
+    /// The search goes level by level and gives up after `searchLimit` elements; each
+    /// element costs one message to its app.
+    private func pageAddress(in window: AXUIElement) -> String? {
+        let names = [kAXRoleAttribute, kAXChildrenAttribute, "AXURL"] as CFArray
         var queue = [window]
         var visited = 0
-        while !queue.isEmpty, visited < 400 {
+        while !queue.isEmpty, visited < Self.searchLimit {
             let element = queue.removeFirst()
             visited += 1
-            if attribute(kAXRoleAttribute, of: element) as? String == "AXWebArea" {
-                return (attribute("AXURL", of: element) as? URL)?.absoluteString
+            var values: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success,
+                  let values = values as? [AnyObject], values.count == 3 else { continue }
+            if values[0] as? String == "AXWebArea" {
+                return (values[2] as? URL)?.absoluteString
             }
-            if let children = attribute(kAXChildrenAttribute, of: element) as? [AXUIElement] {
+            if let children = values[1] as? [AXUIElement] {
                 queue.append(contentsOf: children)
             }
         }
         return nil
     }
+
+    private static let searchLimit = 400
 
     private func attribute(_ name: String, of element: AXUIElement) -> AnyObject? {
         var value: AnyObject?
