@@ -72,6 +72,19 @@ import Testing
             forFrame: 1
         )
         try await library.setTextState(.read, forFrame: 1)
+
+        // Sound recorded across the moment, with something said in it, and the microphone.
+        let sound = try await library.beginSound(at: date(80))
+        try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
+        let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        try await library.setSpeech(
+            [HeardSpeech(track: .microphone, startDate: date(96), endDate: date(103), text: "Let's ship the timeline fix today.")],
+            forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read
+        )
+        try await library.insert(span(
+            SoundStateSource.recordedMicrophoneKind, from: 80, to: nil, identifier: "BuiltInMicrophoneDevice",
+            value: #"{"name":"MacBook Pro Microphone","transport":"builtIn"}"#
+        ))
     }
 
     @Test func theLibraryGivesEverythingHeldAboutAMoment() async throws {
@@ -95,6 +108,10 @@ import Testing
             InputEventRecorder.clickKind, InputEventRecorder.typedTextKind, InputEventRecorder.keyPressKind, InputEventRecorder.clipboardKind,
         ])
         #expect(moment.stars == [date(101)])
+        // The sound that holds the moment, and what was said around it.
+        #expect(moment.sounds.map(\.textState) == [.read])
+        #expect(moment.speech.map(\.track) == [.microphone])
+        #expect(moment.speech.first?.text.passages.map(\.text).joined() == "Let's ship the timeline fix today.")
 
         // A moment before anything was recorded has no frame after it either way, and says so.
         let empty = try makeLibrary()
@@ -123,6 +140,11 @@ import Testing
         // A time found by asking is approximate, and says so.
         #expect(section("Mac")?.rows.first { $0.label == "Power" }?.value == "Battery")
         #expect(value("Not Recorded", "Input and Window Text") == "Not allowed in Privacy & Security")
+        #expect(value("Sound", "Recorded From") == "MacBook Pro Microphone")
+        #expect(section("Sound")?.rows.last?.value == "“Let's ship the timeline fix today.”")
+        #expect(section("Sound")?.rows.last?.detail == "Heard by the microphone")
+        // What sound capture reports is shown there, not among the Mac's states.
+        #expect(section("Other") == nil)
 
         // Nothing on record: unknown is shown as unknown.
         let empty = MomentDescription(try await library.moment(at: date(-1000)))

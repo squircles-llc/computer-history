@@ -1568,8 +1568,25 @@ actor Library {
             windowText = MomentRecord.WindowText(span: span, text: text, isTruncated: value.isTruncated ?? false)
         }
         let surroundings = DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach))
+        // A sound still being recorded has no end yet; it holds the moment if it began before.
+        let sounds = try database.query(
+            "SELECT id, startDate, endDate, textState FROM sound WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?) ORDER BY startDate",
+            [date, date]
+        ) { row in
+            let start = row.date(1)
+            return MomentRecord.Sound(
+                id: row.integer(0), interval: DateInterval(start: start, end: max(start, row.isNull(2) ? date : row.date(2))),
+                textState: TextState(rawValue: row.integer(3)) ?? .notRead
+            )
+        }
+        let speech = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.speechKind]).compactMap { span in
+            guard let value = try? JSONDecoder().decode(SpeechValue.self, from: Data(span.value.utf8)),
+                  let text = try Self.reading(id: value.reading, in: database) else { return nil as MomentRecord.Speech? }
+            return MomentRecord.Speech(span: span, track: span.identifier.flatMap(SoundTrack.init(rawValue:)), text: text)
+        }
         return MomentRecord(
             date: date, frame: frame, spans: spans, windowText: windowText, surroundings: surroundings,
+            sounds: sounds, speech: speech,
             events: try events(from: surroundings.start, to: surroundings.end),
             stars: try starDates(from: surroundings.start, to: surroundings.end)
         )

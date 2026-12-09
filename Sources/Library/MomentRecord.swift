@@ -1,7 +1,8 @@
 import Foundation
 
 /// Everything the library holds about one moment: the frame that shows it with the text
-/// read in it, every state that held then, and what happened around it.
+/// read in it, the sound recorded then and what was said in it, every state that held
+/// then, and what happened around it.
 ///
 /// It is the one answer to "what was going on at this time", for the interface and for
 /// any other reader, so they all see the same thing.
@@ -27,6 +28,21 @@ nonisolated struct MomentRecord: Sendable, Equatable {
         let isTruncated: Bool
     }
 
+    /// A recorded sound that holds the moment.
+    struct Sound: Sendable, Equatable {
+        let id: Int64
+        let interval: DateInterval
+        /// Whether what was said in it was written down, waits to be, or could not be.
+        let textState: TextState
+    }
+
+    /// Something said around the moment, from a span of kind `speech`.
+    struct Speech: Sendable, Equatable {
+        let span: SpanRecord
+        let track: SoundTrack?
+        let text: TextReading
+    }
+
     /// The moment asked about.
     let date: Date
     /// `nil` when no frame was recorded on any display up to the moment or after it.
@@ -36,6 +52,10 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let windowText: WindowText?
     /// The stretch around the moment whose events and stars are included.
     let surroundings: DateInterval
+    /// The sounds that hold the moment; empty when none was recorded then.
+    let sounds: [Sound]
+    /// What was said within `surroundings`, in order of start.
+    let speech: [Speech]
     /// The events within `surroundings`, in order.
     let events: [EventRecord]
     /// The stars within `surroundings`.

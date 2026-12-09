@@ -112,15 +112,46 @@ struct MomentDescription: Equatable {
         }
         sections.append(Section(title: "Text", rows: textRows))
 
-        // What was done around the moment.
         let reach = Int((moment.surroundings.duration / 2).rounded())
+        let surroundingsNote = "From \(reach) seconds before to \(reach) seconds after"
+
+        // The sound recorded then, and what was said around the moment.
+        var soundRows: [Row] = []
+        for sound in moment.sounds {
+            let detail: String? = switch sound.textState {
+            case .notRead: "Not written down yet"
+            case .unreadable: "Could not be written down"
+            case .read: nil
+            }
+            soundRows.append(Row(label: "Recording", value: "Started at \(time(sound.interval.start))", detail: detail))
+        }
+        for span in moment.spans where span.kind == SoundStateSource.recordedMicrophoneKind {
+            soundRows.append(Row(label: "Recorded From", value: Self.object(span.value)?["name"] as? String ?? "Unknown", detail: since(span)))
+        }
+        for speech in moment.speech {
+            let text = speech.text.passages.map(\.text).joined(separator: " ")
+            let source = switch speech.track {
+            case .microphone: "Heard by the microphone"
+            case .system: "Played by the Mac"
+            case nil: "Source unknown"
+            }
+            soundRows.append(Row(
+                label: time(speech.span.startDate), value: "“\(Self.excerpt(text))”", detail: source,
+                fullText: Self.fullText("What Was Said", text)
+            ))
+        }
+        if !soundRows.isEmpty {
+            sections.append(Section(title: "Sound", rows: soundRows, note: moment.speech.isEmpty ? nil : "What was said: \(surroundingsNote.lowercased())"))
+        }
+
+        // What was done around the moment.
         let events = moment.events.compactMap { event in
             Self.describe(event).map { Row(label: time(event.date), value: $0.value, detail: $0.detail, fullText: $0.fullText) }
         }
         sections.append(Section(
             title: "Activity",
             rows: events.isEmpty ? [Row(label: "", value: "None recorded")] : events,
-            note: "From \(reach) seconds before to \(reach) seconds after"
+            note: surroundingsNote
         ))
 
         // The states of the Mac that held.
@@ -129,7 +160,7 @@ struct MomentDescription: Equatable {
         for span in moment.spans {
             switch span.kind {
             case SpanRecord.windowKind, WindowContentSource.kind, SelectionStateSource.kind, SpanRecord.unavailableKind,
-                 SystemStateSource.displayKind:
+                 SystemStateSource.displayKind, SpanRecord.speechKind, SoundStateSource.recordedMicrophoneKind:
                 continue
             default:
                 if let row = Self.describe(span, since: since(span)) { states.append(row) } else {
@@ -234,6 +265,9 @@ struct MomentDescription: Equatable {
         switch identifier {
         case Permission.screenRecording.identifier: "Screen"
         case Permission.accessibility.identifier: "Input and Window Text"
+        case SoundStateSource.soundIdentifier: "Sound"
+        case Permission.microphone.identifier: "Microphone"
+        case Permission.systemAudio.identifier: "System Audio"
         case "activity": "Recording"
         case let identifier?: identifier
         case nil: "Unknown"
@@ -245,6 +279,9 @@ struct MomentDescription: Equatable {
         case "permissionMissing": "Not allowed in Privacy & Security"
         case "paused": "Paused"
         case "notRunning": "Computer History was not running"
+        case "turnedOff": "Audio Capture was off"
+        case "excludedApp": "An excluded app was using a microphone"
+        case "noInputDevice": "No microphone"
         case let reason?: reason
         case nil: "Reason unknown"
         }
