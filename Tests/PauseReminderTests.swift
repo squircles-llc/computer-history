@@ -48,11 +48,10 @@ import Testing
 
 /// The setting in Settings, General. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-@MainActor @Suite struct GeneralSettingsPreviewTests {
+@MainActor @Suite(.temporaryFolder) struct GeneralSettingsPreviewTests {
     @Test func preview() async throws {
         guard PreviewImage.directory != nil else { return }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "GeneralSettingsPreviewTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "GeneralSettingsPreviewTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsPreviewTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())

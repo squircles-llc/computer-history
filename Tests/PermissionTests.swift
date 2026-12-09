@@ -5,7 +5,7 @@ import Testing
 /// The permissions the app asks for: how they are named, how a change is noticed, and
 /// the pane in Settings that shows them. Images go to the preview folder when one is
 /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-@MainActor @Suite struct PermissionTests {
+@MainActor @Suite(.temporaryFolder) struct PermissionTests {
     @Test func theNamesAreThoseSystemSettingsShows() {
         // Every name is found in the system's bundles; none is a key given back for want of it.
         let names = Permission.allCases.compactMap(\.settingsName)
@@ -58,8 +58,7 @@ import Testing
     }
 
     @Test func thePaneSaysWhatIsAllowed() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "PermissionTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
         for (name, granted) in [("missing", Set<Permission>([.screenRecording, .microphone])), ("allowed", Set(Permission.allCases))] {
@@ -82,10 +81,9 @@ import Testing
 }
 
 /// The menu bar menu, made before it is opened.
-@MainActor @Suite struct StatusMenuTests {
+@MainActor @Suite(.temporaryFolder) struct StatusMenuTests {
     @Test func theMenuIsReadyBeforeItOpensAndFollowsPermissions() throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "StatusMenuTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)")
         var granted = Set(Permission.allCases)
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)"))),
