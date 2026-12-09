@@ -3,6 +3,7 @@ import Foundation
 
 /// FastSAM-s, a segmenter of everything in an image, used as a finder of boxes: its masks are not read.
 nonisolated enum SegmentFinder {
+    /// FastSAM's published values for prediction (its inference script and Ultralytics' FastSAM documentation).
     static let confidence: Float = 0.4
     static let overlapThreshold: Float = 0.9
     /// Ultralytics' FastSAM moves a box edge to the image's border when it is nearer than 20 pixels, here as a share of a screen 1440 pixels high.

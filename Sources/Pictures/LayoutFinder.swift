@@ -5,7 +5,8 @@ import Foundation
 nonisolated enum LayoutFinder {
     static let classNames = ["Caption", "Footnote", "Formula", "List-item", "Page-footer", "Page-header", "Picture", "Section-header", "Table", "Text", "Title"]
     static let pictureClass = 6
-    static let confidence: Float = 0.15
+    /// Ultralytics' value when prediction is not given one.
+    static let confidence: Float = 0.25
     /// Ultralytics' value when prediction is not given one.
     static let overlapThreshold: Float = 0.5
 

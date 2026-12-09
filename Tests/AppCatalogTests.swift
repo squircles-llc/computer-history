@@ -17,12 +17,16 @@ import Testing
 
     /// A plain red square as PNG data, standing in for a saved icon.
     private func redSquare() throws -> Data {
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        // Drawn in sRGB like the app's own icons: `NSBitmapImageRep.setColor(_:atX:y:)` with a system
+        // color such as `.red` logs "Unrecognized colorspace number -1" for every pixel.
+        let context = try #require(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        for x in 0..<8 { for y in 0..<8 { bitmap.setColor(.red, atX: x, y: y) } }
-        return try #require(bitmap.representation(using: .png, properties: [:]))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        let image = try #require(context.makeImage())
+        return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
     /// An installed app is shown with its own icon, and that look ends up in the library,
