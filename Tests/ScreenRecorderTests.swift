@@ -37,10 +37,10 @@ struct ScreenRecorderTests {
                     let (size, mark, fails) = state.withLock { ($0.sizes[id] ?? (400, 300), $0.marks[id] ?? 0, $0.failing.contains(id)) }
                     if fails { throw Refused() }
                     // Each mark is a block of 2,000 pixels in another place: enough to keep the frame.
-                    return TestImages.screenImage(width: size.0, height: size.1) { context in
+                    return try ScreenImage(TestImages.screenImage(width: size.0, height: size.1) { context in
                         context.setFillColor(.black)
                         context.fill(CGRect(x: 0, y: mark * 10, width: 200, height: mark == 0 ? 0 : 10))
-                    }
+                    })
                 }
             }
         }

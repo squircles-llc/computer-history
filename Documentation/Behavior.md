@@ -65,8 +65,10 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 - The lock screen and the login window are recorded.
 - Recording does not silence notifications.
+- While recording, the menu bar's screen-capture indicator is on steadily; it does not blink with each image.
+- Frames show no pointer.
 - An idle screen stores nothing: no frames, no encoding, no text recognition. It costs one image of each display every capture interval and one comparison with the last kept frame.
-- A frame is kept once 1000 pixels differ from the last kept frame outside the menu bar.
+- Every state the screen settles in is kept, however small the change: one typed character in a small font, a ticked box, a changed digit. Outside the menu bar, a change of at least 250 square points (about a word) is kept at once; a smaller one is kept once it has been there in three images in a row (4 s). What keeps changing in place without settling (an insertion point that blinks, a spinner) is not kept on its own.
 - Excluded apps and this app's own windows are in no frame.
 - No temporary image files. A kept frame is converted once, to the encoder's format, and goes to the encoder without further copies.
 - Text is stored once per distinct screen content.

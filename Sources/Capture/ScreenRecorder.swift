@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 import OSLog
 
-/// Takes an image of every display at the capture interval and passes on the ones that
-/// differ noticeably from the last one passed on.
+/// Takes an image of every display at the capture interval and passes on the ones its
+/// display's change filter keeps.
 ///
 /// Each display has at most one image being taken at a time: when one is slow, the
 /// display's next turns are skipped, not queued. An image that does not arrive within the
@@ -31,7 +31,7 @@ actor ScreenRecorder {
     private var round = 0
 
     /// - Parameters:
-    ///   - sink: Receives every noticeably changed frame.
+    ///   - sink: Receives every kept frame.
     ///   - onInterruption: Called when an image could not be taken, for example because a display went away.
     ///   - displays: Lists the displays to take images of.
     init(
@@ -53,7 +53,7 @@ actor ScreenRecorder {
         let found = try await displays(configuration)
         guard round == self.round else { return }
         if converter == nil { converter = FrameConverter() }
-        targets = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Target(display: $0, changeFilter: ChangeFilter(menuBarHeight: $0.menuBarHeight))) })
+        targets = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Target(display: $0, changeFilter: ChangeFilter(menuBarHeight: $0.menuBarHeight, scale: $0.scale))) })
         do {
             for display in found {
                 targets[display.id]?.isTakingImage = true
@@ -96,7 +96,7 @@ actor ScreenRecorder {
             targets[displayID]?.isTakingImage = true
             let limit = imageTimeLimit
             begun[displayID] = Task(priority: .utility) { [weak self] in
-                let result: Result<CGImage, any Error>
+                let result: Result<ScreenImage, any Error>
                 do { result = .success(try await TimeLimit.run(limit, target.display.takeImage)) } catch { result = .failure(error) }
                 await self?.receive(result, of: displayID, round: round)
             }
@@ -104,7 +104,7 @@ actor ScreenRecorder {
         return begun
     }
 
-    private func receive(_ result: Result<CGImage, any Error>, of displayID: CGDirectDisplayID, round: Int) {
+    private func receive(_ result: Result<ScreenImage, any Error>, of displayID: CGDirectDisplayID, round: Int) {
         guard round == self.round else { return }
         do {
             try keep(try result.get(), of: displayID)
@@ -116,14 +116,12 @@ actor ScreenRecorder {
         }
     }
 
-    /// Passes the image on when it differs enough from the last one passed on.
-    private func keep(_ image: CGImage, of displayID: CGDirectDisplayID) throws {
+    /// Passes the image on when the display's change filter keeps it.
+    private func keep(_ image: ScreenImage, of displayID: CGDirectDisplayID) throws {
         guard var target = targets[displayID], let converter else { return }
         target.isTakingImage = false
         defer { targets[displayID] = target }
-        // The system's image is let go of here: it is backed by a surface the size of the display.
-        let image = try ScreenImage(image)
-        guard target.changeFilter.shouldKeepFrame(image) else { return }
+        guard target.changeFilter.shouldKeep(image) else { return }
         sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: image), displayID: displayID, date: Date(), scale: target.display.scale))
     }
 }

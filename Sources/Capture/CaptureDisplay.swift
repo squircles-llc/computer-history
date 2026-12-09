@@ -7,6 +7,6 @@ nonisolated struct CaptureDisplay: Sendable {
     let scale: Double
     /// The height of the menu bar in pixels; zero where it is hidden.
     let menuBarHeight: Int
-    /// Takes one image of the display as it is now: 32 bits a pixel, in the display's own colors.
-    let takeImage: @Sendable () async throws -> CGImage
+    /// Takes one image of the display as it is now, in the display's own colors.
+    let takeImage: @Sendable () async throws -> ScreenImage
 }

@@ -65,15 +65,6 @@ final class CaptureController {
             MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
         }
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        workspaceCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] notification in
-            // A newly launched excluded app is only left out once the displays are listed again.
-            let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundleID = application?.bundleIdentifier
-            MainActor.assumeIsolated {
-                guard let self, let bundleID, self.preferences.excludedBundleIDs.contains(bundleID) else { return }
-                self.restart(after: .zero)
-            }
-        }
         workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
         }

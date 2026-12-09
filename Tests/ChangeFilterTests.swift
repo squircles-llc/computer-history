@@ -1,12 +1,14 @@
 import CoreGraphics
+import CoreText
+import Foundation
 import Testing
 @testable import App
 
 struct ChangeFilterTests {
-    /// A white screen of 400 by 300 with black rectangles, given from the top-left corner.
-    private func screen(_ rectangles: [CGRect] = []) -> ScreenImage {
+    /// A white screen of 400 by 300 with rectangles, given from the top-left corner, black unless a gray is given.
+    private func screen(_ rectangles: [CGRect] = [], gray: CGFloat = 0) -> ScreenImage {
         try! ScreenImage(TestImages.screenImage { context in
-            context.setFillColor(.black)
+            context.setFillColor(gray: gray, alpha: 1)
             for rectangle in rectangles {
                 context.fill(CGRect(x: rectangle.minX, y: 300 - rectangle.maxY, width: rectangle.width, height: rectangle.height))
             }
@@ -17,58 +19,110 @@ struct ChangeFilterTests {
         CGRect(x: x, y: y, width: width, height: height)
     }
 
-    @Test func keepsTheFirstFrameAndAFrameOfAnotherShape() {
-        var filter = ChangeFilter(menuBarHeight: 20)
-        let result1 = filter.shouldKeepFrame(screen())
-        #expect(result1)
-        let result2 = filter.shouldKeepFrame(screen())
-        #expect(!result2)
-        let result3 = filter.shouldKeepFrame(try! ScreenImage(TestImages.screenImage(width: 200, height: 100)))
-        #expect(result3)
+    /// Whether the filter keeps each of the screens, in order.
+    private func kept(_ filter: inout ChangeFilter, _ screens: [[CGRect]]) -> [Bool] {
+        screens.map { filter.shouldKeep(screen($0)) }
     }
 
-    @Test func skipsSmallChangesAndKeepsLargeOnes() {
-        var filter = ChangeFilter(menuBarHeight: 20)
-        _ = filter.shouldKeepFrame(screen())
-        // 30 × 33 = 990 pixels.
-        let result4 = filter.shouldKeepFrame(screen([rect(100, 100, 30, 33)]))
-        #expect(!result4)
-        // 40 × 25 = 1000 pixels.
-        let result5 = filter.shouldKeepFrame(screen([rect(200, 200, 40, 25)]))
-        #expect(result5)
+    @Test func keepsTheFirstFrameAndAFrameOfAnotherShape() {
+        var filter = ChangeFilter(menuBarHeight: 20, scale: 2)
+        let first = kept(&filter, [[], []])
+        #expect(first == [true, false])
+        let reshaped = filter.shouldKeep(try! ScreenImage(TestImages.screenImage(width: 200, height: 100)))
+        #expect(reshaped)
+    }
+
+    @Test func keepsALargeChangeAtOnce() {
+        // 250 square points: 1000 pixels at two pixels a point, 250 at one.
+        var retina = ChangeFilter(menuBarHeight: 0, scale: 2)
+        let under = kept(&retina, [[], [rect(100, 100, 30, 33)]])
+        #expect(under == [true, false])
+        var other = ChangeFilter(menuBarHeight: 0, scale: 2)
+        let at = kept(&other, [[], [rect(200, 200, 40, 25)]])
+        #expect(at == [true, true])
+        var standard = ChangeFilter(menuBarHeight: 0, scale: 1)
+        let atStandard = kept(&standard, [[], [rect(200, 200, 10, 25)]])
+        #expect(atStandard == [true, true])
+        // A notification, the smallest banner there is, seen in one image only: kept, and so is its going.
+        var notified = ChangeFilter(menuBarHeight: 0, scale: 1)
+        let banner = kept(&notified, [[], [rect(40, 10, 344, 64)], []])
+        #expect(banner == [true, true, true])
+    }
+
+    @Test func keepsASmallChangeOnceItPersists() {
+        // One letter typed, or a box ticked: 6 × 10 pixels, there in three images in a row.
+        var filter = ChangeFilter(menuBarHeight: 0, scale: 2)
+        let letter = rect(50, 50, 6, 10)
+        let typed = kept(&filter, [[], [letter], [letter], [letter], [letter]])
+        #expect(typed == [true, false, false, true, false])
+        // A single pixel is enough.
+        let pixel = rect(300, 200, 1, 1)
+        let dot = kept(&filter, [[letter, pixel], [letter, pixel], [letter, pixel]])
+        #expect(dot == [false, false, true])
+    }
+
+    @Test func doesNotKeepWhatKeepsChanging() {
+        var filter = ChangeFilter(menuBarHeight: 0, scale: 2)
+        _ = filter.shouldKeep(screen())
+        let caret = rect(300, 200, 4, 40)
+        // An insertion point that blinks: on in every other image, or, caught by images in
+        // step with its blinking, on in two images and off in the next two.
+        for image in 0..<40 {
+            let shown = image < 20 ? image.isMultiple(of: 2) : (image / 2).isMultiple(of: 2)
+            let keptBlink = filter.shouldKeep(screen(shown ? [caret] : []))
+            #expect(!keptBlink)
+        }
+        // One that fades: each shade is seen in two images in a row.
+        for image in 0..<24 {
+            let keptFade = filter.shouldKeep(screen([caret], gray: [0, 0.5, 1, 0.5][image / 2 % 4]))
+            #expect(!keptFade)
+        }
+        // A spinner whose spoke moves in every image: no pixel keeps its value.
+        for turn in 0..<20 {
+            let keptSpinner = filter.shouldKeep(screen([rect(200 + CGFloat(turn % 8) * 3, 100, 3, 20)]))
+            #expect(!keptSpinner)
+        }
+        // A letter typed while the spinner turns is kept once it has persisted.
+        let letter = rect(50, 50, 6, 10)
+        let typed = kept(&filter, [[letter, rect(200, 100, 3, 20)], [letter, rect(203, 100, 3, 20)], [letter, rect(206, 100, 3, 20)]])
+        #expect(typed == [false, false, true])
+    }
+
+    @Test func keepsLettersTypedOneAfterAnotherAsTheyPersist() {
+        // One letter typed between two images: the earlier letters stay as the later ones come.
+        var filter = ChangeFilter(menuBarHeight: 0, scale: 2)
+        let letters = (0..<6).map { rect(10 + CGFloat($0) * 12, 100, 8, 12) }
+        let typed = kept(&filter, [[]] + (1...6).map { Array(letters.prefix($0)) })
+        #expect(typed == [true, false, false, true, false, false, true])
+    }
+
+    /// Text in an 11-point font, drawn as a display of `scale` pixels a point draws it.
+    private func text(_ string: String, scale: CGFloat) -> ScreenImage {
+        try! ScreenImage(TestImages.screenImage(width: Int(400 * scale), height: Int(300 * scale)) { context in
+            context.scaleBy(x: scale, y: scale)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: CTFontCreateUIFontForLanguage(.system, 11, nil)!]))
+            context.textPosition = CGPoint(x: 20, y: 150)
+            CTLineDraw(line, context)
+        })
+    }
+
+    @Test(arguments: [1.0, 2.0]) func keepsOneTypedCharacterInASmallFont(scale: Double) {
+        // The smallest character there is, at the size of text in a list: a few pixels.
+        var filter = ChangeFilter(menuBarHeight: 0, scale: scale)
+        let before = text("Meeting at 10", scale: scale), after = text("Meeting at 10,", scale: scale)
+        let changed = ChangeFilter.changedPixels(from: before, to: after, below: 0, fewerThan: .max)?.count ?? 0
+        #expect(changed > 0 && changed < 100)
+        let typed = [before, after, after, after].map { filter.shouldKeep($0) }
+        #expect(typed == [true, false, false, true])
     }
 
     @Test func ignoresTheMenuBar() {
-        var filter = ChangeFilter(menuBarHeight: 20)
-        _ = filter.shouldKeepFrame(screen())
-        let result6 = filter.shouldKeepFrame(screen([rect(0, 0, 400, 20)]))
-        #expect(!result6)
-        // Only the 8 rows below the menu bar count: 100 × 8 pixels, then 200 × 8.
-        let result7 = filter.shouldKeepFrame(screen([rect(0, 0, 100, 28)]))
-        #expect(!result7)
-        let result8 = filter.shouldKeepFrame(screen([rect(0, 0, 200, 28)]))
-        #expect(result8)
-    }
-
-    @Test func addsUpSlowChangesButNotOneThatComesAndGoes() {
-        var filter = ChangeFilter(menuBarHeight: 0)
-        _ = filter.shouldKeepFrame(screen())
-        // A blinking insertion point never adds up.
-        for blink in 0..<50 {
-            let result9 = filter.shouldKeepFrame(screen(blink.isMultiple(of: 2) ? [rect(300, 200, 4, 40)] : []))
-            #expect(!result9)
-        }
-        // Letters typed one after another do: each is 300 pixels, and no image differs
-        // from the one before it by more than that.
-        var letters: [CGRect] = []
-        var keptAfter: Int?
-        for letter in 0..<5 where keptAfter == nil {
-            letters.append(rect(10 + CGFloat(letter) * 20, 100, 10, 30))
-            if filter.shouldKeepFrame(screen(letters)) { keptAfter = letter + 1 }
-        }
-        #expect(keptAfter == 4)
-        // The count starts again from the frame that was kept.
-        let result10 = filter.shouldKeepFrame(screen(letters + [rect(200, 100, 10, 30)]))
-        #expect(!result10)
+        var filter = ChangeFilter(menuBarHeight: 20, scale: 2)
+        _ = filter.shouldKeep(screen())
+        let inMenuBar = kept(&filter, [[rect(0, 0, 400, 20)], [rect(0, 0, 400, 20)], [rect(0, 0, 400, 20)]])
+        #expect(inMenuBar == [false, false, false])
+        // One row below the menu bar, the same change counts: 400 pixels, a small change.
+        let below = kept(&filter, [[rect(0, 0, 400, 21)], [rect(0, 0, 400, 21)], [rect(0, 0, 400, 21)]])
+        #expect(below == [false, false, true])
     }
 }

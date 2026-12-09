@@ -26,6 +26,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 - `[owner]` AppKit over SwiftUI "unless SwiftUI has evident advantage".
 - `[owner]` Adopt the design principles of macOS 26 and 27 around Liquid Glass. `Documentation/LiquidGlass.md` holds what Apple's guidance says and how this app applies it.
 - `[owner]` "Feel free to use private APIs." Try the public way first. Look private classes and functions up by name, keep a fallback for when they are missing, and record the use in `Documentation/Lessons.md`.
+- Where a fallback would be a slower or different method that stands in without anyone seeing it, there is none: the feature fails visibly and the log names the missing function.
 - `[owner]` No content cut off by nothing: "Either extend to the top and bottom where there is a visible boundary, or fade out."
 - `[owner]` For user-visible text, "check Apple Style Guide or first party bundles for the copywriting — make this a rule to follow". Note the precedent for each new string in `Documentation/Behavior.md`.
 - `[owner]` "Once you've seen the captures of the UI you can notice issues in spacing, layout, alignment, animation — basic design issues. fix them. make it aesthetic." How to capture the interface is under "Verifying the interface".
