@@ -138,9 +138,11 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && !isStarredOnly
     }
 
-    /// Lowercased words of the query, used for matching lines and building the full-text expression.
+    /// The query's words as typed, between spaces, for the word index, which splits and
+    /// folds them by its own rules: the case of a word and the characters that join a name
+    /// tell where its parts begin.
     var terms: [String] {
-        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        text.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }.map(String.init)
     }
 }
 

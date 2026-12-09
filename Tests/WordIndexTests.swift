@@ -33,24 +33,26 @@ struct WordIndexTests {
         try await library.search(SearchQuery(text: text)).map(\.frame.id)
     }
 
-    @Test func wordsAreFoundByStemWithoutAccentsAndWhileTyped() async throws {
+    @Test func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try await makeLibrary(in: directory)
         try await record(1, in: library, minutes: 0, lines: ["Three zeppelins were moored", "over the harbour"])
         try await record(2, in: library, minutes: 10, lines: ["Café menu", "Crème brûlée"])
 
-        #expect(try await found("zeppelin", in: library) == [1])
-        #expect(try await found("mooring", in: library) == [1])
+        #expect(try await found("zeppelins", in: library) == [1])
+        #expect(try await found("moored", in: library) == [1])
         #expect(try await found("zepp", in: library) == [1])
         #expect(try await found("creme brulee", in: library) == [2])
         #expect(try await found("CAFE", in: library) == [2])
         // Only the last word stands for the words that begin with it.
         #expect(try await found("zepp harbour", in: library) == [1])
         #expect(try await found("submarine", in: library).isEmpty)
+        // Words are not stemmed: another form of a word is found by meaning, not by words.
+        #expect(try await found("mooring", in: library).isEmpty)
 
-        // A line is marked by the same rules: by its stem, and by a word still being typed.
-        let moored = try await library.search(SearchQuery(text: "mooring"))
+        // A line is marked by the same rules: by the word, and by a word still being typed.
+        let moored = try await library.search(SearchQuery(text: "moored"))
         #expect(moored.first?.matches.count == 1)
         let both = try await library.search(SearchQuery(text: "zeppelins harb"))
         #expect(both.first?.matches.count == 2)
@@ -58,6 +60,49 @@ struct WordIndexTests {
         let some = try await library.search(SearchQuery(text: "zeppelins submarine"))
         #expect(some.map(\.frame.id) == [1])
         #expect(some.first?.matches.isEmpty == true)
+    }
+
+    @Test func textWithoutSpacesAndPartsOfIdentifiersAreFound() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try await makeLibrary(in: directory)
+        try await record(1, in: library, minutes: 0, lines: ["天鹅座分子云复合体是银河系中的巨大分子云"])
+        try await record(2, in: library, minutes: 10, lines: ["東京タワーの近くに住んでいます"])
+        try await record(3, in: library, minutes: 20, lines: ["한국어 형태소 분석기", "document.getElementById(name)"])
+        try await record(4, in: library, minutes: 30, lines: ["The HTTPServer listens on utf8Port", "Swift言語のガイド"])
+        try await record(5, in: library, minutes: 40, lines: ["set bom_sniffing and raw-output0"])
+        try await record(6, in: library, minutes: 50, lines: ["set bom-sniffing and raw_output0"])
+
+        // Chinese, Japanese and Korean have no spaces between words: a part of a line is found.
+        #expect(try await found("分子云", in: library) == [1])
+        #expect(try await found("银河系", in: library) == [1])
+        #expect(try await found("タワー", in: library) == [2])
+        #expect(try await found("形态", in: library).isEmpty)
+        #expect(try await found("분석", in: library) == [3])
+        // The character being typed stands for the pairs it begins, and a change of script separates words.
+        #expect(try await found("東", in: library) == [2])
+        #expect(try await found("swift", in: library) == [4])
+        #expect(try await found("言語", in: library) == [4])
+        // A part of an identifier is found, and the whole of it.
+        #expect(try await found("ElementById", in: library) == [3])
+        #expect(try await found("getelementbyid", in: library) == [3])
+        #expect(try await found("server", in: library) == [4])
+        #expect(try await found("utf8port", in: library) == [4])
+        #expect(try await found("port", in: library) == [4])
+        // A name joined by other characters is found whole, as typed, and by its parts.
+        #expect(try await found("bom_sniffing", in: library) == [5, 6])
+        #expect(try await found("bom-sniffing", in: library) == [6, 5])
+        #expect(try await found("raw-output0", in: library) == [5, 6])
+        #expect(try await found("sniffing", in: library).sorted() == [5, 6])
+        // While a name is typed, its whole and its last part are what is being typed.
+        #expect(try await found("getElem", in: library) == [3])
+        #expect(try await found("bom_sni", in: library) == [5, 6])
+        let typing = try await library.search(SearchQuery(text: "raw-outp"))
+        #expect(typing.first?.matches.count == 1)
+
+        // The line is marked where the frame holds the whole of the query.
+        let marked = try await library.search(SearchQuery(text: "分子云"))
+        #expect(marked.first?.matches.count == 1)
     }
 
     @Test func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {

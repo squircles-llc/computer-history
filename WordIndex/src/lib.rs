@@ -4,10 +4,13 @@
 //! a query's words by BM25. It stores no text: it can always be made again from the
 //! passages, so a folder that cannot be read is removed and built anew by the caller.
 //!
-//! Two fields hold a passage's words. `text` holds each word's stem. `prefix` holds
-//! every prefix of every stem, so that the last word of a query, still being typed, is
-//! one term like any other and the engine can skip passages that cannot reach the best
-//! results.
+//! Two fields hold a passage's words. `text` holds each word. `prefix` holds every prefix
+//! of every word, so that the last word of a query, still being typed, is one term like
+//! any other and the engine can skip passages that cannot reach the best results.
+//!
+//! Words are not stemmed. A passage's language is not known, and one language's rules
+//! applied to every language join words that are not related; this is Lucene's standard
+//! analysis for text of unknown language. Other forms of a word are found by meaning.
 
 use std::collections::BTreeSet;
 use std::ffi::{c_char, CStr};
@@ -19,18 +22,16 @@ use tantivy::collector::{DocSetCollector, TopDocs};
 use tantivy::directory::MmapDirectory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
-use tantivy::tokenizer::{
-    AsciiFoldingFilter, Language, LowerCaser, RemoveLongFilter, SimpleTokenizer, Stemmer, TextAnalyzer, Token,
-    TokenFilter, TokenStream, Tokenizer,
-};
+use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, Term};
 
 /// The design of the index: its fields and how text becomes terms. A folder written
 /// with another number is not opened.
-const DESIGN: &str = "1";
+const DESIGN: &str = "2";
 const DESIGN_FILE: &str = "design";
-/// Words longer than this are left out: they are not words anyone types.
-const LONGEST_WORD: usize = 64;
+/// Longest word, in characters. A longer run of letters and digits is cut into pieces of
+/// this length, as Lucene's standard tokenizer does.
+const LONGEST_WORD: usize = 255;
 /// Memory the writer may use before it writes a segment.
 const WRITER_MEMORY: usize = 20 << 20;
 /// Segments are searched side by side on at most this many threads.
@@ -42,6 +43,162 @@ pub struct WordIndex {
     identifier: Field,
     text: Field,
     prefix: Field,
+}
+
+/// Whether a character is written in Chinese, Japanese or Korean script: Han, kana or
+/// Hangul. These scripts put no spaces between words.
+fn is_east_asian(character: char) -> bool {
+    matches!(character as u32,
+        // Han: radicals, iteration and closing marks, ideographs and their extensions.
+        0x2E80..=0x2FDF | 0x3005..=0x3007 | 0x3021..=0x3029 | 0x3038..=0x303B | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        | 0xF900..=0xFAFF | 0x20000..=0x323AF
+        // Hiragana and katakana, with their half-width forms and supplements.
+        | 0x3041..=0x309F | 0x30A0..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F | 0x1B000..=0x1B16F
+        // Hangul syllables and letters, with their half-width forms.
+        | 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xFFA0..=0xFFDC)
+}
+
+/// Splits text into words as Lucene's standard analysis does, for text of any language:
+/// - a word is a run of letters and digits; any other character separates words;
+/// - Chinese, Japanese and Korean put no spaces between words, so a run of their
+///   characters gives every pair of neighbouring characters, and a lone character gives
+///   itself (Lucene's `CJKBigramFilter`, as in Elasticsearch's `cjk` analyzer);
+/// - a word whose parts are joined by a change of case or between letters and digits
+///   also gives each part, after the whole word, and text between spaces whose words are
+///   joined by other characters (`bom_sniffing`, `raw-output0`) also gives the whole of
+///   it, before its words (Elasticsearch's `word_delimiter_graph` after a whitespace
+///   tokenizer, with `preserve_original`), so that a name is found whole or by a part.
+#[derive(Clone, Default)]
+struct Words;
+
+/// The words of one text, made at once.
+struct WordStream {
+    tokens: Vec<Token>,
+    next: usize,
+}
+
+impl TokenStream for WordStream {
+    fn advance(&mut self) -> bool {
+        self.next += 1;
+        self.next <= self.tokens.len()
+    }
+
+    fn token(&self) -> &Token {
+        &self.tokens[self.next - 1]
+    }
+
+    fn token_mut(&mut self) -> &mut Token {
+        &mut self.tokens[self.next - 1]
+    }
+}
+
+impl Tokenizer for Words {
+    type TokenStream<'a> = WordStream;
+
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> WordStream {
+        let mut tokens = Vec::new();
+        let mut start = None;
+        for (place, character) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+            match (start, character.is_whitespace()) {
+                (None, false) => start = Some(place),
+                (Some(from), true) => {
+                    joined(&mut tokens, text, from, place);
+                    runs(&mut tokens, text, from, place);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        WordStream { tokens, next: 0 }
+    }
+}
+
+/// Text between spaces whose words are joined by other characters: the whole of it, without
+/// what stands before its first word and after its last, unless it holds Chinese, Japanese
+/// or Korean, whose sentences have no spaces, or is longer than a word may be.
+fn joined(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    let chunk = &text[start..end];
+    let Some(first) = chunk.find(char::is_alphanumeric) else { return };
+    let last = chunk.rfind(char::is_alphanumeric).map_or(chunk.len(), |place| place + chunk[place..].chars().next().map_or(1, char::len_utf8));
+    let core = &chunk[first..last];
+    if core.chars().all(char::is_alphanumeric) || core.chars().any(is_east_asian) || core.chars().count() > LONGEST_WORD {
+        return;
+    }
+    push(tokens, text, start + first, start + last);
+}
+
+/// The runs of letters and digits between `start` and `end`, each as words.
+fn runs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    // The start of the run being read, and whether it is East Asian.
+    let mut run: Option<(usize, bool)> = None;
+    for (place, character) in text[start..end].char_indices().map(|(place, c)| (start + place, c)).chain(std::iter::once((end, ' '))) {
+        let kind = character.is_alphanumeric().then(|| is_east_asian(character));
+        if let Some((from, east_asian)) = run {
+            if kind != Some(east_asian) {
+                if east_asian {
+                    pairs(tokens, text, from, place);
+                } else {
+                    pieces(tokens, text, from, place);
+                }
+                run = None;
+            }
+        }
+        if run.is_none() {
+            run = kind.map(|east_asian| (place, east_asian));
+        }
+    }
+}
+
+fn push(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    let position = tokens.len();
+    tokens.push(Token { offset_from: start, offset_to: end, position, text: text[start..end].to_owned(), position_length: 1 });
+}
+
+/// A run of Chinese, Japanese or Korean characters: every pair of neighbours.
+fn pairs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    let mut places: Vec<usize> = text[start..end].char_indices().map(|(place, _)| start + place).collect();
+    places.push(end);
+    if places.len() == 2 {
+        push(tokens, text, start, end);
+    }
+    for window in places.windows(3) {
+        push(tokens, text, window[0], window[2]);
+    }
+}
+
+/// A run of letters and digits in other scripts: the word in pieces of at most
+/// `LONGEST_WORD` characters, each followed by its parts.
+fn pieces(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    let mut places: Vec<usize> = text[start..end].char_indices().map(|(place, _)| start + place).step_by(LONGEST_WORD).collect();
+    places.push(end);
+    for piece in places.windows(2) {
+        push(tokens, text, piece[0], piece[1]);
+        parts(tokens, text, piece[0], piece[1]);
+    }
+}
+
+/// The parts of a word joined by a change of case (`camelCase`, `HTTPServer`) or between
+/// letters and digits (`utf8`), when it has more than one.
+fn parts(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+    let characters: Vec<(usize, char)> = text[start..end].char_indices().map(|(place, c)| (start + place, c)).collect();
+    let mut cuts = vec![start];
+    for index in 1..characters.len() {
+        let (before, here) = (characters[index - 1].1, characters[index].1);
+        let after = characters.get(index + 1).map(|(_, c)| *c);
+        let lower_to_upper = before.is_lowercase() && here.is_uppercase();
+        let upper_to_word = before.is_uppercase() && here.is_uppercase() && after.is_some_and(char::is_lowercase);
+        let letter_to_digit = before.is_alphabetic() != here.is_alphabetic();
+        if lower_to_upper || upper_to_word || letter_to_digit {
+            cuts.push(characters[index].0);
+        }
+    }
+    if cuts.len() == 1 {
+        return;
+    }
+    cuts.push(end);
+    for part in cuts.windows(2) {
+        push(tokens, text, part[0], part[1]);
+    }
 }
 
 /// Gives every prefix of each token: one character, two, and so on to the whole token.
@@ -100,33 +257,24 @@ impl<T: TokenStream> TokenStream for PrefixesStream<T> {
     }
 }
 
-/// Text to stems: split where a character is not a letter or a digit, lower case,
-/// accents removed, English stemming.
-fn stems() -> TextAnalyzer {
-    TextAnalyzer::builder(SimpleTokenizer::default())
-        .filter(RemoveLongFilter::limit(LONGEST_WORD))
-        .filter(LowerCaser)
-        .filter(AsciiFoldingFilter)
-        .filter(Stemmer::new(Language::English))
-        .build()
+/// Text to words: split by `Words`, lower case, accents removed.
+fn word_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).build()
 }
 
-fn stem_prefixes() -> TextAnalyzer {
-    TextAnalyzer::builder(SimpleTokenizer::default())
-        .filter(RemoveLongFilter::limit(LONGEST_WORD))
-        .filter(LowerCaser)
-        .filter(AsciiFoldingFilter)
-        .filter(Stemmer::new(Language::English))
-        .filter(Prefixes)
-        .build()
+fn prefix_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).filter(Prefixes).build()
 }
 
-fn stems_of(text: &str) -> Vec<String> {
-    let mut analyzer = stems();
+/// The words of a query, each with whether it is still being typed: when the last word
+/// is, so is every word that reaches the end of the text (the whole of a name and its
+/// last part, for example), and the others are written in full.
+fn query_terms(text: &str, prefix: bool) -> Vec<(String, bool)> {
+    let mut analyzer = word_analyzer();
     let mut stream = analyzer.token_stream(text);
     let mut found = Vec::new();
     while let Some(token) = stream.next() {
-        found.push(token.text.clone());
+        found.push((token.text.clone(), prefix && token.offset_to == text.len()));
     }
     found
 }
@@ -151,11 +299,11 @@ impl WordIndex {
                 TextFieldIndexing::default().set_tokenizer(tokenizer).set_index_option(IndexRecordOption::WithFreqs),
             )
         };
-        let text = schema.add_text_field("text", counted("stems"));
-        let prefix = schema.add_text_field("prefix", counted("stemPrefixes"));
+        let text = schema.add_text_field("text", counted("words"));
+        let prefix = schema.add_text_field("prefix", counted("wordPrefixes"));
         let mut index = Index::open_or_create(MmapDirectory::open(directory)?, schema.build())?;
-        index.tokenizers().register("stems", stems());
-        index.tokenizers().register("stemPrefixes", stem_prefixes());
+        index.tokenizers().register("words", word_analyzer());
+        index.tokenizers().register("wordPrefixes", prefix_analyzer());
         let threads = std::thread::available_parallelism().map_or(1, usize::from).min(SEARCH_THREADS);
         if threads > 1 {
             index.set_multithread_executor(threads)?;
@@ -199,20 +347,20 @@ impl WordIndex {
         Ok(found)
     }
 
-    /// One term for a stem of the text, or for a word that is still being typed.
-    fn term_query(&self, stem: &str, is_prefix: bool) -> Box<dyn Query> {
-        let term = Term::from_field_text(if is_prefix { self.prefix } else { self.text }, stem);
+    /// One term for a word of the text, or for a word that is still being typed.
+    fn term_query(&self, word: &str, is_prefix: bool) -> Box<dyn Query> {
+        let term = Term::from_field_text(if is_prefix { self.prefix } else { self.text }, word);
         Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
     }
 
     fn search(&self, words: &str, prefix: bool, limit: usize) -> tantivy::Result<Vec<u64>> {
-        let (whole, typed) = query_stems(words, prefix);
+        let (whole, typed) = query_words(words, prefix);
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-        if let Some(typed) = typed {
-            clauses.push((Occur::Should, self.term_query(&typed, true)));
+        for word in &typed {
+            clauses.push((Occur::Should, self.term_query(word, true)));
         }
-        for stem in &whole {
-            clauses.push((Occur::Should, self.term_query(stem, false)));
+        for word in &whole {
+            clauses.push((Occur::Should, self.term_query(word, false)));
         }
         if clauses.is_empty() || limit == 0 {
             return Ok(Vec::new());
@@ -227,13 +375,12 @@ impl WordIndex {
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
-        let stems = stems_of(word);
-        if stems.is_empty() || among.is_empty() {
+        let terms = query_terms(word, prefix);
+        if terms.is_empty() || among.is_empty() {
             return Ok(Vec::new());
         }
-        let last = stems.len() - 1;
         let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-            stems.iter().enumerate().map(|(place, stem)| (Occur::Must, self.term_query(stem, prefix && place == last))).collect();
+            terms.iter().map(|(term, typed)| (Occur::Must, self.term_query(term, *typed))).collect();
         let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
         clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
         let searcher = self.reader.searcher();
@@ -242,28 +389,25 @@ impl WordIndex {
     }
 }
 
-/// A query's words as they are looked up: the stems written in full, and the stem of the
-/// last word when it is still being typed.
-fn query_stems(words: &str, prefix: bool) -> (BTreeSet<String>, Option<String>) {
-    let mut stems = stems_of(words);
-    let typed = if prefix { stems.pop() } else { None };
-    let mut whole: BTreeSet<String> = stems.into_iter().collect();
-    if let Some(typed) = &typed {
-        // The word being typed covers the same word written in full.
-        whole.remove(typed);
-    }
+/// A query's words as they are looked up: the words written in full, and the words still
+/// being typed.
+fn query_words(words: &str, prefix: bool) -> (BTreeSet<String>, BTreeSet<String>) {
+    let (typed, whole): (Vec<_>, Vec<_>) = query_terms(words, prefix).into_iter().partition(|(_, typed)| *typed);
+    let typed: BTreeSet<String> = typed.into_iter().map(|(term, _)| term).collect();
+    // A word being typed covers the same word written in full.
+    let whole = whole.into_iter().map(|(term, _)| term).filter(|term| !typed.contains(term)).collect();
     (whole, typed)
 }
 
 /// Which lines of a text hold any of a query's words, by the same rules as the index.
 fn lines_holding(words: &str, prefix: bool, text: &str) -> Vec<u32> {
-    let (whole, typed) = query_stems(words, prefix);
-    let mut analyzer = stems();
+    let (whole, typed) = query_words(words, prefix);
+    let mut analyzer = word_analyzer();
     let mut found = Vec::new();
     for (number, line) in text.split('\n').enumerate() {
         let mut stream = analyzer.token_stream(line);
         while let Some(token) = stream.next() {
-            if whole.contains(&token.text) || typed.as_ref().is_some_and(|typed| token.text.starts_with(typed.as_str())) {
+            if whole.contains(&token.text) || typed.iter().any(|typed| token.text.starts_with(typed.as_str())) {
                 found.push(number as u32);
                 break;
             }
