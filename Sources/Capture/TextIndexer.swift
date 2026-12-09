@@ -17,8 +17,8 @@ actor TextIndexer {
     }
 
     private enum Command: Sendable {
-        case index(Job)
-        case readWaitingFrames(limit: Int)
+        case index(Job, round: Int)
+        case readWaitingFrames(limit: Int, round: Int)
         case drain(CheckedContinuation<Void, Never>)
     }
 
@@ -33,6 +33,8 @@ actor TextIndexer {
     private let imageProvider: FrameImageProvider?
     private let commands: AsyncStream<Command>.Continuation
     private let pendingJobCount = Atomic<Int>(0)
+    /// Raised when the frames that wait are given up: work asked for in an earlier round is not begun.
+    private let round = Atomic<Int>(0)
     private var recognizer = TextRecognizer()
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
@@ -47,10 +49,10 @@ actor TextIndexer {
         Task(priority: .utility) { [weak self] in
             for await command in stream {
                 switch command {
-                case .index(let job):
-                    await self?.index(job)
-                case .readWaitingFrames(let limit):
-                    await self?.readWaitingFrames(limit: limit)
+                case .index(let job, let round):
+                    await self?.index(job, round: round)
+                case .readWaitingFrames(let limit, let round):
+                    await self?.readWaitingFrames(limit: limit, round: round)
                 case .drain(let continuation):
                     continuation.resume()
                 }
@@ -67,18 +69,27 @@ actor TextIndexer {
     ) {
         guard pendingJobCount.load(ordering: .relaxed) < Self.maximumPendingJobCount else { return }
         pendingJobCount.add(1, ordering: .relaxed)
-        commands.yield(.index(Job(
-            frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow
-        )))
+        commands.yield(.index(
+            Job(frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow),
+            round: round.load(ordering: .relaxed)
+        ))
     }
 
     /// Reads up to `limit` stored frames that nobody has read yet, newest first. It stops
     /// as soon as a newly captured frame waits: those come first.
     nonisolated func readWaitingFrames(limit: Int) {
-        commands.yield(.readWaitingFrames(limit: limit))
+        commands.yield(.readWaitingFrames(limit: limit, round: round.load(ordering: .relaxed)))
     }
 
-    /// Returns once every frame enqueued so far has been recognized and stored.
+    /// Gives up the frames that wait to be read. They stay not read, and are read later
+    /// from their chunks. The frame in work is finished; frames enqueued from here on are
+    /// read as before. For when what waits must not hold up what comes next: quitting,
+    /// or deleting the recordings.
+    nonisolated func giveUpWaitingFrames() {
+        round.add(1, ordering: .relaxed)
+    }
+
+    /// Returns once every frame enqueued so far has been recognized and stored, or given up.
     nonisolated func drain() async {
         await withCheckedContinuation { commands.yield(.drain($0)) }
     }
@@ -87,8 +98,9 @@ actor TextIndexer {
         recognizer.usesAdditionalLanguages = usesAdditionalLanguages
     }
 
-    private func index(_ job: Job) async {
+    private func index(_ job: Job, round: Int) async {
         defer { pendingJobCount.subtract(1, ordering: .relaxed) }
+        guard round == self.round.load(ordering: .relaxed) else { return }
         do {
             guard let recognized = try await recognize({ try await $0.recognize(job.pixelBuffer) }) else {
                 try await library.setTextState(.unreadable, forFrame: job.frameID)
@@ -111,10 +123,11 @@ actor TextIndexer {
         }
     }
 
-    private func readWaitingFrames(limit: Int) async {
-        guard let imageProvider, let waiting = try? await library.framesAwaitingText(limit: limit) else { return }
+    private func readWaitingFrames(limit: Int, round: Int) async {
+        guard round == self.round.load(ordering: .relaxed), let imageProvider,
+              let waiting = try? await library.framesAwaitingText(limit: limit) else { return }
         for item in waiting {
-            guard pendingJobCount.load(ordering: .relaxed) == 0 else { return }
+            guard pendingJobCount.load(ordering: .relaxed) == 0, round == self.round.load(ordering: .relaxed) else { return }
             do {
                 let image = try await imageProvider.image(for: item.frame)
                 guard let recognized = try await recognize({ try await $0.recognize(image) }) else {

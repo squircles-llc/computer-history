@@ -235,6 +235,31 @@ import Testing
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
     }
+
+    /// Frames that wait are given up without being read, so that what waits cannot hold up
+    /// quitting; they stay not read, and are read when asked for again.
+    @Test func framesThatWaitCanBeGivenUp() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+        let indexer = TextIndexer(library: library)
+        for id in [Int64(1), 2, 3] {
+            try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 1, frameCount: 3, byteCount: 1)
+        for id in [Int64(1), 2, 3] {
+            indexer.enqueue(frameID: id, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["Frame number \(id)"]))
+        }
+        indexer.giveUpWaitingFrames()
+        await indexer.drain()
+        // The first may have been in work already; the two behind it were not begun.
+        #expect(try await library.framesAwaitingText(limit: 10).count >= 2)
+
+        // What is enqueued afterwards is read as before.
+        indexer.enqueue(frameID: 3, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["Frame number 3"]))
+        await indexer.drain()
+        #expect(try await library.framesAwaitingText(limit: 10).contains { $0.frame.id == 3 } == false)
+    }
 }
 
 @Suite struct FrameSizeTests {

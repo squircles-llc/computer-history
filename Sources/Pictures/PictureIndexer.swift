@@ -14,8 +14,8 @@ actor PictureIndexer {
     }
 
     private enum Command: Sendable {
-        case index(Job)
-        case lookAtWaitingFrames(limit: Int)
+        case index(Job, round: Int)
+        case lookAtWaitingFrames(limit: Int, round: Int)
         case drain(CheckedContinuation<Void, Never>)
     }
 
@@ -28,6 +28,8 @@ actor PictureIndexer {
     private let imageProvider: FrameImageProvider?
     private let commands: AsyncStream<Command>.Continuation
     private let pendingJobCount = Atomic<Int>(0)
+    /// Raised when the frames that wait are given up: work asked for in an earlier round is not begun.
+    private let round = Atomic<Int>(0)
     private var isPrepared = false
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
@@ -40,10 +42,10 @@ actor PictureIndexer {
         Task(priority: .utility) { [weak self] in
             for await command in stream {
                 switch command {
-                case .index(let job):
-                    await self?.index(job)
-                case .lookAtWaitingFrames(let limit):
-                    await self?.lookAtWaitingFrames(limit: limit)
+                case .index(let job, let round):
+                    await self?.index(job, round: round)
+                case .lookAtWaitingFrames(let limit, let round):
+                    await self?.lookAtWaitingFrames(limit: limit, round: round)
                 case .drain(let continuation):
                     continuation.resume()
                 }
@@ -54,22 +56,30 @@ actor PictureIndexer {
     nonisolated func enqueue(frameID: Int64, pixelBuffer: CVReadOnlyPixelBuffer) {
         guard pendingJobCount.load(ordering: .relaxed) < Self.maximumPendingJobCount else { return }
         pendingJobCount.add(1, ordering: .relaxed)
-        commands.yield(.index(Job(frameID: frameID, pixelBuffer: pixelBuffer)))
+        commands.yield(.index(Job(frameID: frameID, pixelBuffer: pixelBuffer), round: round.load(ordering: .relaxed)))
     }
 
     /// Does up to `limit` stored frames that were not looked at yet, newest first. It stops
     /// as soon as a newly captured frame waits: those come first.
     nonisolated func lookAtWaitingFrames(limit: Int) {
-        commands.yield(.lookAtWaitingFrames(limit: limit))
+        commands.yield(.lookAtWaitingFrames(limit: limit, round: round.load(ordering: .relaxed)))
     }
 
-    /// Returns once every frame enqueued so far has been done.
+    /// Gives up the frames that wait. They stay not looked at, and are done later from
+    /// their chunks. The frame in work is finished; frames enqueued from here on are done
+    /// as before.
+    nonisolated func giveUpWaitingFrames() {
+        round.add(1, ordering: .relaxed)
+    }
+
+    /// Returns once every frame enqueued so far has been done, or given up.
     nonisolated func drain() async {
         await withCheckedContinuation { commands.yield(.drain($0)) }
     }
 
-    private func index(_ job: Job) async {
+    private func index(_ job: Job, round: Int) async {
         defer { pendingJobCount.subtract(1, ordering: .relaxed) }
+        guard round == self.round.load(ordering: .relaxed) else { return }
         guard let screen = try? PixelImage(job.pixelBuffer) else {
             try? await library.setPictureState(.unreadable, forFrame: job.frameID)
             return
@@ -77,17 +87,17 @@ actor PictureIndexer {
         await store(picturesOf: screen, forFrame: job.frameID)
     }
 
-    private func lookAtWaitingFrames(limit: Int) async {
-        guard let imageProvider, (try? await prepare()) != nil,
+    private func lookAtWaitingFrames(limit: Int, round: Int) async {
+        guard round == self.round.load(ordering: .relaxed), let imageProvider, (try? await prepare()) != nil,
               let waiting = try? await library.framesAwaitingPictures(limit: limit) else { return }
         for frame in waiting {
-            guard pendingJobCount.load(ordering: .relaxed) == 0 else { return }
-            guard let image = try? await imageProvider.image(for: frame) else {
+            guard pendingJobCount.load(ordering: .relaxed) == 0, round == self.round.load(ordering: .relaxed) else { return }
+            guard let image = try? await imageProvider.image(for: frame), let screen = try? PixelImage(image) else {
                 try? await library.setPictureState(.unreadable, forFrame: frame.id)
                 continue
             }
             // When the models fail, the rest of the batch would fail the same way.
-            guard await store(picturesOf: PixelImage(image), forFrame: frame.id) else { return }
+            guard await store(picturesOf: screen, forFrame: frame.id) else { return }
         }
     }
 

@@ -102,6 +102,7 @@ final class CaptureController {
         let previous = pictureIndexer
         pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0, imageProvider: imageProvider) }
         await pipeline.setPictureIndexer(pictureIndexer)
+        previous?.giveUpWaitingFrames()
         await previous?.drain()
     }
 
@@ -125,15 +126,30 @@ final class CaptureController {
         await pipeline.seal()
     }
 
-    /// Stops capture and finishes all files, before quitting or deleting data.
-    func shutDown() async {
+    /// Stops capture and finishes all files. Frames that wait for their text or their
+    /// pictures are given up, however many there are: they are done from their chunks
+    /// after capture starts again.
+    func endCapture() async {
         restartTask?.cancel()
         await recorder.stop()
         await pipeline.seal()
-        await indexer.drain()
-        await pictureIndexer?.drain()
+        indexer.giveUpWaitingFrames()
+        pictureIndexer?.giveUpWaitingFrames()
         isTakingImages = false
         state = .paused
+    }
+
+    /// Returns once no indexer has a frame in work. After `endCapture` that is when
+    /// nothing reads or writes a frame any more.
+    func finishFrameInWork() async {
+        await indexer.drain()
+        await pictureIndexer?.drain()
+    }
+
+    /// Ends capture and waits until nothing reads or writes a frame any more, before deleting data.
+    func shutDown() async {
+        await endCapture()
+        await finishFrameInWork()
     }
 
     /// Frames stopped being stored, or are stored again, while images are taken.

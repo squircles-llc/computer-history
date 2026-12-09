@@ -58,6 +58,7 @@ What was learned while building, that the next change should not have to learn a
 - **A write whose source is a mapped page of the same file does not return.** `pwrite` from a pointer into a `MAP_SHARED` mapping of the file being written hung the process for good. Copy the bytes out of the mapping first.
 - **A mapping may be longer than its file.** `mmap` accepts a length beyond the end of the file; only reading a page that lies wholly beyond the end faults. `VectorStore` maps twice what it needs, so that the file can grow for a long time before the mapping is made again, and never reads past its count of rows.
 - **All vectors can be compared with a query without holding them in memory.** With the vectors of the passages in a mapped file and the first pass in integers, a search of 1,000,000 vectors of 768 bytes took 2.9 ms (median of 175 searches, eight threads, an M4 Max with a load average of 3.5) with 4 MB of the app's own memory; the same vectors in one block of memory compared as floating-point numbers with Accelerate on one thread took 84 ms and 768 MB. At 67,000 vectors: 0.4 ms against 5.3 ms. The two give the same passages. The first pass over one bit per number, with 20,000 rows rescored, took 6.0 ms at 1,000,000 and gave the same passages on that set. Checking the CRC-32 of all 1,000,000 rows took 38 ms with the file in the cache.
+- **Drawing an image makes Core Graphics keep a decoded copy.** `CGContext.draw` of a `CGImage` first copies the image's pixels into a block of its own (`create_image_data_handle`, in the purgeable malloc zone), and keeps the blocks of the last 32 images, emptied but still allocated. For frames of a 5120 × 2880 display that is 32 × 56 MB of address space under "Malloc Large", with no memory behind it, and 29 ms a frame for a copy nobody needs. `PixelImage` converts the image's own bytes with `vImageBuffer_InitWithCGImage` instead: 2 to 3 ms a frame, the same values, and no block left.
 
 ## AppKit and glass
 
@@ -79,7 +80,8 @@ What was learned while building, that the next change should not have to learn a
 
 ## Tests and tools
 
-- **Drain, do not sleep.** `TextIndexer.drain()` gives tests an ordered completion point; the same call makes quitting wait for pending text.
+- **Drain, do not sleep.** `TextIndexer.drain()` gives tests an ordered completion point. Quitting does not wait for what is queued: it gives the waiting frames up first (`giveUpWaitingFrames`), so the drain returns after the one frame in work.
+- **A quit sent to the bundle identifier reaches one copy only.** With more than one copy of the app running (the local build, a Debug build, a test host), `tell application id … to quit` goes to the copy launched last and the others never hear of it. A copy that is stuck exiting still counts as running. Address the copy meant: by path (`tell application "/path/to/the.app" to quit`) or by process (`NSRunningApplication(processIdentifier:)?.terminate()`). Both were tried with two copies of a small app.
 - **Do not count frames in real time, and do not retry a flaky test.** Test what the design promises (starts here, only closes in, ends at rest).
 - **Animations do not run in a window that is not shown.** Tests of transitions use an on-screen, nearly transparent window.
 - **Measure pixels, not frames.** A layout test such as `SearchPanelLayoutTests` renders a control and measures the box around its drawn pixels. Views must be in a window for Auto Layout to resolve.

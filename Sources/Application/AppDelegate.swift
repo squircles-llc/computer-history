@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
+    /// How long quitting may take. Longer than the time a frame's text may take to read.
+    private static let terminationTimeLimit: Duration = .seconds(15)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self, settingsAction: #selector(openSettings))
@@ -103,10 +105,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
-        // Finish the open movie files before exiting so no frames are lost.
+        // The open movie files are finished and the open spans are ended before exiting,
+        // so nothing recorded is lost. Then the frame an indexer has in work is let finish.
+        // Everything else that waits is given up, and the whole of it has a time limit:
+        // what is not on disk by then is found and put right at the next launch, and
+        // nothing may keep the app from quitting.
         Task {
-            await services.capture.shutDown()
-            await services.activity.shutDown()
+            _ = try? await TimeLimit.run(Self.terminationTimeLimit) { @MainActor in
+                await services.capture.endCapture()
+                await services.activity.shutDown()
+                await services.capture.finishFrameInWork()
+            }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

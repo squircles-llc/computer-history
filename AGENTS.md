@@ -55,7 +55,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 
 ## Running the app
 
-- Quit the app cleanly so open chunks are sealed: `osascript -e 'tell application id "llc.squircles.computer-history" to quit'`.
+- Quit the app cleanly so open chunks are sealed, and name the copy you mean by its path: `osascript -e 'tell application "/path/to/Computer History.app" to quit'`. A quit sent to the bundle identifier reaches only the copy launched last (`Documentation/Lessons.md`, "Tests and tools"). The app exits within 15 s of the request.
 - macOS ties the Screen Recording permission to the signing identity. The team is set in `Configuration/Local.xcconfig`, which is not checked in (see `README.md`); leave it and the other signing settings as they are.
 
 ## Verifying the interface
