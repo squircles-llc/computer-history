@@ -15,7 +15,10 @@ import Foundation
 /// fades through several shades about once a second, so images 2 s apart often catch it in
 /// the same shade twice in a row (a caret-only frame about twice a minute on a still screen
 /// with a text field in focus), and three times in a row rarely (about once in four minutes).
-nonisolated struct ChangeFilter: Sendable {
+///
+/// The last kept image is the filter's own copy (`KeptImage`); an image that is not kept is let
+/// go as soon as it is compared.
+nonisolated struct ChangeFilter {
     /// A change that covers at least this many square points outside the menu bar is kept at
     /// once: about a word of text. It is far larger than an insertion point.
     static let largeChangeArea = 250.0
@@ -33,7 +36,7 @@ nonisolated struct ChangeFilter: Sendable {
     private let menuBarHeight: Int
     /// `largeChangeArea` in pixels of this display.
     private let largeChangePixelCount: Int
-    private var lastKept: ScreenImage?
+    private var lastKept: KeptImage?
     /// For the latest images that were not kept, oldest first, the pixels in which each
     /// differed from the last kept image. A small change has few pixels, so this is small.
     private var recentChanges: [[ChangedPixel]] = []
@@ -46,17 +49,31 @@ nonisolated struct ChangeFilter: Sendable {
         largeChangePixelCount = max(1, Int((Self.largeChangeArea * scale * scale).rounded()))
     }
 
-    mutating func shouldKeep(_ image: ScreenImage) -> Bool {
+    /// The image as kept when the filter keeps it, nil when not. What is returned is the
+    /// filter's own copy, and holds this image only until the next is given to the filter.
+    mutating func keep(_ image: ScreenImage) throws -> KeptImage? {
+        // The rows below the menu bar in which the image differs from the last kept one, where the comparison counted them all.
+        var changedRows: [Int]?
         if let lastKept, let changed = Self.changedPixels(from: lastKept, to: image, below: menuBarHeight, fewerThan: largeChangePixelCount) {
             let earlier = recentChanges.suffix(Self.persistenceImageCount - 1)
             if earlier.count < Self.persistenceImageCount - 1 || Self.persisting(changed, through: earlier).isEmpty {
                 recentChanges = Array((earlier + [changed]).suffix(Self.persistenceImageCount - 1))
-                return false
+                return nil
             }
+            changedRows = changed.map { $0.offset / image.width }
         }
-        lastKept = image
+        if let lastKept, lastKept.width == image.width, lastKept.height == image.height {
+            let menuBar = 0..<min(menuBarHeight, image.height)
+            if let changedRows {
+                lastKept.replaceRows(with: image, among: Array(menuBar) + Set(changedRows).sorted())
+            } else {
+                lastKept.replaceRows(with: image, among: 0..<image.height)
+            }
+        } else {
+            lastKept = try KeptImage(image)
+        }
         recentChanges = []
-        return true
+        return lastKept
     }
 
     /// The pixels of `changed` that had the same value in each of the `earlier` images.
@@ -75,7 +92,7 @@ nonisolated struct ChangeFilter: Sendable {
 
     /// The pixels in which `new` differs from `old` below the first `top` rows, in order, or
     /// nil once there are `limit` of them. Images of different shapes differ in every pixel.
-    static func changedPixels(from old: ScreenImage, to new: ScreenImage, below top: Int, fewerThan limit: Int) -> [ChangedPixel]? {
+    static func changedPixels(from old: some ScreenPixels, to new: some ScreenPixels, below top: Int, fewerThan limit: Int) -> [ChangedPixel]? {
         guard old.width == new.width, old.height == new.height else { return nil }
         let width = new.width
         return old.withPixels { oldBytes in
@@ -86,15 +103,35 @@ nonisolated struct ChangeFilter: Sendable {
                     let oldRow = oldBase + row * old.bytesPerRow, newRow = newBase + row * new.bytesPerRow
                     // Most rows of most images are the same; those are settled without looking at pixels.
                     guard memcmp(oldRow, newRow, width * 4) != 0 else { continue }
-                    for x in 0..<width {
-                        let value = newRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self)
-                        guard oldRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) != value else { continue }
-                        changed.append(ChangedPixel(offset: row * width + x, value: value))
-                        if changed.count >= limit { return nil }
-                    }
+                    guard collectChangedPixels(from: oldRow, to: newRow, in: 0..<width, firstOffset: row * width, into: &changed, fewerThan: limit) else { return nil }
                 }
                 return changed
             }
         }
+    }
+
+    /// Adds the pixels in `columns` of a row in which `new` differs from `old`, in order,
+    /// to `changed`; false once there are `limit` of them. The span is halved until the halves
+    /// that differ are short, so most of a row with a few changed pixels is settled by
+    /// `memcmp` a span at a time instead of a pixel at a time.
+    private static func collectChangedPixels(
+        from old: UnsafeRawPointer, to new: UnsafeRawPointer, in columns: Range<Int>, firstOffset: Int,
+        into changed: inout [ChangedPixel], fewerThan limit: Int
+    ) -> Bool {
+        guard columns.count > 16 else {
+            for x in columns {
+                let value = new.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self)
+                guard old.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) != value else { continue }
+                changed.append(ChangedPixel(offset: firstOffset + x, value: value))
+                if changed.count >= limit { return false }
+            }
+            return true
+        }
+        let middle = (columns.lowerBound + columns.upperBound) / 2
+        func collect(_ half: Range<Int>) -> Bool {
+            memcmp(old + half.lowerBound * 4, new + half.lowerBound * 4, half.count * 4) == 0
+                || collectChangedPixels(from: old, to: new, in: half, firstOffset: firstOffset, into: &changed, fewerThan: limit)
+        }
+        return collect(columns.lowerBound..<middle) && collect(middle..<columns.upperBound)
     }
 }

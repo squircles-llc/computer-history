@@ -1,0 +1,60 @@
+import CoreGraphics
+import CoreVideo
+
+/// The last image of a display that the change filter kept, in memory of the app's own: what
+/// each new image is compared with, and what the kept frame is converted from.
+///
+/// It is one surface for the life of the filter. Keeping an image copies into it only the rows
+/// that differ, and the surface stays mapped, so neither the comparison nor the conversion
+/// faults in new memory for it; Core Image reads the surface where it is.
+nonisolated final class KeptImage: ScreenPixels {
+    enum Failure: Error {
+        case noPixelBuffer(CVReturn)
+    }
+
+    let width: Int
+    let height: Int
+    let bytesPerRow: Int
+    /// The colors the pixel values are in: those of the display.
+    private(set) var colorSpace: CGColorSpace?
+    /// 32-bit BGRA, backed by a surface. Written only by `replaceRows(with:)`.
+    let pixelBuffer: CVPixelBuffer
+
+    /// A copy of `image`.
+    init(_ image: ScreenImage) throws {
+        var made: CVPixelBuffer?
+        let attributes: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+        let status = CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &made)
+        guard status == kCVReturnSuccess, let made else { throw Failure.noPixelBuffer(status) }
+        pixelBuffer = made
+        width = image.width
+        height = image.height
+        bytesPerRow = CVPixelBufferGetBytesPerRow(made)
+        replaceRows(with: image, among: 0..<image.height)
+    }
+
+    func withPixels<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        return try body(UnsafeRawBufferPointer(start: CVPixelBufferGetBaseAddress(pixelBuffer), count: bytesPerRow * height))
+    }
+
+    /// Makes this the same as `image`, which has its shape and differs from it only in `rows`,
+    /// by copying those of them that differ.
+    func replaceRows(with image: ScreenImage, among rows: some Sequence<Int>) {
+        precondition(image.width == width && image.height == height)
+        colorSpace = image.colorSpace
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
+        let rowLength = width * 4
+        image.withPixels { source in
+            guard let sourceBase = source.baseAddress else { return }
+            for row in rows {
+                let from = sourceBase + row * image.bytesPerRow, to = base + row * bytesPerRow
+                // Writing only the rows that differ spares the rest; a row that differs is told from its first bytes.
+                if memcmp(from, to, rowLength) != 0 { memcpy(to, from, rowLength) }
+            }
+        }
+    }
+}

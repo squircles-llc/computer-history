@@ -9,7 +9,7 @@ import Foundation
 /// for as long as it is asked to. The functions that do so are not declared by the SDK, so
 /// they are looked up by name; without them no image is made (`Failure.bytesNotLent`), and
 /// no copy stands in. Holding a `ScreenImage` holds the system's image.
-nonisolated final class ScreenImage: Sendable {
+nonisolated final class ScreenImage: ScreenPixels, Sendable {
     enum Failure: LocalizedError {
         /// The image is not 8 bits a component in 32 bits a pixel, blue first, the only layout a screen image comes in.
         case unexpectedImageLayout
@@ -54,19 +54,8 @@ nonisolated final class ScreenImage: Sendable {
         Self.lending?.giveBack(provider)
     }
 
-    /// Rows of pixels from the top, each pixel blue, green, red and a fourth byte. The
-    /// bytes are valid only inside `body`.
     func withPixels<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
         try body(UnsafeRawBufferPointer(start: bytes, count: bytesPerRow * height))
-    }
-
-    /// The pixels as data that Core Image can take as its own without copying them: a copy
-    /// the image's provider makes. A kept image is converted once, so this copy is made
-    /// once for it; data that wraps the lent memory is copied by Core Image itself, which
-    /// costs more.
-    func pixelData() throws -> Data {
-        guard let data = image.dataProvider?.data, CFDataGetLength(data) >= bytesPerRow * height else { throw Failure.noPixels }
-        return Data(referencing: data as NSData)
     }
 
     private typealias Lend = @convention(c) (CGDataProvider) -> UnsafeRawPointer?

@@ -19,7 +19,7 @@ nonisolated final class FrameConverter {
     private var pool: CVPixelBufferPool?
     private var poolSize = (width: 0, height: 0)
 
-    func pixelBuffer(from image: ScreenImage) throws -> CVReadOnlyPixelBuffer {
+    func pixelBuffer(from image: KeptImage) throws -> CVReadOnlyPixelBuffer {
         if pool == nil || poolSize != (image.width, image.height) {
             let attributes: [CFString: Any] = [
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -41,13 +41,17 @@ nonisolated final class FrameConverter {
             kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
         ]
         CVBufferSetAttachments(made, meaning as CFDictionary, .shouldPropagate)
-        // The source is the pixels, not the system's image: for every image or pixel buffer
-        // it is given as a source, Core Image maps one more surface that it never lets go of.
-        let source = CIImage(
-            bitmapData: try image.pixelData(), bytesPerRow: image.bytesPerRow, size: CGSize(width: image.width, height: image.height),
-            format: .BGRA8, colorSpace: image.colorSpace
-        )
-        context.render(source, to: made, bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), colorSpace: Self.colorSpace)
+        // The source is the kept image's own surface, which is the same for every frame of a
+        // display: Core Image maps a surface it is given as a source once and keeps it mapped.
+        // Its fourth byte is not alpha in every screen image, so the pixels are made opaque.
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        var options: [CIImageOption: Any] = [:]
+        if let colorSpace = image.colorSpace { options[.colorSpace] = colorSpace }
+        let source = CIImage(cvPixelBuffer: image.pixelBuffer, options: options).settingAlphaOne(in: bounds)
+        let destination = CIRenderDestination(pixelBuffer: made)
+        destination.colorSpace = Self.colorSpace
+        // The kept image is written again for the next frame, so the render must have read it before this returns.
+        _ = try context.startTask(toRender: source, from: bounds, to: destination, at: .zero).waitUntilCompleted()
         // Nothing writes to the buffer from here on.
         nonisolated(unsafe) let finished = made
         return CVReadOnlyPixelBuffer(unsafeBuffer: finished)

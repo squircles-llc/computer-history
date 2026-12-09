@@ -94,10 +94,10 @@ actor ScreenRecorder {
         for target in targets.values where !target.isTakingImage {
             let displayID = target.display.id
             targets[displayID]?.isTakingImage = true
-            let limit = imageTimeLimit
+            let limit = imageTimeLimit, takeImage = target.display.takeImage
             begun[displayID] = Task(priority: .utility) { [weak self] in
                 let result: Result<ScreenImage, any Error>
-                do { result = .success(try await TimeLimit.run(limit, target.display.takeImage)) } catch { result = .failure(error) }
+                do { result = .success(try await TimeLimit.run(limit, takeImage)) } catch { result = .failure(error) }
                 await self?.receive(result, of: displayID, round: round)
             }
         }
@@ -121,7 +121,7 @@ actor ScreenRecorder {
         guard var target = targets[displayID], let converter else { return }
         target.isTakingImage = false
         defer { targets[displayID] = target }
-        guard target.changeFilter.shouldKeep(image) else { return }
-        sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: image), displayID: displayID, date: Date(), scale: target.display.scale))
+        guard let kept = try target.changeFilter.keep(image) else { return }
+        sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: kept), displayID: displayID, date: Date(), scale: target.display.scale))
     }
 }
