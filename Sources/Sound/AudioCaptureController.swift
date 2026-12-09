@@ -102,9 +102,14 @@ final class AudioCaptureController {
     private func startTap() {
         let recorder = recorder
         do {
-            try tap.start(excluding: excludedBundleIDs) { samples, sampleRate, hostTime in
-                recorder.submit(samples, from: .system, sampleRate: sampleRate, hostTime: hostTime)
-            }
+            try tap.start(
+                excluding: excludedBundleIDs,
+                sink: { samples, sampleRate, hostTime in recorder.submit(samples, from: .system, sampleRate: sampleRate, hostTime: hostTime) },
+                onChange: { [weak self] in
+                    guard let self, self.isRunning else { return }
+                    self.startTap()
+                }
+            )
         } catch {
             logger.error("Could not record the Mac's sound: \(String(describing: error))")
         }
@@ -156,8 +161,8 @@ final class AudioCaptureController {
         publishStatus()
     }
 
-    /// A microphone's engine stopped because its device or format changed: it is opened
-    /// again at once, if it is still chosen.
+    /// A microphone's device changed its format or went away: it is opened again at once,
+    /// if it is still chosen.
     private func restartMicrophone(_ uid: String) {
         microphones[uid]?.stop()
         microphones[uid] = nil

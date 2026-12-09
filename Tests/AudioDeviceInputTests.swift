@@ -1,0 +1,82 @@
+import CoreAudio
+import Foundation
+import Synchronization
+import Testing
+@testable import App
+
+/// Hearing a device through an input procedure of its own: a microphone, and the aggregate
+/// device that holds the tap of what the Mac plays.
+@Suite struct AudioDeviceInputTests {
+    /// Every channel of every buffer counts the same, whether a device gives one buffer of
+    /// interleaved channels or one buffer for each channel.
+    @Test func everyChannelOfEveryBufferIsMixedIntoOne() {
+        func mix(_ buffers: [(channels: UInt32, samples: [Float])]) -> [Float] {
+            let list = AudioBufferList.allocate(maximumBuffers: buffers.count)
+            defer {
+                for buffer in list { buffer.mData?.deallocate() }
+                free(list.unsafeMutablePointer)
+            }
+            for (index, buffer) in buffers.enumerated() {
+                let data = UnsafeMutablePointer<Float>.allocate(capacity: buffer.samples.count)
+                data.initialize(from: buffer.samples, count: buffer.samples.count)
+                list[index] = AudioBuffer(mNumberChannels: buffer.channels, mDataByteSize: UInt32(buffer.samples.count * MemoryLayout<Float>.size), mData: data)
+            }
+            return AudioDeviceInput.mono(list)
+        }
+        #expect(mix([(1, [0.5, -0.5, 0.25])]) == [0.5, -0.5, 0.25])
+        #expect(mix([(2, [1, 0, 0.5, 0.5, -1, 1])]) == [0.5, 0.5, 0])
+        #expect(mix([(1, [1, 0.5]), (1, [0, 0.5])]) == [0.5, 0.5])
+        #expect(mix([(2, [1, 1, 0, 0]), (1, [1, 0])]) == [1, 0])
+    }
+
+    /// Records the Mac's input device for `TEST_RUNNER_LIVE_MICROPHONE_SECONDS` seconds. The
+    /// input must deliver sound the whole time without stopping by itself: opening a device
+    /// may not change its configuration and so interrupt the recording it began. Needs a
+    /// microphone and the permission to record it.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
+    @MainActor func theInputDeviceIsHeardWithoutInterruption() async throws {
+        let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
+        var address = AudioObjectProperty.address(kAudioHardwarePropertyDefaultInputDevice)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        let device = try #require(MicrophoneDevice(id: id))
+        let frames = Mutex(0)
+        let rates = Mutex<Set<Double>>([])
+        var interruptions = 0
+        let input = MicrophoneInput(device: device)
+        try input.start(sink: { samples, sampleRate, _ in
+            frames.withLock { $0 += samples.count }
+            rates.withLock { _ = $0.insert(sampleRate) }
+        }, onInterruption: { interruptions += 1 })
+        try await Task.sleep(for: .seconds(seconds))
+        input.stop()
+        let heard = frames.withLock { $0 }
+        let rate = try #require(rates.withLock { $0 }.first)
+        print("LIVE-MICROPHONE device \(device.name) frames \(heard) rate \(rate) interruptions \(interruptions)")
+        #expect(interruptions == 0)
+        #expect(Double(heard) > rate * seconds * 0.8)
+    }
+
+    /// Records what the Mac plays for the same time through the tap's aggregate device,
+    /// heard the same way. Silence counts: the tap delivers it while nothing plays.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
+    @MainActor func theMacsSoundIsHeardWithoutInterruption() async throws {
+        let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
+        let frames = Mutex(0)
+        let rates = Mutex<Set<Double>>([])
+        var changes = 0
+        let tap = SystemSoundTap()
+        try tap.start(excluding: [], sink: { samples, sampleRate, _ in
+            frames.withLock { $0 += samples.count }
+            rates.withLock { _ = $0.insert(sampleRate) }
+        }, onChange: { changes += 1 })
+        try await Task.sleep(for: .seconds(seconds))
+        tap.stop()
+        let heard = frames.withLock { $0 }
+        let rate = try #require(rates.withLock { $0 }.first)
+        print("LIVE-TAP frames \(heard) rate \(rate) changes \(changes)")
+        #expect(changes == 0)
+        #expect(Double(heard) > rate * seconds * 0.8)
+    }
+}
