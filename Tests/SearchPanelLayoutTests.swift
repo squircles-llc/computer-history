@@ -253,6 +253,9 @@ import Testing
         let barFrame = bar.convert(bar.bounds, to: panel)
         let resultsFrame = scrollView.convert(scrollView.bounds, to: panel)
         #expect(panel.bounds.contains(barFrame))
+        // The bar ends as far from the right edge as the words start from the left.
+        let filter = try #require(descendants(of: panel).compactMap { $0 as? NSButton }.first { $0.title == "Apps" })
+        #expect(abs((panel.bounds.maxX - barFrame.maxX) - filter.convert(filter.bounds, to: panel).minX) < 0.5)
         #expect(!resultsFrame.intersects(barFrame))
 
         if let directory = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] {

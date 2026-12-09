@@ -184,7 +184,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         indexingProgress.maxValue = 1
         indexingRow.orientation = .horizontal
         indexingRow.spacing = Self.rowSpacing
-        indexingRow.setViews([indexingLabel, indexingProgress], in: .leading)
+        // The words start at the panel's left padding like the rows above, and the bar ends
+        // at its right padding: a status row with both ends on the panel's own margins.
+        indexingRow.setViews([indexingLabel], in: .leading)
+        indexingRow.setViews([indexingProgress], in: .trailing)
         indexingRow.isHidden = true
         for subview in [fieldRow, filterRow, collapseButton, scrollView, resultsDivider, emptyLabel, indexingRow] {
             subview.translatesAutoresizingMaskIntoConstraints = false
