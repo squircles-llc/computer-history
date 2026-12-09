@@ -32,6 +32,7 @@ import Testing
         // Without the models, nothing is indexed by meaning or for pictures, and that is said.
         #expect(progress.meaning == .needsModel)
         #expect(progress.pictures == .needsModel)
+        #expect(progress.speech == .needsModel)
 
         // The pane in Settings that shows them, as it reads them itself.
         guard PreviewImage.directory != nil else { return }
@@ -51,19 +52,19 @@ import Testing
     @Test func theRowsSayWhereEachIndexStands() throws {
         let view = IndexingStatusView()
         view.show(IndexingProgress(
-            text: .init(done: 25_100, total: 26_576), words: .init(done: 4_000, total: 9_812),
+            text: .init(done: 25_100, total: 26_576), speech: .counted(.init(done: 12, total: 14)), words: .init(done: 4_000, total: 9_812),
             meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .needsModel
         ))
-        #expect(view.details == ["25,100 of 26,576 frames", "4,000 of 9,812 passages", "9,812 of 9,812 passages", "Requires the picture model"])
+        #expect(view.details == ["25,100 of 26,576 frames", "12 of 14 recordings", "4,000 of 9,812 passages", "9,812 of 9,812 passages", "Requires the picture model"])
 
         guard PreviewImage.directory != nil else { return }
         for (stateName, progress) in [
             ("working", IndexingProgress(
-                text: .init(done: 25_100, total: 26_576), words: .init(done: 4_000, total: 9_812),
+                text: .init(done: 25_100, total: 26_576), speech: .counted(.init(done: 12, total: 14)), words: .init(done: 4_000, total: 9_812),
                 meaning: .checking, pictures: .needsModel
             )),
             ("done", IndexingProgress(
-                text: .init(done: 26_576, total: 26_576), words: .init(done: 9_812, total: 9_812),
+                text: .init(done: 26_576, total: 26_576), speech: .needsModel, words: .init(done: 9_812, total: 9_812),
                 meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .counted(.init(done: 26_576, total: 26_576))
             )),
         ] {

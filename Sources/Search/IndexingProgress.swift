@@ -1,7 +1,8 @@
 import Foundation
 
-/// How far each index has come over what was recorded: the text read from frames, the
-/// index of words, the vectors that find text by meaning, and the pictures found in frames.
+/// How far each index has come over what was recorded: the text read from frames, what
+/// was said in recorded sound, the index of words, the vectors that find text by meaning,
+/// and the pictures found in frames.
 nonisolated struct IndexingProgress: Sendable, Equatable {
     /// How much of what there is has been indexed.
     struct Count: Sendable, Equatable {
@@ -22,6 +23,8 @@ nonisolated struct IndexingProgress: Sendable, Equatable {
 
     /// Frames read for their text.
     var text: Count
+    /// Complete recordings of sound written down.
+    var speech: Stage
     /// Passages of text in the index of words.
     var words: Count
     /// Passages of text with a vector.
@@ -38,6 +41,11 @@ extension AppServices {
         // The index of words lacks passages only while it is being made again; otherwise
         // each search brings it up to date first.
         let wordsMissing = await library.wordIndexProgress().map { $0.totalCount - $0.addedCount } ?? 0
+        var speech = IndexingProgress.Stage.needsModel
+        if transcriptionModel.state == .installed {
+            let progress = try await library.speechProgress()
+            speech = .counted(.init(done: progress.read, total: progress.total))
+        }
         var pictures = IndexingProgress.Stage.needsModel
         if pictureModel.state == .installed {
             let progress = try await library.pictureProgress()
@@ -45,6 +53,7 @@ extension AppServices {
         }
         return IndexingProgress(
             text: .init(done: text.read, total: text.total),
+            speech: speech,
             words: .init(done: max(passageCount - wordsMissing, 0), total: passageCount),
             meaning: try await semanticIndex.stage(),
             pictures: pictures

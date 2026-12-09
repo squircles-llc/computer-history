@@ -8,7 +8,7 @@ final class IndexingStatusView: NSView {
         let detail = NSTextField(labelWithString: "")
     }
 
-    private let rows = (text: Row(), words: Row(), meaning: Row(), pictures: Row())
+    private let rows = (text: Row(), speech: Row(), words: Row(), meaning: Row(), pictures: Row())
     private let firstLabel = NSTextField(labelWithString: "Text in Frames")
 
     init() {
@@ -17,7 +17,7 @@ final class IndexingStatusView: NSView {
         grid.rowSpacing = 8
         grid.columnSpacing = 10
         for (label, row) in [
-            (firstLabel, rows.text), (NSTextField(labelWithString: "Words"), rows.words),
+            (firstLabel, rows.text), (NSTextField(labelWithString: "Speech"), rows.speech), (NSTextField(labelWithString: "Words"), rows.words),
             (NSTextField(labelWithString: "Meaning"), rows.meaning), (NSTextField(labelWithString: "Pictures"), rows.pictures),
         ] {
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -39,7 +39,7 @@ final class IndexingStatusView: NSView {
             grid.topAnchor.constraint(equalTo: topAnchor), grid.bottomAnchor.constraint(equalTo: bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: leadingAnchor), grid.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        for row in [rows.text, rows.words, rows.meaning, rows.pictures] { show(.checking, in: row, unit: "") }
+        for row in [rows.text, rows.speech, rows.words, rows.meaning, rows.pictures] { show(.checking, in: row, unit: "") }
     }
 
     /// Lines the first row up with the label of the form it stands in. The first row is
@@ -54,13 +54,14 @@ final class IndexingStatusView: NSView {
 
     func show(_ progress: IndexingProgress) {
         show(.counted(progress.text), in: rows.text, unit: "frames")
+        show(progress.speech, in: rows.speech, unit: "recordings", model: "transcription model")
         show(.counted(progress.words), in: rows.words, unit: "passages")
         show(progress.meaning, in: rows.meaning, unit: "passages", model: "search model")
         show(progress.pictures, in: rows.pictures, unit: "frames", model: "picture model")
     }
 
     /// The text of each row, for tests.
-    var details: [String] { [rows.text, rows.words, rows.meaning, rows.pictures].map(\.detail.stringValue) }
+    var details: [String] { [rows.text, rows.speech, rows.words, rows.meaning, rows.pictures].map(\.detail.stringValue) }
 
     private func show(_ stage: IndexingProgress.Stage, in row: Row, unit: String, model: String = "") {
         switch stage {

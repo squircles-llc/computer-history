@@ -629,6 +629,14 @@ actor Library {
         }.first ?? (0, 0)
     }
 
+    /// How many complete sounds there are, and how many of them were written down or found
+    /// to hold nothing that could be.
+    func speechProgress() throws -> (read: Int, total: Int) {
+        try database.query(
+            "SELECT (SELECT COUNT(*) FROM sound WHERE endDate IS NOT NULL AND textState != 0), (SELECT COUNT(*) FROM sound WHERE endDate IS NOT NULL)"
+        ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
+    }
+
     // MARK: Stars
 
     /// Stars a moment. A star belongs to its time; what it shows is the frame found there.
