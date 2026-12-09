@@ -2,20 +2,25 @@ import AppKit
 
 /// Icons and representative colors of apps, looked up by bundle identifier.
 ///
-/// An installed app is shown with its own icon and the color taken from it, and that look
-/// is saved in the library. An app that is no longer installed is shown with the look
-/// saved for it, so its recordings stay recognizable.
+/// An installed app is shown with its icon as the system shows it, in the icon style the
+/// user chose. The color that stands for it is taken from its icon's default look, light
+/// and in full color, so it does not change with the icon style or the appearance; that
+/// color and the default icon are saved in the library. An app that is no longer installed
+/// is shown with the look saved for it, so its recordings stay recognizable.
 final class AppCatalog {
     static let shared = AppCatalog()
 
     /// How an app is shown: its icon and the color that stands for it on the timeline.
     private struct Look {
         let icon: NSImage
+        /// The icon's default look, kept for saving; `nil` for a look loaded from the library.
+        let defaultIcon: CGImage?
         let components: (red: Double, green: Double, blue: Double)
         let color: NSColor
 
-        init(icon: NSImage, components: (red: Double, green: Double, blue: Double)) {
+        init(icon: NSImage, defaultIcon: CGImage? = nil, components: (red: Double, green: Double, blue: Double)) {
             self.icon = icon
+            self.defaultIcon = defaultIcon
             self.components = components
             color = NSColor(srgbRed: components.red, green: components.green, blue: components.blue, alpha: 1)
         }
@@ -58,8 +63,8 @@ final class AppCatalog {
 
     func icon(for bundleID: String) -> NSImage { look(for: bundleID).icon }
 
-    /// The color that stands for the app on the timeline: the average of its icon's
-    /// pixels, weighted toward the saturated ones.
+    /// The color that stands for the app on the timeline: the average of the pixels of its
+    /// icon's default look, weighted toward the saturated ones.
     func color(for bundleID: String) -> NSColor { look(for: bundleID).color }
 
     private func look(for bundleID: String) -> Look {
@@ -67,7 +72,11 @@ final class AppCatalog {
         let look: Look
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
-            look = Look(icon: icon, components: Self.representativeColor(of: icon) ?? Self.neutralComponents)
+            let defaultIcon = DefaultAppIcon.image(ofApplicationAt: url, side: Self.savedIconSide) ?? Self.cgImage(of: icon)
+            look = Look(
+                icon: icon, defaultIcon: defaultIcon,
+                components: defaultIcon.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
+            )
             // The library keeps this look for later and decides whether it is new; the
             // copy loaded from it has done its part.
             saved[bundleID] = nil
@@ -77,8 +86,7 @@ final class AppCatalog {
             icon.size = NSSize(width: 32, height: 32)
             look = Look(icon: icon, components: (appearance.red, appearance.green, appearance.blue))
         } else {
-            let icon = NSWorkspace.shared.icon(for: .applicationBundle)
-            look = Look(icon: icon, components: Self.representativeColor(of: icon) ?? Self.neutralComponents)
+            look = Look(icon: NSWorkspace.shared.icon(for: .applicationBundle), components: Self.neutralComponents)
         }
         looks[bundleID] = look
         return look
@@ -92,7 +100,8 @@ final class AppCatalog {
         isSaving = true
         Task {
             while let bundleID = unsaved.popLast() {
-                guard let look = looks[bundleID], let icon = Self.pngData(of: look.icon) else { continue }
+                guard let image = looks[bundleID]?.defaultIcon, let look = looks[bundleID],
+                      let icon = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
                 let appearance = ApplicationAppearance(
                     icon: icon, red: look.components.red, green: look.components.green, blue: look.components.blue
                 )
@@ -102,28 +111,29 @@ final class AppCatalog {
         }
     }
 
-    /// The icon drawn into a square sRGB bitmap of `side` pixels.
-    private static func bitmap(of icon: NSImage, side: Int) -> CGContext? {
-        guard let context = CGContext(
+    /// A square sRGB bitmap of `side` pixels.
+    private static func bitmap(side: Int) -> CGContext? {
+        CGContext(
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
+        )
+    }
+
+    /// The icon as the system shows it, for when its default look cannot be had.
+    private static func cgImage(of icon: NSImage) -> CGImage? {
+        guard let context = bitmap(side: savedIconSide) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        icon.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        icon.draw(in: CGRect(x: 0, y: 0, width: savedIconSide, height: savedIconSide))
         NSGraphicsContext.restoreGraphicsState()
-        return context
+        return context.makeImage()
     }
 
-    private static func pngData(of icon: NSImage) -> Data? {
-        guard let image = bitmap(of: icon, side: savedIconSide)?.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    }
-
-    private static func representativeColor(of icon: NSImage) -> (red: Double, green: Double, blue: Double)? {
+    private static func representativeColor(of icon: CGImage) -> (red: Double, green: Double, blue: Double)? {
         let side = 24
-        guard let context = bitmap(of: icon, side: side) else { return nil }
-        guard let data = context.data else { return nil }
+        guard let context = bitmap(side: side), let data = context.data else { return nil }
+        context.interpolationQuality = .high
+        context.draw(icon, in: CGRect(x: 0, y: 0, width: side, height: side))
         let pixels = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
         var red = 0.0, green = 0.0, blue = 0.0, total = 0.0
         for index in 0..<(side * side) {
@@ -142,7 +152,7 @@ final class AppCatalog {
         guard total > 0 else { return nil }
         // Every app keeps its icon's hue and colorfulness but takes the same perceptual
         // lightness, so no bar looks heavier or fainter than another, whether the icon is
-        // pale, saturated, or one of the dark variants macOS uses in Dark mode.
+        // pale or saturated.
         var color = OKLCHColor(red: red / total, green: green / total, blue: blue / total)
         color.lightness = timelineLightness
         return color.sRGB

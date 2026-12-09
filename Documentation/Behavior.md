@@ -22,7 +22,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Ticks leave a trail. A tick's settling starts when the middle leaves its reach (half a step either side), from the mark's full height, width and opacity, over 0.4 s. Scrolling leaves it at any speed; going to a moment without a glide leaves none. Off under Reduce Motion.
 - A star is a time, not a frame: a row of the `star` table. The tick that stands for a starred moment is one of the regular ticks, colored yellow, chosen by the same rule that picks the tall mark (`TimelineScale.mark(for:)`), so a yellow mark and a filled star button always agree.
 - Each session's bar is an `NSGlassEffectView` in the clear style, tinted with the app's color, all in one container with spacing 0. Bars have no hover highlight.
-- Bar colors share one lightness: the hue and chroma of the app's icon at OKLCH lightness 0.7 (`OKLCHColor`).
+- Bar colors share one lightness: the hue and chroma of the app's icon at OKLCH lightness 0.7 (`OKLCHColor`). The color is taken from the icon's default look, light and in full color, so an app keeps its color whatever icon style (default, dark, clear, tinted) and appearance the user chooses; the icons shown follow the user's choice.
 - The timeline sits on a soft edge 32 points tall that covers only the ticks, not on a glass platter. It turns light or dark with what is behind it.
 
 ## Overlay and controls
