@@ -90,6 +90,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Accuracy
 
 - A search that failed says so; it does not show "No results".
+- While the index of words is being made, as after an update that changes its design or after the index was lost, a search is answered from the text indexed so far. A line along the bottom of the search panel says that some results may not be available, with a bar that shows how far the index has come. When the index is complete the line goes and the query runs again.
 - Starring, unstarring and copying are confirmed only once they have happened. One that failed gives the system's alert sound instead.
 - At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
 - A starred result shows the star's time.
@@ -101,6 +102,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 The precedent found for each user-visible string, as `AGENTS.md` asks.
 
 - "Close Timeline" (⎋). Apple's bundles use "Close" plus the thing's name for something that goes away ("Close Quick Look", "Close Window"), "Exit" for leaving a mode the window stays in, "Hide" for parts of a window, "Quit" for apps. No ellipsis: it acts at once.
+- "Some search results may not be available while Computer History is indexing." Mail says "Some search results may not be available while Mail is indexing."
 - "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
 - "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
 - "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.

@@ -53,6 +53,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "No results")
+    /// Shown along the panel's bottom edge while the index of words lacks passages.
+    private let indexingRow = NSStackView()
+    private let indexingProgress = NSProgressIndicator()
+    private var indexingTask: Task<Void, Never>?
+    /// The results end at the panel's bottom edge, or above the indexing row while it shows.
+    private var resultsBottom: NSLayoutConstraint?
+    private var resultsBottomAboveIndexing: NSLayoutConstraint?
     private let fieldRow = NSStackView()
     private let filterRow = NSStackView()
     /// The line between the search field and the results, where results scroll under.
@@ -165,7 +172,21 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
-        for subview in [fieldRow, filterRow, collapseButton, scrollView, resultsDivider, emptyLabel] {
+        let indexingLabel = NSTextField(labelWithString: "Some search results may not be available while Computer History is indexing.")
+        indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        indexingLabel.textColor = .secondaryLabelColor
+        indexingLabel.lineBreakMode = .byTruncatingTail
+        indexingLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        indexingProgress.style = .bar
+        indexingProgress.controlSize = .small
+        indexingProgress.isIndeterminate = false
+        indexingProgress.minValue = 0
+        indexingProgress.maxValue = 1
+        indexingRow.orientation = .horizontal
+        indexingRow.spacing = Self.rowSpacing
+        indexingRow.setViews([indexingLabel, indexingProgress], in: .leading)
+        indexingRow.isHidden = true
+        for subview in [fieldRow, filterRow, collapseButton, scrollView, resultsDivider, emptyLabel, indexingRow] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(subview)
         }
@@ -193,7 +214,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             scrollView.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             yielding(scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
-            yielding(scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor)),
+            indexingRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
+            yielding(indexingRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.padding)),
+            yielding(indexingRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.rowSpacing)),
+            indexingProgress.widthAnchor.constraint(equalToConstant: 120),
             resultsDivider.topAnchor.constraint(equalTo: scrollView.topAnchor),
             resultsDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             yielding(resultsDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
@@ -201,6 +225,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             emptyLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             emptyLabel.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding + 48),
         ])
+        let bottom = yielding(scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor))
+        resultsBottom = bottom
+        resultsBottomAboveIndexing = yielding(scrollView.bottomAnchor.constraint(equalTo: indexingRow.topAnchor, constant: -Self.rowSpacing))
+        bottom.isActive = true
     }
 
     // MARK: Layout
@@ -526,7 +554,38 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             emptyLabel.isHidden = !results.isEmpty || query.isEmpty
             updateFrame(animated: true)
             collectionView.reloadData()
+            followIndexing()
         }
+    }
+
+    /// Shows how far the index of words has come while a search is answered without part
+    /// of the passages, and runs the query again once the index holds them all.
+    private func followIndexing() {
+        indexingTask?.cancel()
+        indexingTask = Task {
+            var wasIncomplete = false
+            while !Task.isCancelled {
+                let progress = query.isEmpty ? nil : await library.wordIndexProgress()
+                guard !Task.isCancelled else { return }
+                showIndexing(progress)
+                guard progress != nil else { break }
+                wasIncomplete = true
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            if wasIncomplete, !Task.isCancelled { queryDidChange(debounced: false) }
+        }
+    }
+
+    func showIndexing(_ progress: WordIndex.Progress?) {
+        let isShown = progress != nil
+        if let progress {
+            indexingProgress.doubleValue = progress.totalCount > 0 ? Double(progress.addedCount) / Double(progress.totalCount) : 0
+        }
+        guard indexingRow.isHidden == isShown else { return }
+        indexingRow.isHidden = !isShown
+        // Deactivated first, so that the two are never both in force.
+        (isShown ? resultsBottom : resultsBottomAboveIndexing)?.isActive = false
+        (isShown ? resultsBottomAboveIndexing : resultsBottom)?.isActive = true
     }
 
     // MARK: Results

@@ -228,6 +228,51 @@ import Testing
         let appsRect = apps.convert(apps.alignmentRect(forFrame: apps.bounds), to: panel)
         #expect(abs(appsRect.minX - appsRect.minY) < 0.5, "left \(appsRect.minX) and bottom \(appsRect.minY) padding differ")
     }
+
+    /// While the index of words lacks passages, a line along the panel's bottom edge says
+    /// so and the results end above it. An image goes to the preview folder when one is
+    /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
+    @Test func theIndexingLineStandsBelowTheResults() async throws {
+        let (panel, window) = try makePanel()
+        defer { window.close() }
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        field.stringValue = "budget"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        try await Task.sleep(for: .milliseconds(600))
+        let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
+        let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first)
+        #expect(bar.isHiddenOrHasHiddenAncestor)
+
+        panel.showAtRest()
+        #expect(panel.frame.width == 900)
+        panel.showIndexing(WordIndex.Progress(addedCount: 40, totalCount: 100))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!bar.isHiddenOrHasHiddenAncestor)
+        #expect(bar.doubleValue == 0.4)
+        let barFrame = bar.convert(bar.bounds, to: panel)
+        let resultsFrame = scrollView.convert(scrollView.bounds, to: panel)
+        #expect(panel.bounds.contains(barFrame))
+        #expect(!resultsFrame.intersects(barFrame))
+
+        if let directory = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] {
+            for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let appearance = try #require(NSAppearance(named: appearanceName))
+                window.appearance = appearance
+                window.displayIfNeeded()
+                let bitmap = try #require(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
+                appearance.performAsCurrentDrawingAppearance { panel.cacheDisplay(in: panel.bounds, to: bitmap) }
+                let data = try #require(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: directory).appending(path: "search-indexing-\(name).png"))
+            }
+        }
+
+        panel.showIndexing(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(bar.isHiddenOrHasHiddenAncestor)
+        let restored = scrollView.convert(scrollView.bounds, to: panel)
+        #expect(restored.minY == panel.bounds.minY || restored.maxY == panel.bounds.maxY)
+    }
 }
 
 private extension NSView {

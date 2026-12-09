@@ -111,4 +111,42 @@ struct WordIndexTests {
         )
         #expect(try await found("lighthouse", in: library) == [9])
     }
+
+    @Test func aLongAdditionDoesNotHoldSearchesAndEndsComplete() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let library = try await makeLibrary(in: directory)
+            for id in 1...Int64(2_500) {
+                try await record(id, in: library, minutes: Double(id), lines: ["passage number \(id)", id == 2_500 ? "last gazebo" : "filler"])
+            }
+        }
+        // No search was made, so the index holds none of the passages yet.
+        let library = try await makeLibrary(in: directory)
+        let build = Task { try await library.indexWords() }
+        // Searches asked while the index is made are answered, with or without all passages.
+        var sawProgress = false
+        while await library.wordIndexProgress() != nil || !sawProgress {
+            if let progress = await library.wordIndexProgress() {
+                sawProgress = true
+                #expect(progress.addedCount <= progress.totalCount)
+                _ = try await found("gazebo", in: library)
+            } else if build.isCancelled { break }
+            await Task.yield()
+            if sawProgress == false, await isFinished(build) { break }
+        }
+        try await build.value
+        #expect(await library.wordIndexProgress() == nil)
+        #expect(try await found("gazebo", in: library) == [2_500])
+    }
+
+    private func isFinished(_ task: Task<Void, any Error>) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { _ = await task.result; return true }
+            group.addTask { await Task.yield(); return false }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
 }

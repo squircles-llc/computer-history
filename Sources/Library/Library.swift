@@ -1006,6 +1006,16 @@ actor Library {
         try await wordIndex.bringUpToDate(with: self)
     }
 
+    /// How far the index of words has come, while it lacks so many passages that searches
+    /// are answered without them; `nil` when searches see every passage.
+    func wordIndexProgress() async -> WordIndex.Progress? {
+        await wordIndex.progress
+    }
+
+    func passageCount(after identifier: Int64) throws -> Int {
+        Int(try database.query("SELECT COUNT(*) FROM passage WHERE id > ?", [identifier]) { $0.integer(0) }.first ?? 0)
+    }
+
     func passageMarks() throws -> WordIndex.Marks {
         let last = try database.query("SELECT seq FROM sqlite_sequence WHERE name = 'passage'") { $0.integer(0) }.first ?? 0
         return WordIndex.Marks(lastIdentifier: last, removalCount: passageRemovalCount)
