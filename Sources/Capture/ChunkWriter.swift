@@ -41,10 +41,10 @@ nonisolated final class ChunkWriter {
                 AVVideoQualityKey: 0.5,
                 AVVideoMaxKeyFrameIntervalKey: 30,
                 AVVideoExpectedSourceFrameRateKey: ChunkRecord.frameRate,
-                // With reordering the encoder keeps three frames until a fourth follows them. The
-                // frames are the capture stream's own surfaces, and a stream with none free
-                // delivers nothing, so the two would wait on each other. Without it the encoder
-                // keeps one frame, and lets go of it when nothing follows.
+                // With reordering the encoder keeps three frames until a fourth follows them, so
+                // the last frames before a screen goes still would wait in memory, out of the
+                // file. Without it the encoder keeps one frame, and lets go of it when nothing
+                // follows. On recorded screens reordering made files no smaller.
                 AVVideoAllowFrameReorderingKey: false,
             ],
         ])

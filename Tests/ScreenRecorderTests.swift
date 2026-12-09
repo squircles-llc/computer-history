@@ -1,0 +1,187 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
+import os
+import Testing
+@testable import App
+
+/// The recorder with displays that are given to it, not the system's.
+struct ScreenRecorderTests {
+    /// Displays whose images are what the test says, and which can be made not to answer.
+    private nonisolated final class Screens: Sendable {
+        struct State: Sendable {
+            var displayIDs: [CGDirectDisplayID] = [1]
+            var sizes: [CGDirectDisplayID: (width: Int, height: Int)] = [:]
+            var marks: [CGDirectDisplayID: Int] = [:]
+            var requestCounts: [CGDirectDisplayID: Int] = [:]
+            var held: [CGDirectDisplayID: [CheckedContinuation<Void, Never>]] = [:]
+            var holding: Set<CGDirectDisplayID> = []
+            var failing: Set<CGDirectDisplayID> = []
+            var samples: [(displayID: CGDirectDisplayID, width: Int, height: Int, scale: Double?)] = []
+            var interruptionCount = 0
+        }
+        struct Refused: Error {}
+
+        let state = OSAllocatedUnfairLock(initialState: State())
+
+        func displays(_ configuration: CaptureConfiguration) -> [CaptureDisplay] {
+            state.withLock { $0.displayIDs }.map { id in
+                CaptureDisplay(id: id, scale: Double(id), menuBarHeight: 0) { [self] in
+                    let isHeld = state.withLock { state in
+                        state.requestCounts[id, default: 0] += 1
+                        return state.holding.contains(id)
+                    }
+                    if isHeld {
+                        await withCheckedContinuation { continuation in state.withLock { $0.held[id, default: []].append(continuation) } }
+                    }
+                    let (size, mark, fails) = state.withLock { ($0.sizes[id] ?? (400, 300), $0.marks[id] ?? 0, $0.failing.contains(id)) }
+                    if fails { throw Refused() }
+                    // Each mark is a block of 2,000 pixels in another place: enough to keep the frame.
+                    return TestImages.screenImage(width: size.0, height: size.1) { context in
+                        context.setFillColor(.black)
+                        context.fill(CGRect(x: 0, y: mark * 10, width: 200, height: mark == 0 ? 0 : 10))
+                    }
+                }
+            }
+        }
+
+        func recorder(imageTimeLimit: Duration = .seconds(60)) -> ScreenRecorder {
+            ScreenRecorder(
+                imageTimeLimit: imageTimeLimit, displays: { [self] in displays($0) },
+                sink: { [state] sample in
+                    let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
+                    state.withLock { $0.samples.append((sample.displayID, width, height, sample.scale)) }
+                },
+                onInterruption: { [state] in state.withLock { $0.interruptionCount += 1 } }
+            )
+        }
+
+        func release(_ id: CGDirectDisplayID) {
+            let held = state.withLock { state in
+                state.holding.remove(id)
+                defer { state.held[id] = nil }
+                return state.held[id] ?? []
+            }
+            held.forEach { $0.resume() }
+        }
+
+        var sampleDisplays: [CGDirectDisplayID] { state.withLock { $0.samples.map(\.displayID) } }
+    }
+
+    /// One turn of the recorder, waited for to its end.
+    private func turn(_ recorder: ScreenRecorder) async {
+        for task in await recorder.takeImages().values { await task.value }
+    }
+
+    /// The interval is long: the tests take the turns themselves.
+    private let configuration = CaptureConfiguration(interval: 3600)
+
+    @Test func everyDisplayGivesItsOwnFramesAndOnlyWhenItChanged() async throws {
+        let screens = Screens()
+        screens.state.withLock {
+            $0.displayIDs = [1, 2]
+            $0.sizes = [1: (400, 300), 2: (640, 200)]
+        }
+        let recorder = screens.recorder()
+        try await recorder.start(configuration)
+        // Starting takes one image of each display, and a first image is always kept.
+        #expect(Set(screens.sampleDisplays) == [1, 2])
+        let samples = screens.state.withLock { $0.samples }
+        #expect(samples.first { $0.displayID == 1 }.map { [$0.width, $0.height] } == [400, 300])
+        #expect(samples.first { $0.displayID == 2 }.map { [$0.width, $0.height] } == [640, 200])
+        #expect(samples.first { $0.displayID == 2 }?.scale == 2)
+
+        // Nothing changed: each display is asked once more and nothing is passed on.
+        await turn(recorder)
+        #expect(screens.state.withLock { $0.requestCounts } == [1: 2, 2: 2])
+        #expect(screens.sampleDisplays.count == 2)
+        // One display changed: only its frame is passed on.
+        screens.state.withLock { $0.marks[2] = 1 }
+        await turn(recorder)
+        #expect(screens.sampleDisplays.count == 3)
+        #expect(screens.sampleDisplays.last == 2)
+        await recorder.stop()
+        #expect(await recorder.takeImages().isEmpty)
+    }
+
+    @Test func displaysThatComeAndGoAreFollowedWhenCaptureStartsAgain() async throws {
+        let screens = Screens()
+        let recorder = screens.recorder()
+        try await recorder.start(configuration)
+        #expect(screens.sampleDisplays == [1])
+        // A second display is connected; the first one's picture is new to the round and kept again.
+        screens.state.withLock { $0.displayIDs = [1, 2] }
+        try await recorder.start(configuration)
+        #expect(Set(screens.sampleDisplays.suffix(2)) == [1, 2])
+        // The first display goes away.
+        screens.state.withLock { $0.displayIDs = [2] }
+        try await recorder.start(configuration)
+        let before = screens.state.withLock { $0.requestCounts }
+        await turn(recorder)
+        let after = screens.state.withLock { $0.requestCounts }
+        #expect(after[1] == before[1])
+        #expect(after[2] == (before[2] ?? 0) + 1)
+        await recorder.stop()
+    }
+
+    @Test func aSlowImageIsNotAskedForAgainAndHoldsUpNoOtherDisplay() async throws {
+        let screens = Screens()
+        screens.state.withLock { $0.displayIDs = [1, 2] }
+        let recorder = screens.recorder()
+        try await recorder.start(configuration)
+        screens.state.withLock {
+            $0.holding = [1]
+            $0.marks = [1: 1, 2: 1]
+        }
+        let first = await recorder.takeImages()
+        #expect(first.count == 2)
+        await first[2]?.value
+        // While display 1 has not answered, three more turns ask only display 2.
+        for mark in 2...4 {
+            screens.state.withLock { $0.marks[2] = mark }
+            let tasks = await recorder.takeImages()
+            #expect(Array(tasks.keys) == [2])
+            await tasks[2]?.value
+        }
+        #expect(screens.state.withLock { $0.requestCounts } == [1: 2, 2: 5])
+        #expect(screens.sampleDisplays.filter { $0 == 2 }.count == 5)
+        // Its image arrives at last and is kept; the display takes its turns again.
+        screens.release(1)
+        await first[1]?.value
+        #expect(screens.sampleDisplays.filter { $0 == 1 }.count == 2)
+        await turn(recorder)
+        #expect(screens.state.withLock { $0.requestCounts }[1] == 3)
+        #expect(screens.state.withLock { $0.interruptionCount } == 0)
+        await recorder.stop()
+    }
+
+    @Test func anImageThatNeverComesIsGivenUpOnAndReported() async throws {
+        let screens = Screens()
+        let recorder = screens.recorder(imageTimeLimit: .milliseconds(50))
+        try await recorder.start(configuration)
+        screens.state.withLock { $0.holding = [1] }
+        await turn(recorder)
+        #expect(screens.state.withLock { $0.interruptionCount } == 1)
+        // The display is not asked again until capture starts again.
+        #expect(await recorder.takeImages().isEmpty)
+        // Starting again while it still does not answer fails, within the limit.
+        await #expect(throws: TimeLimit.Exceeded.self) { try await recorder.start(configuration) }
+        // Once it answers, starting again works, and the image that came too late is dropped.
+        screens.release(1)
+        try await recorder.start(configuration)
+        await turn(recorder)
+        #expect(screens.state.withLock { $0.interruptionCount } == 1)
+        await recorder.stop()
+    }
+
+    @Test func anImageThatFailsIsReported() async throws {
+        let screens = Screens()
+        let recorder = screens.recorder()
+        try await recorder.start(configuration)
+        screens.state.withLock { $0.failing = [1] }
+        await turn(recorder)
+        #expect(screens.state.withLock { $0.interruptionCount } == 1)
+        await #expect(throws: Screens.Refused.self) { try await recorder.start(configuration) }
+        await recorder.stop()
+    }
+}

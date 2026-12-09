@@ -1,150 +1,127 @@
-import AppKit
-import CoreMedia
+import CoreGraphics
+import Foundation
 import OSLog
-import ScreenCaptureKit
 
-/// One captured image of a display.
-nonisolated struct CaptureSample: Sendable {
-    let pixelBuffer: CVReadOnlyPixelBuffer
-    let displayID: CGDirectDisplayID
-    let date: Date
-    /// Pixels per point of the display.
-    var scale: Double? = nil
-}
-
-nonisolated struct CaptureConfiguration: Sendable, Equatable {
-    /// Minimum time between two frames of the same display.
-    var interval: TimeInterval = 2
-    /// Apps whose windows are left out of every frame.
-    var excludedBundleIDs: Set<String> = []
-}
-
-/// Streams the contents of every display.
+/// Takes an image of every display at the capture interval and passes on the ones that
+/// differ noticeably from the last one passed on.
 ///
-/// ScreenCaptureKit only delivers a frame when the display's contents changed, so a static
-/// screen costs nothing. It also reports which regions changed, and a `ChangeFilter` per
-/// display uses that to pass on only frames that differ noticeably from the last one.
+/// Each display has at most one image being taken at a time: when one is slow, the
+/// display's next turns are skipped, not queued. An image that does not arrive within the
+/// time limit is given up on, and so is the round of capture it belongs to: the display is
+/// asked nothing more until capture is started again.
 actor ScreenRecorder {
+    /// An image normally arrives within a tenth of a second.
+    static let imageTimeLimit: Duration = .seconds(10)
+
+    private struct Target {
+        let display: CaptureDisplay
+        var changeFilter: ChangeFilter
+        var isTakingImage = false
+    }
+
     private let sink: @Sendable (CaptureSample) -> Void
     private let onInterruption: @Sendable () -> Void
-    private let queue = DispatchQueue(label: "ScreenRecorder.samples", qos: .utility)
-    private var streams: [(stream: SCStream, output: StreamOutput)] = []
+    private let displays: @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay]
+    private let imageTimeLimit: Duration
+    private let logger = Logger(subsystem: "Capture", category: "ScreenRecorder")
+    private var converter: FrameConverter?
+    private var targets: [CGDirectDisplayID: Target] = [:]
+    private var timer: Task<Void, Never>?
+    /// Raised whenever capture stops or starts; an image asked for before then is dropped when it arrives.
+    private var round = 0
 
     /// - Parameters:
-    ///   - sink: Receives every noticeably changed frame, on a background queue.
-    ///   - onInterruption: Called when the system stops a stream, for example when a display goes away.
-    init(sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void) {
-        self.sink = sink
-        self.onInterruption = onInterruption
-    }
-
-    func start(_ configuration: CaptureConfiguration) async throws {
-        await stop()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        // The app's own windows are always left out, so the timeline never records itself.
-        // It is matched by process, not bundle identifier, so another copy is not excluded.
-        let ownProcessID = ProcessInfo.processInfo.processIdentifier
-        let excludedApplications = content.applications.filter {
-            $0.processID == ownProcessID || configuration.excludedBundleIDs.contains($0.bundleIdentifier)
-        }
-        if !excludedApplications.contains(where: { $0.processID == ownProcessID }) {
-            // ScreenCaptureKit lists an app only once it has a window. The timeline window is
-            // created at launch for this reason; without it this app would record itself.
-            Logger(subsystem: "Capture", category: "ScreenRecorder").error("This app is not in the shareable content; its windows will be recorded")
-        }
-        let menuBarHeights = await Self.menuBarHeights()
-        for display in content.displays {
-            let filter = SCContentFilter(display: display, excludingApplications: excludedApplications, exceptingWindows: [])
-            let streamConfiguration = SCStreamConfiguration()
-            streamConfiguration.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
-            streamConfiguration.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
-            streamConfiguration.minimumFrameInterval = CMTime(seconds: configuration.interval, preferredTimescale: 600)
-            // The encoder's native format, so frames go from capture to HEVC without conversion.
-            streamConfiguration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-            streamConfiguration.colorSpaceName = CGColorSpace.sRGB
-            streamConfiguration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-            streamConfiguration.queueDepth = 3
-            streamConfiguration.showsCursor = true
-            let menuBarHeight = (menuBarHeights[display.displayID] ?? 0) * CGFloat(filter.pointPixelScale)
-            let output = StreamOutput(
-                displayID: display.displayID, scale: Double(filter.pointPixelScale), changeFilter: ChangeFilter(menuBarHeight: menuBarHeight),
-                sink: sink, onInterruption: onInterruption
-            )
-            let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: output)
-            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: queue)
-            try await stream.startCapture()
-            streams.append((stream, output))
-        }
-    }
-
-    /// The height of the menu bar on each display, in points; zero where it is hidden.
-    @MainActor
-    private static func menuBarHeights() -> [CGDirectDisplayID: CGFloat] {
-        var heights: [CGDirectDisplayID: CGFloat] = [:]
-        for screen in NSScreen.screens {
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
-            heights[number.uint32Value] = screen.frame.maxY - screen.visibleFrame.maxY
-        }
-        return heights
-    }
-
-    func stop() async {
-        let stopping = streams
-        streams = []
-        for (stream, output) in stopping {
-            output.silence()
-            try? await stream.stopCapture()
-        }
-    }
-}
-
-private nonisolated final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private let displayID: CGDirectDisplayID
-    private let scale: Double
-    private let sink: @Sendable (CaptureSample) -> Void
-    private let onInterruption: @Sendable () -> Void
-    private let isSilenced = OSAllocatedUnfairLock(initialState: false)
-    private let changeFilter: OSAllocatedUnfairLock<ChangeFilter>
-
+    ///   - sink: Receives every noticeably changed frame.
+    ///   - onInterruption: Called when an image could not be taken, for example because a display went away.
+    ///   - displays: Lists the displays to take images of.
     init(
-        displayID: CGDirectDisplayID,
-        scale: Double,
-        changeFilter: ChangeFilter,
-        sink: @escaping @Sendable (CaptureSample) -> Void,
-        onInterruption: @escaping @Sendable () -> Void
+        imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit,
+        displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay] = ScreenContent.displays(for:),
+        sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void
     ) {
-        self.displayID = displayID
-        self.scale = scale
-        self.changeFilter = OSAllocatedUnfairLock(initialState: changeFilter)
+        self.imageTimeLimit = imageTimeLimit
+        self.displays = displays
         self.sink = sink
         self.onInterruption = onInterruption
     }
 
-    /// Stops reporting interruptions, for streams the recorder is stopping on purpose.
-    func silence() {
-        isSilenced.withLock { $0 = true }
+    /// Begins taking images: one of every display before this returns, so that a display
+    /// that gives none is known at once, then one every interval.
+    func start(_ configuration: CaptureConfiguration) async throws {
+        stop()
+        let round = self.round
+        let found = try await displays(configuration)
+        guard round == self.round else { return }
+        if converter == nil { converter = FrameConverter() }
+        targets = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Target(display: $0, changeFilter: ChangeFilter(menuBarHeight: $0.menuBarHeight))) })
+        do {
+            for display in found {
+                targets[display.id]?.isTakingImage = true
+                let image = try await TimeLimit.run(imageTimeLimit, display.takeImage)
+                guard round == self.round else { return }
+                try keep(image, of: display.id)
+            }
+        } catch {
+            if round == self.round { stop() }
+            throw error
+        }
+        timer = Task(priority: .utility) { [weak self] in
+            let clock = ContinuousClock()
+            var next = clock.now
+            while !Task.isCancelled {
+                // A Mac that slept does not owe the turns it missed.
+                next = max(next.advanced(by: .seconds(configuration.interval)), clock.now)
+                try? await clock.sleep(until: next)
+                guard !Task.isCancelled else { return }
+                await self?.takeImages()
+            }
+        }
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen,
-              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-                as? [[SCStreamFrameInfo: Any]],
-              let info = attachments.first,
-              let rawStatus = info[.status] as? Int,
-              SCFrameStatus(rawValue: rawStatus) == .complete
-        else { return }
-        let changedRects = (info[.dirtyRects] as? [NSDictionary])?.compactMap { CGRect(dictionaryRepresentation: $0) }
-        guard changeFilter.withLock({ $0.shouldKeepFrame(changedRects: changedRects) }) else { return }
-        // The stream hands over a finished frame that nothing writes to again.
-        guard sampleBuffer.imageBuffer != nil else { return }
-        nonisolated(unsafe) let imageBuffer = sampleBuffer.imageBuffer!
-        let pixelBuffer = CVReadOnlyPixelBuffer(unsafeBuffer: imageBuffer)
-        sink(CaptureSample(pixelBuffer: pixelBuffer, displayID: displayID, date: Date(), scale: scale))
+    func stop() {
+        round += 1
+        timer?.cancel()
+        timer = nil
+        targets = [:]
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        guard !isSilenced.withLock({ $0 }) else { return }
-        Logger(subsystem: "Capture", category: "ScreenRecorder").error("Stream stopped: \(error.localizedDescription)")
-        onInterruption()
+    /// One turn: asks for an image of every display that is not still waiting for its last
+    /// one. Returns the work begun, by display.
+    @discardableResult
+    func takeImages() -> [CGDirectDisplayID: Task<Void, Never>] {
+        let round = self.round
+        var begun: [CGDirectDisplayID: Task<Void, Never>] = [:]
+        for target in targets.values where !target.isTakingImage {
+            let displayID = target.display.id
+            targets[displayID]?.isTakingImage = true
+            let limit = imageTimeLimit
+            begun[displayID] = Task(priority: .utility) { [weak self] in
+                let result: Result<CGImage, any Error>
+                do { result = .success(try await TimeLimit.run(limit, target.display.takeImage)) } catch { result = .failure(error) }
+                await self?.receive(result, of: displayID, round: round)
+            }
+        }
+        return begun
+    }
+
+    private func receive(_ result: Result<CGImage, any Error>, of displayID: CGDirectDisplayID, round: Int) {
+        guard round == self.round else { return }
+        do {
+            try keep(try result.get(), of: displayID)
+        } catch {
+            // The display stays marked as waiting: no more is asked of it in this round.
+            let reason = error is TimeLimit.Exceeded ? "no image within the time limit" : error.localizedDescription
+            logger.error("Could not take an image of display \(displayID): \(reason)")
+            onInterruption()
+        }
+    }
+
+    /// Passes the image on when it differs enough from the last one passed on.
+    private func keep(_ image: CGImage, of displayID: CGDirectDisplayID) throws {
+        guard var target = targets[displayID], let converter else { return }
+        target.isTakingImage = false
+        defer { targets[displayID] = target }
+        guard target.changeFilter.shouldKeepFrame(image) else { return }
+        sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: image), displayID: displayID, date: Date(), scale: target.display.scale))
     }
 }

@@ -34,4 +34,17 @@ enum TestImages {
         CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
         return CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer)
     }
+
+    /// A screen image as the system gives one: 32-bit BGRA, white with whatever `draw` adds,
+    /// in a context whose origin is bottom-left.
+    nonisolated static func screenImage(width: Int = 400, height: Int = 300, draw: (CGContext) -> Void = { _ in }) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )!
+        context.setFillColor(.white)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        draw(context)
+        return context.makeImage()!
+    }
 }

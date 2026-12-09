@@ -64,8 +64,11 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Capture
 
 - The lock screen and the login window are recorded.
-- An idle screen costs nothing: no frames, no encoding, no text recognition.
-- No temporary image files; frames go from capture to the encoder without copies.
+- Recording does not silence notifications.
+- An idle screen stores nothing: no frames, no encoding, no text recognition. It costs one image of each display every capture interval and one comparison with the last kept frame.
+- A frame is kept once 1000 pixels differ from the last kept frame outside the menu bar.
+- Excluded apps and this app's own windows are in no frame.
+- No temporary image files. A kept frame is converted once, to the encoder's format, and goes to the encoder without further copies.
 - Text is stored once per distinct screen content.
 - A frame whose text could not be read when it was taken is read later. No frame is left without text because the Mac was busy.
 - With more than one display, every display is recorded. At each moment the timeline shows the display that held the front window at that moment. Text of every display can be found by search.

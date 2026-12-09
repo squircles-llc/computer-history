@@ -34,8 +34,10 @@ final class CaptureController {
     private let imageProvider: FrameImageProvider
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
-    /// Whether the screen streams are running, whatever becomes of their frames.
-    private var isStreaming = false
+    /// Whether images of the screen are being taken, whatever becomes of them.
+    private var isTakingImages = false
+    /// How long after capture could not start it is tried again.
+    private static let retryDelay: Duration = .seconds(30)
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
 
     /// - Parameter frontWindow: Reports the window in front at the time a frame was taken.
@@ -64,7 +66,7 @@ final class CaptureController {
         }
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         workspaceCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] notification in
-            // A newly launched excluded app is only left out once the streams are rebuilt.
+            // A newly launched excluded app is only left out once the displays are listed again.
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             let bundleID = application?.bundleIdentifier
             MainActor.assumeIsolated {
@@ -130,14 +132,14 @@ final class CaptureController {
         await pipeline.seal()
         await indexer.drain()
         await pictureIndexer?.drain()
-        isStreaming = false
+        isTakingImages = false
         state = .paused
     }
 
-    /// Frames stopped being stored, or are stored again, while the streams run.
+    /// Frames stopped being stored, or are stored again, while images are taken.
     private func storageDidChange(isStoring: Bool) {
         if state == .capturing, !isStoring { state = .failed }
-        if state == .failed, isStoring, isStreaming { state = .capturing }
+        if state == .failed, isStoring, isTakingImages { state = .capturing }
     }
 
     private func synchronize() async {
@@ -145,12 +147,12 @@ final class CaptureController {
         guard preferences.isCaptureEnabled else {
             await recorder.stop()
             await pipeline.seal()
-            isStreaming = false
+            isTakingImages = false
             state = .paused
             return
         }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            isStreaming = false
+            isTakingImages = false
             state = .needsPermission
             return
         }
@@ -159,13 +161,15 @@ final class CaptureController {
                 interval: preferences.captureInterval, excludedBundleIDs: preferences.excludedBundleIDs
             )
             try await recorder.start(configuration)
-            isStreaming = true
+            isTakingImages = true
             state = .capturing
         } catch {
             logger.error("Could not start capture: \(error.localizedDescription)")
-            isStreaming = false
+            isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
             state = CGPreflightScreenCaptureAccess() ? .failed : .needsPermission
+            // A display that gave no image may give one later; nothing else would ask again.
+            if state == .failed { restart(after: Self.retryDelay) }
         }
     }
 }
