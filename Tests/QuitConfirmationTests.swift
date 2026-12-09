@@ -46,9 +46,29 @@ import Testing
 
         guard PreviewImage.directory != nil else { return }
         alert.layout()
+        // The default button is filled with the accent color only in a window with the look
+        // of the key window. The alert's content is moved into a window that says it has
+        // that look, without being shown, so that nothing comes on screen and no other app
+        // loses focus.
         let view = try #require(alert.window.contentView)
+        let window = KeyPreviewWindow(contentRect: alert.window.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = view
+        window.defaultButtonCell = alert.buttons.first?.cell as? NSButtonCell
+        defer { window.contentView = nil }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(view, appearance: appearance, name: "quit-confirmation-\(name)")
         }
     }
+}
+
+/// A window that says it is the key window, so that a preview shows an alert as the user
+/// sees it.
+private final class KeyPreviewWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    // What AppKit asks when it draws a control in the look of the key window.
+    @objc func hasKeyAppearance() -> Bool { true }
+    @objc func _hasKeyAppearance() -> Bool { true }
+    @objc func _hasActiveAppearance() -> Bool { true }
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 }
