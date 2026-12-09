@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 
 /// What sound capture records at the moment, for the menu and the activity log.
@@ -6,6 +7,8 @@ nonisolated struct SoundCaptureStatus: Sendable, Equatable {
     var isOn = false
     /// The microphones being recorded.
     var microphones: [MicrophoneDevice] = []
+    /// Since when no microphone is recorded because an excluded app is listening.
+    var microphonesLeftOutSince: Date?
     var microphonePermission = SoundPermission.notDecided
     var systemSoundPermission = SoundPermission.notDecided
 }

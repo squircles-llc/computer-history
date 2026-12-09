@@ -64,13 +64,24 @@ import Testing
         MicrophoneDevice(id: 1, uid: uid, name: uid, transport: "builtIn")
     }
 
+    private func listener(_ uids: String..., excluded: Bool = false) -> MicrophoneChoice.Listener {
+        MicrophoneChoice.Listener(devices: uids.map(device), isExcluded: excluded)
+    }
+
     @Test func theMicrophonesAppsUseComeBeforeTheMacsInput() {
         let system = device("system")
-        #expect(MicrophoneChoice.choose(inUse: [], systemInput: system).map(\.uid) == ["system"])
-        #expect(MicrophoneChoice.choose(inUse: [], systemInput: nil).isEmpty)
+        #expect(MicrophoneChoice.choose(listeners: [], systemInput: system) == .record([system]))
+        #expect(MicrophoneChoice.choose(listeners: [], systemInput: nil) == .record([]))
         // Two apps on two microphones: both. The same microphone twice: once.
-        let chosen = MicrophoneChoice.choose(inUse: [device("headset"), device("desk"), device("headset")], systemInput: system)
-        #expect(chosen.map(\.uid) == ["desk", "headset"])
+        let chosen = MicrophoneChoice.choose(listeners: [listener("headset"), listener("desk", "headset")], systemInput: system)
+        #expect(chosen == .record([device("desk"), device("headset")]))
+    }
+
+    @Test func anExcludedAppListeningLeavesEveryMicrophoneOut() {
+        let system = device("system")
+        #expect(MicrophoneChoice.choose(listeners: [listener("headset", excluded: true)], systemInput: system) == .leftOut)
+        // Another app on another microphone hears the same room.
+        #expect(MicrophoneChoice.choose(listeners: [listener("desk"), listener("headset", excluded: true)], systemInput: system) == .leftOut)
     }
 
     @Test func aSoundFileHoldsBothTracksAtTheirLength() async throws {
@@ -116,16 +127,21 @@ import Testing
         #expect(samples.count >= rate * 10)
     }
 
-    /// Feeds the recorder as two devices would, in real time, at the devices' own rates.
-    /// - Returns: The host time after the last buffer.
     /// A level that rises and falls like speech: loud for a quarter of a second, then quiet
     /// for a quarter. A steady level is the background, which the gate leaves out.
     private static func syllables(at time: Double) -> Float {
         time.truncatingRemainder(dividingBy: 0.5) < 0.25 ? 0.3 : 0.01
     }
 
+    /// Feeds the recorder as two devices would, at the devices' own rates, with host times
+    /// from `start` on.
+    /// - Parameter inRealTime: Whether each buffer waits for its time. Otherwise all are sent
+    ///   at once, with times ahead of the clock, and only a stop closes their seconds; so
+    ///   what is written does not depend on how busy the Mac is.
+    /// - Returns: The host time after the last buffer.
     private static func feed(
-        _ recorder: SoundRecorder?, seconds: Double, from start: UInt64, loudness: (SoundSource, Double) -> Float
+        _ recorder: SoundRecorder?, seconds: Double, from start: UInt64, inRealTime: Bool = false,
+        loudness: (SoundSource, Double) -> Float
     ) async throws -> UInt64 {
         let sources: [(SoundSource, Double)] = [(.system, 48_000), (.microphone("test-microphone"), 44_100)]
         let bufferSeconds = 0.1
@@ -142,6 +158,7 @@ import Testing
                 recorder?.submit(samples, from: source, sampleRate: rate, hostTime: time)
             }
             time += UInt64(bufferSeconds * ticksPerSecond)
+            guard inRealTime else { continue }
             try await Task.sleep(until: clock + .milliseconds(Int(Double(step + 1) * bufferSeconds * 1000)), clock: .continuous)
         }
         return time
@@ -157,11 +174,11 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let ended = EndCount()
         let recorder = SoundRecorder(library: library) { ended.count.withLock { $0 += 1 } }
+        let start = mach_absolute_time()
         recorder.start()
-        try await Task.sleep(for: .milliseconds(100))
         // Sound on both tracks for three seconds, and the recorder stops as soon as it ends:
         // the last of it is kept, though it is younger than the recorder's latency.
-        _ = try await Self.feed(recorder, seconds: 3, from: mach_absolute_time()) { _, time in Self.syllables(at: time) }
+        _ = try await Self.feed(recorder, seconds: 3, from: start) { _, time in Self.syllables(at: time) }
         await recorder.stop()
 
         #expect(ended.count.withLock { $0 } == 1)
@@ -169,15 +186,65 @@ import Testing
         let sound = try #require(sounds.first)
         #expect(sounds.count == 1)
         let duration = (sound.endDate ?? sound.startDate).timeIntervalSince(sound.startDate)
-        #expect(duration >= 3 && duration <= 5)
+        #expect(duration >= 3 && duration <= 4)
         let url = library.location.soundURL(relativePath: sound.relativePath)
         for track in SoundTrack.allCases {
             let samples = try await SoundFileReader.samples(of: track, in: url)
             #expect(abs(Double(samples.count) / Double(SoundTrack.sampleRate) - duration) < 0.2)
-            // The last burst, 2.6 to 2.85 s after the recorder started.
-            let lastBurst = samples[(SoundTrack.sampleRate * 26 / 10)..<min(samples.count, SoundTrack.sampleRate * 29 / 10)]
+            // The last burst, from 2.5 s.
+            let lastBurst = samples[(SoundTrack.sampleRate * 25 / 10)..<min(samples.count, SoundTrack.sampleRate * 28 / 10)]
             #expect((lastBurst.map(abs).max() ?? 0) > 0.2)
         }
+    }
+
+    @Test func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = SoundRecorder(library: library) {}
+        let start = mach_absolute_time()
+        recorder.start()
+        let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
+        // The microphone is left out from 1 s to 2 s of the feed, while it keeps sending.
+        recorder.leaveOut(.microphone, from: start + UInt64(1.0 * ticksPerSecond))
+        recorder.keep(.microphone, from: start + UInt64(2.0 * ticksPerSecond))
+        _ = try await Self.feed(recorder, seconds: 3, from: start) { _, time in Self.syllables(at: time) }
+        await recorder.stop()
+
+        let sound = try #require(try await library.soundsAwaitingText(limit: 10).first)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        let rate = SoundTrack.sampleRate
+        let microphone = try await SoundFileReader.samples(of: .microphone, in: url)
+        let system = try await SoundFileReader.samples(of: .system, in: url)
+        // The file begins as the feed does. The encoder smears a few milliseconds across
+        // each edge of the stretch left out.
+        func loudest(_ samples: [Float], from first: Double, to last: Double) -> Float {
+            samples[Int(first * Double(rate))..<min(samples.count, Int(last * Double(rate)))].map(abs).max() ?? 0
+        }
+        #expect(loudest(microphone, from: 1.05, to: 1.95) < 0.001)
+        #expect(loudest(system, from: 1.05, to: 1.95) > 0.2)
+        #expect(loudest(microphone, from: 0, to: 0.95) > 0.2)
+        #expect(loudest(microphone, from: 2.05, to: 2.95) > 0.2)
+    }
+
+    @Test func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() async {
+        let status = SoundCaptureStatusBox()
+        let since = Date(timeIntervalSince1970: 1_000)
+        _ = status.set(SoundCaptureStatus(
+            isOn: true, microphonesLeftOutSince: since, microphonePermission: .allowed, systemSoundPermission: .allowed
+        ))
+        let readings = await SoundStateSource(status: status).read()
+        #expect(readings.count == 1)
+        #expect(readings.first?.kind == SpanRecord.unavailableKind)
+        #expect(readings.first?.identifier == SoundStateSource.microphoneIdentifier)
+        #expect(readings.first?.value == #"{"reason":"excludedApp"}"#)
+        #expect(readings.first?.began == since)
+        #expect(readings.first?.bundleID == nil)
+    }
+
+    @Test func soundIsStillOpenToBeLeftOutWhenTheMicrophonesAreLookedAt() {
+        let lookEvery = AudioCaptureController.microphoneCheckInterval + AudioCaptureController.microphoneCheckTolerance
+        #expect(Double(lookEvery.components.seconds) + Double(lookEvery.components.attoseconds) / 1e18 < SoundRecorder.latency)
     }
 
     /// Runs the recorder for `TEST_RUNNER_SOUND_COST_SECONDS` seconds with two simulated
@@ -200,7 +267,7 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = mode == "feed" ? nil : SoundRecorder(library: library) {}
         recorder?.start()
-        _ = try await Self.feed(recorder, seconds: seconds, from: mach_absolute_time()) { _, time in
+        _ = try await Self.feed(recorder, seconds: seconds, from: mach_absolute_time(), inRealTime: true) { _, time in
             mode == "quiet" ? 0 : Self.syllables(at: time)
         }
         await recorder?.stop()

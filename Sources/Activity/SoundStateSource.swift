@@ -32,7 +32,12 @@ nonisolated struct SoundStateSource: StateSource {
         var readings = status.microphones.map {
             StateReading(kind: Self.recordedMicrophoneKind, identifier: $0.uid, value: DeviceValue(name: $0.name, transport: $0.transport))
         }
-        if status.microphones.isEmpty {
+        if let since = status.microphonesLeftOutSince {
+            // The excluded app is not named: excluded apps do not appear in the log.
+            readings.append(StateReading(
+                kind: SpanRecord.unavailableKind, identifier: Self.microphoneIdentifier, value: Unavailable(reason: "excludedApp"), began: since
+            ))
+        } else if status.microphones.isEmpty {
             let reason = status.microphonePermission == .allowed ? "noInputDevice" : "permissionMissing"
             readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Self.microphoneIdentifier, value: Unavailable(reason: reason)))
         }

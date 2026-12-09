@@ -11,9 +11,11 @@ import OSLog
 /// the samples that came before it.
 actor SoundRecorder {
     /// How long after a second it is closed while sources run. Samples of a second that
-    /// arrive later are dropped. At a stop the sources have stopped first, so every second
-    /// that holds samples is closed at once.
-    static let latency: TimeInterval = 1
+    /// arrive later are dropped. It is longer than the look at which apps use microphones
+    /// takes to come round, so that sound heard while an excluded app listened is still
+    /// open to be left out when that is found. At a stop the sources have stopped first,
+    /// so every second that holds samples is closed at once.
+    static let latency: TimeInterval = 3
     /// A longer stretch without closing seconds (the Mac slept) ends the recording in
     /// progress instead of filling the stretch with silence.
     static let longestGap = 60
@@ -23,9 +25,11 @@ actor SoundRecorder {
     private static let sourceName = "SoundRecorder"
 
     private enum Command: Sendable {
-        case start
+        case start(hostTime: UInt64, date: Date)
         case samples(SoundSource, [Float], sampleRate: Double, hostTime: UInt64)
         case remove(SoundSource)
+        case leaveOut(SoundTrack, hostTime: UInt64)
+        case keep(SoundTrack, hostTime: UInt64)
         case tick
         case stop(CheckedContinuation<Void, Never>)
     }
@@ -52,6 +56,9 @@ actor SoundRecorder {
     /// The next second to close, counted from the origin.
     private var nextSecond = 0
     private var gate = SoundGate()
+    /// The stretches of each track that are silence whatever was heard, in positions; the
+    /// last may be open (`Int.max`).
+    private var leftOut: [SoundTrack: [Range<Int>]] = [:]
     private var file: OpenFile?
     private var ticker: Task<Void, Never>?
     private let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
@@ -71,7 +78,7 @@ actor SoundRecorder {
 
     /// Begins listening. Sources may send samples from now on.
     nonisolated func start() {
-        commands.yield(.start)
+        commands.yield(.start(hostTime: mach_absolute_time(), date: Date()))
     }
 
     /// Takes mono samples of a source.
@@ -86,6 +93,17 @@ actor SoundRecorder {
         commands.yield(.remove(source))
     }
 
+    /// Makes a track silence from a host time on, until `keep` is called for it, whatever
+    /// its sources send meanwhile. Seconds closed already are not changed.
+    nonisolated func leaveOut(_ track: SoundTrack, from hostTime: UInt64) {
+        commands.yield(.leaveOut(track, hostTime: hostTime))
+    }
+
+    /// Records a track that was left out again, from a host time on.
+    nonisolated func keep(_ track: SoundTrack, from hostTime: UInt64) {
+        commands.yield(.keep(track, hostTime: hostTime))
+    }
+
     /// Stops listening and finishes the file being written.
     nonisolated func stop() async {
         await withCheckedContinuation { commands.yield(.stop($0)) }
@@ -93,9 +111,10 @@ actor SoundRecorder {
 
     private func perform(_ command: Command) async {
         switch command {
-        case .start:
+        case .start(let hostTime, let date):
+            // Time counts from the moment of asking, however long the command waited.
             guard origin == nil else { return }
-            origin = (AVAudioTime.seconds(forHostTime: mach_absolute_time()), Date())
+            origin = (AVAudioTime.seconds(forHostTime: hostTime), date)
             nextSecond = 0
             gate.reset()
             ticker = Task { [commands] in
@@ -108,6 +127,14 @@ actor SoundRecorder {
             place(samples, from: source, sampleRate: sampleRate, hostTime: hostTime)
         case .remove(let source):
             inputs[source]?.isRemoved = true
+        case .leaveOut(let track, let hostTime):
+            guard origin != nil, leftOut[track]?.last?.upperBound != Int.max else { return }
+            let position = max(position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime)), nextSecond * SoundTrack.sampleRate)
+            leftOut[track, default: []].append(position..<Int.max)
+        case .keep(let track, let hostTime):
+            guard origin != nil, let last = leftOut[track]?.last, last.upperBound == Int.max else { return }
+            let position = position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime))
+            leftOut[track]![leftOut[track]!.count - 1] = last.lowerBound..<max(position, last.lowerBound)
         case .tick:
             await closeSeconds()
         case .stop(let continuation):
@@ -118,6 +145,7 @@ actor SoundRecorder {
             await finishFile()
             origin = nil
             inputs = [:]
+            leftOut = [:]
             // The next start may hear other devices in another room.
             gate = SoundGate()
             continuation.resume()
@@ -184,6 +212,14 @@ actor SoundRecorder {
         inputs = inputs.filter { !$0.value.isRemoved || $0.value.timeline.end > end }
         // Microphones added together may go past the loudest a sample can be.
         tracks[.microphone] = vDSP.clip(tracks[.microphone]!, to: -1...1)
+        let start = nextSecond * SoundTrack.sampleRate
+        for (track, stretches) in leftOut {
+            for stretch in stretches where stretch.overlaps(start..<end) {
+                let cut = stretch.clamped(to: start..<end)
+                tracks[track]!.replaceSubrange((cut.lowerBound - start)..<(cut.upperBound - start), with: repeatElement(0, count: cut.count))
+            }
+            leftOut[track] = stretches.filter { $0.upperBound > end }
+        }
         switch gate.decide(tracks) {
         case .skip:
             return

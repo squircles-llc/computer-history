@@ -79,7 +79,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Sound
 
 - One switch, Audio Capture, off until the user turns it on. While it is on and capture is not paused, what the Mac plays and what its microphones hear are recorded. While it is off, nothing about sound runs.
-- The microphones recorded are those other apps are using; when no app uses one, the Mac's input; with neither, none, and the menu says "No Microphone". Two apps on two microphones: both are recorded.
+- The microphones recorded are those other apps are using; when no app uses one, the Mac's input; with neither, none, and the menu says "No Microphone". Two apps on two microphones: both are recorded. While an excluded app uses a microphone, no microphone is recorded, whatever other apps use, since every microphone in the room hears its call.
 - Recording sound does not silence notifications, does not change what other apps hear, and does not turn on voice processing.
 - Excluded apps are not in the Mac's sound.
 - Silence is not stored, nor a steady background such as a fan or a hum. A recording begins when either track rises above its background and ends after 30 seconds without; a pause in speech does not cut it.
@@ -105,7 +105,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key.
 - Passwords are not recorded: nothing typed into a password field or while secure input is on, and nothing a password manager marks as concealed on the pasteboard. What looks like a secret in typed or copied text is replaced by "[redacted]" before it is stored.
 - Typed text and the clipboard can each be turned off.
-- Which microphones were recorded is recorded, and so is each stretch in which sound was not: Audio Capture off, no microphone, a permission missing. A stretch without sound is not a pause on the timeline.
+- Which microphones were recorded is recorded, and so is each stretch in which sound was not: Audio Capture off, no microphone, a permission missing, the microphones left out for an excluded app (which is not named). A stretch without sound is not a pause on the timeline.
 
 ## Accuracy
 

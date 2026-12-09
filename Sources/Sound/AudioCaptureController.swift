@@ -11,7 +11,9 @@ final class AudioCaptureController {
     /// process's running state Core Audio announces only whether it runs at all, not in
     /// which direction, so an app that plays sound and then opens a microphone would go
     /// unseen; it is asked instead. One look takes about 5 ms and 0.6 ms of processor time.
-    private static let microphoneCheckInterval: Duration = .seconds(2)
+    /// The recorder's latency is longer than this and its tolerance together.
+    static let microphoneCheckInterval: Duration = .seconds(2)
+    static let microphoneCheckTolerance: Duration = .milliseconds(500)
 
     let status: SoundCaptureStatusBox
     private let preferences: Preferences
@@ -19,6 +21,11 @@ final class AudioCaptureController {
     private let onStatusChange: () -> Void
     private let tap = SystemSoundTap()
     private var microphones: [String: MicrophoneInput] = [:]
+    /// The last look that found no excluded app listening. What the microphones heard
+    /// after it may already be the excluded app's.
+    private var lastClearLook = (hostTime: mach_absolute_time(), date: Date())
+    /// Since when the microphones are left out because an excluded app is listening.
+    private var microphonesLeftOutSince: Date?
     private var isRunning = false
     private var excludedBundleIDs: Set<String> = []
     private var checkTask: Task<Void, Never>?
@@ -56,6 +63,7 @@ final class AudioCaptureController {
         if !isRunning {
             isRunning = true
             recorder.start()
+            lastClearLook = (mach_absolute_time(), Date())
             excludedBundleIDs = preferences.excludedBundleIDs
             startTap()
             observeDevicesAndProcesses()
@@ -64,12 +72,13 @@ final class AudioCaptureController {
                 _ = await SoundPermission.requestMicrophone()
                 while !Task.isCancelled {
                     self?.updateMicrophones()
-                    try? await Task.sleep(for: Self.microphoneCheckInterval, tolerance: .milliseconds(500))
+                    try? await Task.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
                 }
             }
         } else if excludedBundleIDs != preferences.excludedBundleIDs {
             excludedBundleIDs = preferences.excludedBundleIDs
             startTap()
+            updateMicrophones()
         }
         publishStatus()
     }
@@ -84,6 +93,7 @@ final class AudioCaptureController {
         tap.stop()
         for microphone in microphones.values { microphone.stop() }
         microphones = [:]
+        microphonesLeftOutSince = nil
         await recorder.stop()
         publishStatus()
     }
@@ -100,10 +110,29 @@ final class AudioCaptureController {
         }
     }
 
-    /// Opens the microphones that are chosen now, and closes the others.
+    /// Opens the microphones that are chosen now, and closes the others. While an excluded
+    /// app listens, none is open, and the microphone track is left out back to the last
+    /// look that found none listening, since the app may have begun at any time after it.
     private func updateMicrophones() {
         guard isRunning else { return }
-        let chosen = SoundPermission.microphone == .allowed ? MicrophoneChoice.current() : []
+        let look = (hostTime: mach_absolute_time(), date: Date())
+        let choice = SoundPermission.microphone == .allowed ? MicrophoneChoice.current(excluding: excludedBundleIDs) : .record([])
+        let chosen: [MicrophoneDevice]
+        switch choice {
+        case .leftOut:
+            chosen = []
+            if microphonesLeftOutSince == nil {
+                recorder.leaveOut(.microphone, from: lastClearLook.hostTime)
+                microphonesLeftOutSince = lastClearLook.date
+            }
+        case .record(let devices):
+            chosen = devices
+            if microphonesLeftOutSince != nil {
+                recorder.keep(.microphone, from: look.hostTime)
+                microphonesLeftOutSince = nil
+            }
+            lastClearLook = look
+        }
         let chosenIDs = Set(chosen.map(\.uid))
         for (uid, microphone) in microphones where !chosenIDs.contains(uid) || microphone.device != chosen.first(where: { $0.uid == uid }) {
             microphone.stop()
@@ -171,6 +200,7 @@ final class AudioCaptureController {
     private func publishStatus() {
         let current = SoundCaptureStatus(
             isOn: isRunning, microphones: microphones.values.map(\.device).sorted { $0.uid < $1.uid },
+            microphonesLeftOutSince: microphonesLeftOutSince,
             microphonePermission: SoundPermission.microphone, systemSoundPermission: SoundPermission.systemSound
         )
         let before = status.current

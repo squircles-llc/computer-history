@@ -5,16 +5,33 @@ import Foundation
 /// recorded, all of them: a microphone an app already has open is opened again at no cost,
 /// and its sound is what the call or the recording app hears. While no app has one open,
 /// the input the Mac is set to use is recorded. With neither there is no microphone.
+///
+/// While an excluded app has a microphone open, no microphone is recorded, whatever other
+/// apps use: a microphone hears the room, and the room holds the excluded app's call, from
+/// its speakers and from the person in it.
 nonisolated enum MicrophoneChoice {
-    static func choose(inUse: [MicrophoneDevice], systemInput: MicrophoneDevice?) -> [MicrophoneDevice] {
-        let unique = Dictionary(inUse.map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first }).values
-        guard !unique.isEmpty else { return systemInput.map { [$0] } ?? [] }
-        return unique.sorted { $0.uid < $1.uid }
+    /// The microphones to record, or that they are left out for an excluded app.
+    enum Choice: Equatable {
+        case record([MicrophoneDevice])
+        case leftOut
     }
 
-    /// The microphones to record now.
-    static func current() -> [MicrophoneDevice] {
-        choose(inUse: devicesInUse(), systemInput: systemInput())
+    /// One process taking sound from inputs.
+    struct Listener {
+        var devices: [MicrophoneDevice]
+        var isExcluded: Bool
+    }
+
+    static func choose(listeners: [Listener], systemInput: MicrophoneDevice?) -> Choice {
+        guard !listeners.contains(where: \.isExcluded) else { return .leftOut }
+        let unique = Dictionary(listeners.flatMap(\.devices).map { ($0.uid, $0) }, uniquingKeysWith: { first, _ in first }).values
+        guard !unique.isEmpty else { return .record(systemInput.map { [$0] } ?? []) }
+        return .record(unique.sorted { $0.uid < $1.uid })
+    }
+
+    /// The choice now.
+    static func current(excluding excludedBundleIDs: Set<String>) -> Choice {
+        choose(listeners: listeners(excluding: excludedBundleIDs), systemInput: systemInput())
     }
 
     /// The input the Mac is set to use, when there is one.
@@ -24,17 +41,13 @@ nonisolated enum MicrophoneChoice {
             .flatMap(MicrophoneDevice.init(id:))
     }
 
-    /// The input devices that processes other than this app are taking sound from.
-    static func devicesInUse() -> [MicrophoneDevice] {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        let ownProcess = ProcessInfo.processInfo.processIdentifier
-        var devices: [MicrophoneDevice] = []
-        for process in AudioObjectProperty.values(of: system, kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self) {
-            guard AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningInput, as: UInt32.self).first ?? 0 != 0,
-                  AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first != ownProcess else { continue }
-            let used = AudioObjectProperty.values(of: process, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput, as: AudioDeviceID.self)
-            devices += used.compactMap(MicrophoneDevice.init(id:))
+    /// The processes other than this app that are taking sound from inputs.
+    static func listeners(excluding excludedBundleIDs: Set<String>) -> [Listener] {
+        AudioProcess.all.filter { AudioProcess.isListening($0) && !AudioProcess.isOwn($0) }.map { process in
+            Listener(
+                devices: AudioProcess.inputDevices(of: process).compactMap(MicrophoneDevice.init(id:)),
+                isExcluded: AudioProcess.belongs(process, toAnyOf: excludedBundleIDs)
+            )
         }
-        return devices
     }
 }

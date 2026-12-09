@@ -76,16 +76,9 @@ final class SystemSoundTap {
         guard status == noErr else { throw Failure(step: step, status: status) }
     }
 
-    /// The process objects of this app and of the excluded apps. An app's helpers, which
-    /// play for it, have bundle identifiers that begin with the app's.
+    /// The process objects of this app and of the excluded apps.
     static func processes(excluding excludedBundleIDs: Set<String>) -> Set<AudioObjectID> {
-        let ownProcess = ProcessInfo.processInfo.processIdentifier
-        return Set(AudioObjectProperty.values(of: AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self)
-            .filter { process in
-                if AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first == ownProcess { return true }
-                guard let bundleID = AudioObjectProperty.string(of: process, kAudioProcessPropertyBundleID), !bundleID.isEmpty else { return false }
-                return excludedBundleIDs.contains { bundleID == $0 || bundleID.hasPrefix($0 + ".") }
-            })
+        Set(AudioProcess.all.filter { AudioProcess.isOwn($0) || AudioProcess.belongs($0, toAnyOf: excludedBundleIDs) })
     }
 
     /// The procedure that gets each buffer, on the tap's queue.
