@@ -163,6 +163,22 @@ nonisolated struct ApplicationAppearance: Sendable, Equatable {
     let blue: Double
 }
 
+/// A web site seen in a window, by its host, with the icon the site gives for itself.
+nonisolated struct SiteRecord: Sendable, Equatable {
+    let host: String
+    /// The icon as PNG data; `nil` when the site was asked and gave none.
+    let icon: Data?
+    /// When the site was asked for its icon.
+    let checkedDate: Date
+
+    /// The host of a page's address, as sites are kept: in lowercase, for web pages only.
+    static func host(of address: String) -> String? {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host(), !host.isEmpty else { return nil }
+        return host.lowercased()
+    }
+}
+
 nonisolated struct SearchResult: Sendable, Identifiable {
     let frame: FrameReference
     /// The moment the result stands for: the star's time for a starred moment, otherwise

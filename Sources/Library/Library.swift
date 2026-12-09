@@ -373,6 +373,14 @@ actor Library {
         CREATE INDEX sound_notRead ON sound(id) WHERE textState = 0;
         CREATE INDEX span_sound ON span(json_extract(value, '$.sound')) WHERE kind = 'speech';
         """,
+        // The web sites seen in windows, by host, with the icon each gives for itself.
+        """
+        CREATE TABLE site (
+            host TEXT PRIMARY KEY,
+            icon BLOB,
+            checkedDate REAL NOT NULL
+        ) WITHOUT ROWID;
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -841,6 +849,24 @@ actor Library {
             WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green OR blue IS NOT excluded.blue
             """,
             bundleID, appearance.icon, appearance.red, appearance.green, appearance.blue, bundleID
+        )
+    }
+
+    /// The site kept for a host; `nil` when it was not asked for its icon yet.
+    func site(host: String) throws -> SiteRecord? {
+        try database.query("SELECT host, icon, checkedDate FROM site WHERE host = ?", [host]) {
+            SiteRecord(host: $0.text(0), icon: $0.isNull(1) ? nil : $0.data(1), checkedDate: $0.date(2))
+        }.first
+    }
+
+    /// Keeps what a site gave when it was asked for its icon, in place of what was kept before.
+    func save(_ site: SiteRecord) throws {
+        try database.run(
+            """
+            INSERT INTO site (host, icon, checkedDate) VALUES (?, ?, ?)
+            ON CONFLICT (host) DO UPDATE SET icon = excluded.icon, checkedDate = excluded.checkedDate
+            """,
+            site.host, site.icon, site.checkedDate
         )
     }
 
@@ -1592,9 +1618,16 @@ actor Library {
                   let text = try Self.reading(id: value.reading, in: database) else { return nil as MomentRecord.Speech? }
             return MomentRecord.Speech(span: span, track: span.identifier.flatMap(SoundTrack.init(rawValue:)), text: text)
         }
+        // The site the window in front showed.
+        let address = spans.lazy.compactMap { span -> String? in
+            guard span.kind == SpanRecord.windowKind,
+                  let value = try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)), value.isFront else { return nil }
+            return value.url
+        }.first
+        let site = try address.flatMap(SiteRecord.host(of:)).flatMap { try self.site(host: $0) }
         return MomentRecord(
             date: date, frame: frame, spans: spans, windowText: windowText, surroundings: surroundings,
-            sounds: sounds, speech: speech,
+            sounds: sounds, speech: speech, site: site,
             events: try events(from: surroundings.start, to: surroundings.end),
             stars: try starDates(from: surroundings.start, to: surroundings.end)
         )
@@ -1679,7 +1712,7 @@ actor Library {
     func deleteAll() throws {
         try database.transaction {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
-            for table in ["frame", "reading", "passage", "picture", "chunk", "sound", "application", "span", "event", "star"] {
+            for table in ["frame", "reading", "passage", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }
         }

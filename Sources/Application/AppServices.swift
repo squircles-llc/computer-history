@@ -15,11 +15,13 @@ final class AppServices {
     let speechIndexer: SpeechIndexer
     let transcriptionModel: ModelStore
     let permissions: PermissionMonitor
+    let siteIcons: SiteIcons
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, permissions: PermissionMonitor = PermissionMonitor()) {
         self.preferences = preferences
         self.permissions = permissions
         self.library = library
+        siteIcons = SiteIcons(library: library)
         let soundStatus = SoundCaptureStatusBox()
         let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus)
         self.activity = activity

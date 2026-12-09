@@ -56,6 +56,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let sounds: [Sound]
     /// What was said within `surroundings`, in order of start.
     let speech: [Speech]
+    /// The site the window in front showed, when it was asked for its icon.
+    let site: SiteRecord?
     /// The events within `surroundings`, in order.
     let events: [EventRecord]
     /// The stars within `surroundings`.

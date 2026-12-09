@@ -829,10 +829,18 @@ final class TimelineViewController: NSViewController {
                     displayNames[number] = screen.localizedName
                 }
             }
-            infoPopover.contentViewController = MomentInfoViewController(details: MomentDescription(record, displayNames: displayNames))
+            let details = MomentDescription(record, displayNames: displayNames)
+            let controller = MomentInfoViewController(details: details, siteIcon: record.site?.icon.flatMap(NSImage.init(data:)))
+            infoPopover.contentViewController = controller
             infoPopover.behavior = .transient
             infoPopover.appearance = infoButton.effectiveAppearance
             infoPopover.show(relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
+            // A site shown for the first time is asked for its icon, unless its app is excluded.
+            if record.site == nil, let host = record.windows.first(where: \.value.isFront).flatMap({ front in
+                services.preferences.excludedBundleIDs.contains(front.value.bundleID) ? nil : front.value.url.flatMap(SiteRecord.host(of:))
+            }), let data = await services.siteIcons.icon(for: host), let icon = NSImage(data: data) {
+                controller.setSiteIcon(icon)
+            }
         }
     }
 

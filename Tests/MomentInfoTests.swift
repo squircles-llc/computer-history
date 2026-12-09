@@ -5,13 +5,12 @@ import Testing
 /// The moment's info: what the library says about a moment, how it is put in words, and
 /// how the popover looks. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-@MainActor @Suite struct MomentInfoTests {
+@MainActor @Suite(.temporaryFolder) struct MomentInfoTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private func date(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
 
-    private func makeLibrary() throws -> (library: Library, directory: URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "MomentInfoTests-\(UUID().uuidString)")
-        return (try Library(location: LibraryLocation(directory: directory)), directory)
+    private func makeLibrary() throws -> Library {
+        try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
     }
 
     private func json<Value: Encodable>(_ value: Value) -> String {
@@ -88,8 +87,7 @@ import Testing
     }
 
     @Test func theLibraryGivesEverythingHeldAboutAMoment() async throws {
-        let (library, directory) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try makeLibrary()
         try await fillRichMoment(library)
 
         let moment = try await library.moment(at: date(100))
@@ -115,53 +113,72 @@ import Testing
 
         // A moment before anything was recorded has no frame after it either way, and says so.
         let empty = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: empty.directory) }
-        let nothing = try await empty.library.moment(at: date(100))
+        let nothing = try await empty.moment(at: date(100))
         #expect(nothing.frame == nil && nothing.spans.isEmpty && nothing.events.isEmpty)
     }
 
     @Test func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
-        let (library, directory) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try makeLibrary()
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
-        func section(_ title: String) -> MomentDescription.Section? { details.sections.first { $0.title == title } }
-        func value(_ title: String, _ label: String) -> String? { section(title).flatMap { $0.rows.first { $0.label == label }?.value } }
+        func detail(_ label: String) -> String? { details.details.first { $0.label == label }?.value }
 
-        #expect(value("Moment", "Display") == "Built-in Display")
-        #expect(value("Front Window", "Address") == "https://example.com/notes")
-        #expect(value("Other Windows", "Mail") == "Inbox")
-        #expect(value("Text", "From the App") == "3 lines")
-        #expect(section("Text")?.rows.first?.detail == "Read up to a limit, not to the end")
-        #expect(value("Text", "In the Picture") == "2 lines")
-        #expect(value("Text", "Selected") == "Fixed the timeline")
-        #expect(section("Activity")?.rows.map(\.value) == ["Clicked “Download”", "Typed “timeline”", "Pressed ⌘C", "Copied “Fixed the timeline”"])
-        #expect(value("Mac", "Microphone") == "In use by zoom.us")
-        // A time found by asking is approximate, and says so.
-        #expect(section("Mac")?.rows.first { $0.label == "Power" }?.value == "Battery")
-        #expect(value("Not Recorded", "Input and Window Text") == "Not allowed in Privacy & Security")
-        #expect(value("Sound", "Recorded From") == "MacBook Pro Microphone")
-        #expect(section("Sound")?.rows.last?.value == "“Let's ship the timeline fix today.”")
-        #expect(section("Sound")?.rows.last?.detail == "Heard by the microphone")
-        // What sound capture reports is shown there, not among the Mac's states.
-        #expect(section("Other") == nil)
+        // What the moment is, first.
+        #expect(details.header.bundleID == "com.apple.Safari")
+        #expect(details.header.title == "Release Notes")
+        #expect(details.header.subtitle == "example.com" && details.header.host == "example.com")
+        #expect(details.header.isStarred)
+        // The states that stand out, as marks; the rest in the details.
+        #expect(details.marks.map(\.text) == ["Microphone in use by zoom.us"])
+        #expect(detail("Display") == "Built-in Display")
+        #expect(detail("Address") == "https://example.com/notes")
+        #expect(detail("Power") == "Battery")
+        #expect(detail("Recorded From") == "MacBook Pro Microphone")
+        // What was said, and what was done around the moment, the moment marked between.
+        #expect(details.quotes.map(\.text) == ["“Let's ship the timeline fix today.”"])
+        #expect(details.quotes.first?.source == "Heard by the microphone")
+        #expect(details.speechNote == nil)
+        #expect(details.actions.map(\.text) == ["Clicked “Download”", "Typed “timeline”", "Pressed ⌘C", "Copied “Fixed the timeline”"])
+        #expect(details.actions.map(\.isAfter) == [false, false, true, true])
+        // The text there was.
+        #expect(details.texts.map(\.title) == ["From Safari", "In the Picture", "Selected"])
+        #expect(details.texts.map(\.value) == ["3 lines", "2 lines", "“Fixed the timeline”"])
+        #expect(details.texts.first?.detail == "Read up to a limit, not to the end")
+        #expect(details.otherWindows.map(\.title) == ["Inbox"])
+        #expect(details.missing.map(\.source) == ["Input and Window Text"])
+        #expect(details.missing.first?.reason == "Not allowed in Privacy & Security")
+        // Every symbol named is one the system has.
+        let symbols = details.marks.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
+        for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
 
         // Nothing on record: unknown is shown as unknown.
         let empty = MomentDescription(try await library.moment(at: date(-1000)))
-        #expect(empty.sections.first { $0.title == "Front Window" }?.rows.first?.value == "Unknown")
-        #expect(empty.sections.first { $0.title == "Activity" }?.rows.first?.value == "None recorded")
+        #expect(empty.header.bundleID == nil && empty.header.title == "Unknown Window")
+        #expect(empty.actions.isEmpty && empty.quotes.isEmpty)
+        #expect(!empty.details.contains { $0.label == "App" })
     }
 
     @Test func previews() async throws {
-        let (library, directory) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try makeLibrary()
         try await fillRichMoment(library)
-        // A moment with sources missing: recording paused, the frame not read yet.
-        try await library.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
-        try await library.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#))
+        // A sparse moment: one window, with no title, a document, and nothing else.
+        let sparse = try makeLibrary()
+        let editor = WindowValue(
+            bundleID: "com.apple.TextEdit", applicationName: "TextEdit", title: nil, url: nil, document: "/Users/me/Notes.txt",
+            displayID: 1, frame: [0, 0, 800, 600], isFront: true
+        )
+        try await sparse.insert(span(SpanRecord.windowKind, from: 1000, to: 1100, identifier: "21", value: json(editor)))
+        // A moment with sources missing: recording paused, the screen not allowed, the screen locked.
+        let missing = try makeLibrary()
+        try await missing.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
+        try await missing.insert(span(
+            SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#
+        ))
+        try await missing.insert(span(SessionStateSource.screenLockedKind, from: 290, to: 400))
         let cases = [
             ("rich", MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])),
-            ("missing", MomentDescription(try await library.moment(at: date(350)))),
+            ("sparse", MomentDescription(try await sparse.moment(at: date(1050)))),
+            ("missing", MomentDescription(try await missing.moment(at: date(350)))),
         ]
         for (name, details) in cases {
             let controller = MomentInfoViewController(details: details)
@@ -172,15 +189,19 @@ import Testing
             window.layoutIfNeeded()
             #expect(controller.view.frame.height > 100)
             guard PreviewImage.directory != nil else { continue }
-            var pages = [(name, { () in })]
-            if name == "rich", let row = details.sections.first(where: { $0.title == "Text" })?.rows.first {
-                pages.append(("\(name)-text", { controller.showFullText(of: row) }))
+            var pages: [(String, () -> Void)] = [(name, {})]
+            if name == "rich" {
+                pages.append(("\(name)-details", { controller.showDetails(true) }))
+                if let fullText = details.texts.first?.fullText {
+                    pages.append(("\(name)-text", { controller.showDetails(false); controller.showFullText(fullText) }))
+                }
             }
             for (page, show) in pages {
                 show()
+                window.layoutIfNeeded()
                 // The whole of the info, also what lies beyond the popover's height.
                 let scrollView = controller.view.subviews.compactMap { $0 as? NSScrollView }.first { !$0.isHidden }
-                let view = page == name ? try #require(scrollView?.documentView) : controller.view
+                let view = page.hasSuffix("-text") ? controller.view : try #require(scrollView?.documentView)
                 for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     try PreviewImage.write(view, appearance: appearance, name: "moment-info-\(page)-\(appearanceName)")
                 }
