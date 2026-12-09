@@ -4,14 +4,12 @@ import CoreVideo
 
 /// Brings images of a display into the encoder's pixel format.
 ///
-/// A screen image arrives in 32 bits a pixel in the colors of its display. The encoder,
+/// The pixels of a screen image are 32 bits each in the colors of its display. The encoder,
 /// text recognition and everything else that reads a frame take 4:2:0 bi-planar video
 /// range with the Rec. 709 matrix in sRGB, which is also what is stored, so a frame is
 /// converted once, here: colors and layout in one pass.
 nonisolated final class FrameConverter {
     enum Failure: Error {
-        /// The image is not 8 bits a component in 32 bits a pixel, the only layout a screen image comes in.
-        case unexpectedImageLayout
         case noPixelBuffer(CVReturn)
     }
 
@@ -21,8 +19,7 @@ nonisolated final class FrameConverter {
     private var pool: CVPixelBufferPool?
     private var poolSize = (width: 0, height: 0)
 
-    func pixelBuffer(from image: CGImage) throws -> CVReadOnlyPixelBuffer {
-        guard image.bitsPerPixel == 32, image.bitsPerComponent == 8 else { throw Failure.unexpectedImageLayout }
+    func pixelBuffer(from image: ScreenImage) throws -> CVReadOnlyPixelBuffer {
         if pool == nil || poolSize != (image.width, image.height) {
             let attributes: [CFString: Any] = [
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -44,9 +41,13 @@ nonisolated final class FrameConverter {
             kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
         ]
         CVBufferSetAttachments(made, meaning as CFDictionary, .shouldPropagate)
-        context.render(
-            CIImage(cgImage: image), to: made, bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), colorSpace: Self.colorSpace
+        // The source is the pixels, not the system's image: for every image or pixel buffer
+        // it is given as a source, Core Image maps one more surface that it never lets go of.
+        let source = CIImage(
+            bitmapData: image.pixels, bytesPerRow: image.bytesPerRow, size: CGSize(width: image.width, height: image.height),
+            format: .BGRA8, colorSpace: image.colorSpace
         )
+        context.render(source, to: made, bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), colorSpace: Self.colorSpace)
         // Nothing writes to the buffer from here on.
         nonisolated(unsafe) let finished = made
         return CVReadOnlyPixelBuffer(unsafeBuffer: finished)

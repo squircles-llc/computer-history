@@ -4,13 +4,13 @@ import Testing
 
 struct ChangeFilterTests {
     /// A white screen of 400 by 300 with black rectangles, given from the top-left corner.
-    private func screen(_ rectangles: [CGRect] = []) -> CGImage {
-        TestImages.screenImage { context in
+    private func screen(_ rectangles: [CGRect] = []) -> ScreenImage {
+        try! ScreenImage(TestImages.screenImage { context in
             context.setFillColor(.black)
             for rectangle in rectangles {
                 context.fill(CGRect(x: rectangle.minX, y: 300 - rectangle.maxY, width: rectangle.width, height: rectangle.height))
             }
-        }
+        })
     }
 
     private func rect(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
@@ -23,7 +23,7 @@ struct ChangeFilterTests {
         #expect(result1)
         let result2 = filter.shouldKeepFrame(screen())
         #expect(!result2)
-        let result3 = filter.shouldKeepFrame(TestImages.screenImage(width: 200, height: 100))
+        let result3 = filter.shouldKeepFrame(try! ScreenImage(TestImages.screenImage(width: 200, height: 100)))
         #expect(result3)
     }
 

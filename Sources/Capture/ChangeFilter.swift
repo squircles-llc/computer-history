@@ -14,14 +14,13 @@ nonisolated struct ChangeFilter: Sendable {
 
     /// Rows at the top of the image whose changes do not count.
     private let menuBarHeight: Int
-    private var lastKept: CGImage?
+    private var lastKept: ScreenImage?
 
     init(menuBarHeight: Int) {
         self.menuBarHeight = menuBarHeight
     }
 
-    /// - Parameter image: An image of the display in 32 bits a pixel.
-    mutating func shouldKeepFrame(_ image: CGImage) -> Bool {
+    mutating func shouldKeepFrame(_ image: ScreenImage) -> Bool {
         if let lastKept, Self.changedPixelCount(from: lastKept, to: image, below: menuBarHeight, atLeast: Self.minimumChangedPixelCount) == nil {
             return false
         }
@@ -32,23 +31,24 @@ nonisolated struct ChangeFilter: Sendable {
     /// Whether at least `threshold` pixels differ between the two images below the first
     /// `top` rows: the count reached when they do (counting stops there), `nil` when they
     /// do not. Images of different shapes differ in every pixel.
-    static func changedPixelCount(from old: CGImage, to new: CGImage, below top: Int, atLeast threshold: Int) -> Int? {
-        guard old.width == new.width, old.height == new.height, old.bitsPerPixel == 32, new.bitsPerPixel == 32,
-              old.bitmapInfo == new.bitmapInfo,
-              let oldData = old.dataProvider?.data, let newData = new.dataProvider?.data,
-              let oldBytes = CFDataGetBytePtr(oldData), let newBytes = CFDataGetBytePtr(newData)
-        else { return max(threshold, new.width * new.height) }
+    static func changedPixelCount(from old: ScreenImage, to new: ScreenImage, below top: Int, atLeast threshold: Int) -> Int? {
+        guard old.width == new.width, old.height == new.height else { return max(threshold, new.width * new.height) }
         let width = new.width
-        var count = 0
-        for row in max(0, top)..<new.height {
-            let oldRow = UnsafeRawPointer(oldBytes + row * old.bytesPerRow), newRow = UnsafeRawPointer(newBytes + row * new.bytesPerRow)
-            // Most rows of most images are the same; those are settled without looking at pixels.
-            guard memcmp(oldRow, newRow, width * 4) != 0 else { continue }
-            for x in 0..<width where oldRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) != newRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) {
-                count += 1
+        return old.pixels.withUnsafeBytes { oldBytes in
+            new.pixels.withUnsafeBytes { newBytes in
+                guard let oldBase = oldBytes.baseAddress, let newBase = newBytes.baseAddress else { return max(threshold, width * new.height) }
+                var count = 0
+                for row in min(max(0, top), new.height)..<new.height {
+                    let oldRow = oldBase + row * old.bytesPerRow, newRow = newBase + row * new.bytesPerRow
+                    // Most rows of most images are the same; those are settled without looking at pixels.
+                    guard memcmp(oldRow, newRow, width * 4) != 0 else { continue }
+                    for x in 0..<width where oldRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) != newRow.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) {
+                        count += 1
+                    }
+                    if count >= threshold { return count }
+                }
+                return nil
             }
-            if count >= threshold { return count }
         }
-        return nil
     }
 }

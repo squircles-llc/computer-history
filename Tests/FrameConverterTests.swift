@@ -27,7 +27,7 @@ struct FrameConverterTests {
             context.fill(CGRect(x: 0, y: 100, width: 160, height: 100))
         }
         let converter = FrameConverter()
-        let buffer = try converter.pixelBuffer(from: image)
+        let buffer = try converter.pixelBuffer(from: ScreenImage(image))
         let (format, width, height) = buffer.withUnsafeBuffer {
             (CVPixelBufferGetPixelFormatType($0), CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0))
         }
@@ -41,8 +41,14 @@ struct FrameConverterTests {
         #expect(isNear(sample(buffer, x: 240, y: 40), (235, 128, 128)))
         #expect(isNear(sample(buffer, x: 40, y: 150), (63, 102, 240)))
         #expect(isNear(sample(buffer, x: 240, y: 150), (32, 240, 118)))
+        // A second image of the same size is converted from its own pixels, not from the first's.
+        let green = try converter.pixelBuffer(from: ScreenImage(TestImages.screenImage(width: 320, height: 200) { context in
+            context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+        }))
+        #expect(isNear(sample(green, x: 40, y: 150), (173, 42, 26)))
         // A second image of another size gets a buffer of its own size.
-        let other = try converter.pixelBuffer(from: TestImages.screenImage(width: 64, height: 48))
+        let other = try converter.pixelBuffer(from: ScreenImage(TestImages.screenImage(width: 64, height: 48)))
         #expect(other.withUnsafeBuffer { CVPixelBufferGetWidth($0) } == 64)
     }
 
@@ -51,7 +57,6 @@ struct FrameConverterTests {
             data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         )!
-        let converter = FrameConverter()
-        #expect(throws: FrameConverter.Failure.self) { try converter.pixelBuffer(from: context.makeImage()!) }
+        #expect(throws: ScreenImage.Failure.self) { try ScreenImage(context.makeImage()!) }
     }
 }

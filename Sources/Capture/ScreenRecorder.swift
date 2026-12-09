@@ -121,6 +121,8 @@ actor ScreenRecorder {
         guard var target = targets[displayID], let converter else { return }
         target.isTakingImage = false
         defer { targets[displayID] = target }
+        // The system's image is let go of here: it is backed by a surface the size of the display.
+        let image = try ScreenImage(image)
         guard target.changeFilter.shouldKeepFrame(image) else { return }
         sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: image), displayID: displayID, date: Date(), scale: target.display.scale))
     }
