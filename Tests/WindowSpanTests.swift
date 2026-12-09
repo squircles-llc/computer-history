@@ -99,6 +99,34 @@ import Testing
         #expect(try await library.starDates(from: date(0), to: date(20)) == [date(12)])
     }
 
+    /// The apps recorded in front, the one used last first, each by the name of its latest
+    /// window in front. An app whose windows were only ever behind another is not one of them.
+    @Test func recordedAppsAreListedByTheirLatestWindowInFront() async throws {
+        let (library, location) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func record(_ id: Int64, app: String, name: String, minutes: Double, isFront: Bool) async throws {
+            let value = WindowValue(
+                bundleID: app, applicationName: name, title: nil, url: nil, displayID: 1, frame: nil, isFront: isFront
+            )
+            let date = start.addingTimeInterval(minutes * 60)
+            try await library.insert(SpanRecord(
+                id: id, kind: SpanRecord.windowKind, deviceID: try await library.deviceID(identifier: "test-device", model: "Test"),
+                startDate: date, endDate: date.addingTimeInterval(30), resolution: 0, identifier: nil,
+                value: StateReading.encoded(value), source: "Tests"
+            ))
+        }
+        try await record(1, app: "a", name: "A", minutes: 0, isFront: true)
+        try await record(2, app: "b", name: "B", minutes: 1, isFront: true)
+        try await record(3, app: "a", name: "A 2", minutes: 2, isFront: true)
+        try await record(4, app: "b", name: "B behind", minutes: 3, isFront: false)
+        try await record(5, app: "c", name: "C", minutes: 4, isFront: false)
+
+        let applications = try await library.applications()
+        #expect(applications.map(\.bundleID) == ["a", "b"])
+        #expect(applications.map(\.name) == ["A 2", "B"])
+    }
+
     @Test func diskUsageCountsEveryFileOfTheLibrary() async throws {
         let (library, location) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: location.directory) }

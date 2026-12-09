@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let terminationTimeLimit: Duration = .seconds(15)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make(target: self, settingsAction: #selector(openSettings))
+        NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings))
         Task { await launch() }
     }
 
@@ -92,6 +92,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await library.indexWords()
             NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
         }
+    }
+
+    /// The standard About panel, with the notices of the open-source software in the app as
+    /// its credits.
+    @objc private func openAbout() {
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: Acknowledgments.credits()])
     }
 
     @objc private func openSettings() {

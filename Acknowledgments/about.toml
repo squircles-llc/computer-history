@@ -1,0 +1,8 @@
+# The licences the app meets by showing each package's notice and licence text, which the
+# build puts in the app (see build.sh). Where a package offers a choice, the first of these
+# that it offers is taken. A package under any other licence fails the build until its terms
+# have been read and the licence is added here.
+accepted = ["MIT", "Apache-2.0", "BSD-3-Clause", "Zlib", "Unicode-3.0"]
+
+# The app's own packages are not third-party software.
+private = { ignore = true }

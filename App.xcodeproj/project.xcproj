@@ -62,7 +62,23 @@
         },
         "compile-sources",
         "frameworks",
-        "resources"
+        "resources",
+        {
+          "kind": "script",
+          "name": "Write Acknowledgments",
+          "shell": "/bin/sh",
+          "script": "exec \"$SRCROOT/Acknowledgments/build.sh\"\n",
+          "input-paths": [
+            "$(SRCROOT)/Acknowledgments/build.sh",
+            "$(SRCROOT)/Acknowledgments/about.toml",
+            "$(SRCROOT)/Acknowledgments/Acknowledgments.jq",
+            "$(SRCROOT)/WordIndex/Cargo.toml",
+            "$(SRCROOT)/WordIndex/Cargo.lock"
+          ],
+          "output-paths": [
+            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.html"
+          ]
+        }
       ]
     },
     {

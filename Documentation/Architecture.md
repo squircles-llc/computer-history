@@ -32,6 +32,7 @@ One process. Capture, encoding and recognition run on background actors at utili
 | `Sources/Shortcuts` | Global shortcuts and the scroll gesture. |
 | `Sources/Interface` | Shared interface pieces (glass buttons, app icons and colors, light or dark from the backdrop, confirmations, trackpad taps, date formatting). |
 | `WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that builds it for the app target. |
+| `Acknowledgments` | The script that writes the notices of the open-source software in the app into its resources, the licences it accepts, and the page it makes of them. |
 | `Configuration` | Build settings (`.xcconfig`) and entitlements. |
 | `Resources` | Asset catalog. |
 

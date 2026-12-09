@@ -3,11 +3,11 @@ import AppKit
 /// The app's main menu. It is rarely visible (the app lives in the menu bar), but it is
 /// what makes standard key equivalents such as Copy, Paste and Close work in its windows.
 enum MainMenu {
-    static func make(target: AnyObject, settingsAction: Selector) -> NSMenu {
+    static func make(target: AnyObject, aboutAction: Selector, settingsAction: Selector) -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Computer History", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Computer History", action: aboutAction, keyEquivalent: "").target = target
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: settingsAction, keyEquivalent: ",").target = target
         appMenu.addItem(.separator())

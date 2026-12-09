@@ -105,6 +105,10 @@ What the app is required to do, where the code alone would not tell a requiremen
 - The menu bar icon shows a warning both when the permission is missing and when recording cannot start or frames cannot be stored. "Allow Screen Recording…" is offered only for the first.
 - "Current Disk Space Used" is the size of everything in the library's folder, and is read again after old recordings are deleted.
 
+## About
+
+- The About panel is the system's. Its credits are the notices of the open-source software in the app: each licence with the packages under it and its text, and the `NOTICE` files that packages ask to be passed on. They are made from the packages the build links, and a build with a package whose licence is not accepted fails.
+
 ## Copywriting precedents
 
 The precedent found for each user-visible string, as `AGENTS.md` asks.
@@ -122,4 +126,5 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "The search model could not be verified. It may be damaged." follows the App Store's "The product distribution file could not be verified. It may be damaged or was not signed."
 - "Waiting…" for a download that waits is Music's.
 - "… is not available to download." for a model that no source publishes: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
+- The opening of the acknowledgments, "Portions of this software may utilize the following copyrighted material, the use of which is hereby acknowledged.", follows the acknowledgments of Music and TV, with "this software" for "this Apple Software".
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.

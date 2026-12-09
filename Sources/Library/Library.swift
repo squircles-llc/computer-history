@@ -349,6 +349,14 @@ actor Library {
         DROP TABLE embedding;
         DELETE FROM property WHERE name = 'embeddingModel';
         """,
+        // Windows by app, then whether in front, then start: finding an app's windows, the
+        // latest window of each app in front (`applications`) and every app recorded are
+        // walks of this one index, not scans of every window.
+        """
+        DROP INDEX span_windowBundleID;
+        CREATE INDEX span_windowApplication
+            ON span(json_extract(value, '$.bundleID'), json_extract(value, '$.isFront'), startDate) WHERE kind = 'window';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -760,12 +768,31 @@ actor Library {
         return try reading(id: readingID).flatMap(FrameContent.init)
     }
 
-    /// Apps that have been recorded, most recently used first.
+    /// Apps that have been recorded in front, most recently used first, by the name of their
+    /// latest window in front.
+    ///
+    /// The apps are found by stepping through `span_windowApplication` from one app to the
+    /// next, and each app's latest window in front by one search in it, so the cost grows with
+    /// the number of apps rather than of windows.
     func applications() throws -> [(bundleID: String, name: String)] {
         try database.query(
             """
-            SELECT json_extract(value, '$.bundleID') AS bundleID, json_extract(value, '$.applicationName'), MAX(startDate)
-            FROM span WHERE \(Self.isFrontWindow) GROUP BY bundleID ORDER BY MAX(startDate) DESC
+            WITH RECURSIVE recorded(bundleID) AS (
+                SELECT MIN(json_extract(value, '$.bundleID')) FROM span WHERE kind = 'window'
+                UNION ALL
+                SELECT (
+                    SELECT MIN(json_extract(value, '$.bundleID')) FROM span
+                    WHERE kind = 'window' AND json_extract(value, '$.bundleID') > recorded.bundleID
+                ) FROM recorded WHERE bundleID IS NOT NULL
+            )
+            SELECT recorded.bundleID, json_extract(span.value, '$.applicationName') FROM recorded
+            JOIN span ON span.id = (
+                SELECT id FROM span
+                WHERE kind = 'window' AND json_extract(value, '$.bundleID') = recorded.bundleID
+                    AND json_extract(value, '$.isFront') = 1
+                ORDER BY startDate DESC LIMIT 1
+            )
+            ORDER BY span.startDate DESC
             """
         ) { ($0.text(0), $0.text(1)) }
     }
@@ -1060,7 +1087,7 @@ actor Library {
             JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id)
             \(Self.frameJoins)
             WHERE latest.kind = 'window'
-                AND json_extract(window.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))
+                AND json_extract(latest.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))
             ORDER BY frame.date DESC LIMIT ?
             """,
             applications + [limit]

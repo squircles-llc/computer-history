@@ -16,7 +16,7 @@ If Homebrew refuses to load the cask from an untrusted tap, run `brew trust squi
 
 ## Building and running
 
-Xcode 27 or later is needed, and Rust, installed with [rustup](https://rustup.rs) (or `brew install rustup`): the app's word index is a Rust library in `WordIndex/` that the build compiles with Cargo. The first build downloads its packages and the toolchain that `WordIndex/rust-toolchain.toml` names. The app is signed with your own development team: create `Configuration/Local.xcconfig`, which git ignores, with one line:
+Xcode 27 or later is needed, and Rust, installed with [rustup](https://rustup.rs) (or `brew install rustup`): the app's word index is a Rust library in `WordIndex/` that the build compiles with Cargo. The first build downloads its packages and the toolchain that `WordIndex/rust-toolchain.toml` names. The build also needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`brew install cargo-about`), which writes the notices of those packages into the app and stops the build when a package's licence is not one it accepts. The app is signed with your own development team: create `Configuration/Local.xcconfig`, which git ignores, with one line:
 
 ```
 DEVELOPMENT_TEAM = <your team ID>
