@@ -117,6 +117,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
+        // Quitting stops recording, so the user who quits from the app is asked first.
+        if services.capture.state == .capturing, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent) {
+            switch QuitConfirmation.ask() {
+            case .quit: break
+            case .keepRecording:
+                timelineWindowController.close()
+                return .terminateCancel
+            case .cancel: return .terminateCancel
+            }
+        }
         // The open movie and sound files are finished and the open spans are ended before exiting,
         // so nothing recorded is lost. Then the frame an indexer has in work is let finish.
         // Everything else that waits is given up, and the whole of it has a time limit:
