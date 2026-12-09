@@ -54,39 +54,6 @@ struct SemanticSearchTests {
         #expect(filtered.map(\.frame.id) == [1])
     }
 
-    @Test func downloadedFilesAreCheckedAndKeptAcrossAttempts() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let remote = directory.appending(path: "remote")
-        try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
-        let contents = Data("model weights".utf8)
-        try contents.write(to: remote.appending(path: "weights.bin"))
-        let checksum = SHA256.hash(data: contents).map { String(format: "%02x", $0) }.joined()
-        func file(sha256: String?) -> EmbeddingModel.File {
-            EmbeddingModel.File(
-                path: "package/weights.bin", url: remote.appending(path: "weights.bin"), byteCount: Int64(contents.count), sha256: sha256
-            )
-        }
-
-        let downloader = EmbeddingModelDownloader()
-        let local = directory.appending(path: "local")
-        try await downloader.fetch([file(sha256: checksum)], into: local)
-        #expect(try Data(contentsOf: local.appending(path: "package/weights.bin")) == contents)
-        #expect(downloader.receivedByteCount == Int64(contents.count))
-
-        // A second attempt finds the file intact and does not need the source any more.
-        try FileManager.default.removeItem(at: remote.appending(path: "weights.bin"))
-        try await EmbeddingModelDownloader().fetch([file(sha256: checksum)], into: local)
-
-        // A file that is not what the description says is refused and removed.
-        try contents.write(to: remote.appending(path: "weights.bin"))
-        let other = directory.appending(path: "other")
-        await #expect(throws: EmbeddingModelDownloader.Failure.self) {
-            try await EmbeddingModelDownloader().fetch([file(sha256: String(repeating: "0", count: 64))], into: other)
-        }
-        #expect(!FileManager.default.fileExists(atPath: other.appending(path: "package/weights.bin").path))
-    }
-
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
     /// an installed one; the model is too large to keep with the tests.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))

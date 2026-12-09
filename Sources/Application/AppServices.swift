@@ -8,7 +8,8 @@ final class AppServices {
     let activity: ActivityController
     let imageProvider: FrameImageProvider
     let semanticIndex: SemanticIndex
-    let searchModel: EmbeddingModelStore
+    let searchModel: ModelStore
+    let pictureModel: ModelStore
     let pictureSearch: PictureSearch
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds) {
@@ -18,17 +19,37 @@ final class AppServices {
         self.activity = activity
         let imageProvider = FrameImageProvider(location: library.location)
         self.imageProvider = imageProvider
-        // The picture models are used when their files are in the library's folder.
-        let pictureModel = PictureModel.standard
-        let pictureEncoder = pictureModel.isInstalled(in: library.location)
-            ? PictureEncoder(model: pictureModel, directory: pictureModel.directory(in: library.location)) : nil
-        pictureSearch = PictureSearch(library: library, encoder: pictureEncoder)
-        capture = CaptureController(
-            library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider, pictureEncoder: pictureEncoder
-        ) {
+        let pictureSearch = PictureSearch(library: library)
+        self.pictureSearch = pictureSearch
+        let capture = CaptureController(library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider) {
             await activity.frontWindow(at: $0)
         }
-        semanticIndex = SemanticIndex(library: library)
-        searchModel = EmbeddingModelStore(location: library.location, index: semanticIndex)
+        self.capture = capture
+        let semanticIndex = SemanticIndex(library: library)
+        self.semanticIndex = semanticIndex
+        // Each model is used from the moment its files are in the library's folder, and
+        // no longer once they are deleted.
+        let embeddingModel = EmbeddingModel.standard
+        searchModel = ModelStore(
+            package: embeddingModel.package, location: library.location,
+            onInstalled: { directory in
+                await semanticIndex.setModel(embeddingModel, directory: directory)
+                Task(priority: .utility) { await semanticIndex.indexPending() }
+            },
+            onDeleted: { await semanticIndex.setModel(embeddingModel, directory: nil) }
+        )
+        let pictures = PictureModel.standard
+        pictureModel = ModelStore(
+            package: pictures.package, location: library.location,
+            onInstalled: { directory in
+                let encoder = PictureEncoder(model: pictures, directory: directory)
+                await pictureSearch.setEncoder(encoder)
+                await capture.setPictureEncoder(encoder)
+            },
+            onDeleted: {
+                await pictureSearch.setEncoder(nil)
+                await capture.setPictureEncoder(nil)
+            }
+        )
     }
 }

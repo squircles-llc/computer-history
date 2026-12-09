@@ -16,7 +16,7 @@ import Testing
         let panel = SearchPanelView(
             library: library, imageProvider: FrameImageProvider(location: location),
             semanticIndex: index, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
-            searchModel: EmbeddingModelStore(location: location, index: index)
+            searchModel: ModelStore(package: EmbeddingModel.standard.package, location: location, onInstalled: { _ in }, onDeleted: {})
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false

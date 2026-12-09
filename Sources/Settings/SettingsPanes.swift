@@ -279,7 +279,10 @@ final class StorageSettingsViewController: SettingsPaneViewController {
 
 final class SearchSettingsViewController: SettingsPaneViewController {
     override func makeContent() -> NSView {
-        makeForm([[makeLabel("Search Model:"), SearchModelView(store: services.searchModel, width: 380, offersDeletion: true)]])
+        makeForm([
+            [makeLabel("Search Model:"), ModelStatusView(store: services.searchModel, wording: .search, width: 380, offersDeletion: true)],
+            [makeLabel("Picture Model:"), ModelStatusView(store: services.pictureModel, wording: .pictures, width: 380, offersDeletion: true)],
+        ])
     }
 }
 

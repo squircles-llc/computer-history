@@ -7,13 +7,19 @@ import OSLog
 /// It works only while the picture models are installed. Without them it finds nothing.
 actor PictureSearch {
     private let library: Library
-    private let encoder: PictureEncoder?
+    private var encoder: PictureEncoder?
     private var index: PictureIndex?
     private let logger = Logger(subsystem: "Pictures", category: "PictureSearch")
 
-    init(library: Library, encoder: PictureEncoder?) {
+    init(library: Library, encoder: PictureEncoder? = nil) {
         self.library = library
         self.encoder = encoder
+    }
+
+    /// Starts using installed models, or stops when `encoder` is `nil`.
+    func setEncoder(_ encoder: PictureEncoder?) {
+        self.encoder = encoder
+        index = nil
     }
 
     /// Forgets the vectors in memory, after the library's were deleted.

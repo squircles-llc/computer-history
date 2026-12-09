@@ -53,6 +53,8 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Search finds a window by its title, by the address of the page in it and by the file it shows. The result is the last moment that window was in front.
 - Results end at the panel's edges, under a hairline at the top.
 - While the search model is missing, search works by words alone and the panel says so with a "Search Model" button.
+- Settings, Search, has a row for the search model and a row for the picture model. Each says what the model adds and whether it is on this Mac. A model that a source publishes can be downloaded there, the download cancelled and continued later from where it stopped, and the model deleted. A model that no source publishes is said to be not available to download, with no button; when such a model is installed it is not offered for deletion, since it could not be brought back.
+- A download that ends without the model says why in the same row, above the offer to download, until the next download starts. While a download waits for the network or before another try, the row says "Waiting…".
 
 ## Shortcuts
 
@@ -109,5 +111,10 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
 - "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
-- "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" is this app's own name for the thing; no precedent was found for it.
+- "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" and "Picture Model" are this app's own names for the things; no precedent was found for them.
+- "There is not enough disk space available to download the search model." follows the App Store's "There is not enough disk space available to install the product."
+- "The search model could not be downloaded." follows Software Update's "The update could not be downloaded." The sentence after it, "Make sure your network connection is active and try again." or "Please try again later.", is Music's, word for word.
+- "The search model could not be verified. It may be damaged." follows the App Store's "The product distribution file could not be verified. It may be damaged or was not signed."
+- "Waiting…" for a download that waits is Music's.
+- "… is not available to download." for a model that no source publishes: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.

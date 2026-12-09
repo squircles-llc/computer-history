@@ -27,7 +27,7 @@ actor CapturePipeline {
     private let library: Library
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
-    private let pictureIndexer: PictureIndexer?
+    private var pictureIndexer: PictureIndexer?
     private let frontWindow: @Sendable (Date) async -> FrontWindow?
     private let commands: AsyncStream<Command>.Continuation
     private let pendingSampleCount = Atomic<Int>(0)
@@ -42,12 +42,11 @@ actor CapturePipeline {
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
-        library: Library, indexer: TextIndexer, pictureIndexer: PictureIndexer? = nil, seeds: IdentifierSeeds,
+        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.library = library
         self.indexer = indexer
-        self.pictureIndexer = pictureIndexer
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
@@ -71,6 +70,11 @@ actor CapturePipeline {
         guard pendingSampleCount.load(ordering: .relaxed) < Self.maximumPendingSampleCount else { return }
         pendingSampleCount.add(1, ordering: .relaxed)
         commands.yield(.sample(sample))
+    }
+
+    /// Has the pictures of the frames to come found by `indexer`, or by nobody.
+    func setPictureIndexer(_ indexer: PictureIndexer?) {
+        pictureIndexer = indexer
     }
 
     /// Finishes every open chunk, making all frames captured so far readable from disk.

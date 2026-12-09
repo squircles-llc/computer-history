@@ -40,7 +40,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let imageProvider: FrameImageProvider
     private let semanticIndex: SemanticIndex
     private let pictureSearch: PictureSearch
-    private let searchModel: EmbeddingModelStore
+    private let searchModel: ModelStore
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
     private let modelButton = NSButton(title: "Search Model", target: nil, action: nil)
@@ -83,7 +83,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     init(
         library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
-        searchModel: EmbeddingModelStore
+        searchModel: ModelStore
     ) {
         self.library = library
         self.imageProvider = imageProvider
@@ -101,7 +101,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         glass.frame = bounds
         addSubview(glass)
         buildSubviews()
-        NotificationCenter.default.addObserver(forName: .embeddingModelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.searchModelDidChange() }
         }
         searchModelDidChange()
@@ -430,7 +430,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func focus() {
         window?.makeFirstResponder(field)
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
-        searchModel.indexPending()
+        Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexPending() }
         Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
     }
 
@@ -487,7 +487,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     @objc private func showSearchModel() {
         guard !modelPopover.isShown else { return modelPopover.close() }
         let controller = NSViewController()
-        let status = SearchModelView(store: searchModel, width: 260, offersDeletion: false)
+        let status = ModelStatusView(store: searchModel, wording: .search, width: 260, offersDeletion: false)
         status.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(status)
@@ -511,7 +511,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         case .notDownloaded:
             modelButton.title = "Search Model"
             modelButton.isHidden = false
-        case .downloading(let fraction):
+        case .downloading(let fraction), .waiting(let fraction):
             modelButton.title = "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))"
             modelButton.isHidden = false
         case .installing:

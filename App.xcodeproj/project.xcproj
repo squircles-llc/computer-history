@@ -71,6 +71,7 @@
       "product": "id:A00000000000000000000003",
       "product-type": "bundle.unit-test",
       "test-host-target": "App",
+      "dependencies": [ "App" ],
       "specialized-configurations": [
         { "name": "Debug", "file": "Configuration/Tests.xcconfig" },
         { "name": "Release", "file": "Configuration/Tests.xcconfig" }
@@ -87,6 +88,7 @@
       "product": "id:A00000000000000000000005",
       "product-type": "bundle.ui-testing",
       "test-host-target": "App",
+      "dependencies": [ "App" ],
       "specialized-configurations": [
         { "name": "Debug", "file": "Configuration/UITests.xcconfig" },
         { "name": "Release", "file": "Configuration/UITests.xcconfig" }

@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Has the words and the meaning of text recorded since the last pass indexed.
     private func indexRecordedText() {
         Task(priority: .utility) { [library = services.library] in try? await library.indexWords() }
-        services.searchModel.indexPending()
+        Task(priority: .utility) { [index = services.semanticIndex] in await index.indexPending() }
     }
 
     private func applyRetention() {
