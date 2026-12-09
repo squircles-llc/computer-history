@@ -357,6 +357,22 @@ actor Library {
         CREATE INDEX span_windowApplication
             ON span(json_extract(value, '$.bundleID'), json_extract(value, '$.isFront'), startDate) WHERE kind = 'window';
         """,
+        // Sound: one file for each stretch in which the Mac played or heard something, with
+        // a track for each source. What was said is a span of the activity log that names
+        // a reading, like any other text.
+        """
+        CREATE TABLE sound (
+            id INTEGER PRIMARY KEY,
+            relativePath TEXT NOT NULL,
+            startDate REAL NOT NULL,
+            endDate REAL,
+            byteCount INTEGER NOT NULL DEFAULT 0,
+            textState INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX sound_startDate ON sound(startDate);
+        CREATE INDEX sound_notRead ON sound(id) WHERE textState = 0;
+        CREATE INDEX span_sound ON span(json_extract(value, '$.sound')) WHERE kind = 'speech';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -581,12 +597,12 @@ actor Library {
     /// Attaches a reading that is stored already to a frame that shows the same text.
     func setReading(id readingID: Int64, forFrame frameID: Int64) throws {
         try database.run(
-            "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, FrameTextState.read.rawValue, frameID
+            "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, TextState.read.rawValue, frameID
         )
     }
 
     /// Notes that a frame was read and had no text, or that reading it was given up.
-    func setTextState(_ state: FrameTextState, forFrame frameID: Int64) throws {
+    func setTextState(_ state: TextState, forFrame frameID: Int64) throws {
         try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID)
     }
 
@@ -1165,7 +1181,9 @@ actor Library {
     private static let lookAlikeLookback = 20
 
     func statistics() throws -> LibraryStatistics {
-        let earliest = try database.query("SELECT MIN(startDate) FROM chunk") { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        let earliest = try database.query(
+            "SELECT MIN(startDate) FROM (SELECT startDate FROM chunk UNION ALL SELECT startDate FROM sound)"
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
         // What the library takes on disk is everything in its folder: chunks still being
         // written, the database and its journal, and downloaded models.
         var byteCount: Int64 = 0
@@ -1314,6 +1332,86 @@ actor Library {
         return appearances
     }
 
+    // MARK: Sound
+
+    /// Stores the row of a sound file that is about to be written, and returns it with the
+    /// place of its file.
+    func beginSound(at startDate: Date) throws -> SoundRecord {
+        try database.transaction {
+            try database.run("INSERT INTO sound (relativePath, startDate) VALUES ('', ?)", startDate)
+            let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+            let relativePath = location.soundRelativePath(id: id, startDate: startDate)
+            try database.run("UPDATE sound SET relativePath = ? WHERE id = ?", relativePath, id)
+            return SoundRecord(id: id, relativePath: relativePath, startDate: startDate)
+        }
+    }
+
+    /// Notes that a sound file is complete on disk.
+    func endSound(id: Int64, at endDate: Date, byteCount: Int64) throws {
+        try database.run("UPDATE sound SET endDate = MAX(?, startDate), byteCount = ? WHERE id = ?", endDate, byteCount, id)
+    }
+
+    /// Deletes a sound and its file, for one that holds nothing.
+    func deleteSound(id: Int64) throws {
+        guard let path = try database.query("SELECT relativePath FROM sound WHERE id = ?", [id], map: { $0.text(0) }).first else { return }
+        try database.transaction {
+            try database.run("DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", id)
+            try database.run("DELETE FROM sound WHERE id = ?", id)
+            try deleteOrphanedRows()
+        }
+        try? FileManager.default.removeItem(at: location.soundURL(relativePath: path))
+    }
+
+    /// The sounds whose files were being written when the app last stopped.
+    func unendedSounds() throws -> [SoundRecord] {
+        try database.query("SELECT id, relativePath, startDate FROM sound WHERE endDate IS NULL ORDER BY id") {
+            SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2))
+        }
+    }
+
+    /// The oldest complete sounds in which nobody has looked for speech yet.
+    func soundsAwaitingText(limit: Int) throws -> [SoundRecord] {
+        try database.query(
+            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND endDate IS NOT NULL ORDER BY id LIMIT ?",
+            [limit]
+        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.date(3)) }
+    }
+
+    /// Notes that a sound was read, or that reading it was given up.
+    func setTextState(_ state: TextState, forSound soundID: Int64) throws {
+        try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
+    }
+
+    /// Stores what was said in a sound, each stretch as a span of the activity log that
+    /// names its reading, and notes how the sound was read. Speech stored for the sound
+    /// before is replaced. Nothing is stored for a sound that was deleted meanwhile.
+    /// Statements write the kind `speech` out, so that the index of speech by sound applies.
+    func setSpeech(
+        _ speech: [HeardSpeech], forSound soundID: Int64, deviceID: Int64, model: String, source: String, state: TextState
+    ) throws {
+        try database.transaction {
+            guard try !database.query("SELECT 1 FROM sound WHERE id = ?", [soundID], map: { _ in true }).isEmpty else { return }
+            let replaced = try database.query(
+                "SELECT COUNT(*) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", [soundID]
+            ) { $0.integer(0) }.first ?? 0
+            try database.run("DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", soundID)
+            for heard in speech {
+                let readingID = try Self.store(TextReading(speech: heard.text), in: database)
+                let value = SpeechValue(reading: readingID, sound: soundID, model: model)
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+                    VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.track.rawValue,
+                    StateReading.encoded(value), source
+                )
+            }
+            try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
+            if replaced > 0 { try deleteOrphanedRows() }
+        }
+    }
+
     // MARK: Activity log
 
     /// The row of a device, made on first use. A device is known by the identifier of its
@@ -1393,9 +1491,9 @@ actor Library {
             try database.run(
                 """
                 INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
-                VALUES (?, ?, ?, ?, ?, 'activity', '{"reason":"notRunning"}', ?)
+                VALUES (?, ?, ?, ?, ?, ?, '{"reason":"notRunning"}', ?)
                 """,
-                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, source
+                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier, source
             )
         }
     }
@@ -1440,7 +1538,8 @@ actor Library {
 
     // MARK: Deleting
 
-    /// Deletes every sealed chunk whose frames are all older than `cutoff`, with its rows.
+    /// Deletes every sealed chunk whose frames are all older than `cutoff`, and every
+    /// complete sound that ended before it, with their rows.
     func purge(before cutoff: Date) throws {
         let chunks = try database.query(
             """
@@ -1449,10 +1548,14 @@ actor Library {
             """,
             [cutoff, cutoff]
         ) { ($0.integer(0), $0.text(1)) }
+        let sounds = try database.query("SELECT id, relativePath FROM sound WHERE endDate < ?", [cutoff]) { ($0.integer(0), $0.text(1)) }
         try database.transaction {
             for (id, _) in chunks {
                 try database.run("DELETE FROM frame WHERE chunkID = ?", id)
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
+            }
+            for (id, _) in sounds {
+                try database.run("DELETE FROM sound WHERE id = ?", id)
             }
             // The activity log goes by the same cutoff: events, and spans that ended before
             // it. The span of a window stays while a remaining frame shows that window.
@@ -1470,6 +1573,9 @@ actor Library {
                 "DELETE FROM star WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff
             )
             try deleteOrphanedRows()
+        }
+        for (_, relativePath) in sounds {
+            try? FileManager.default.removeItem(at: location.soundURL(relativePath: relativePath))
         }
         guard !chunks.isEmpty else { return }
         for (_, relativePath) in chunks {
@@ -1504,17 +1610,19 @@ actor Library {
         try database.transaction { try deleteOrphanedRows() }
     }
 
-    /// Deletes all recordings. Capture and the activity log must be stopped first.
+    /// Deletes all recordings. Capture of the screen and of sound and the activity log must
+    /// be stopped first.
     func deleteAll() throws {
         try database.transaction {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
-            for table in ["frame", "reading", "passage", "picture", "chunk", "application", "span", "event", "star"] {
+            for table in ["frame", "reading", "passage", "picture", "chunk", "sound", "application", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }
         }
         passageRemovalCount += 1
         try database.execute("VACUUM")
         try? FileManager.default.removeItem(at: location.chunksDirectory)
+        try? FileManager.default.removeItem(at: location.soundsDirectory)
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
     }
 }

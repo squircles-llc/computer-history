@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the library keeps its database and movie chunks on disk.
+/// Where the library keeps its database, its movie chunks and its sound files on disk.
 nonisolated struct LibraryLocation: Sendable {
     let directory: URL
 
@@ -37,15 +37,30 @@ nonisolated struct LibraryLocation: Sendable {
         vectorsDirectory.appending(path: identifier, directoryHint: .isDirectory)
     }
 
+    /// The sound files, grouped like the chunks.
+    var soundsDirectory: URL { directory.appending(path: "Sounds", directoryHint: .isDirectory) }
+
     func chunkURL(relativePath: String) -> URL {
         chunksDirectory.appending(path: relativePath)
     }
 
-    /// Chunks are grouped by month and day so no directory grows without bound.
+    func soundURL(relativePath: String) -> URL {
+        soundsDirectory.appending(path: relativePath)
+    }
+
     func chunkRelativePath(id: Int64, startDate: Date) -> String {
+        Self.relativePath(id: id, startDate: startDate, pathExtension: "mov")
+    }
+
+    func soundRelativePath(id: Int64, startDate: Date) -> String {
+        Self.relativePath(id: id, startDate: startDate, pathExtension: "m4a")
+    }
+
+    /// Files are grouped by month and day so no directory grows without bound.
+    private static func relativePath(id: Int64, startDate: Date, pathExtension: String) -> String {
         let components = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: startDate)
         let month = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
         let day = String(format: "%02d", components.day ?? 0)
-        return "\(month)/\(day)/\(id).mov"
+        return "\(month)/\(day)/\(id).\(pathExtension)"
     }
 }

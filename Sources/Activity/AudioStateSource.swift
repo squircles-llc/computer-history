@@ -27,30 +27,31 @@ nonisolated struct AudioStateSource: StateSource {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var readings: [StateReading] = []
         for (role, selector) in [("input", kAudioHardwarePropertyDefaultInputDevice), ("output", kAudioHardwarePropertyDefaultOutputDevice)] {
-            guard let device = Self.values(of: system, selector, as: AudioObjectID.self).first, device != kAudioObjectUnknown,
-                  let uid = Self.string(of: device, kAudioDevicePropertyDeviceUID) else { continue }
-            let transport = Self.values(of: device, kAudioDevicePropertyTransportType, as: UInt32.self).first ?? 0
+            guard let device = AudioObjectProperty.values(of: system, selector, as: AudioObjectID.self).first, device != kAudioObjectUnknown,
+                  let uid = AudioObjectProperty.string(of: device, kAudioDevicePropertyDeviceUID) else { continue }
+            let transport = AudioObjectProperty.values(of: device, kAudioDevicePropertyTransportType, as: UInt32.self).first ?? 0
             readings.append(StateReading(
                 kind: Self.deviceKind, identifier: uid,
                 value: DeviceValue(
-                    name: Self.string(of: device, kAudioObjectPropertyName) ?? "", role: role, transport: Self.fourCharacters(transport)
+                    name: AudioObjectProperty.string(of: device, kAudioObjectPropertyName) ?? "", role: role,
+                    transport: AudioObjectProperty.fourCharacters(transport)
                 )
             ))
         }
         // The list of processes is only walked while some device is running.
-        let devices = Self.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self)
+        let devices = AudioObjectProperty.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self)
         let isAnyRunning = devices.contains {
-            Self.values(of: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, as: UInt32.self).first ?? 0 != 0
+            AudioObjectProperty.values(of: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, as: UInt32.self).first ?? 0 != 0
         }
         guard isAnyRunning else { return readings }
         let ownProcess = ProcessInfo.processInfo.processIdentifier
-        for process in Self.values(of: system, kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self) {
-            let usesInput = Self.values(of: process, kAudioProcessPropertyIsRunningInput, as: UInt32.self).first ?? 0 != 0
-            let usesOutput = Self.values(of: process, kAudioProcessPropertyIsRunningOutput, as: UInt32.self).first ?? 0 != 0
+        for process in AudioObjectProperty.values(of: system, kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self) {
+            let usesInput = AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningInput, as: UInt32.self).first ?? 0 != 0
+            let usesOutput = AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningOutput, as: UInt32.self).first ?? 0 != 0
             guard usesInput || usesOutput else { continue }
-            let pid = Self.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first ?? 0
+            let pid = AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first ?? 0
             guard pid != ownProcess else { continue }
-            let bundleID = Self.string(of: process, kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 }
+            let bundleID = AudioObjectProperty.string(of: process, kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 }
             let value = ProcessValue(processName: Self.processName(pid))
             if usesInput {
                 readings.append(StateReading(kind: Self.inputUseKind, identifier: bundleID, value: value, bundleID: bundleID))
@@ -60,34 +61,6 @@ nonisolated struct AudioStateSource: StateSource {
             }
         }
         return readings
-    }
-
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    }
-
-    private static func values<Value>(of object: AudioObjectID, _ selector: AudioObjectPropertySelector, as type: Value.Type) -> [Value] {
-        var address = address(selector)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        let count = Int(size) / MemoryLayout<Value>.stride
-        return [Value](unsafeUninitializedCapacity: count) { buffer, initialized in
-            let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, buffer.baseAddress!)
-            initialized = status == noErr ? Int(size) / MemoryLayout<Value>.stride : 0
-        }
-    }
-
-    private static func string(of object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
-        var address = address(selector)
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        var value: Unmanaged<CFString>?
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
-        return value?.takeRetainedValue() as String?
-    }
-
-    private static func fourCharacters(_ code: UInt32) -> String {
-        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }
-        return (String(bytes: bytes, encoding: .ascii) ?? "").trimmingCharacters(in: .whitespaces)
     }
 
     private static func processName(_ pid: pid_t) -> String {

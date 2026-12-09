@@ -36,7 +36,7 @@ Or open `App.xcodeproj` in Xcode and run the `App` scheme.
 
 A Debug build is named Computer History Debug and has its own bundle identifier (`llc.squircles.computer-history.debug`), so it has its own library, settings and privacy permissions, and it runs beside an installed Computer History without touching it.
 
-On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows.
+On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows. Turning on **Audio Capture** in the menu asks for the **Microphone** permission, and the first recording of the Mac's sound for **System Audio Recording** (in the same place as Screen Recording).
 
 ## Tests
 

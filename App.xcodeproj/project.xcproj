@@ -7,6 +7,14 @@
   "localizations": {
     "development": "en"
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/FluidInference/FluidAudio",
+      "version": { "revision": "4f2da071b5c4d2fd948676163fb55a4a78e5de3c" },
+      "traits": [ "Diarizer" ]
+    }
+  ],
   "files": [
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
@@ -79,6 +87,9 @@
             "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.html"
           ]
         }
+      ],
+      "package-product-members": [
+        { "package": "FluidAudio", "product-name": "FluidAudio", "build-phase": { "build-phase": "frameworks" } }
       ]
     },
     {

@@ -53,6 +53,7 @@ final class Preferences {
 
     private enum Key {
         static let isCaptureEnabled = "isCaptureEnabled"
+        static let isAudioCaptureEnabled = "isAudioCaptureEnabled"
         static let captureInterval = "captureInterval"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let usesAdditionalLanguages = "usesAdditionalLanguages"
@@ -70,6 +71,13 @@ final class Preferences {
     var isCaptureEnabled: Bool {
         get { defaults.bool(forKey: Key.isCaptureEnabled) }
         set { set(newValue, for: Key.isCaptureEnabled) }
+    }
+
+    /// Whether what the Mac plays and what its microphones hear is recorded, while capture
+    /// is not paused. Off until the user turns it on.
+    var isAudioCaptureEnabled: Bool {
+        get { defaults.bool(forKey: Key.isAudioCaptureEnabled) }
+        set { set(newValue, for: Key.isAudioCaptureEnabled) }
     }
 
     /// Seconds between frames while the screen keeps changing.

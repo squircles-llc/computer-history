@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let library = try Library(location: .standard)
             await ChunkRecovery.sealInterruptedChunks(in: library)
+            await SoundRecorder.endInterruptedSounds(in: library)
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
             await AppCatalog.shared.restore(from: library)
         } catch {
@@ -50,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.activity.start()
         services.capture.restart(after: .zero)
         services.capture.readWaitingFramesPeriodically()
+        services.audio.synchronize()
+        services.speechIndexer.readWaitingSounds()
 
         // Old recordings are removed at launch and then a few times a day.
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
@@ -111,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
-        // The open movie files are finished and the open spans are ended before exiting,
+        // The open movie and sound files are finished and the open spans are ended before exiting,
         // so nothing recorded is lost. Then the frame an indexer has in work is let finish.
         // Everything else that waits is given up, and the whole of it has a time limit:
         // what is not on disk by then is found and put right at the next launch, and
@@ -119,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             _ = try? await TimeLimit.run(Self.terminationTimeLimit) { @MainActor in
                 await services.capture.endCapture()
+                await services.audio.stop()
                 await services.activity.shutDown()
                 await services.capture.finishFrameInWork()
             }

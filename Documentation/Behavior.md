@@ -76,6 +76,18 @@ What the app is required to do, where the code alone would not tell a requiremen
 - With more than one display, every display is recorded. At each moment the timeline shows the display that held the front window at that moment. Text of every display can be found by search.
 - A frame is shown at the size it had on its display, in points. One recorded on a smaller display is not enlarged; one recorded on a larger display is made smaller in proportion until it fits. It is never stretched. For recordings that do not say how many pixels their display had per point, one pixel of the frame is one pixel of the screen.
 
+## Sound
+
+- One switch, Audio Capture, off until the user turns it on. While it is on and capture is not paused, what the Mac plays and what its microphones hear are recorded. While it is off, nothing about sound runs.
+- The microphones recorded are those other apps are using; when no app uses one, the Mac's input; with neither, none, and the menu says "No Microphone". Two apps on two microphones: both are recorded.
+- Recording sound does not silence notifications, does not change what other apps hear, and does not turn on voice processing.
+- Excluded apps are not in the Mac's sound.
+- Silence is not stored, nor a steady background such as a fan or a hum. A recording begins when either track rises above its background and ends after 30 seconds without; a pause in speech does not cut it.
+- A missing permission leaves the other track recorded, and the menu offers to allow it.
+- What was said is written down in the background, not while recording, and is found by search like any other text. It shows at the moment it was said. Text that repeats itself in a loop is left out.
+- Without the transcription model, sound is recorded and waits to be written down.
+- Deleting recordings deletes the sound of the same time and what was said in it.
+
 ## Activity log
 
 - A state of the Mac is recorded as a stretch of time with a start and an end, not as two separate marks.
@@ -93,6 +105,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key.
 - Passwords are not recorded: nothing typed into a password field or while secure input is on, and nothing a password manager marks as concealed on the pasteboard. What looks like a secret in typed or copied text is replaced by "[redacted]" before it is stored.
 - Typed text and the clipboard can each be turned off.
+- Which microphones were recorded is recorded, and so is each stretch in which sound was not: Audio Capture off, no microphone, a permission missing. A stretch without sound is not a pause on the timeline.
 
 ## Accuracy
 
@@ -128,3 +141,8 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "… is not available to download." for a model that no source publishes: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
 - The opening of the acknowledgments, "Portions of this software may utilize the following copyrighted material, the use of which is hereby acknowledged.", follows the acknowledgments of Music and TV, with "this software" for "this Apple Software".
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.
+- "Audio Capture" is this app's own name for the switch, made like its "Screen Capture".
+- "Allow Microphone Access…" and "Allow System Audio Recording…" are made like this app's "Allow Screen Recording…", with the names System Settings gives the permissions ("Microphone", "System Audio Recording"). The ellipsis: the item opens System Settings, where the user acts.
+- "No Microphone" for Audio Capture on with no input device: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
+- "Transcription Model" is this app's own name for the thing, like "Search Model". Its sentences in Settings follow those of the search and picture models.
+- "Audio Capture records and transcribes what your microphone hears." and "… the sound your Mac plays." are the system's permission requests. Apple asks these to say what the access is for, in a full sentence; no closer precedent was looked for.

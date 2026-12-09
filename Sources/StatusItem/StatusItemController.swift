@@ -51,6 +51,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             add("Allow Screen Recording…", #selector(openScreenRecordingSettings))
         }
         add("Screen Capture", #selector(toggleCapture)).state = preferences.isCaptureEnabled ? .on : .off
+        add("Audio Capture", #selector(toggleAudioCapture)).state = preferences.isAudioCaptureEnabled ? .on : .off
+        let sound = services.audio.status.current
+        if sound.isOn {
+            if sound.microphonePermission == .refused {
+                add("Allow Microphone Access…", #selector(openMicrophoneSettings))
+            } else if sound.microphones.isEmpty {
+                add("No Microphone", nil)
+            }
+            if sound.systemSoundPermission == .refused {
+                add("Allow System Audio Recording…", #selector(openScreenRecordingSettings))
+            }
+        }
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         menu.addItem(.separator())
@@ -59,6 +71,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func toggleCapture() {
         services.capture.setCaptureEnabled(!services.preferences.isCaptureEnabled)
+    }
+
+    @objc private func toggleAudioCapture() {
+        services.preferences.isAudioCaptureEnabled.toggle()
+    }
+
+    @objc private func openMicrophoneSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
     }
 
     @objc private func openTimeline() { onOpenTimeline?() }

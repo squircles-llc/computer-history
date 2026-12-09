@@ -29,6 +29,13 @@ final class ModelStatusView: NSView {
             installed: "Search finds pictures by what they show.",
             deleteTitle: "Delete Picture Model"
         )
+        static let transcription = Wording(
+            name: "transcription model",
+            offer: "To also find what was said in recorded audio, download the transcription model (%@).",
+            withoutSource: "The transcription model, which finds what was said in recorded audio, is not available to download.",
+            installed: "Search finds what was said in recorded audio.",
+            deleteTitle: "Delete Transcription Model"
+        )
 
         /// What the user is told when a download ended without the model.
         func message(for error: ModelDownloadError) -> String {

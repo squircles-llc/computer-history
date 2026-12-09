@@ -11,12 +11,22 @@ final class AppServices {
     let searchModel: ModelStore
     let pictureModel: ModelStore
     let pictureSearch: PictureSearch
+    let audio: AudioCaptureController
+    let speechIndexer: SpeechIndexer
+    let transcriptionModel: ModelStore
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds) {
         self.preferences = preferences
         self.library = library
-        let activity = ActivityController(library: library, preferences: preferences)
+        let soundStatus = SoundCaptureStatusBox()
+        let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus)
         self.activity = activity
+        let speechIndexer = SpeechIndexer(library: library)
+        self.speechIndexer = speechIndexer
+        audio = AudioCaptureController(
+            library: library, preferences: preferences, status: soundStatus,
+            onSoundEnded: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
+        )
         let imageProvider = FrameImageProvider(location: library.location)
         self.imageProvider = imageProvider
         let pictureSearch = PictureSearch(library: library)
@@ -50,6 +60,10 @@ final class AppServices {
                 await pictureSearch.setEncoder(nil)
                 await capture.setPictureEncoder(nil)
             }
+        )
+        transcriptionModel = ModelStore(
+            package: TranscriptionModel.package, location: library.location,
+            onInstalled: { speechIndexer.setModel($0) }, onDeleted: { speechIndexer.setModel(nil) }
         )
     }
 }

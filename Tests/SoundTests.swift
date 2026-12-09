@@ -1,0 +1,228 @@
+import AVFoundation
+import Foundation
+import Synchronization
+import Testing
+@testable import App
+
+/// The parts of sound capture that do not need a device: when a recording begins and ends,
+/// how sources are lined up in time, which microphones are chosen, and the file format.
+@Suite struct SoundTests {
+    /// One second of noise at `noise`, with a burst of `burst` in its middle when given.
+    private func second(noise: Float, burst: Float? = nil) -> [SoundTrack: [Float]] {
+        var samples = (0..<SoundTrack.sampleRate).map { _ in Float.random(in: -noise...noise) }
+        if let burst {
+            for index in 6000..<9000 { samples[index] = Float(sin(Double(index) * 0.2)) * burst }
+        }
+        return [.microphone: samples, .system: [Float](repeating: 0, count: SoundTrack.sampleRate)]
+    }
+
+    @Test func aRecordingBeginsWithSoundAndEndsAfterThirtySilentSeconds() {
+        var gate = SoundGate()
+        // A quiet room: its noise is the floor, and stays below sound.
+        for _ in 0..<5 { #expect(gate.decide(second(noise: 0.003)) == .skip) }
+        // Speech that is quiet in absolute terms still rises well above the room.
+        #expect(gate.decide(second(noise: 0.003, burst: 0.02)) == .begin)
+        // A pause shorter than the limit keeps the recording whole.
+        for _ in 0..<(SoundGate.silentSecondsToEnd - 1) { #expect(gate.decide(second(noise: 0.003)) == .keep) }
+        #expect(gate.decide(second(noise: 0.003, burst: 0.3)) == .keep)
+        for _ in 0..<(SoundGate.silentSecondsToEnd - 1) { #expect(gate.decide(second(noise: 0.003)) == .keep) }
+        #expect(gate.decide(second(noise: 0.003)) == .end)
+        #expect(gate.decide(second(noise: 0.003)) == .skip)
+        // Digital silence is never sound, and anything above it is.
+        var silent = SoundGate()
+        #expect(silent.decide(second(noise: 0)) == .skip)
+        #expect(silent.decide(second(noise: 0, burst: 0.01)) == .begin)
+        gate.reset()
+        #expect(!gate.isRecording)
+    }
+
+    @Test func louderNoiseIsNotSound() {
+        var gate = SoundGate()
+        // Noise that is loud but steady stays at its own floor.
+        for _ in 0..<10 { #expect(gate.decide(second(noise: 0.08)) == .skip) }
+        #expect(SoundGate.isSilent([0, 0.00005, -0.00002]))
+        #expect(!SoundGate.isSilent([0, 0.01]))
+    }
+
+    @Test func aTimelineKeepsEachSampleAtItsTime() {
+        var timeline = SoundTimeline(start: 100)
+        timeline.place([1, 2, 3], at: 100)
+        // Samples after a gap follow silence; samples that overlap are dropped.
+        timeline.place([4, 5], at: 105)
+        timeline.place([9, 6], at: 106)
+        #expect(timeline.end == 108)
+        #expect(timeline.take(upTo: 104) == [1, 2, 3, 0])
+        // Taking past what came gives silence for the rest.
+        #expect(timeline.take(upTo: 110) == [0, 4, 5, 6, 0, 0])
+        #expect(timeline.start == 110)
+        timeline.place([7], at: 115)
+        timeline.skip(to: 113)
+        #expect(timeline.take(upTo: 116) == [0, 0, 7])
+    }
+
+    private func device(_ uid: String) -> MicrophoneDevice {
+        MicrophoneDevice(id: 1, uid: uid, name: uid, transport: "builtIn")
+    }
+
+    @Test func theMicrophonesAppsUseComeBeforeTheMacsInput() {
+        let system = device("system")
+        #expect(MicrophoneChoice.choose(inUse: [], systemInput: system).map(\.uid) == ["system"])
+        #expect(MicrophoneChoice.choose(inUse: [], systemInput: nil).isEmpty)
+        // Two apps on two microphones: both. The same microphone twice: once.
+        let chosen = MicrophoneChoice.choose(inUse: [device("headset"), device("desk"), device("headset")], systemInput: system)
+        #expect(chosen.map(\.uid) == ["desk", "headset"])
+    }
+
+    @Test func aSoundFileHoldsBothTracksAtTheirLength() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "sound.m4a")
+        let writer = try SoundFileWriter(url: url)
+        let rate = SoundTrack.sampleRate
+        let tone = (0..<(rate * 3)).map { Float(sin(Double($0) * 2 * .pi * 440 / Double(rate)) * 0.5) }
+        // One second at a time, as the recorder writes; the microphone gave nothing at first.
+        for second in 0..<3 {
+            let slice = Array(tone[(second * rate)..<((second + 1) * rate)])
+            try await writer.append(second == 0 ? [.system: slice] : [.system: slice, .microphone: slice])
+        }
+        let byteCount = await writer.finish()
+        #expect(byteCount > 0)
+        // 24 kbit/s for two tracks of 3 s, with room for the container.
+        #expect(byteCount < 30_000)
+
+        let system = try await SoundFileReader.samples(of: .system, in: url)
+        let microphone = try await SoundFileReader.samples(of: .microphone, in: url)
+        #expect(abs(system.count - rate * 3) < rate / 10)
+        #expect(abs(microphone.count - rate * 3) < rate / 10)
+        #expect((system.map(abs).max() ?? 0) > 0.3)
+        #expect((microphone[0..<(rate / 2)].map(abs).max() ?? 1) < 0.05)
+        #expect((microphone[(rate * 2)...].map(abs).max() ?? 0) > 0.3)
+    }
+
+    @Test func aFileCutShortCanStillBeRead() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "sound.m4a")
+        let rate = SoundTrack.sampleRate
+        do {
+            let writer = try SoundFileWriter(url: url)
+            let noise = (0..<rate).map { _ in Float.random(in: -0.3...0.3) }
+            for _ in 0..<25 { try await writer.append([.system: noise]) }
+            // The writer goes away unfinished, as when the app stops without quitting.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        let samples = try await SoundFileReader.samples(of: .system, in: url)
+        // What was in the complete fragments, ten seconds each, is there.
+        #expect(samples.count >= rate * 10)
+    }
+
+    /// Feeds the recorder as two devices would, in real time, at the devices' own rates.
+    /// - Returns: The host time after the last buffer.
+    /// A level that rises and falls like speech: loud for a quarter of a second, then quiet
+    /// for a quarter. A steady level is the background, which the gate leaves out.
+    private static func syllables(at time: Double) -> Float {
+        time.truncatingRemainder(dividingBy: 0.5) < 0.25 ? 0.3 : 0.01
+    }
+
+    private static func feed(
+        _ recorder: SoundRecorder?, seconds: Double, from start: UInt64, loudness: (SoundSource, Double) -> Float
+    ) async throws -> UInt64 {
+        let sources: [(SoundSource, Double)] = [(.system, 48_000), (.microphone("test-microphone"), 44_100)]
+        let bufferSeconds = 0.1
+        var time = start
+        let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
+        // Each buffer is due at its own time from the start, as a device delivers them, so
+        // that the time the sleeps take does not add up.
+        let clock = ContinuousClock.now
+        for step in 0..<Int(seconds / bufferSeconds) {
+            for (source, rate) in sources {
+                let count = Int(rate * bufferSeconds)
+                let level = loudness(source, Double(step) * bufferSeconds)
+                let samples = (0..<count).map { Float(sin(Double(step * count + $0) * 0.05)) * level }
+                recorder?.submit(samples, from: source, sampleRate: rate, hostTime: time)
+            }
+            time += UInt64(bufferSeconds * ticksPerSecond)
+            try await Task.sleep(until: clock + .milliseconds(Int(Double(step + 1) * bufferSeconds * 1000)), clock: .continuous)
+        }
+        return time
+    }
+
+    private final class EndCount: Sendable {
+        let count = Mutex(0)
+    }
+
+    @Test func theRecorderWritesWhatItHears() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let ended = EndCount()
+        let recorder = SoundRecorder(library: library) { ended.count.withLock { $0 += 1 } }
+        recorder.start()
+        try await Task.sleep(for: .milliseconds(100))
+        // Sound on both tracks for three seconds, and the recorder stops as soon as it ends:
+        // the last of it is kept, though it is younger than the recorder's latency.
+        _ = try await Self.feed(recorder, seconds: 3, from: mach_absolute_time()) { _, time in Self.syllables(at: time) }
+        await recorder.stop()
+
+        #expect(ended.count.withLock { $0 } == 1)
+        let sounds = try await library.soundsAwaitingText(limit: 10)
+        let sound = try #require(sounds.first)
+        #expect(sounds.count == 1)
+        let duration = (sound.endDate ?? sound.startDate).timeIntervalSince(sound.startDate)
+        #expect(duration >= 3 && duration <= 5)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        for track in SoundTrack.allCases {
+            let samples = try await SoundFileReader.samples(of: track, in: url)
+            #expect(abs(Double(samples.count) / Double(SoundTrack.sampleRate) - duration) < 0.2)
+            // The last burst, 2.6 to 2.85 s after the recorder started.
+            let lastBurst = samples[(SoundTrack.sampleRate * 26 / 10)..<min(samples.count, SoundTrack.sampleRate * 29 / 10)]
+            #expect((lastBurst.map(abs).max() ?? 0) > 0.2)
+        }
+    }
+
+    /// Runs the recorder for `TEST_RUNNER_SOUND_COST_SECONDS` seconds with two simulated
+    /// devices, for measuring what recording costs from outside the process.
+    /// `TEST_RUNNER_SOUND_COST_MODE` is `sound` (bursts of sound on both tracks, like
+    /// syllables, all of it written), `quiet` (devices that deliver silence: nothing
+    /// written), `feed` (the samples are made and not recorded, for the cost of making them)
+    /// or `off` (nothing, for the cost of the test process itself).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SOUND_COST_SECONDS"] != nil))
+    func recordingForAWhile() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let seconds = try #require(Double(environment["SOUND_COST_SECONDS"] ?? ""))
+        let mode = environment["SOUND_COST_MODE"] ?? "sound"
+        guard mode != "off" else {
+            try await Task.sleep(for: .seconds(seconds))
+            return
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = mode == "feed" ? nil : SoundRecorder(library: library) {}
+        recorder?.start()
+        _ = try await Self.feed(recorder, seconds: seconds, from: mach_absolute_time()) { _, time in
+            mode == "quiet" ? 0 : Self.syllables(at: time)
+        }
+        await recorder?.stop()
+        let sounds = try await library.soundsAwaitingText(limit: 10)
+        let folder = library.location.soundsDirectory
+        let bytes = (FileManager.default.subpaths(atPath: folder.path) ?? []).reduce(Int64(0)) {
+            $0 + ((try? FileManager.default.attributesOfItem(atPath: folder.appending(path: $1).path)[.size] as? Int64) ?? 0)
+        }
+        print("SOUND-COST mode \(mode) sounds \(sounds.count) bytes \(bytes) seconds \(seconds)")
+    }
+
+    @Test func loopingTextIsToldFromSpeech() {
+        #expect(!RepetitionCheck.isLooping("The budget for the second quarter is due on Friday, and Sam will send the slides."))
+        #expect(RepetitionCheck.isLooping(String(repeating: "thank you so much ", count: 20)))
+        #expect(!RepetitionCheck.isLooping(""))
+        #expect(!RepetitionCheck.isLooping("我们下周三在会议室讨论第二季度的预算，请大家提前准备好材料。"))
+    }
+
+    @Test func stretchesAreJoinedWhileTheyFitAWindow() {
+        let merged = SpeechStretches.merge([0..<100, 150..<300, 320..<900, 950..<1000, 1500..<1600], longest: 1000)
+        #expect(merged == [0..<1000, 1500..<1600])
+        #expect(SpeechStretches.merge([0..<1200], longest: 1000) == [0..<1200])
+        #expect(SpeechStretches.merge([], longest: 1000).isEmpty)
+    }
+}

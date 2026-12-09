@@ -13,6 +13,9 @@ actor ActivityRecorder {
     /// are ended at the last checkpoint, so this is how exact that end can be.
     static let checkpointInterval: TimeInterval = 60
     private static let sourceName = "ActivityRecorder"
+    /// The identifier of a span of kind `unavailable` during which the log itself was not
+    /// written: paused, or the app not running.
+    nonisolated static let logIdentifier = "activity"
 
     private enum Command: Sendable {
         case start
@@ -185,7 +188,7 @@ actor ActivityRecorder {
             if !isPaused { readings += await source.read() }
         }
         if isPaused {
-            readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: "activity", value: PauseValue(reason: "paused"))]
+            readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: "paused"))]
         }
         try await record(readings, of: kinds, announcedKinds: announcedKinds, at: date)
         if date.timeIntervalSince(lastCheckpoint) >= Self.checkpointInterval {

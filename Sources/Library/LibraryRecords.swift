@@ -25,13 +25,13 @@ nonisolated struct FrameRecord: Sendable {
     let windowSpanID: Int64?
 }
 
-/// What is known about the text of a frame.
-nonisolated enum FrameTextState: Int64, Sendable {
-    /// Nobody has read the frame yet: it waits, or it was passed over while others were read.
+/// What is known about the text of a frame or of a sound.
+nonisolated enum TextState: Int64, Sendable {
+    /// Nobody has read it yet: it waits, or it was passed over while others were read.
     case notRead = 0
-    /// The frame was read. It has the text that was found, or none because none was found.
+    /// It was read. It has the text that was found, or none because none was found.
     case read = 1
-    /// Reading was tried and given up: it took too long, or the frame cannot be decoded.
+    /// Reading was tried and given up: it took too long, or it cannot be decoded.
     case unreadable = 2
 }
 

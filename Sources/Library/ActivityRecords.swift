@@ -11,6 +11,10 @@ nonisolated struct SpanRecord: Sendable, Equatable, Identifiable {
     /// The kind of span that says a window was on screen. Its value is a `WindowValue`.
     static let windowKind = "window"
 
+    /// The kind of span that says something was said in a recorded sound. Its identifier
+    /// is the track it was heard on; its value is a `SpeechValue`.
+    static let speechKind = "speech"
+
     /// Zero for a span not stored yet; the library then chooses the identifier.
     var id: Int64 = 0
     var kind: String

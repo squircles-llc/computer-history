@@ -12,6 +12,8 @@ nonisolated struct TextReading: Sendable, Equatable {
         case accessibility
         /// What the system says a window is: its title, the address of its page, its document.
         case window
+        /// Speech heard in a recorded sound, as the transcription model wrote it.
+        case transcription
     }
 
     /// Where a passage stood, or what it is of a window.
@@ -26,6 +28,8 @@ nonisolated struct TextReading: Sendable, Equatable {
         case address = 3
         /// The file a window shows, as its app names it.
         case document = 4
+        /// What was said.
+        case speech = 5
     }
 
     struct Passage: Sendable, Equatable {
@@ -43,6 +47,12 @@ nonisolated struct TextReading: Sendable, Equatable {
     init(windowLines lines: [String], redactingWith redact: (String) -> String = { $0 }) {
         source = .accessibility
         passages = TextPassages.split(TextPassages.breakingLongLines(lines)).map { Passage(part: .frontWindow, text: redact($0)) }
+    }
+
+    /// What was said in one stretch of speech.
+    init(speech text: String) {
+        source = .transcription
+        passages = TextPassages.split(TextPassages.breakingLongLines([text])).map { Passage(part: .speech, text: $0) }
     }
 
     init(source: Source, passages: [Passage], layout: Data? = nil) {

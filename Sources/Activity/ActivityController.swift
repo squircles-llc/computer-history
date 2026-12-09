@@ -11,10 +11,13 @@ final class ActivityController {
         SpanRecord.unavailableKind, SessionStateSource.asleepKind, SessionStateSource.displaysAsleepKind,
     ]
 
-    /// Whether a span of one of `unrecordedKinds` is a stretch without pictures. A missing
-    /// permission for something else than the screen leaves the screen recorded.
+    /// Whether a span of one of `unrecordedKinds` is a stretch without pictures. Of the
+    /// sources that were not available, only the screen and the whole log take the pictures
+    /// with them: without the Accessibility permission, or without sound, the screen is
+    /// still recorded.
     nonisolated static func isUnrecorded(_ span: SpanRecord) -> Bool {
-        span.kind != SpanRecord.unavailableKind || span.identifier != PermissionStateSource.accessibilityIdentifier
+        span.kind != SpanRecord.unavailableKind
+            || span.identifier == PermissionStateSource.screenIdentifier || span.identifier == ActivityRecorder.logIdentifier
     }
 
     private nonisolated struct ApplicationValue: Encodable {
@@ -31,7 +34,8 @@ final class ActivityController {
     private let inputMonitor: InputEventMonitor
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
-    init(library: Library, preferences: Preferences) {
+    /// - Parameter soundStatus: What sound capture records, for the log to keep.
+    init(library: Library, preferences: Preferences, soundStatus: SoundCaptureStatusBox) {
         self.preferences = preferences
         let windowContent = WindowContentSource { [library] reading in try? await library.store(reading) }
         self.windowContent = windowContent
@@ -39,7 +43,7 @@ final class ActivityController {
             library: library,
             sources: [
                 session, windows, windowContent, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
-                SystemStateSource(),
+                SystemStateSource(), SoundStateSource(status: soundStatus),
             ]
         )
         input = InputEventRecorder(log: recorder) {
@@ -106,6 +110,11 @@ final class ActivityController {
             return FrontWindow(spanID: recorded.spanID, frame: frame)
         }
         return nil
+    }
+
+    /// Has the log read at once what sound capture records, which just changed.
+    func soundStatusDidChange() {
+        recorder.refresh(announcing: SoundStateSource.announcedKinds)
     }
 
     /// Ends every open span, before quitting or deleting data.

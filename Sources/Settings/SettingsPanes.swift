@@ -255,7 +255,7 @@ final class StorageSettingsViewController: SettingsPaneViewController {
     @objc private func deleteAllData() {
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = "Are you sure you want to permanently delete all Computer History screen recordings?"
+        alert.messageText = "Are you sure you want to permanently delete all Computer History recordings?"
         alert.informativeText = "This cannot be undone."
         alert.addButton(withTitle: "Delete All Data")
         alert.addButton(withTitle: "Cancel")
@@ -265,12 +265,14 @@ final class StorageSettingsViewController: SettingsPaneViewController {
             Task {
                 // Capture restarts on its own afterwards if it was enabled.
                 await services.capture.shutDown()
+                await services.audio.stop()
                 await services.activity.shutDown()
                 try? await services.library.deleteAll()
                 await services.semanticIndex.reset()
                 await services.pictureSearch.reset()
                 services.activity.start()
                 services.capture.restart(after: .zero)
+                services.audio.synchronize()
                 refreshUsage()
             }
         }
@@ -282,6 +284,10 @@ final class SearchSettingsViewController: SettingsPaneViewController {
         makeForm([
             [makeLabel("Search Model:"), ModelStatusView(store: services.searchModel, wording: .search, width: 380, offersDeletion: true)],
             [makeLabel("Picture Model:"), ModelStatusView(store: services.pictureModel, wording: .pictures, width: 380, offersDeletion: true)],
+            [
+                makeLabel("Transcription Model:"),
+                ModelStatusView(store: services.transcriptionModel, wording: .transcription, width: 380, offersDeletion: true),
+            ],
         ])
     }
 }
