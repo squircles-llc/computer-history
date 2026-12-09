@@ -904,13 +904,17 @@ actor Library {
 
     /// Puts the moments found by text and the moments of pictures in one order.
     ///
-    /// The pictures vote by position like the orders of passages do. A moment found by text
+    /// The pictures vote by position like the orders of passages do, and as one order: a
+    /// moment has one vote from them, at the place of the best picture it shows, however
+    /// many of the pictures it shows. Overlapping regions of one screen are stored as
+    /// several pictures, and a vote for each would count the same evidence again and
+    /// lift the moment above what two orders of text agree on. A moment found by text
     /// has the votes of the passage that led to it, and never more than the moment before
     /// it, so that text alone keeps the order it came in. A moment that both found has the
     /// votes of both, and shows the picture.
     /// - Parameters:
     ///   - text: The moments found by text, best first, each with the votes of its passage.
-    ///   - pictures: The moments of the pictures, best first.
+    ///   - pictures: The moments of the pictures, best first. A moment may come more than once.
     nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [SearchMoment] {
         var moments: [SearchMoment] = []
         var votes: [Double] = []
@@ -922,14 +926,16 @@ actor Library {
             moments.append(found.moment)
             votes.append(ceiling)
         }
-        for (position, picture) in pictures.enumerated() {
+        var voted = Set<Int64>()
+        for picture in pictures where voted.insert(picture.frame.id).inserted {
+            let vote = vote(at: voted.count - 1)
             if let place = places[picture.frame.id] {
-                votes[place] += vote(at: position)
-                if moments[place].pictureBox == nil { moments[place].pictureBox = picture.pictureBox }
+                votes[place] += vote
+                moments[place].pictureBox = picture.pictureBox
             } else {
                 places[picture.frame.id] = moments.count
                 moments.append(picture)
-                votes.append(vote(at: position))
+                votes.append(vote)
             }
         }
         // Equal votes keep the order of arrival: text before pictures.

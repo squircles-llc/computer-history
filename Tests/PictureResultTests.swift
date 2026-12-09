@@ -36,6 +36,25 @@ struct PictureResultTests {
         #expect(fused.first { $0.frame.id == 2 }?.pictureBox == nil)
     }
 
+    @Test func aMomentHasOneVoteFromThePicturesItShows() {
+        // Three regions of one screen match: the screen itself, a picture and a part of it.
+        let other = CGRect(x: 0, y: 0, width: 1, height: 1)
+        var whole = moment(10, picture: true)
+        whole.pictureBox = other
+        let text = [(moment: moment(1), votes: Library.vote(at: 0) + Library.vote(at: 0)), (moment: moment(2), votes: Library.vote(at: 0))]
+        let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), whole, whole, moment(11, picture: true)])
+        // Three votes would lift the screen above what both orders of text found. With
+        // one it stands where its best picture does, and the next moment takes the
+        // second place among the pictures, not the fourth.
+        #expect(fused.map(\.frame.id) == [1, 2, 10, 11])
+        #expect(fused.first { $0.frame.id == 10 }?.pictureBox == box)
+        // Places among the pictures count moments: the second moment has the second
+        // vote, which is more than text at the third place of one order has.
+        let pictures = [moment(2, picture: true), moment(2, picture: true), moment(2, picture: true), moment(3, picture: true)]
+        let placed = Library.fusing(text: [(moment: moment(1), votes: Library.vote(at: 2))], pictures: pictures)
+        #expect(placed.map(\.frame.id) == [2, 3, 1])
+    }
+
     @Test func uncertainPicturesFollowWithoutRepeating() {
         let fused = [moment(1), moment(2, picture: true)]
         let others = [moment(2, picture: true), moment(5, picture: true), moment(5, picture: true), moment(6, picture: true), moment(7, picture: true)]
