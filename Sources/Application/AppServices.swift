@@ -14,9 +14,11 @@ final class AppServices {
     let audio: AudioCaptureController
     let speechIndexer: SpeechIndexer
     let transcriptionModel: ModelStore
+    let permissions: PermissionMonitor
 
-    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds) {
+    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, permissions: PermissionMonitor = PermissionMonitor()) {
         self.preferences = preferences
+        self.permissions = permissions
         self.library = library
         let soundStatus = SoundCaptureStatusBox()
         let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus)

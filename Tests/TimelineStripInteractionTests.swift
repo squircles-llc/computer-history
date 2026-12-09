@@ -68,7 +68,11 @@ import Testing
         #expect(reported.count == 1 && abs(reported[0] - clicked) < 0.0001)
         // The drawing starts where it was, the clicked moment still under the pointer.
         #expect(abs(track.x(for: clicked) - 301) < 0.001)
-        while track.displayShift != 0 { try await Task.sleep(for: .milliseconds(5)) }
+        // The display drives the glide, and drives nothing while it sleeps; the test then
+        // fails instead of waiting for ever.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while track.displayShift != 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(track.displayShift == 0, "The glide did not end: the display may be asleep")
         #expect(abs(track.x(for: clicked) - 450) < 0.001)
     }
 

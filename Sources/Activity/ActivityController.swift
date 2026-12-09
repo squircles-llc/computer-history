@@ -17,7 +17,7 @@ final class ActivityController {
     /// still recorded.
     nonisolated static func isUnrecorded(_ span: SpanRecord) -> Bool {
         span.kind != SpanRecord.unavailableKind
-            || span.identifier == PermissionStateSource.screenIdentifier || span.identifier == ActivityRecorder.logIdentifier
+            || span.identifier == Permission.screenRecording.identifier || span.identifier == ActivityRecorder.logIdentifier
     }
 
     private nonisolated struct ApplicationValue: Encodable {
@@ -97,6 +97,13 @@ final class ActivityController {
         }
         observe(.default, .preferencesDidChange) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyPreferences() }
+        }
+        // A permission given or taken away ends or begins its span of "not available" at
+        // once. The listener for input is set up again, since key events reach a listener
+        // only as the Accessibility permission allows.
+        observe(.default, .permissionsDidChange) { [weak self, recorder] _ in
+            recorder.refresh(announcing: [SpanRecord.unavailableKind])
+            MainActor.assumeIsolated { self?.inputMonitor.restart() }
         }
     }
 

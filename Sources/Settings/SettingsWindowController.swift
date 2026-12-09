@@ -10,6 +10,7 @@ final class SettingsWindowController: NSWindowController {
             ScreenSettingsViewController(services: services, title: "Screen", symbolName: "display"),
             StorageSettingsViewController(services: services, title: "Storage", symbolName: "externaldrive"),
             SearchSettingsViewController(services: services, title: "Search", symbolName: "magnifyingglass"),
+            PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised"),
             ShortcutsSettingsViewController(services: services, title: "Shortcuts", symbolName: "keyboard"),
         ]
         for pane in panes {

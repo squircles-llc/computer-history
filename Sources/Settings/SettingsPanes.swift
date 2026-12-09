@@ -357,3 +357,76 @@ private final class RestoreButton: NSButton {
 
     @objc private func run() { handler?() }
 }
+
+final class PermissionsSettingsViewController: SettingsPaneViewController {
+    private var rows: [(permission: Permission, status: NSTextField, symbol: NSImageView, button: NSButton)] = []
+
+    /// What each row shows, for tests.
+    var statuses: [String] { rows.map(\.status.stringValue) }
+    private var observer: (any NSObjectProtocol)?
+
+    override func makeContent() -> NSView {
+        // The names of the lists are long, so each permission is a block of its own: the
+        // state's symbol, then the name with the state beside it, what it is for and the
+        // button, all lined up after the symbol.
+        let grid = NSGridView()
+        grid.rowSpacing = 22
+        grid.columnSpacing = 8
+        grid.rowAlignment = .firstBaseline
+        for permission in Permission.allCases {
+            let symbol = NSImageView()
+            symbol.setContentHuggingPriority(.required, for: .horizontal)
+            let name = makeLabel(permission.settingsName)
+            let status = NSTextField(labelWithString: "")
+            status.textColor = .secondaryLabelColor
+            let title = NSStackView(views: [name, status])
+            title.spacing = 6
+            title.alignment = .firstBaseline
+            let button = NSButton(title: "", target: self, action: #selector(allow(_:)))
+            button.tag = Permission.allCases.firstIndex(of: permission) ?? 0
+            let note = makeNote(permission.purpose)
+            note.preferredMaxLayoutWidth = 440
+            let stack = NSStackView(views: [title, note, button])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 4
+            stack.setCustomSpacing(10, after: note)
+            grid.addRow(with: [symbol, stack])
+            rows.append((permission, status, symbol, button))
+        }
+        let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each list is in System Settings, Privacy & Security.")
+        footnote.preferredMaxLayoutWidth = 470
+        let stack = NSStackView(views: [grid, footnote])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 24
+        update()
+        observer = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        return stack
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        services.permissions.check()
+        update()
+    }
+
+    private func update() {
+        for row in rows {
+            let isGranted = !services.permissions.missing.contains(row.permission)
+            row.status.stringValue = isGranted ? "Allowed" : "Not Allowed"
+            row.symbol.image = NSImage(
+                systemSymbolName: isGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil
+            )
+            row.symbol.contentTintColor = isGranted ? .systemGreen : .systemOrange
+            // Allowing asks the system first; what is allowed is taken away in System Settings.
+            row.button.title = isGranted ? "Open System Settings" : "Allow…"
+        }
+    }
+
+    @objc private func allow(_ sender: NSButton) {
+        Permission.allCases[sender.tag].request()
+    }
+}

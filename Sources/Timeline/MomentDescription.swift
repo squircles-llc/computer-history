@@ -232,8 +232,8 @@ struct MomentDescription: Equatable {
     /// What a source that was not available is, by the identifier its span carries.
     private static func sourceName(_ identifier: String?) -> String {
         switch identifier {
-        case PermissionStateSource.screenIdentifier: "Screen"
-        case PermissionStateSource.accessibilityIdentifier: "Input and Window Text"
+        case Permission.screenRecording.identifier: "Screen"
+        case Permission.accessibility.identifier: "Input and Window Text"
         case "activity": "Recording"
         case let identifier?: identifier
         case nil: "Unknown"

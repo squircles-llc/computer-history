@@ -9,8 +9,8 @@ nonisolated struct SoundCaptureStatus: Sendable, Equatable {
     var microphones: [MicrophoneDevice] = []
     /// Since when no microphone is recorded because an excluded app is listening.
     var microphonesLeftOutSince: Date?
-    var microphonePermission = SoundPermission.notDecided
-    var systemSoundPermission = SoundPermission.notDecided
+    var microphonePermission = PermissionState.notDecided
+    var systemSoundPermission = PermissionState.notDecided
 }
 
 /// The latest `SoundCaptureStatus`, shared by the part that records sound and the parts

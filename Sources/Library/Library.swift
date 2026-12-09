@@ -1552,7 +1552,7 @@ actor Library {
                 [reference.id]
             ) { row in
                 (UInt32(row.integer(0)), Int(row.integer(1)), Int(row.integer(2)),
-                 FrameTextState(rawValue: row.integer(3)) ?? .notRead, row.isNull(4) ? nil : row.integer(4))
+                 TextState(rawValue: row.integer(3)) ?? .notRead, row.isNull(4) ? nil : row.integer(4))
             }.first.map { display, width, height, textState, readingID in
                 MomentRecord.Frame(
                     reference: reference, displayID: display, pixelWidth: width, pixelHeight: height, textState: textState,

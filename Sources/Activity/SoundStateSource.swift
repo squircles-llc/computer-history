@@ -6,8 +6,6 @@ nonisolated struct SoundStateSource: StateSource {
     static let recordedMicrophoneKind = "recordedMicrophone"
     /// What the identifier of an `unavailable` span names.
     static let soundIdentifier = "sound"
-    static let microphoneIdentifier = "microphone"
-    static let systemSoundIdentifier = "systemSound"
 
     private struct DeviceValue: Encodable {
         let name: String
@@ -35,15 +33,15 @@ nonisolated struct SoundStateSource: StateSource {
         if let since = status.microphonesLeftOutSince {
             // The excluded app is not named: excluded apps do not appear in the log.
             readings.append(StateReading(
-                kind: SpanRecord.unavailableKind, identifier: Self.microphoneIdentifier, value: Unavailable(reason: "excludedApp"), began: since
+                kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: "excludedApp"), began: since
             ))
         } else if status.microphones.isEmpty {
             let reason = status.microphonePermission == .allowed ? "noInputDevice" : "permissionMissing"
-            readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Self.microphoneIdentifier, value: Unavailable(reason: reason)))
+            readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: reason)))
         }
         if status.systemSoundPermission != .allowed {
             readings.append(StateReading(
-                kind: SpanRecord.unavailableKind, identifier: Self.systemSoundIdentifier, value: Unavailable(reason: "permissionMissing")
+                kind: SpanRecord.unavailableKind, identifier: Permission.systemAudio.identifier, value: Unavailable(reason: "permissionMissing")
             ))
         }
         return readings

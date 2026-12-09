@@ -67,6 +67,10 @@ final class CaptureController {
         center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
         }
+        // Capture starts once the permission is given, and stops when it is taken away.
+        center.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.permissionsDidChange() }
+        }
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
             workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -148,6 +152,11 @@ final class CaptureController {
         await finishFrameInWork()
     }
 
+    private func permissionsDidChange() {
+        let isGranted = Permission.screenRecording.isGranted
+        if (state == .needsPermission) == isGranted, state != .paused { restart(after: .zero) }
+    }
+
     /// Frames stopped being stored, or are stored again, while images are taken.
     private func storageDidChange(isStoring: Bool) {
         if state == .capturing, !isStoring { state = .failed }
@@ -172,7 +181,7 @@ final class CaptureController {
             state = .displaysAsleep
             return
         }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+        guard Permission.screenRecording.isGranted || CGRequestScreenCaptureAccess() else {
             isTakingImages = false
             state = .needsPermission
             return
@@ -188,7 +197,7 @@ final class CaptureController {
             logger.error("Could not start capture: \(error.localizedDescription)")
             isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
-            state = CGPreflightScreenCaptureAccess() ? .failed : .needsPermission
+            state = Permission.screenRecording.isGranted ? .failed : .needsPermission
             // A display that gave no image may give one later; nothing else would ask again.
             if state == .failed { restart(after: Self.retryDelay) }
         }

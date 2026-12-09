@@ -52,7 +52,7 @@ import Testing
         try await library.insert(span(SelectionStateSource.kind, from: 95, to: 120, value: #"{"text":"Fixed the timeline"}"#))
         try await library.insert(span(AudioStateSource.inputUseKind, from: 30, to: nil, identifier: "us.zoom.xos", value: #"{"processName":"zoom.us"}"#))
         try await library.insert(span(SystemStateSource.powerKind, from: 0, to: nil, value: #"{"isLowPowerModeEnabled":false,"source":"Battery Power"}"#, resolution: 10))
-        try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: PermissionStateSource.accessibilityIdentifier, value: #"{"reason":"permissionMissing"}"#))
+        try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: Permission.accessibility.identifier, value: #"{"reason":"permissionMissing"}"#))
         // Over before the moment: not part of it.
         try await library.insert(span(SessionStateSource.screenLockedKind, from: 0, to: 50))
 
@@ -89,7 +89,7 @@ import Testing
         #expect(moment.windows.map(\.value.applicationName) == ["Safari", "Mail"])
         #expect(moment.windowText?.text.passages.map(\.text).joined(separator: "\n") == "Version 2\nFixed the timeline\nFaster search")
         #expect(moment.windowText?.isTruncated == true)
-        #expect(moment.unavailableSources.map(\.identifier) == [PermissionStateSource.accessibilityIdentifier])
+        #expect(moment.unavailableSources.map(\.identifier) == [Permission.accessibility.identifier])
         // Events and stars within the reach, in order.
         #expect(moment.events.map(\.kind) == [
             InputEventRecorder.clickKind, InputEventRecorder.typedTextKind, InputEventRecorder.keyPressKind, InputEventRecorder.clipboardKind,
@@ -136,7 +136,7 @@ import Testing
         try await fillRichMoment(library)
         // A moment with sources missing: recording paused, the frame not read yet.
         try await library.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
-        try await library.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: PermissionStateSource.screenIdentifier, value: #"{"reason":"permissionMissing"}"#))
+        try await library.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#))
         let cases = [
             ("rich", MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])),
             ("missing", MomentDescription(try await library.moment(at: date(350)))),

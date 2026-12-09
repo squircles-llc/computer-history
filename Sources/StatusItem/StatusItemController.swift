@@ -20,18 +20,41 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateIcon() }
         }
+        for name in [Notification.Name.permissionsDidChange, .soundStatusDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateIcon() }
+            }
+        }
         updateIcon()
     }
 
+    /// The permissions whose absence keeps something from being recorded now: those for
+    /// sound only while sound is wanted.
+    private var missingPermissions: [Permission] {
+        let isSoundOn = services.audio.status.current.isOn
+        return Permission.allCases.filter { services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) }
+    }
+
+    /// What the icon shows: the state of recording as it is, not as it was asked for.
+    var icon: StatusIcon {
+        let state = services.capture.state
+        let sound = services.audio.status.current
+        return StatusIcon(
+            // Displays that sleep show nothing to record; recording goes on when they wake.
+            isRecording: state == .capturing || state == .displaysAsleep,
+            isRecordingAudio: sound.isOn && (!sound.microphones.isEmpty || sound.systemSoundPermission == .allowed),
+            needsAttention: state == .needsPermission || state == .failed || !missingPermissions.isEmpty
+        )
+    }
+
     private func updateIcon() {
-        let (symbolName, description) = switch services.capture.state {
-        case .capturing: ("backward.fill", "Recording")
-        case .paused: ("pause.fill", "Paused")
-        case .needsPermission: ("exclamationmark.triangle.fill", "Screen Recording permission needed")
-        case .failed: ("exclamationmark.triangle.fill", "Not recording")
-        case .displaysAsleep: ("backward.fill", "Recording when the displays wake")
-        }
-        statusItem.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
+        let icon = icon
+        statusItem.button?.image = icon.image
+        statusItem.button?.setAccessibilityLabel(icon.accessibilityDescription)
+        // What needs the user, said in words.
+        var problems = missingPermissions.map(\.consequence)
+        if services.capture.state == .failed { problems.insert("Recording could not start or its frames could not be stored.", at: 0) }
+        statusItem.button?.toolTip = problems.isEmpty ? nil : problems.joined(separator: " ")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -45,24 +68,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return item
         }
         let preferences = services.preferences
+        // What is not being recorded for want of a permission comes first, each with the
+        // way to allow it.
+        let missing = missingPermissions
+        for permission in missing {
+            let item = add("Allow \(permission.settingsName)…", #selector(allowPermission(_:)))
+            item.subtitle = permission.consequence
+            item.representedObject = permission.rawValue
+        }
+        if !missing.isEmpty { menu.addItem(.separator()) }
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
         menu.addItem(.separator())
-        if services.capture.state == .needsPermission {
-            add("Allow Screen Recording…", #selector(openScreenRecordingSettings))
-        }
         add("Screen Capture", #selector(toggleCapture)).state = preferences.isCaptureEnabled ? .on : .off
         add("Audio Capture", #selector(toggleAudioCapture)).state = preferences.isAudioCaptureEnabled ? .on : .off
         let sound = services.audio.status.current
-        if sound.isOn {
-            if sound.microphonePermission == .refused {
-                add("Allow Microphone Access…", #selector(openMicrophoneSettings))
-            } else if sound.microphones.isEmpty {
-                add("No Microphone", nil)
-            }
-            if sound.systemSoundPermission == .refused {
-                add("Allow System Audio Recording…", #selector(openScreenRecordingSettings))
-            }
+        if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
+            add("No Microphone", nil)
         }
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
@@ -78,15 +100,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         services.preferences.isAudioCaptureEnabled.toggle()
     }
 
-    @objc private func openMicrophoneSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-    }
-
     @objc private func openTimeline() { onOpenTimeline?() }
     @objc private func starMoment() { onStarMoment?() }
     @objc private func openSettings() { onOpenSettings?() }
 
-    @objc private func openScreenRecordingSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+    @objc private func allowPermission(_ sender: NSMenuItem) {
+        (sender.representedObject as? String).flatMap(Permission.init(rawValue:))?.request()
     }
 }

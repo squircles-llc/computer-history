@@ -45,6 +45,13 @@ final class InputEventMonitor {
         clipboardTimer?.tolerance = 0.5
     }
 
+    /// Sets the listener up again, if it is listening.
+    func restart() {
+        guard !monitors.isEmpty else { return }
+        stop()
+        start()
+    }
+
     func stop() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []

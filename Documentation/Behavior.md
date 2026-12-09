@@ -102,6 +102,19 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Every window on screen is recorded, not only the one in front: its app, title, display and frame.
 - No source needs another source. A source that cannot work leaves the others working.
 - A permission that is missing is recorded as a stretch in which its source was not available.
+
+## Menu bar
+
+- The menu bar icon is one symbol. While the screen is recorded it is plain, and also while the displays sleep, as recording goes on when they wake. While it is not, because recording is paused, a permission is missing or recording failed, the symbol is crossed out. A round badge with "!" at its top right shows that something needs the user: a missing permission, or recording that cannot go on. While sound is recorded, a waveform stands beside the symbol. The icon is a template image, so the menu bar colours it. Its VoiceOver description says the same, as "Recording", "Recording screen and sound" or "Not recording", with ", needs attention" when there is the badge. Its help tag says what needs the user.
+
+
+## Permissions
+
+- Four permissions are asked for: Screen Recording, for the frames and the titles of windows; Accessibility, for typed text, clicks, the text of windows, what is selected and the address of web pages; and, while Audio Capture is on, Microphone and System Audio Recording. The app works with any of them missing and records what the others allow.
+- Each permission is named as System Settings names its list, read from System Settings itself, so that it follows a rename and the user's language: on macOS 27.3, "Screen & System Audio Recording", "System & App Protection Override", "Microphone" and "System Audio Recording Only".
+- Giving or taking away a permission takes effect within 2 s, and at once when the app becomes active, without a relaunch: recording of the screen or of sound starts or stops, the log begins or ends its stretch of "not available", and key events are listened to again.
+- While a permission is missing, the menu bar menu begins with "Allow" and the list's name for each one, with what is not being recorded under it, and the menu bar icon's help tag says the same. The permissions for sound count as missing only while Audio Capture is on and recording is not paused. Choosing it shows the system's request where there is one, and opens the list in System Settings otherwise.
+- Settings, Permissions, has one row per permission: the list's name, whether it is allowed, what it is for, and a button: "Allow…" while missing, "Open System Settings" once allowed, to take it away.
 - The text of the window in front is recorded from what the app tells assistive software, where the app tells it. It is stored once however long it stays the same, and a small change stores only what changed.
 - The text that is selected is recorded for as long as it stays selected.
 - Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key. What is done in this app's own windows and on its menu bar item is not recorded.
@@ -117,7 +130,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
 - A starred result shows the star's time.
 - When the picture models are installed, a search by words also finds pictures that show what the words describe. A picture that the model takes to match stands among the other results. A picture that it is less sure of is still shown, after all other results, at most 20 of them.
-- The menu bar icon shows a warning both when the permission is missing and when recording cannot start or frames cannot be stored. "Allow Screen Recording…" is offered only for the first.
+- The menu bar icon shows a warning both when the Screen Recording permission is missing and when recording cannot start or frames cannot be stored. The menu offers to allow the permission only for the first.
 - "Current Disk Space Used" is the size of everything in the library's folder, and is read again after old recordings are deleted.
 
 ## About
@@ -133,6 +146,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
 - "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
 - "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.
+- "Allow" plus the name of a list in Privacy & Security follows System Settings' own "Allow System & App Protection Override"; the ellipsis because the user acts in the system's request or in System Settings. "Allowed" and "Not Allowed" are System Settings' words for the state of a privacy setting. "Open System Settings" is the button of the system's own permission requests.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
 - "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
 - "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" and "Picture Model" are this app's own names for the things; no precedent was found for them.
@@ -146,7 +160,6 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Indexing:" and "Checking…" follow Spotlight's and Software Update's use of the words. "Requires the search model" follows the App Store's "Requires macOS …". "Text in Frames", "Words", "Meaning" and "Pictures" are this app's own names for its indexes.
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.
 - "Audio Capture" is this app's own name for the switch, made like its "Screen Capture".
-- "Allow Microphone Access…" and "Allow System Audio Recording…" are made like this app's "Allow Screen Recording…", with the names System Settings gives the permissions ("Microphone", "System Audio Recording"). The ellipsis: the item opens System Settings, where the user acts.
 - "No Microphone" for Audio Capture on with no input device: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
 - "Transcription Model" is this app's own name for the thing, like "Search Model". Its sentences in Settings follow those of the search and picture models.
 - "Audio Capture records and transcribes what your microphone hears." and "… the sound your Mac plays." are the system's permission requests. Apple asks these to say what the access is for, in a full sentence; no closer precedent was looked for.

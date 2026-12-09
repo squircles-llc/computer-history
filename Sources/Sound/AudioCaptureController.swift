@@ -2,6 +2,11 @@ import CoreAudio
 import Foundation
 import OSLog
 
+extension Notification.Name {
+    /// Posted by `AudioCaptureController` when what is recorded, or what cannot be, changed.
+    static let soundStatusDidChange = Notification.Name("AudioCaptureController.statusDidChange")
+}
+
 /// Starts and stops the recording of sound in line with the preferences, the permissions
 /// and the devices: the Mac's sound through `SystemSoundTap`, and the microphones that
 /// `MicrophoneChoice` chooses, each through a `MicrophoneInput`. While Audio Capture is off
@@ -47,6 +52,10 @@ final class AudioCaptureController {
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.synchronize() }
         }
+        // A permission given or taken away changes what can be recorded.
+        NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.publishStatus() }
+        }
     }
 
     /// Whether sound is wanted: Audio Capture is on and capture is not paused.
@@ -69,7 +78,7 @@ final class AudioCaptureController {
             observeDevicesAndProcesses()
             checkTask = Task { [weak self] in
                 // Asking for the microphone shows the system's request once.
-                _ = await SoundPermission.requestMicrophone()
+                _ = await Permission.askForMicrophone()
                 while !Task.isCancelled {
                     self?.updateMicrophones()
                     try? await Task.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
@@ -121,7 +130,7 @@ final class AudioCaptureController {
     private func updateMicrophones() {
         guard isRunning else { return }
         let look = (hostTime: mach_absolute_time(), date: Date())
-        let choice = SoundPermission.microphone == .allowed ? MicrophoneChoice.current(excluding: excludedBundleIDs) : .record([])
+        let choice = Permission.microphone.state == .allowed ? MicrophoneChoice.current(excluding: excludedBundleIDs) : .record([])
         let chosen: [MicrophoneDevice]
         switch choice {
         case .leftOut:
@@ -206,12 +215,13 @@ final class AudioCaptureController {
         let current = SoundCaptureStatus(
             isOn: isRunning, microphones: microphones.values.map(\.device).sorted { $0.uid < $1.uid },
             microphonesLeftOutSince: microphonesLeftOutSince,
-            microphonePermission: SoundPermission.microphone, systemSoundPermission: SoundPermission.systemSound
+            microphonePermission: Permission.microphone.state, systemSoundPermission: Permission.systemAudio.state
         )
         let before = status.current
         guard status.set(current) else { return }
         // A tap made before the permission was given hears nothing, so it is made again.
         if isRunning, before.isOn, before.systemSoundPermission != .allowed, current.systemSoundPermission == .allowed { startTap() }
         onStatusChange()
+        NotificationCenter.default.post(name: .soundStatusDidChange, object: self)
     }
 }

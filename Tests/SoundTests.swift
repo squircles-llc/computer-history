@@ -232,7 +232,7 @@ import Testing
         let readings = await SoundStateSource(status: status).read()
         #expect(readings.count == 1)
         #expect(readings.first?.kind == SpanRecord.unavailableKind)
-        #expect(readings.first?.identifier == SoundStateSource.microphoneIdentifier)
+        #expect(readings.first?.identifier == Permission.microphone.identifier)
         #expect(readings.first?.value == #"{"reason":"excludedApp"}"#)
         #expect(readings.first?.began == since)
         #expect(readings.first?.bundleID == nil)
