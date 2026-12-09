@@ -14,7 +14,6 @@ actor TextIndexer {
         let displayID: CGDirectDisplayID
         let pixelBuffer: CVReadOnlyPixelBuffer
         let frontWindow: CGRect?
-        let title: String?
     }
 
     private enum Command: Sendable {
@@ -61,16 +60,15 @@ actor TextIndexer {
 
     /// - Parameters:
     ///   - frontWindow: The frontmost window as a unit rectangle of the frame, top-left
-    ///     origin. Text inside it counts for more in search than text behind it.
-    ///   - title: The frontmost window's title, searchable along with the text.
+    ///     origin. Text inside it is told apart from text behind it.
     nonisolated func enqueue(
         frameID: Int64, displayID: CGDirectDisplayID, pixelBuffer: CVReadOnlyPixelBuffer,
-        frontWindow: CGRect? = nil, title: String? = nil
+        frontWindow: CGRect? = nil
     ) {
         guard pendingJobCount.load(ordering: .relaxed) < Self.maximumPendingJobCount else { return }
         pendingJobCount.add(1, ordering: .relaxed)
         commands.yield(.index(Job(
-            frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow, title: title
+            frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow
         )))
     }
 
@@ -104,7 +102,7 @@ actor TextIndexer {
             if let latest = latestContent[job.displayID], latest.content.isSameScreen(as: content) {
                 try await library.setReading(id: latest.id, forFrame: job.frameID)
             } else {
-                let id = try await library.setReading(content.reading(title: job.title), forFrame: job.frameID)
+                let id = try await library.setReading(content.reading, forFrame: job.frameID)
                 latestContent[job.displayID] = (id, content)
             }
         } catch {
@@ -132,7 +130,7 @@ actor TextIndexer {
                 let display = CGDisplayBounds(item.displayID)
                 let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
                 try await library.setReading(
-                    recognized.partitioned(byFrontWindow: window).reading(title: item.frame.windowTitle), forFrame: item.frame.id
+                    recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
                 )
             } catch {
                 logger.error("Could not read a stored frame: \(error.localizedDescription)")

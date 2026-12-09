@@ -12,6 +12,8 @@ nonisolated struct LibraryLocation: Sendable {
 
     var databaseURL: URL { directory.appending(path: "Library.sqlite") }
     var chunksDirectory: URL { directory.appending(path: "Chunks", directoryHint: .isDirectory) }
+    /// The index of the passages' words: made from the database, never the only copy of anything.
+    var wordIndexDirectory: URL { directory.appending(path: "WordIndex", directoryHint: .isDirectory) }
 
     func chunkURL(relativePath: String) -> URL {
         chunksDirectory.appending(path: relativePath)

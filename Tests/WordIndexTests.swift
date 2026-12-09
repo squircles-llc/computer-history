@@ -1,0 +1,114 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import App
+
+/// The index of the passages' words: what it finds, and how it follows the library.
+struct WordIndexTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func makeLibrary(in directory: URL) async throws -> Library {
+        let library = try Library(location: LibraryLocation(directory: directory))
+        if try await library.frame(id: 1) == nil, try await library.unsealedChunks().isEmpty, try await library.identifierSeeds().chunk == 0 {
+            try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+            try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        }
+        return library
+    }
+
+    /// Records one frame whose recognized text is `lines`, `minutes` after the start.
+    private func record(_ id: Int64, in library: Library, minutes: Double, lines: [String]) async throws {
+        let date = start.addingTimeInterval(minutes * 60)
+        try await library.insert(frontWindow(
+            id: id, bundleID: "a", appName: "a", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
+        ))
+        try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+        let content = FrameContent(lines: lines.enumerated().map { index, text in
+            FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + 0.05 * CGFloat(index), width: 0.1 * CGFloat(id), height: 0.02))
+        })
+        try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
+    }
+
+    private func found(_ text: String, in library: Library) async throws -> [Int64] {
+        try await library.search(SearchQuery(text: text)).map(\.frame.id)
+    }
+
+    @Test func wordsAreFoundByStemWithoutAccentsAndWhileTyped() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try await makeLibrary(in: directory)
+        try await record(1, in: library, minutes: 0, lines: ["Three zeppelins were moored", "over the harbour"])
+        try await record(2, in: library, minutes: 10, lines: ["Café menu", "Crème brûlée"])
+
+        #expect(try await found("zeppelin", in: library) == [1])
+        #expect(try await found("mooring", in: library) == [1])
+        #expect(try await found("zepp", in: library) == [1])
+        #expect(try await found("creme brulee", in: library) == [2])
+        #expect(try await found("CAFE", in: library) == [2])
+        // Only the last word stands for the words that begin with it.
+        #expect(try await found("zepp harbour", in: library) == [1])
+        #expect(try await found("submarine", in: library).isEmpty)
+
+        // A line is marked by the same rules: by its stem, and by a word still being typed.
+        let moored = try await library.search(SearchQuery(text: "mooring"))
+        #expect(moored.first?.matches.count == 1)
+        let both = try await library.search(SearchQuery(text: "zeppelins harb"))
+        #expect(both.first?.matches.count == 2)
+        // No line is marked when the frame's text does not hold every word.
+        let some = try await library.search(SearchQuery(text: "zeppelins submarine"))
+        #expect(some.map(\.frame.id) == [1])
+        #expect(some.first?.matches.isEmpty == true)
+    }
+
+    @Test func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let location = LibraryLocation(directory: directory)
+        do {
+            let library = try await makeLibrary(in: directory)
+            try await record(1, in: library, minutes: 0, lines: ["ancient amphora"])
+            #expect(try await found("amphora", in: library) == [1])
+            // Text stored after a search is found by the next one.
+            try await record(2, in: library, minutes: 10, lines: ["modern lighthouse"])
+            #expect(try await found("lighthouse", in: library) == [2])
+        }
+        // Text stored and never indexed, as after a crash, is found once the library is open again.
+        do {
+            let library = try await makeLibrary(in: directory)
+            try await record(3, in: library, minutes: 20, lines: ["quiet estuary"])
+        }
+        do {
+            let library = try await makeLibrary(in: directory)
+            #expect(try await found("estuary", in: library) == [3])
+            #expect(try await found("amphora", in: library) == [1])
+        }
+        // A lost index, and one that cannot be read, are made again from the passages.
+        try FileManager.default.removeItem(at: location.wordIndexDirectory)
+        do {
+            let library = try await makeLibrary(in: directory)
+            #expect(try await found("lighthouse", in: library) == [2])
+        }
+        for file in try FileManager.default.contentsOfDirectory(at: location.wordIndexDirectory, includingPropertiesForKeys: nil) {
+            try Data("damaged".utf8).write(to: file)
+        }
+        let library = try await makeLibrary(in: directory)
+        #expect(try await found("lighthouse", in: library) == [2])
+        #expect(try await found("amphora", in: library) == [1])
+
+        // Deleted text is no longer found, and does not take the place of text that is there.
+        try await library.deleteAll()
+        #expect(try await found("lighthouse", in: library).isEmpty)
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 2, frameCount: 100, byteCount: 0)
+        try await library.insert(frontWindow(
+            id: 9, bundleID: "a", appName: "a", windowTitle: nil, url: nil, displayID: 1, startDate: start, endDate: start
+        ))
+        try await library.insert(FrameRecord(id: 9, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: 9))
+        try await library.setReading(
+            FrameContent(lines: [FrameContent.Line(text: "new lighthouse", box: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.02))])
+                .partitioned(byFrontWindow: nil).reading,
+            forFrame: 9
+        )
+        #expect(try await found("lighthouse", in: library) == [9])
+    }
+}

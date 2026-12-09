@@ -4,7 +4,6 @@ import CoreGraphics
 /// the text indexer needs to know about it.
 nonisolated struct FrontWindow: Sendable, Equatable {
     let spanID: Int64
-    let title: String?
     /// The window's frame in global display coordinates, when it is known.
     let frame: CGRect?
 }

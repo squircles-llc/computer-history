@@ -1,0 +1,4 @@
+module CWordIndex {
+    header "word_index.h"
+    export *
+}

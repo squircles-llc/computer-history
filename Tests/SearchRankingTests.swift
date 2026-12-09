@@ -29,7 +29,7 @@ struct SearchRankingTests {
         ))
         let frame = FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id)
         try await library.insert(frame)
-        try await library.setReading(content.reading(title: title), forFrame: id)
+        try await library.setReading(content.reading, forFrame: id)
     }
 
     @Test func linesMostlyInsideTheFrontWindowComeFirstAndSurviveStorage() {
@@ -47,7 +47,7 @@ struct SearchRankingTests {
         #expect(recognized.partitioned(byFrontWindow: nil).frontText.isEmpty)
     }
 
-    @Test func titleOutranksFrontTextWhichOutranksOtherText() async throws {
+    @Test func aWindowIsFoundByItsTitleAndTextInFrontComesBeforeTextBehind() async throws {
         let (library, directory) = try await makeLibrary()
         defer { try? FileManager.default.removeItem(at: directory) }
         let filler = "lorem ipsum dolor sit amet"

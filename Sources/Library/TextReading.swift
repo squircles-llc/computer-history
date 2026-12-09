@@ -10,25 +10,22 @@ nonisolated struct TextReading: Sendable, Equatable {
         case recognition
         /// Text read from a window's accessibility tree.
         case accessibility
+        /// What the system says a window is: its title, the address of its page, its document.
+        case window
     }
 
-    /// Where a passage stood. Search weighs the parts differently.
+    /// Where a passage stood, or what it is of a window.
     enum Part: Int64, Sendable {
-        /// The title of the window in front.
+        /// The title of a window.
         case title = 0
         /// Text of the window in front.
         case frontWindow = 1
         /// Text behind or beside the window in front.
         case elsewhere = 2
-
-        /// How much a word found in this part counts in search.
-        var weight: Double {
-            switch self {
-            case .title: 3
-            case .frontWindow: 1
-            case .elsewhere: 0.3
-            }
-        }
+        /// The address of the page a window shows.
+        case address = 3
+        /// The file a window shows, as its app names it.
+        case document = 4
     }
 
     struct Passage: Sendable, Equatable {
@@ -61,17 +58,15 @@ nonisolated struct TextReading: Sendable, Equatable {
 }
 
 nonisolated extension FrameContent {
-    /// The recognized text as a reading, with the title of the window that was in front.
-    func reading(title: String?) -> TextReading {
+    /// The recognized text as a reading.
+    var reading: TextReading {
         func passages(_ part: TextReading.Part, isInFrontWindow: Bool) -> [TextReading.Passage] {
             TextPassages.split(lines.filter { $0.isInFrontWindow == isInFrontWindow }.map(\.text))
                 .map { TextReading.Passage(part: part, text: $0) }
         }
-        let title = (title ?? "").replacingOccurrences(of: "\n", with: " ")
         return TextReading(
             source: .recognition,
-            passages: (title.isEmpty ? [] : [TextReading.Passage(part: .title, text: title)])
-                + passages(.frontWindow, isInFrontWindow: true) + passages(.elsewhere, isInFrontWindow: false),
+            passages: passages(.frontWindow, isInFrontWindow: true) + passages(.elsewhere, isInFrontWindow: false),
             layout: packedBoxes
         )
     }
@@ -80,5 +75,21 @@ nonisolated extension FrameContent {
     init?(_ reading: TextReading) {
         guard reading.source == .recognition, let layout = reading.layout else { return nil }
         self.init(frontText: reading.text(of: .frontWindow), otherText: reading.text(of: .elsewhere), packedBoxes: layout)
+    }
+}
+
+nonisolated extension WindowValue {
+    /// What the system says the window is, as a reading, so that search finds the window
+    /// by its title, by the address of its page and by its document. `nil` for a window
+    /// that has none of them.
+    var descriptionReading: TextReading? {
+        func passage(_ part: TextReading.Part, _ text: String?) -> TextReading.Passage? {
+            let text = (text ?? "").replacingOccurrences(of: "\n", with: " ").prefix(TextPassages.maximumLength)
+            return text.isEmpty ? nil : TextReading.Passage(part: part, text: String(text))
+        }
+        // A browser names the page's address as its document as well; it is kept once.
+        let passages = [passage(.title, title), passage(.address, url), passage(.document, document == url ? nil : document)]
+            .compactMap(\.self)
+        return passages.isEmpty ? nil : TextReading(source: .window, passages: passages)
     }
 }

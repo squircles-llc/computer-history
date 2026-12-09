@@ -53,12 +53,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyRetention() }
         }
-        // Text recorded since the last pass gets its vectors in batches, so the embedding
-        // model is loaded now and then instead of staying in memory all day. Opening
-        // search also starts a pass.
+        // Text recorded since the last pass is indexed in batches: its words, and its
+        // vectors, so that the embedding model is loaded now and then instead of staying
+        // in memory all day. The pass at launch also makes the word index again when it
+        // is missing. Opening search starts a pass too.
         indexingTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.services.searchModel.indexPending() }
+            MainActor.assumeIsolated { self?.indexRecordedText() }
         }
+        indexRecordedText()
     }
 
     /// Brings shortcuts, the Dock icon and retention in line with the preferences.
@@ -75,10 +77,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyRetention()
     }
 
+    /// Has the words and the meaning of text recorded since the last pass indexed.
+    private func indexRecordedText() {
+        Task(priority: .utility) { [library = services.library] in try? await library.indexWords() }
+        services.searchModel.indexPending()
+    }
+
     private func applyRetention() {
         guard let cutoff = services.preferences.retentionPeriod.cutoff() else { return }
         Task { [library = services.library] in
             try? await library.purge(before: cutoff)
+            try? await library.indexWords()
             NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
         }
     }

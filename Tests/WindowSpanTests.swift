@@ -136,6 +136,11 @@ import Testing
         let bundleID = try #require(applications.first?.bundleID)
         let results = try await library.search(SearchQuery(bundleIDs: [bundleID]))
         #expect(!results.isEmpty && results.allSatisfy { $0.frame.bundleID == bundleID })
+        // A page that was recorded with its address is found by the address.
+        if let host = windows.compactMap(\.url).compactMap({ URL(string: $0)?.host() }).last {
+            let found = try await library.search(SearchQuery(text: host))
+            #expect(found.contains { $0.frame.url?.contains(host) == true })
+        }
         print("Migrated library: \(seeds.frame) frames, \(windows.count) windows, \(applications.count) apps, \(layout.spans.count) bars, \(layout.gaps.count) gaps")
     }
 }
@@ -192,7 +197,7 @@ import Testing
         }
         try await library.sealChunk(id: 1, frameCount: 4, byteCount: 1)
         let content = FrameContent(lines: [FrameContent.Line(text: "Words", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
-        try await library.setReading(content.reading(title: nil), forFrame: 1)
+        try await library.setReading(content.reading, forFrame: 1)
         try await library.setTextState(.read, forFrame: 2)
         try await library.setTextState(.unreadable, forFrame: 3)
 

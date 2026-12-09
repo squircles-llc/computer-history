@@ -50,6 +50,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Results are ranked by relevance, and a result that would look the same as one of the 20 before it is dropped. Look-alike removal is not applied to the Starred filter.
 - The last word of a query matches as a prefix, so results appear while typing.
 - Search finds text that a window held but did not show, such as the part of a page that was not scrolled to, in the same way as text on screen: by words, by meaning and among starred moments. Such a result shows the last moment the window held the text; lines are marked where the frame shows the words.
+- Search finds a window by its title, by the address of the page in it and by the file it shows. The result is the last moment that window was in front.
 - Results end at the panel's edges, under a hairline at the top.
 - While the search model is missing, search works by words alone and the panel says so with a "Search Model" button.
 

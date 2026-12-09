@@ -395,6 +395,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         window?.makeFirstResponder(field)
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
         searchModel.indexPending()
+        Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
     }
 
     /// Runs the current query again, after something it may match has changed.
@@ -514,10 +515,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask = Task {
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
-            let related = query.isStarredOnly ? [] : await semanticIndex.related(to: query.text)
-            guard !Task.isCancelled else { return }
             // A search that failed is not a search that found nothing, and must not read as one.
-            let found = try? await library.search(query, related: related)
+            let found = try? await library.search(query) { [semanticIndex] in await semanticIndex.related(to: query.text) }
             guard !Task.isCancelled else { return }
             let results = found ?? []
             emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"

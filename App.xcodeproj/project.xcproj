@@ -44,6 +44,22 @@
         { "name": "Release", "file": "Configuration/App.xcconfig" }
       ],
       "build-phases": [
+        {
+          "kind": "script",
+          "name": "Build Word Index",
+          "shell": "/bin/sh",
+          "script": "exec \"$SRCROOT/WordIndex/build.sh\"\n",
+          "input-paths": [
+            "$(SRCROOT)/WordIndex/build.sh",
+            "$(SRCROOT)/WordIndex/Cargo.toml",
+            "$(SRCROOT)/WordIndex/Cargo.lock",
+            "$(SRCROOT)/WordIndex/rust-toolchain.toml",
+            "$(SRCROOT)/WordIndex/src/lib.rs"
+          ],
+          "output-paths": [
+            "$(TARGET_TEMP_DIR)/WordIndex/libwordindex.a"
+          ]
+        },
         "compile-sources",
         "frameworks",
         "resources"

@@ -54,7 +54,7 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     var applicationName: String
     /// `nil` when the window has no title or the system does not give it.
     var title: String?
-    /// The address of the page shown, for a browser window in front.
+    /// The address of the page shown, for a window in front that holds a web page.
     var url: String?
     /// The file the window shows, as the app names it, for a window in front.
     var document: String?
@@ -64,6 +64,9 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     /// Whether this is the window the user works in: the frontmost window of the
     /// frontmost app.
     var isFront: Bool
+    /// The row of the reading that holds the window's description (`descriptionReading`). The
+    /// library sets it when it stores the span.
+    var reading: Int64?
 }
 
 /// A stretch of time during which one window was in front, read from its window span.

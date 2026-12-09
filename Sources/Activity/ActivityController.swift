@@ -103,7 +103,7 @@ final class ActivityController {
             guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(recorded.reading.value.utf8)),
                   window.isFront else { continue }
             let frame = window.frame.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
-            return FrontWindow(spanID: recorded.spanID, title: window.title, frame: frame)
+            return FrontWindow(spanID: recorded.spanID, frame: frame)
         }
         return nil
     }

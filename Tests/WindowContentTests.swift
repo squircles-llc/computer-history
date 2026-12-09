@@ -93,6 +93,50 @@ import Testing
 @Suite struct WindowTextSearchTests {
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
 
+    /// A window is found by its title, by the address of its page and by its document,
+    /// at the last frame it was in front, whatever the frame's own text says.
+    @Test func aWindowIsFoundByItsAddressAndItsDocument() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        func window(_ id: Int64, title: String, url: String? = nil, document: String? = nil, from start: TimeInterval) async throws {
+            let value = WindowValue(
+                bundleID: "com.example.browser", applicationName: "Browser", title: title, url: url, document: document,
+                displayID: 1, frame: nil, isFront: true
+            )
+            try await library.insert(SpanRecord(
+                id: id, kind: SpanRecord.windowKind, deviceID: device, startDate: date(start), endDate: date(start + 900), resolution: 0,
+                identifier: nil, value: StateReading.encoded(value), source: "test"
+            ))
+        }
+        try await window(1, title: "Airships", url: "https://example.org/wiki/Zeppelin_LZ_129?section=history", from: 0)
+        try await window(2, title: "Notes", document: "file:///Users/someone/Documents/Mooring%20plan.txt", from: 1000)
+        try await window(3, title: "Untitled", from: 2000)
+        for (id, span) in [(Int64(1), Int64(1)), (2, 1), (3, 2), (4, 3)] {
+            try await library.insert(FrameRecord(
+                id: id, date: date(Double(span - 1) * 1000 + Double(id) * 10), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: span
+            ))
+        }
+        try await library.sealChunk(id: 1, frameCount: 4, byteCount: 1)
+
+        // The span names the reading of its description.
+        let stored = try #require(try await library.spans(from: date(0), to: date(10), kinds: [SpanRecord.windowKind]).first)
+        let named = try #require(try JSONDecoder().decode(WindowValue.self, from: Data(stored.value.utf8)).reading)
+        #expect(try await library.reading(id: named)?.passages.map(\.part) == [.title, .address])
+        // The last frame of the window stands for it.
+        #expect(try await library.search(SearchQuery(text: "example.org")).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "zeppelin history")).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "airships")).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "mooring plan")).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "example.org", bundleIDs: ["com.example.other"])).isEmpty)
+        // A star in the window's time is found by the address as well.
+        try await library.addStar(at: date(25))
+        #expect(try await library.search(SearchQuery(text: "zeppelin", isStarredOnly: true)).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).isEmpty)
+    }
+
     @Test func textOfAWindowLeadsToTheMomentItWasThere() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -104,7 +148,7 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: 3, byteCount: 1)
         // On screen in frame 1; in a window, out of view, when frames 2 and 3 were taken.
         let content = FrameContent(lines: [FrameContent.Line(text: "The zeppelin landed", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
-        try await library.setReading(content.reading(title: nil), forFrame: 1)
+        try await library.setReading(content.reading, forFrame: 1)
         // Later a window held the word out of view, from before frame 2 until after frame 3.
         let far = (0..<60).map { "StaticText: filler line number \($0) of a long page" }
         let reading = try await library.store(TextReading(windowLines: ["StaticText: A paragraph far down about the zeppelin"] + far + ["StaticText: and its mooring mast"]))

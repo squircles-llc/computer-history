@@ -10,6 +10,10 @@ import OSLog
 actor Library {
     nonisolated let location: LibraryLocation
     private let database: SQLiteDatabase
+    private let wordIndex: WordIndex
+    /// How many times passages were deleted since the library was opened, by which the
+    /// word index tells that it holds passages that are gone.
+    private var passageRemovalCount = 0
     private let logger = Logger(subsystem: "Library", category: "Library")
 
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
@@ -19,6 +23,12 @@ actor Library {
         database = try SQLiteDatabase(url: location.databaseURL)
         try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
         try Self.migrate(database, device: device)
+        wordIndex = WordIndex(directory: location.wordIndexDirectory)
+    }
+
+    enum MigrationError: Error {
+        /// Rows were left referring to rows that are gone.
+        case brokenReferences(version: Int)
     }
 
     // MARK: Schema
@@ -295,10 +305,34 @@ actor Library {
             vector BLOB NOT NULL
         );
         """,
+        // A window span names a reading too: the window's description.
+        """
+        DROP INDEX span_reading;
+        CREATE INDEX span_reading ON span(json_extract(value, '$.reading'));
+        """,
+        // The words of the passages are indexed outside the database (`WordIndex`), which
+        // tells passages apart by identifier alone: an identifier is never given twice.
+        """
+        DROP TRIGGER passage_afterInsert;
+        DROP TRIGGER passage_afterDelete;
+        DROP TABLE passageSearch;
+        CREATE TABLE passageNew (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hash BLOB NOT NULL UNIQUE,
+            text TEXT NOT NULL
+        );
+        INSERT INTO passageNew (id, hash, text) SELECT id, hash, text FROM passage;
+        DROP TABLE passage;
+        ALTER TABLE passageNew RENAME TO passage;
+        """,
     ]
 
+    /// The schema versions whose entry makes a table again that other tables refer to.
+    /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
+    private static let tableRebuilds: Set<Int> = [15]
+
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
-    private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [12: moveTextToReadings]
+    private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [12: moveTextToReadings, 14: moveTitlesToWindowDescriptions]
 
     /// Moves recognized text and window text from the stores they had into readings.
     private static func moveTextToReadings(_ database: SQLiteDatabase) throws {
@@ -306,7 +340,14 @@ actor Library {
             ($0.integer(0), FrameContent(frontText: $0.text(1), otherText: $0.text(2), packedBoxes: $0.data(4)), $0.text(3))
         }
         for (id, content, title) in contents {
-            let readingID = try store(content.reading(title: title), in: database)
+            // At this version a frame's reading began with the title of the window in front.
+            var reading = content.reading
+            if !title.isEmpty {
+                reading = TextReading(
+                    source: reading.source, passages: [TextReading.Passage(part: .title, text: title)] + reading.passages, layout: reading.layout
+                )
+            }
+            let readingID = try store(reading, in: database)
             try database.run("INSERT INTO contentReading (contentID, readingID) VALUES (?, ?)", id, readingID)
         }
         let spans = try database.query("SELECT id FROM span WHERE kind = 'windowContent'") { $0.integer(0) }
@@ -332,9 +373,15 @@ actor Library {
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
         let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
         for (index, migration) in migrations.enumerated().dropFirst(version) {
+            let rebuildsTables = tableRebuilds.contains(index + 1)
+            if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
+            defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
             try database.transaction {
                 try database.execute(migration)
                 try dataMoves[index + 1]?(database)
+                if rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
+                    throw MigrationError.brokenReferences(version: index + 1)
+                }
                 try database.execute("PRAGMA user_version = \(index + 1)")
             }
         }
@@ -382,6 +429,36 @@ actor Library {
         )
     }
 
+    /// Gives every window span the reading of its description, and takes the window's title
+    /// out of the readings of recognized text, where it was kept before.
+    private static func moveTitlesToWindowDescriptions(_ database: SQLiteDatabase) throws {
+        let spans = try database.query("SELECT id, value FROM span WHERE kind = ?", [SpanRecord.windowKind]) { ($0.integer(0), $0.text(1)) }
+        for (id, value) in spans {
+            let described = try describing(value, in: database)
+            if described != value { try database.run("UPDATE span SET value = ? WHERE id = ?", described, id) }
+        }
+        let titled = try database.query(
+            "SELECT DISTINCT readingID FROM readingPassage JOIN reading ON reading.id = readingID WHERE part = ? AND source = ?",
+            [TextReading.Part.title.rawValue, TextReading.Source.recognition.rawValue]
+        ) { $0.integer(0) }
+        for id in titled {
+            guard var reading = try reading(id: id, in: database) else { continue }
+            reading = TextReading(source: reading.source, passages: reading.passages.filter { $0.part != .title }, layout: reading.layout)
+            let untitled = try store(reading, in: database)
+            try database.run("UPDATE frame SET readingID = ? WHERE readingID = ?", untitled, id)
+            try database.run("DELETE FROM reading WHERE id = ?", id)
+        }
+        try database.run("DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM readingPassage)")
+    }
+
+    /// The value of a window span with the reading of the window's description stored and
+    /// named in it. A value that is not a window's is returned as it is.
+    private static func describing(_ value: String, in database: SQLiteDatabase) throws -> String {
+        guard var window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)) else { return value }
+        window.reading = try window.descriptionReading.map { try store($0, in: database) }
+        return StateReading.encoded(window)
+    }
+
     /// Stores a reading, it and each of its passages once, and returns its row.
     @discardableResult
     func store(_ reading: TextReading) throws -> Int64 {
@@ -414,6 +491,10 @@ actor Library {
 
     /// A stored reading, or `nil` when it is gone.
     func reading(id: Int64) throws -> TextReading? {
+        try Self.reading(id: id, in: database)
+    }
+
+    private static func reading(id: Int64, in database: SQLiteDatabase) throws -> TextReading? {
         guard let (source, layout) = try database.query("SELECT source, layout FROM reading WHERE id = ?", [id], map: {
             (TextReading.Source(rawValue: $0.text(0)), $0.isNull(1) ? nil : $0.data(1))
         }).first, let source else { return nil }
@@ -507,9 +588,8 @@ actor Library {
     }
     private static let isFrontWindow = "kind = 'window' AND json_extract(value, '$.isFront')"
 
-    /// A moment that search found: the frame that shows it, the date it stands for and the
-    /// reading that led to it.
-    private typealias Candidate = (frame: FrameReference, date: Date, readingID: Int64?)
+    /// A moment that search found: the frame that shows it and the date it stands for.
+    private typealias Candidate = (frame: FrameReference, date: Date)
 
     private static let frameJoins = """
         JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
@@ -663,58 +743,48 @@ actor Library {
 
     /// Finds moments by the words of their text, by app, or among the starred ones.
     ///
-    /// Words are looked up in the passages; a reading matches when its passages together
-    /// hold every word, the last one as a prefix so results appear while typing. A word
-    /// counts by where it stood: the window's title most, the front window's text fully,
-    /// text elsewhere least. Each reading gives one result, at the last moment it was
-    /// there. A search by app alone gives the latest frame of each stretch a window was in
-    /// front. A starred search goes through the stars: each with the frame shown at its
-    /// time, kept when the text of that moment holds the words.
-    /// - Parameter related: Passages close in meaning to the query, best first, as found
-    ///   by the semantic index. They are merged with the word matches; leave it empty to
-    ///   search by words alone.
-    func search(_ query: SearchQuery, related: [RelatedPassage] = [], limit: Int = 300) throws -> [SearchResult] {
+    /// Text is found passage by passage. The passages are ranked by the query's words
+    /// (`WordIndex`) and, when the semantic index is at work, by meaning; the two
+    /// orders are merged into one, and each passage leads to the moments that held it:
+    /// frames that showed it, and windows that held it or are described by it. Each
+    /// reading gives one result, at the last moment it was there. A search by app alone
+    /// gives the latest frame of each stretch a window was in front. A starred search goes
+    /// through the stars: each with the frame shown at its time, kept when the text of
+    /// that moment holds every word.
+    /// - Parameter related: Gives the passages close in meaning to the query, best first,
+    ///   as the semantic index finds them. It runs while the words are looked up. Leave it
+    ///   out to search by words alone.
+    func search(
+        _ query: SearchQuery, limit: Int = 300, related: (@Sendable () async -> [RelatedPassage])? = nil
+    ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
         let candidates: [Candidate]
-        // Lines are marked as matches only in results that hold every word of the query.
-        // Results that came in by meaning, or by some of the words, would be marked at
-        // whichever common word they happen to share with it.
-        var readingsHoldingEveryWord: Set<Int64>?
         if query.isStarredOnly {
-            candidates = try starredMoments(holding: terms, bundleIDs: query.bundleIDs, limit: limit)
+            candidates = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, limit: limit)
         } else if terms.isEmpty {
             candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, limit: limit)
         } else {
-            // With the semantic index at work the query is likely a description rather than
-            // words to find, and few readings hold all of a description's words. So those
-            // holding some of them also get a say, after those holding all.
-            let includesPartial = !related.isEmpty && terms.count > 1
-            let hits = try readingHits(
-                for: terms, includingPartial: includesPartial,
-                limit: limit * (query.bundleIDs.isEmpty ? 1 : Self.applicationFilterAllowance)
-            )
-            let exact = hits.filter(\.holdsEveryWord).map(\.readingID)
-            let partial = hits.filter { !$0.holdsEveryWord }.prefix(Self.partialMatchLimit).map(\.readingID)
-            let order = related.isEmpty ? exact : try merging(exact + partial, with: related)
-            let moments = try moments(of: order, bundleIDs: query.bundleIDs)
-            candidates = order.compactMap { moments[$0] }
-            readingsHoldingEveryWord = Set(exact)
+            async let byMeaning = related?() ?? []
+            let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.rankedPassageCount, in: self)
+            let passages = Self.merging(byWords, with: await byMeaning.map(\.passageID))
+            let readings = try readings(holding: passages, limit: limit * (query.bundleIDs.isEmpty ? 1 : Self.applicationFilterAllowance))
+            let moments = try moments(of: readings, bundleIDs: query.bundleIDs)
+            candidates = readings.compactMap { moments[$0] }
         }
         // The same thing often stays on screen across many frames. A text result that looks
         // like one of the last few accepted is dropped. Starred moments are all kept, each
         // chosen on purpose, except that stars showing the same frame make one result.
+        // Lines are marked in the frame shown, wherever the words were found, and only
+        // when the frame shows every word: a result that came in by meaning, or by some
+        // of the words, would be marked at whichever common word it shares with the query.
+        let marked = terms.isEmpty ? [:] : try await recognizedText(ofFrames: candidates.map(\.frame.id), holdingEvery: terms)
         var results: [SearchResult] = []
-        for (frame, date, readingID) in candidates where !results.contains(where: { $0.frame.id == frame.id }) {
+        for (frame, date) in candidates where !results.contains(where: { $0.frame.id == frame.id }) {
             guard results.count < limit else { break }
-            let marksLines = !terms.isEmpty && (readingsHoldingEveryWord.map { ids in readingID.map(ids.contains) ?? false } ?? true)
-            // The lines marked are those of the frame shown, wherever the words were found:
-            // text read from a window is marked where the frame shows it.
-            let matchingLines = marksLines ? try content(forFrame: frame.id)?.lines.filter { line in
-                let text = line.text.lowercased()
-                return terms.contains { text.contains($0) }
-            } ?? [] : []
-            let result = SearchResult(frame: frame, date: date, matches: matchingLines.map(\.box))
+            let lines = marked[frame.id].flatMap(FrameContent.init)?.lines ?? []
+            let matches = WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box }
+            let result = SearchResult(frame: frame, date: date, matches: matches)
             let isLookAlike = !terms.isEmpty && !query.isStarredOnly
                 && results.suffix(Self.lookAlikeLookback).contains { $0.isLookAlike(of: result) }
             if !isLookAlike { results.append(result) }
@@ -722,81 +792,78 @@ actor Library {
         return results
     }
 
-    /// The readings whose passages hold the words, best first: those holding every word,
-    /// then, when asked for, those holding some.
-    ///
-    /// A word weighs by how rare it is among all passages. A reading's score is that of its
-    /// best passage: the sum of the weights of the words found in that passage, times the
-    /// weight of the part the passage stood in. Words count where they stand together; a
-    /// long reading would otherwise win by holding each word somewhere. A short passage
-    /// counts for more than a long one that holds the same words.
-    ///
-    /// Only readings that hold the rarest word are looked at, since no other can hold every
-    /// word; with partial matches, those that hold one of the few rarest words.
-    ///
-    /// A word found in more than a tenth of all passages says nothing about a reading: a
-    /// reading almost surely holds it somewhere. Such a word is neither required nor
-    /// scored, unless the query has no other word; then the rarest one stands.
-    /// - Parameter readingIDs: When given, only these readings are looked at.
-    private func readingHits(
-        for terms: [String], includingPartial: Bool, among readingIDs: [Int64]? = nil, limit: Int
-    ) throws -> [(readingID: Int64, holdsEveryWord: Bool)] {
-        let expressions = terms.enumerated().map { index, term in "\"\(term)\"" + (index == terms.count - 1 ? "*" : "") }
-        let counted = try database.query(
-            "SELECT (SELECT COUNT(*) FROM passage), "
-                + expressions.map { _ in "(SELECT COUNT(*) FROM passageSearch WHERE passageSearch MATCH ?)" }.joined(separator: ", "),
-            expressions
-        ) { row in (Double(row.integer(0)), expressions.indices.map { Double(row.integer(Int32($0) + 1)) }) }.first
-        guard let (passageCount, counts) = counted, passageCount > 0 else { return [] }
-        // A word that is nowhere rules out a reading that holds every word.
-        let isEveryWordSomewhere = !counts.contains(0)
-        guard includingPartial || isEveryWordSomewhere else { return [] }
-        let found = expressions.indices.filter { counts[$0] > 0 }.sorted { counts[$0] < counts[$1] }
-        guard let rarest = found.first else { return [] }
-        let telling = found.filter { counts[$0] <= passageCount * Self.commonWordShare }
-        // Rarest first; each word has one bit in a passage's set of words.
-        let words = Array((telling.isEmpty ? [rarest] : telling).prefix(Self.maximumTermCount))
-        var bindings: [(any SQLiteBindable)?] = []
-        let hits = words.enumerated().map { position, index in
-            bindings.append(expressions[index])
-            let weight = log(1 + (passageCount - counts[index] + 0.5) / (counts[index] + 0.5))
-            return "SELECT rowid, \(position), \(weight) FROM passageSearch WHERE passageSearch MATCH ?"
-        }.joined(separator: " UNION ALL ")
-        if let readingIDs { bindings.append(Self.jsonArray(readingIDs)) }
-        bindings.append(includingPartial ? limit + Self.partialMatchLimit : limit)
-        let parts = [TextReading.Part.title, .frontWindow, .elsewhere]
-            .map { "WHEN \($0.rawValue) THEN \($0.weight)" }.joined(separator: " ")
-        let wordCount = words.indices.map { "MAX(scored.words >> \($0) & 1)" }.joined(separator: " + ")
-        let leading = includingPartial ? min(Self.leadingTermCount, words.count) : 1
-        return try database.query(
-            """
-            WITH hit(passageID, word, weight) AS MATERIALIZED (\(hits)),
-            candidate(readingID) AS MATERIALIZED (
-                SELECT DISTINCT use.readingID FROM hit JOIN readingPassage AS use ON use.passageID = hit.passageID
-                WHERE hit.word < \(leading)
-                \(readingIDs == nil ? "" : "AND use.readingID IN (SELECT value FROM json_each(?))")
-            ),
-            place(readingID, passageID, part) AS MATERIALIZED (
-                SELECT use.readingID, use.passageID, use.part
-                FROM candidate JOIN readingPassage AS use ON use.readingID = candidate.readingID
-            ),
-            scored(passageID, words, score) AS MATERIALIZED (
-                SELECT hit.passageID, SUM(1 << hit.word),
-                    SUM(hit.weight) / (0.25 + 0.75 * (SELECT LENGTH(text) FROM passage WHERE id = hit.passageID) / \(Self.typicalPassageLength))
-                FROM hit WHERE hit.passageID IN (SELECT passageID FROM place) GROUP BY hit.passageID
-            )
-            SELECT place.readingID, \(wordCount) AS wordCount, MAX(scored.score * CASE place.part \(parts) END) AS score
-            FROM place JOIN scored ON scored.passageID = place.passageID
-            GROUP BY place.readingID \(includingPartial ? "" : "HAVING wordCount = \(words.count)")
-            ORDER BY wordCount = \(words.count) DESC, score DESC, place.readingID DESC LIMIT ?
-            """,
-            bindings
-        ) { ($0.integer(0), isEveryWordSomewhere && Int($0.integer(1)) == words.count) }
+    /// Merges two orders of passages into one. Each order votes by position alone
+    /// (reciprocal rank fusion), because a word-match score and a similarity are not on one
+    /// scale; a passage that both found rises above one that a single order found.
+    nonisolated static func merging(_ first: [Int64], with second: [Int64]) -> [Int64] {
+        var scores: [Int64: Double] = [:]
+        for order in [first, second] {
+            for (position, passageID) in order.enumerated() {
+                scores[passageID, default: 0] += 1 / Double(fusionOffset + position + 1)
+            }
+        }
+        return scores.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.map(\.key)
     }
 
-    /// The moment each reading stands for: the last frame that showed it, or the frame at
-    /// the end of the last stretch a window held it. A reading whose moment is not viewable,
-    /// or is of another app than those asked for, is left out.
+    /// The readings that hold the passages, in the order of the best passage each holds.
+    ///
+    /// A passage that many readings hold brings in the latest of them first, and those in
+    /// which it stood in front before those in which it stood behind. Each further reading
+    /// of the same passage stands one place lower, so that the next passages are reached
+    /// before the hundredth moment of the first.
+    private func readings(holding passageIDs: [Int64], limit: Int) throws -> [Int64] {
+        guard !passageIDs.isEmpty else { return [] }
+        return try database.query(
+            """
+            WITH held(readingID, place) AS (
+                SELECT use.readingID, hit.key + ROW_NUMBER() OVER (
+                    PARTITION BY hit.key ORDER BY use.part = \(TextReading.Part.elsewhere.rawValue), use.readingID DESC
+                ) - 1
+                FROM json_each(?) AS hit JOIN readingPassage AS use ON use.passageID = hit.value
+            )
+            SELECT readingID FROM held GROUP BY readingID ORDER BY MIN(place), readingID DESC LIMIT ?
+            """,
+            [Self.jsonArray(passageIDs), limit]
+        ) { $0.integer(0) }
+    }
+
+    /// The text recognized in each of the frames whose text holds every word, by frame.
+    private func recognizedText(ofFrames frameIDs: [Int64], holdingEvery terms: [String]) async throws -> [Int64: TextReading] {
+        let uses = try database.query(
+            """
+            SELECT frame.id, use.passageID FROM json_each(?) AS asked JOIN frame ON frame.id = asked.value
+            JOIN reading ON reading.id = frame.readingID JOIN readingPassage AS use ON use.readingID = reading.id
+            WHERE reading.source = ? AND reading.layout IS NOT NULL
+            """,
+            [Self.jsonArray(frameIDs), TextReading.Source.recognition.rawValue]
+        ) { ($0.integer(0), $0.integer(1)) }
+        var holding = Set(uses.map(\.0))
+        for (word, term) in terms.enumerated() where !holding.isEmpty {
+            let passages = try await wordIndex.passages(
+                holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.filter { holding.contains($0.0) }.map(\.1))), in: self
+            )
+            holding = Set(uses.filter { passages.contains($0.1) }.map(\.0))
+        }
+        guard !holding.isEmpty else { return [:] }
+        var readings: [Int64: (layout: Data, passages: [TextReading.Passage])] = [:]
+        _ = try database.query(
+            """
+            SELECT frame.id, reading.layout, use.part, passage.text FROM json_each(?) AS asked JOIN frame ON frame.id = asked.value
+            JOIN reading ON reading.id = frame.readingID JOIN readingPassage AS use ON use.readingID = reading.id
+            JOIN passage ON passage.id = use.passageID
+            ORDER BY frame.id, use.position
+            """,
+            [Self.jsonArray(Array(holding))]
+        ) { row in
+            let passage = TextReading.Passage(part: TextReading.Part(rawValue: row.integer(2)) ?? .elsewhere, text: row.text(3))
+            readings[row.integer(0), default: (row.data(1), [])].passages.append(passage)
+        }
+        return readings.mapValues { TextReading(source: .recognition, passages: $0.passages, layout: $0.layout) }
+    }
+
+    /// The moment each reading stands for: the last frame that showed it, or the last
+    /// moment a window held it or was described by it. A reading whose moment is not
+    /// viewable, or is of another app than those asked for, is left out.
     private func moments(of readingIDs: [Int64], bundleIDs: Set<String>) throws -> [Int64: Candidate] {
         guard !readingIDs.isEmpty else { return [:] }
         let identifiers = Self.jsonArray(readingIDs)
@@ -812,20 +879,27 @@ actor Library {
             """,
             [identifiers] + applications
         ) { (Self.frameReference($0), $0.integer(Self.frameColumnCount)) }
-        for (frame, readingID) in frames { moments[readingID] = (frame, frame.date, readingID) }
+        for (frame, readingID) in frames { moments[readingID] = (frame, frame.date) }
+        // Of the spans that name a reading, the latest of a window in front stands for it.
         let spans = try database.query(
             """
-            SELECT found.value, COALESCE(span.endDate, ?) FROM json_each(?) AS found
+            SELECT found.value, span.id, COALESCE(span.endDate, ?) FROM json_each(?) AS found
             JOIN span ON span.id = (
-                SELECT MAX(id) FROM span WHERE kind = 'windowContent' AND json_extract(value, '$.reading') = found.value
+                SELECT id FROM span WHERE json_extract(value, '$.reading') = found.value
+                ORDER BY COALESCE(json_extract(value, '$.isFront'), 0) DESC, id DESC LIMIT 1
             )
             \(applications.isEmpty ? "" : "WHERE json_extract(span.value, '$.bundleID') IN (\(places))")
             """,
             [Date(), identifiers] + applications
-        ) { ($0.integer(0), $0.date(1)) }
-        for (readingID, date) in spans where moments[readingID] == nil {
-            guard let frame = try frame(at: date) else { continue }
-            moments[readingID] = (frame, frame.date, readingID)
+        ) { ($0.integer(0), $0.integer(1), $0.date(2)) }
+        for (readingID, spanID, endDate) in spans where moments[readingID] == nil {
+            // A window in front has frames of its own; any other was on screen at its end.
+            let ownFrame = try database.query(
+                "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.windowSpanID = ? ORDER BY frame.id DESC LIMIT 1",
+                [spanID], map: Self.frameReference
+            ).first
+            guard let frame = try ownFrame ?? frame(at: endDate) else { continue }
+            moments[readingID] = (frame, frame.date)
         }
         return moments
     }
@@ -845,20 +919,20 @@ actor Library {
             applications + [limit]
         ) {
             let frame = Self.frameReference($0)
-            return (frame, frame.date, nil)
+            return (frame, frame.date)
         }
     }
 
     /// The starred moments, newest first, each with the frame shown at its time. With words,
-    /// only those whose text holds every word, best match first: the text is what was
-    /// recognized in that frame, or what the window in front held at that time.
-    private func starredMoments(holding terms: [String], bundleIDs: Set<String>, limit: Int) throws -> [Candidate] {
+    /// only those whose text holds every word: the text is what was recognized in that
+    /// frame, what the window in front held at that time, and that window's description.
+    private func starredMoments(holding terms: [String], bundleIDs: Set<String>, limit: Int) async throws -> [Candidate] {
         let applications: [(any SQLiteBindable)?] = bundleIDs.sorted()
         let stars = try database.query(
             """
-            SELECT \(Self.frameColumns), star.date, frame.readingID, (
+            SELECT \(Self.frameColumns), star.date, frame.readingID, json_extract(window.value, '$.reading'), (
                 SELECT json_extract(value, '$.reading') FROM span
-                WHERE kind = 'windowContent' AND startDate <= star.date AND (endDate IS NULL OR endDate >= star.date)
+                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= star.date AND (endDate IS NULL OR endDate >= star.date)
                 ORDER BY startDate DESC LIMIT 1
             )
             FROM star JOIN frame ON frame.id = (
@@ -873,44 +947,25 @@ actor Library {
             ORDER BY star.date DESC
             """,
             applications
-        ) { row -> (Candidate, Int64?) in
+        ) { row -> (Candidate, [Int64]) in
             let first = Self.frameColumnCount
-            return ((Self.frameReference(row), row.date(first), row.optionalInteger(first + 1)), row.optionalInteger(first + 2))
+            return ((Self.frameReference(row), row.date(first)), (1...3).compactMap { row.optionalInteger(first + $0) })
         }
         guard !terms.isEmpty else { return stars.prefix(limit).map(\.0) }
-        let readingIDs = Array(Set(stars.flatMap { [$0.0.readingID, $0.1].compactMap(\.self) }))
-        guard !readingIDs.isEmpty else { return [] }
-        let hits = try readingHits(for: terms, includingPartial: false, among: readingIDs, limit: readingIDs.count)
-        let rank = Dictionary(hits.enumerated().map { ($1.readingID, $0) }) { first, _ in first }
-        return stars.compactMap { star -> (Candidate, Int)? in
-            guard let best = [star.0.readingID, star.1].compactMap({ $0.flatMap { rank[$0] } }).min() else { return nil }
-            return (star.0, best)
+        // The words of a star's moment may stand in any passage of any of its readings.
+        let uses = try database.query(
+            "SELECT use.readingID, use.passageID FROM json_each(?) AS asked JOIN readingPassage AS use ON use.readingID = asked.value",
+            [Self.jsonArray(Array(Set(stars.flatMap(\.1))))]
+        ) { ($0.integer(0), $0.integer(1)) }
+        var held: [Int: Set<Int>] = [:]
+        for (word, term) in terms.enumerated() {
+            let passages = try await wordIndex.passages(
+                holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.map(\.1))), in: self
+            )
+            let readings = Set(uses.filter { passages.contains($0.1) }.map(\.0))
+            for (index, star) in stars.enumerated() where !readings.isDisjoint(with: star.1) { held[index, default: []].insert(word) }
         }
-        .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.date > $1.0.date }
-        .prefix(limit).map(\.0)
-    }
-
-    /// Merges readings found by words with readings that hold a passage close in meaning
-    /// into one order. Each list votes by position alone (reciprocal rank fusion), because
-    /// a word-match score and a similarity are not on one scale; what both lists found
-    /// rises above what one did.
-    private func merging(_ wordMatches: [Int64], with related: [RelatedPassage]) throws -> [Int64] {
-        var scores: [Int64: Double] = [:]
-        func vote(_ readingID: Int64, position: Int) {
-            scores[readingID, default: 0] += 1 / Double(Self.fusionOffset + position + 1)
-        }
-        for (position, readingID) in wordMatches.enumerated() { vote(readingID, position: position) }
-        // A passage that many readings hold brings in the latest of them.
-        let holders = try database.query(
-            """
-            SELECT use.readingID, MIN(hit.key) FROM json_each(?) AS hit
-            JOIN readingPassage AS use ON use.passageID = hit.value
-            GROUP BY use.readingID ORDER BY MIN(hit.key), use.readingID DESC LIMIT ?
-            """,
-            [Self.jsonArray(related.map(\.passageID)), Self.relatedReadingLimit]
-        ) { ($0.integer(0), Int($0.integer(1))) }
-        for (readingID, position) in holders { vote(readingID, position: position) }
-        return scores.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.map(\.key)
+        return stars.indices.filter { held[$0]?.count == terms.count }.prefix(limit).map { stars[$0].0 }
     }
 
     /// Identifiers as one JSON array, so that a statement is the same whatever their number.
@@ -918,20 +973,10 @@ actor Library {
         "[" + identifiers.map(String.init).joined(separator: ",") + "]"
     }
 
-    /// The constant of reciprocal rank fusion: how quickly a list's vote falls with position.
+    /// The constant of reciprocal rank fusion: how quickly an order's vote falls with position.
     private static let fusionOffset = 60
-    /// The length of a passage, in characters, at which its length neither raises nor lowers its score.
-    private static let typicalPassageLength = 600.0
-    /// A word found in more than this share of all passages is too common to tell readings apart.
-    private static let commonWordShare = 0.1
-    /// How many words of a query are followed to their readings; of a longer query, the rarest.
-    private static let maximumTermCount = 60
-    /// How many of the query's rarest words bring in readings that hold only some of the words.
-    private static let leadingTermCount = 3
-    /// How many readings holding only some of the query's words take part in the merge.
-    private static let partialMatchLimit = 100
-    /// How many readings come in through passages close in meaning.
-    private static let relatedReadingLimit = 300
+    /// How many passages the words bring into the merge; the semantic index gives as many at most.
+    private static let rankedPassageCount = 100
     /// How many times more readings are looked up when only some apps are asked for, since
     /// the readings of other apps drop out afterwards.
     private static let applicationFilterAllowance = 8
@@ -951,6 +996,40 @@ actor Library {
             byteCount += Int64(values.totalFileAllocatedSize ?? 0)
         }
         return LibraryStatistics(byteCount: byteCount, earliestDate: earliest)
+    }
+
+    // MARK: Word index
+
+    /// Brings the index of the passages' words up to date, so that the next search does
+    /// not have to.
+    func indexWords() async throws {
+        try await wordIndex.bringUpToDate(with: self)
+    }
+
+    func passageMarks() throws -> WordIndex.Marks {
+        let last = try database.query("SELECT seq FROM sqlite_sequence WHERE name = 'passage'") { $0.integer(0) }.first ?? 0
+        return WordIndex.Marks(lastIdentifier: last, removalCount: passageRemovalCount)
+    }
+
+    func passages(after identifier: Int64, limit: Int) throws -> [(id: Int64, text: String)] {
+        try database.query("SELECT id, text FROM passage WHERE id > ? ORDER BY id LIMIT ?", [identifier, limit]) { ($0.integer(0), $0.text(1)) }
+    }
+
+    func passages(identifiers: [Int64]) throws -> [(id: Int64, text: String)] {
+        try database.query(
+            "SELECT passage.id, passage.text FROM json_each(?) AS asked JOIN passage ON passage.id = asked.value",
+            [Self.jsonArray(identifiers)]
+        ) { ($0.integer(0), $0.text(1)) }
+    }
+
+    func passageIdentifiers(after identifier: Int64, limit: Int) throws -> [Int64] {
+        try database.query("SELECT id FROM passage WHERE id > ? ORDER BY id LIMIT ?", [identifier, limit]) { $0.integer(0) }
+    }
+
+    /// Deletes the passages that no reading holds any more.
+    private func deleteUnusedPassages() throws {
+        try database.run("DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM readingPassage)")
+        if try database.query("SELECT changes()", map: { $0.integer(0) }).first ?? 0 > 0 { passageRemovalCount += 1 }
     }
 
     // MARK: Embeddings
@@ -1009,12 +1088,15 @@ actor Library {
     @discardableResult
     func insert(_ span: SpanRecord) throws -> Int64 {
         try database.transaction {
+            // A window's description is text like any other: it is stored as a reading,
+            // which the span names, so that search finds the window by it.
+            let value = span.kind == SpanRecord.windowKind ? try Self.describing(span.value, in: database) : span.value
             try database.run(
                 """
                 INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source)
                 VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                span.id, span.kind, span.deviceID, span.startDate, span.endDate, span.resolution, span.identifier, span.value, span.source
+                span.id, span.kind, span.deviceID, span.startDate, span.endDate, span.resolution, span.identifier, value, span.source
             )
             return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
         }
@@ -1164,12 +1246,11 @@ actor Library {
             """
             DELETE FROM reading WHERE id NOT IN (SELECT readingID FROM frame WHERE readingID IS NOT NULL)
                 AND id NOT IN (
-                    SELECT json_extract(value, '$.reading') FROM span
-                    WHERE kind = 'windowContent' AND json_extract(value, '$.reading') IS NOT NULL
+                    SELECT json_extract(value, '$.reading') FROM span WHERE json_extract(value, '$.reading') IS NOT NULL
                 )
             """
         )
-        try database.run("DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM readingPassage)")
+        try deleteUnusedPassages()
         try database.run(
             """
             DELETE FROM application
@@ -1191,6 +1272,7 @@ actor Library {
                 try database.execute("DELETE FROM \(table)")
             }
         }
+        passageRemovalCount += 1
         try database.execute("VACUUM")
         try? FileManager.default.removeItem(at: location.chunksDirectory)
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)

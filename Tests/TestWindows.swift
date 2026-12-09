@@ -30,13 +30,13 @@ extension Library {
     /// frame, begun at the first.
     func frontWindow(bundleID: String, appName: String, title: String?, at date: Date) throws -> FrontWindow {
         if let known = try frontWindows(from: .distantPast, to: .distantFuture).first(where: { $0.bundleID == bundleID }) {
-            return FrontWindow(spanID: known.id, title: title, frame: nil)
+            return FrontWindow(spanID: known.id, frame: nil)
         }
         let id = Int64(try frontWindows(from: .distantPast, to: .distantFuture).count + 1)
         try insert(FrontWindowRecord(
             id: id, bundleID: bundleID, appName: appName, windowTitle: title, url: nil, displayID: 1,
             startDate: date, endDate: nil, source: "Tests"
         ))
-        return FrontWindow(spanID: id, title: title, frame: nil)
+        return FrontWindow(spanID: id, frame: nil)
     }
 }

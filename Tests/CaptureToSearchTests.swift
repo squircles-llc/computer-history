@@ -74,8 +74,10 @@ import Testing
         // One result stands for all three frames, and it is the latest of them.
         let results = try await library.search(SearchQuery(text: "headline"))
         #expect(results.count == 1)
-        #expect(try await library.reading(id: 1) != nil)
-        #expect(try await library.reading(id: 2) == nil)
+        // The window's description is one reading, the screen's text another, and no more.
+        #expect(try await library.reading(id: 1)?.source == .window)
+        #expect(try await library.reading(id: 2)?.source == .recognition)
+        #expect(try await library.reading(id: 3) == nil)
         #expect(try await library.identifierSeeds().frame == 3)
     }
 
