@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings))
+        // The names System Settings gives its lists are read from its bundles once, here
+        // and away from the main thread, before any menu or pane shows them.
+        Task.detached(priority: .utility) { SystemSettingsNames.load() }
         Task { await launch() }
     }
 

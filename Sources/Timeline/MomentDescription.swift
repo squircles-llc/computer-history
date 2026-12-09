@@ -276,7 +276,7 @@ struct MomentDescription: Equatable {
 
     private static func reasonText(_ reason: String?) -> String {
         switch reason {
-        case "permissionMissing": "Not allowed in Privacy & Security"
+        case "permissionMissing": "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)"
         case "paused": "Paused"
         case "notRunning": "Computer History was not running"
         case "turnedOff": "Audio Capture was off"

@@ -49,10 +49,15 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     var isGranted: Bool { state == .allowed }
 
     /// The list in System Settings, Privacy & Security, where the permission is given, by
-    /// the name System Settings itself shows: macOS renames it from time to time
-    /// ("Accessibility" became "System & App Protection Override" in macOS 27.3).
-    var settingsName: String {
+    /// the name System Settings itself shows; `nil` when it has none.
+    var settingsName: String? {
         SystemSettingsNames.privacyList(self)
+    }
+
+    /// Where the user gives the permission, by the most exact name System Settings has:
+    /// the list, else the pane, else System Settings.
+    var settingsPlace: String {
+        settingsName ?? SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings
     }
 
     /// What the app cannot record without the permission, said to the user.

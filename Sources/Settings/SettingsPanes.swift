@@ -382,7 +382,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
         for permission in Permission.allCases {
             let symbol = NSImageView()
             symbol.setContentHuggingPriority(.required, for: .horizontal)
-            let name = makeLabel(permission.settingsName)
+            let name = makeLabel(permission.settingsPlace)
             let status = NSTextField(labelWithString: "")
             status.textColor = .secondaryLabelColor
             let title = NSStackView(views: [name, status])
@@ -400,7 +400,8 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
             grid.addRow(with: [symbol, stack])
             rows.append((permission, status, symbol, button))
         }
-        let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each list is in System Settings, Privacy & Security.")
+        let place = [SystemSettingsNames.systemSettings, SystemSettingsNames.privacyAndSecurity].compactMap { $0 }.joined(separator: ", ")
+        let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each permission is given in \(place).")
         footnote.preferredMaxLayoutWidth = 470
         let stack = NSStackView(views: [grid, footnote])
         stack.orientation = .vertical
@@ -428,7 +429,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
             )
             row.symbol.contentTintColor = isGranted ? .systemGreen : .systemOrange
             // Allowing asks the system first; what is allowed is taken away in System Settings.
-            row.button.title = isGranted ? "Open System Settings" : "Allow…"
+            row.button.title = isGranted ? "Open \(SystemSettingsNames.systemSettings)" : "Allow…"
         }
     }
 

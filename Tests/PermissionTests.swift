@@ -7,9 +7,12 @@ import Testing
 /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite struct PermissionTests {
     @Test func theNamesAreThoseSystemSettingsShows() {
-        let names = Permission.allCases.map(\.settingsName)
-        #expect(names.allSatisfy { !$0.isEmpty })
-        #expect(Set(names).isDisjoint(with: ["SCREEN_CAPTURE_HEADER", "ACCESSIBILITY", "MICROPHONE", "AUDIO_CAPTURE_HEADER"]))
+        // Every name is found in the system's bundles; none is a key given back for want of it.
+        let names = Permission.allCases.compactMap(\.settingsName)
+        #expect(names.count == Permission.allCases.count && names.allSatisfy { !$0.isEmpty })
+        #expect(Set(names).isDisjoint(with: Permission.allCases.map { SystemSettingsNames.source(of: $0).key }))
+        #expect(SystemSettingsNames.privacyAndSecurity != nil)
+        #expect(Permission.allCases.allSatisfy { $0.settingsPlace == $0.settingsName })
         // The rename of macOS 27.3, on a Mac that has it.
         if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)),
            Locale.preferredLanguages.first?.hasPrefix("en") == true {
@@ -17,6 +20,8 @@ import Testing
             #expect(Permission.screenRecording.settingsName == "Screen & System Audio Recording")
             #expect(Permission.microphone.settingsName == "Microphone")
             #expect(Permission.systemAudio.settingsName == "System Audio Recording Only")
+            #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
+            #expect(SystemSettingsNames.systemSettings == "System Settings")
         }
     }
 
@@ -73,5 +78,33 @@ import Testing
                 try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-\(name)-\(appearanceName)")
             }
         }
+    }
+}
+
+/// The menu bar menu, made before it is opened.
+@MainActor @Suite struct StatusMenuTests {
+    @Test func theMenuIsReadyBeforeItOpensAndFollowsPermissions() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "StatusMenuTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var granted = Set(Permission.allCases)
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)"))),
+            library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
+            permissions: PermissionMonitor { granted.contains($0) }
+        )
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let titles = { controller.menu.items.map(\.title) }
+        #expect(titles().first == "Search Computer History…")
+        #expect(titles().last == "Quit")
+
+        granted.remove(.accessibility)
+        services.permissions.check()
+        let first = try #require(controller.menu.items.first)
+        #expect(first.title == "Allow \(try #require(Permission.accessibility.settingsName))…")
+        #expect(first.subtitle == Permission.accessibility.consequence)
+        // Sound is not on, so its permissions are not asked for.
+        granted.remove(.microphone)
+        services.permissions.check()
+        #expect(titles().filter { $0.hasPrefix("Allow") }.count == 1)
     }
 }

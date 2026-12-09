@@ -1,31 +1,41 @@
 import AppKit
 
 /// The menu bar item: shows whether capture is running and offers the main commands.
-final class StatusItemController: NSObject, NSMenuDelegate {
+///
+/// The menu is made again whenever something it shows changes, never as it opens, so
+/// that opening it waits on nothing.
+final class StatusItemController: NSObject {
     var onOpenTimeline: (() -> Void)?
     var onStarMoment: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private let services: AppServices
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let statusItem: NSStatusItem?
+    /// The menu as it is now; tests read it.
+    let menu = NSMenu()
 
-    init(services: AppServices) {
+    /// - Parameter statusBar: Where the item goes; tests give none, so that nothing shows.
+    init(services: AppServices, statusBar: NSStatusBar? = .system) {
         self.services = services
+        statusItem = statusBar?.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusItem?.menu = menu
         NotificationCenter.default.addObserver(
             forName: .captureStateDidChange, object: services.capture, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateIcon() }
+            MainActor.assumeIsolated { self?.update() }
         }
-        for name in [Notification.Name.permissionsDidChange, .soundStatusDidChange] {
+        for name in [Notification.Name.permissionsDidChange, .soundStatusDidChange, .preferencesDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateIcon() }
+                MainActor.assumeIsolated { self?.update() }
             }
         }
+        update()
+    }
+
+    private func update() {
         updateIcon()
+        updateMenu()
     }
 
     /// The permissions whose absence keeps something from being recorded now: those for
@@ -49,15 +59,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func updateIcon() {
         let icon = icon
-        statusItem.button?.image = icon.image
-        statusItem.button?.setAccessibilityLabel(icon.accessibilityDescription)
+        statusItem?.button?.image = icon.image
+        statusItem?.button?.setAccessibilityLabel(icon.accessibilityDescription)
         // What needs the user, said in words.
         var problems = missingPermissions.map(\.consequence)
         if services.capture.state == .failed { problems.insert("Recording could not start or its frames could not be stored.", at: 0) }
-        statusItem.button?.toolTip = problems.isEmpty ? nil : problems.joined(separator: " ")
+        statusItem?.button?.toolTip = problems.isEmpty ? nil : problems.joined(separator: " ")
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    private func updateMenu() {
         menu.removeAllItems()
         @discardableResult
         func add(_ title: String, _ action: Selector?, shortcut: Shortcut? = nil) -> NSMenuItem {
@@ -72,7 +82,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // way to allow it.
         let missing = missingPermissions
         for permission in missing {
-            let item = add("Allow \(permission.settingsName)…", #selector(allowPermission(_:)))
+            let item = add(
+                permission.settingsName.map { "Allow \($0)…" } ?? "Open \(permission.settingsPlace)…", #selector(allowPermission(_:))
+            )
             item.subtitle = permission.consequence
             item.representedObject = permission.rawValue
         }

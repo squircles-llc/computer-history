@@ -112,10 +112,22 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Permissions
 
 - Four permissions are asked for: Screen Recording, for the frames and the titles of windows; Accessibility, for typed text, clicks, the text of windows, what is selected and the address of web pages; and, while Audio Capture is on, Microphone and System Audio Recording. The app works with any of them missing and records what the others allow.
-- Each permission is named as System Settings names its list, read from System Settings itself, so that it follows a rename and the user's language: on macOS 27.3, "Screen & System Audio Recording", "System & App Protection Override", "Microphone" and "System Audio Recording Only".
+- Every name of System Settings the app shows is read at run time from System Settings' own bundles, in the user's language, so that it follows a rename; none is copied into the app. The names are read once at launch, off the main thread. On macOS 27.3 in English they are:
+
+  | What | Bundle | Table | Key | Name |
+  | --- | --- | --- | --- | --- |
+  | The app | `/System/Applications/System Settings.app` | Info.plist | `CFBundleDisplayName` | System Settings |
+  | The pane | `/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex` | `InfoPlist` | `CFBundleDisplayName` | Privacy & Security |
+  | Screen Recording | the same | `Localizable` | `SCREEN_CAPTURE_HEADER` | Screen & System Audio Recording |
+  | Accessibility | the same | `Localizable` | `ACCESSIBILITY` | System & App Protection Override |
+  | Microphone | the same | `Localizable` | `MICROPHONE` | Microphone |
+  | System Audio Recording | the same | `Localizable` | `AUDIO_CAPTURE_HEADER` | System Audio Recording Only |
+
+- A name the system no longer has is logged as a fault that names the bundle, table and key. The app does not guess it: in place of a list's name it says the pane's ("Open Privacy & Security…"), and in place of the pane's, System Settings'. System Settings' own name falls back to its file name.
 - Giving or taking away a permission takes effect within 2 s, and at once when the app becomes active, without a relaunch: recording of the screen or of sound starts or stops, the log begins or ends its stretch of "not available", and key events are listened to again.
-- While a permission is missing, the menu bar menu begins with "Allow" and the list's name for each one, with what is not being recorded under it, and the menu bar icon's help tag says the same. The permissions for sound count as missing only while Audio Capture is on and recording is not paused. Choosing it shows the system's request where there is one, and opens the list in System Settings otherwise.
-- Settings, Permissions, has one row per permission: the list's name, whether it is allowed, what it is for, and a button: "Allow…" while missing, "Open System Settings" once allowed, to take it away.
+- The menu bar menu is made again whenever something it shows changes (a permission, the state of recording or of sound, a setting), never as it opens, so that it opens at once.
+- While a permission is missing, the menu bar menu begins with "Allow" and the list's name for each one ("Allow System & App Protection Override…"), with what is not being recorded under it, and the menu bar icon's help tag says the same. The permissions for sound count as missing only while Audio Capture is on and recording is not paused. Choosing it shows the system's request where there is one, and opens the list in System Settings otherwise.
+- Settings, Permissions, has one row per permission: the list's name, whether it is allowed, what it is for, and a button: "Allow…" while missing, "Open" and System Settings' name once allowed, to take it away. A note under the rows says where each permission is given: System Settings' name and the pane's.
 - The text of the window in front is recorded from what the app tells assistive software, where the app tells it. It is stored once however long it stays the same, and a small change stores only what changed.
 - The text that is selected is recorded for as long as it stays selected.
 - Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key. What is done in this app's own windows and on its menu bar item is not recorded.
@@ -147,7 +159,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
 - "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
 - "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.
-- "Allow" plus the name of a list in Privacy & Security follows System Settings' own "Allow System & App Protection Override"; the ellipsis because the user acts in the system's request or in System Settings. "Allowed" and "Not Allowed" are System Settings' words for the state of a privacy setting. "Open System Settings" is the button of the system's own permission requests.
+- "Allow" plus the name of a list in Privacy & Security follows System Settings' own "Allow System & App Protection Override"; the ellipsis because the user acts in the system's request or in System Settings. "Allowed" and "Not Allowed" are System Settings' words for the state of a privacy setting. "Open" with System Settings' name is the button of the system's own permission requests ("Open System Settings"); "Open" with the pane's name, when a list has no name, follows it.
 - "Recording Paused" is Voice Memos' title for the same state. "Resume Recording" follows QuickTime Player's "Stop Recording" and "resume recording". "Remind me after recording has been paused for an hour" is this app's own; no first-party checkbox of this kind was found.
 - "Keep Recording" follows "Keep Editing" (Books, Journal, Maps) and "Keep Listening" (Podcasts): "Keep" plus what goes on. "Quit Computer History?" as a question that names the action and the app, with the consequence under it, follows QuickTime Player's quit warning ("Any progress on running operations or screen recordings will be lost."); "Quit" and "Cancel" are the system's own.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
