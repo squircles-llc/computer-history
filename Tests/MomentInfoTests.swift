@@ -149,34 +149,18 @@ import Testing
             defer { window.close() }
             window.layoutIfNeeded()
             #expect(controller.view.frame.height > 100)
-            guard let preview = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] else { continue }
+            guard PreviewImage.directory != nil else { continue }
             var pages = [(name, { () in })]
             if name == "rich", let row = details.sections.first(where: { $0.title == "Text" })?.rows.first {
                 pages.append(("\(name)-text", { controller.showFullText(of: row) }))
             }
             for (page, show) in pages {
                 show()
+                // The whole of the info, also what lies beyond the popover's height.
+                let scrollView = controller.view.subviews.compactMap { $0 as? NSScrollView }.first { !$0.isHidden }
+                let view = page == name ? try #require(scrollView?.documentView) : controller.view
                 for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                    window.appearance = NSAppearance(named: appearance)
-                    window.layoutIfNeeded()
-                    window.displayIfNeeded()
-                    // The whole of the info, also what lies beyond the popover's height.
-                    let scrollView = controller.view.subviews.compactMap { $0 as? NSScrollView }.first { !$0.isHidden }
-                    let view = page == name ? try #require(scrollView?.documentView) : controller.view
-                    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-                    view.cacheDisplay(in: view.bounds, to: bitmap)
-                    // The popover's own background, which the view does not draw.
-                    let canvas = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: canvas)
-                    NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
-                        NSColor.windowBackgroundColor.setFill()
-                        view.bounds.fill()
-                    }
-                    bitmap.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-                    NSGraphicsContext.restoreGraphicsState()
-                    let data = try #require(canvas.representation(using: .png, properties: [:]))
-                    try data.write(to: URL(fileURLWithPath: preview).appending(path: "moment-info-\(page)-\(appearanceName).png"))
+                    try PreviewImage.write(view, appearance: appearance, name: "moment-info-\(page)-\(appearanceName)")
                 }
             }
         }

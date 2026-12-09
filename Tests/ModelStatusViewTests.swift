@@ -55,16 +55,8 @@ import Testing
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         window.contentView = stack
         window.layoutIfNeeded()
-        if let preview = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] {
-            for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                let appearance = try #require(NSAppearance(named: appearanceName))
-                window.appearance = appearance
-                window.displayIfNeeded()
-                let bitmap = try #require(stack.bitmapImageRepForCachingDisplay(in: stack.bounds))
-                appearance.performAsCurrentDrawingAppearance { stack.cacheDisplay(in: stack.bounds, to: bitmap) }
-                let data = try #require(bitmap.representation(using: .png, properties: [:]))
-                try data.write(to: URL(fileURLWithPath: preview).appending(path: "model-status-\(name).png"))
-            }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try PreviewImage.write(stack, appearance: appearance, name: "model-status-\(name)")
         }
 
         server.setFile(contents, at: "tokenizer.json")

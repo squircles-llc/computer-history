@@ -94,6 +94,17 @@ actor SemanticIndex {
         }
     }
 
+    /// How many of the library's passages have a vector. Unknown until the passages were
+    /// compared with the vectors, which the first pass of `indexPending` does; passages
+    /// that came after that comparison have none yet.
+    func stage() async throws -> IndexingProgress.Stage {
+        guard embedder != nil, store != nil else { return .needsModel }
+        guard let compared else { return .checking }
+        let total = try await library.passageCount(after: 0)
+        let newer = try await library.passageCount(after: compared.lastIdentifier)
+        return .counted(.init(done: max(total - waiting.count - newer, 0), total: total))
+    }
+
     /// Makes a vector for each passage that has none, newest first, until none are left,
     /// and removes the vectors of passages that are gone.
     func indexPending() async {

@@ -280,6 +280,11 @@ final class StorageSettingsViewController: SettingsPaneViewController {
 }
 
 final class SearchSettingsViewController: SettingsPaneViewController {
+    private let indexing = IndexingStatusView()
+    private var refreshTask: Task<Void, Never>?
+    /// How often the counts are read again while the pane is shown.
+    private static let refreshInterval: Duration = .seconds(2)
+
     override func makeContent() -> NSView {
         makeForm([
             [makeLabel("Search Model:"), ModelStatusView(store: services.searchModel, wording: .search, width: 380, offersDeletion: true)],
@@ -288,7 +293,25 @@ final class SearchSettingsViewController: SettingsPaneViewController {
                 makeLabel("Transcription Model:"),
                 ModelStatusView(store: services.transcriptionModel, wording: .transcription, width: 380, offersDeletion: true),
             ],
+            [makeLabel("Indexing:"), indexing],
         ])
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if let progress = try? await services.indexingProgress() { indexing.show(progress) }
+                try? await Task.sleep(for: Self.refreshInterval)
+            }
+        }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        refreshTask?.cancel()
+        refreshTask = nil
     }
 }
 
