@@ -25,8 +25,9 @@ actor PictureSearch {
     /// Nothing is left out by its score: the caller decides what counts as a match.
     /// - Parameters:
     ///   - limit: How many pictures at most.
+    ///   - bundleIDs: When not empty, only frames of these apps count as places a picture was seen.
     ///   - appearanceLimit: How many of the frames that show a picture are given, the latest first.
-    func matches(for text: String, limit: Int = 100, appearanceLimit: Int = 1) async -> [PictureMatch] {
+    func matches(for text: String, in bundleIDs: Set<String> = [], limit: Int = 100, appearanceLimit: Int = 1) async -> [PictureMatch] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let encoder, !text.isEmpty else { return [] }
         do {
@@ -42,8 +43,9 @@ actor PictureSearch {
             }
             self.index = index
             let nearest = index.nearest(to: query, limit: limit)
-            let appearances = try await library.appearances(ofPictures: nearest.map(\.pictureID), limit: appearanceLimit)
-            // A picture all of whose frames are in a chunk still being written cannot be shown yet.
+            let appearances = try await library.appearances(ofPictures: nearest.map(\.pictureID), bundleIDs: bundleIDs, limit: appearanceLimit)
+            // A picture all of whose frames are in a chunk still being written cannot be shown yet,
+            // and one never seen in the apps asked for is not a match.
             return nearest.compactMap { found in
                 guard let seen = appearances[found.pictureID], !seen.isEmpty else { return nil }
                 return PictureMatch(

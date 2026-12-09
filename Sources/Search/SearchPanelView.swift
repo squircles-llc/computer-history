@@ -35,8 +35,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let cornerButtonTopInset: CGFloat = 12
     private static let cornerButtonTrailingInset: CGFloat = 11.5
     private static let cornerRadius: CGFloat = 22
-    /// How many of the frames that show a picture are looked through for one of the apps chosen.
-    private static let filteredAppearanceCount = 8
 
     private let library: Library
     private let imageProvider: FrameImageProvider
@@ -554,11 +552,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
             // A search that failed is not a search that found nothing, and must not read as one.
-            // With apps chosen, a picture's latest frame may be of another app; earlier ones are asked for too.
-            let appearanceLimit = query.bundleIDs.isEmpty ? 1 : Self.filteredAppearanceCount
             let found = try? await library.search(
                 query, related: { [semanticIndex] in await semanticIndex.related(to: query.text) },
-                pictures: { [pictureSearch] in await pictureSearch.matches(for: query.text, appearanceLimit: appearanceLimit) }
+                pictures: { [pictureSearch] in await pictureSearch.matches(for: query.text, in: query.bundleIDs) }
             )
             guard !Task.isCancelled else { return }
             let results = found ?? []

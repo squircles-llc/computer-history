@@ -1265,15 +1265,17 @@ actor Library {
     }
 
     /// The frames in sealed chunks that show each picture, the latest first, `limit` at most for each.
-    func appearances(ofPictures pictureIDs: [Int64], limit: Int) throws -> [Int64: [PictureAppearance]] {
+    func appearances(ofPictures pictureIDs: [Int64], bundleIDs: Set<String> = [], limit: Int) throws -> [Int64: [PictureAppearance]] {
         var appearances: [Int64: [PictureAppearance]] = [:]
+        let apps = bundleIDs.sorted()
+        let inApps = apps.isEmpty ? "" : "AND json_extract(window.value, '$.bundleID') IN (\(apps.map { _ in "?" }.joined(separator: ", ")))"
         for pictureID in pictureIDs {
             appearances[pictureID] = try database.query(
                 """
                 SELECT \(Self.frameColumns), shown.box FROM framePicture AS shown JOIN frame ON frame.id = shown.frameID \(Self.frameJoins)
-                WHERE shown.pictureID = ? ORDER BY shown.frameID DESC LIMIT ?
+                WHERE shown.pictureID = ? \(inApps) ORDER BY shown.frameID DESC LIMIT ?
                 """,
-                [pictureID, limit]
+                [pictureID] + apps + [limit]
             ) { PictureAppearance(frame: Self.frameReference($0), box: FramePicture.unpacked($0.data(Self.frameColumnCount))) }
         }
         return appearances

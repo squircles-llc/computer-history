@@ -94,6 +94,18 @@ struct PictureResultTests {
         // With apps chosen, a picture is shown only where one of them showed it.
         let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: { matches })
         #expect(filtered.map(\.frame.id) == [3, 4])
+        // The place a picture was last seen in an app is found however many later frames of
+        // other apps show it.
+        let hash = Data(repeating: 7, count: 32)
+        for frameID in [Int64(1), 2, 3, 4] {
+            try await library.setPictures(
+                [FramePicture(hash: hash, vector: frameID == 1 ? PictureIndex.stored([1, 0]) : nil, box: box)], forFrame: frameID
+            )
+        }
+        let pictureID = try #require(try await library.pictureVectors(after: 0).first?.id)
+        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a"], limit: 1)[pictureID]?.map(\.frame.id) == [1])
+        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a", "b"], limit: 1)[pictureID]?.map(\.frame.id) == [2])
+        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["z"], limit: 1)[pictureID]?.isEmpty == true)
         // Pictures do not join a search among the starred moments or by app alone.
         #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { matches }).map(\.frame.id) == [1])
     }
