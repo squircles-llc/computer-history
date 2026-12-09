@@ -175,6 +175,9 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
     let matches: [CGRect]
+    /// Where the frame shows the picture that matches the query, in the same terms, when
+    /// a picture led to the result.
+    var pictureBox: CGRect?
 
     var id: Int64 { frame.id }
 
@@ -189,6 +192,14 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         return frame.bundleID == other.frame.bundleID && frame.windowTitle == other.frame.windowTitle
             && abs(frame.date.timeIntervalSince(other.frame.date)) <= 300
     }
+}
+
+/// A moment on its way to becoming a search result.
+nonisolated struct SearchMoment: Sendable {
+    let frame: FrameReference
+    let date: Date
+    /// Where the frame shows the picture that led here, when a picture did.
+    var pictureBox: CGRect?
 }
 
 nonisolated struct LibraryStatistics: Sendable {

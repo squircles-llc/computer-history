@@ -94,6 +94,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Starring, unstarring and copying are confirmed only once they have happened. One that failed gives the system's alert sound instead.
 - At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
 - A starred result shows the star's time.
+- When the picture models are installed, a search by words also finds pictures that show what the words describe. A picture that the model takes to match stands among the other results. A picture that it is less sure of is still shown, after all other results, at most 20 of them.
 - The menu bar icon shows a warning both when the permission is missing and when recording cannot start or frames cannot be stored. "Allow Screen Recording…" is offered only for the first.
 - "Current Disk Space Used" is the size of everything in the library's folder, and is read again after old recordings are deleted.
 

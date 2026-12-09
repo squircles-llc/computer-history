@@ -41,7 +41,9 @@ final class SearchResultItem: NSCollectionViewItem {
         let scale = view.window?.backingScaleFactor ?? 2
         thumbnailTask = Task { [weak self] in
             guard let image = try? await imageProvider.image(for: result.frame), !Task.isCancelled,
-                  let thumbnail = await SearchThumbnail.render(frame: image, matches: result.matches, scale: scale),
+                  let thumbnail = await SearchThumbnail.render(
+                      frame: image, matches: result.matches, pictureBox: result.pictureBox, scale: scale
+                  ),
                   !Task.isCancelled else { return }
             self?.thumbnailView.image = NSImage(cgImage: thumbnail, size: SearchThumbnail.pointSize)
         }

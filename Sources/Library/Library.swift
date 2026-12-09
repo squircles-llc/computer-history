@@ -765,30 +765,57 @@ actor Library {
     /// (`WordIndex`) and, when the semantic index is at work, by meaning; the two
     /// orders are merged into one, and each passage leads to the moments that held it:
     /// frames that showed it, and windows that held it or are described by it. Each
-    /// reading gives one result, at the last moment it was there. A search by app alone
+    /// reading gives one result, at the last moment it was there. Pictures that the
+    /// picture model takes to show what the query describes vote as a third order, each
+    /// for the latest frame that shows it; pictures it is less sure of follow all of
+    /// those, the likeliest first. A search by app alone
     /// gives the latest frame of each stretch a window was in front. A starred search goes
     /// through the stars: each with the frame shown at its time, kept when the text of
     /// that moment holds every word.
     /// - Parameter related: Gives the passages close in meaning to the query, best first,
     ///   as the semantic index finds them. It runs while the words are looked up. Leave it
     ///   out to search by words alone.
+    /// - Parameter pictures: Gives the recorded pictures most like what the query describes,
+    ///   best first, as the picture search finds them. Leave it out to search text alone.
     func search(
-        _ query: SearchQuery, limit: Int = 300, related: (@Sendable () async -> [RelatedPassage])? = nil
+        _ query: SearchQuery, limit: Int = 300, related: (@Sendable () async -> [RelatedPassage])? = nil,
+        pictures: (@Sendable () async -> [PictureMatch])? = nil
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
         let candidates: [Candidate]
+        var pictureBoxes: [Int64: CGRect] = [:]
+        var uncertain: [Candidate] = []
         if query.isStarredOnly {
             candidates = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, limit: limit)
         } else if terms.isEmpty {
             candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, limit: limit)
         } else {
             async let byMeaning = related?() ?? []
+            async let byPicture = pictures?() ?? []
             let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.rankedPassageCount, in: self)
-            let passages = Self.merging(byWords, with: await byMeaning.map(\.passageID))
+            let votes = Self.votes(of: [byWords, await byMeaning.map(\.passageID)])
+            let passages = Self.order(of: votes)
             let readings = try readings(holding: passages, limit: limit * (query.bundleIDs.isEmpty ? 1 : Self.applicationFilterAllowance))
-            let moments = try moments(of: readings, bundleIDs: query.bundleIDs)
-            candidates = readings.compactMap { moments[$0] }
+            let moments = try moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs)
+            let found = readings.compactMap { reading in
+                moments[reading.readingID].map { (moment: SearchMoment(frame: $0.frame, date: $0.date), votes: votes[reading.passageID] ?? 0) }
+            }
+            // A picture is shown where it was last seen in one of the apps asked for.
+            let shown = await byPicture.compactMap { match -> (moment: SearchMoment, probability: Float)? in
+                match.appearances.first { query.bundleIDs.isEmpty || query.bundleIDs.contains($0.frame.bundleID) }.map {
+                    (SearchMoment(frame: $0.frame, date: $0.frame.date, pictureBox: $0.box), match.probability)
+                }
+            }
+            let fused = Self.fusing(
+                text: found, pictures: shown.filter { $0.probability >= Self.surePictureProbability }.map(\.moment)
+            )
+            candidates = fused.map { ($0.frame, $0.date) }
+            let unsure = shown.filter { $0.probability < Self.surePictureProbability }
+                .sorted { $0.probability > $1.probability }.map(\.moment)
+            let tail = Self.following(fused, with: unsure, limit: Self.uncertainPictureCount)
+            uncertain = tail.map { ($0.frame, $0.date) }
+            for moment in fused + tail { pictureBoxes[moment.frame.id] = moment.pictureBox }
         }
         // The same thing often stays on screen across many frames. A text result that looks
         // like one of the last few accepted is dropped. Starred moments are all kept, each
@@ -802,25 +829,86 @@ actor Library {
             guard results.count < limit else { break }
             let lines = marked[frame.id].flatMap(FrameContent.init)?.lines ?? []
             let matches = WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box }
-            let result = SearchResult(frame: frame, date: date, matches: matches)
-            let isLookAlike = !terms.isEmpty && !query.isStarredOnly
+            let result = SearchResult(frame: frame, date: date, matches: matches, pictureBox: pictureBoxes[frame.id])
+            // Two pictures are two things to find, however alike the windows around them.
+            let isLookAlike = !terms.isEmpty && !query.isStarredOnly && result.pictureBox == nil
                 && results.suffix(Self.lookAlikeLookback).contains { $0.isLookAlike(of: result) }
             if !isLookAlike { results.append(result) }
+        }
+        // The pictures the model is less sure of come after everything else, beyond the limit.
+        for (frame, date) in uncertain where !results.contains(where: { $0.frame.id == frame.id }) {
+            results.append(SearchResult(frame: frame, date: date, matches: [], pictureBox: pictureBoxes[frame.id]))
         }
         return results
     }
 
-    /// Merges two orders of passages into one. Each order votes by position alone
-    /// (reciprocal rank fusion), because a word-match score and a similarity are not on one
-    /// scale; a passage that both found rises above one that a single order found.
+    /// What each passage gets from the orders that found it. Each order votes by position
+    /// alone (reciprocal rank fusion), because a word-match score and a similarity are not
+    /// on one scale; a passage that two orders found rises above one that a single order found.
+    nonisolated static func votes(of orders: [[Int64]]) -> [Int64: Double] {
+        var votes: [Int64: Double] = [:]
+        for order in orders {
+            for (position, identifier) in order.enumerated() { votes[identifier, default: 0] += vote(at: position) }
+        }
+        return votes
+    }
+
+    /// The vote of one order for what stands at `position` in it, counted from zero.
+    nonisolated static func vote(at position: Int) -> Double {
+        1 / Double(fusionOffset + position + 1)
+    }
+
+    /// The identifiers with the most votes first.
+    nonisolated static func order(of votes: [Int64: Double]) -> [Int64] {
+        votes.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.map(\.key)
+    }
+
+    /// Merges two orders of passages into one by their votes.
     nonisolated static func merging(_ first: [Int64], with second: [Int64]) -> [Int64] {
-        var scores: [Int64: Double] = [:]
-        for order in [first, second] {
-            for (position, passageID) in order.enumerated() {
-                scores[passageID, default: 0] += 1 / Double(fusionOffset + position + 1)
+        order(of: votes(of: [first, second]))
+    }
+
+    /// Puts the moments found by text and the moments of pictures in one order.
+    ///
+    /// The pictures vote by position like the orders of passages do. A moment found by text
+    /// has the votes of the passage that led to it, and never more than the moment before
+    /// it, so that text alone keeps the order it came in. A moment that both found has the
+    /// votes of both, and shows the picture.
+    /// - Parameters:
+    ///   - text: The moments found by text, best first, each with the votes of its passage.
+    ///   - pictures: The moments of the pictures, best first.
+    nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [SearchMoment] {
+        var moments: [SearchMoment] = []
+        var votes: [Double] = []
+        var places: [Int64: Int] = [:]
+        var ceiling = Double.infinity
+        for found in text where places[found.moment.frame.id] == nil {
+            ceiling = min(ceiling, found.votes)
+            places[found.moment.frame.id] = moments.count
+            moments.append(found.moment)
+            votes.append(ceiling)
+        }
+        for (position, picture) in pictures.enumerated() {
+            if let place = places[picture.frame.id] {
+                votes[place] += vote(at: position)
+                if moments[place].pictureBox == nil { moments[place].pictureBox = picture.pictureBox }
+            } else {
+                places[picture.frame.id] = moments.count
+                moments.append(picture)
+                votes.append(vote(at: position))
             }
         }
-        return scores.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.map(\.key)
+        // Equal votes keep the order of arrival: text before pictures.
+        return moments.indices.sorted { votes[$0] != votes[$1] ? votes[$0] > votes[$1] : $0 < $1 }.map { moments[$0] }
+    }
+
+    /// The first of `others`, at most `limit`, whose frames are not among `moments` and
+    /// differ from each other.
+    nonisolated static func following(_ moments: [SearchMoment], with others: [SearchMoment], limit: Int) -> [SearchMoment] {
+        var seen = Set(moments.map(\.frame.id))
+        var tail: [SearchMoment] = []
+        for other in others where tail.count < limit && seen.insert(other.frame.id).inserted { tail.append(other) }
+        return tail
     }
 
     /// The readings that hold the passages, in the order of the best passage each holds.
@@ -829,20 +917,21 @@ actor Library {
     /// which it stood in front before those in which it stood behind. Each further reading
     /// of the same passage stands one place lower, so that the next passages are reached
     /// before the hundredth moment of the first.
-    private func readings(holding passageIDs: [Int64], limit: Int) throws -> [Int64] {
+    /// - Returns: Each reading with the best of the passages it holds.
+    private func readings(holding passageIDs: [Int64], limit: Int) throws -> [(readingID: Int64, passageID: Int64)] {
         guard !passageIDs.isEmpty else { return [] }
         return try database.query(
             """
-            WITH held(readingID, place) AS (
+            WITH held(readingID, place, best) AS (
                 SELECT use.readingID, hit.key + ROW_NUMBER() OVER (
                     PARTITION BY hit.key ORDER BY use.part = \(TextReading.Part.elsewhere.rawValue), use.readingID DESC
-                ) - 1
+                ) - 1, hit.key
                 FROM json_each(?) AS hit JOIN readingPassage AS use ON use.passageID = hit.value
             )
-            SELECT readingID FROM held GROUP BY readingID ORDER BY MIN(place), readingID DESC LIMIT ?
+            SELECT readingID, MIN(best) FROM held GROUP BY readingID ORDER BY MIN(place), readingID DESC LIMIT ?
             """,
             [Self.jsonArray(passageIDs), limit]
-        ) { $0.integer(0) }
+        ) { (readingID: $0.integer(0), passageID: passageIDs[Int($0.integer(1))]) }
     }
 
     /// The text recognized in each of the frames whose text holds every word, by frame.
@@ -998,6 +1087,12 @@ actor Library {
     /// How many times more readings are looked up when only some apps are asked for, since
     /// the readings of other apps drop out afterwards.
     private static let applicationFilterAllowance = 8
+
+    /// A picture match at or above this probability, the picture model's own point between
+    /// "belongs to the query" and "does not", joins the merged order; one below it follows.
+    private static let surePictureProbability: Float = 0.5
+    /// How many of the pictures the model is less sure of follow the other results.
+    private static let uncertainPictureCount = 20
 
     /// How many of the latest accepted search results a new one is compared with.
     private static let lookAlikeLookback = 20

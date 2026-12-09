@@ -35,10 +35,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let cornerButtonTopInset: CGFloat = 12
     private static let cornerButtonTrailingInset: CGFloat = 11.5
     private static let cornerRadius: CGFloat = 22
+    /// How many of the frames that show a picture are looked through for one of the apps chosen.
+    private static let filteredAppearanceCount = 8
 
     private let library: Library
     private let imageProvider: FrameImageProvider
     private let semanticIndex: SemanticIndex
+    private let pictureSearch: PictureSearch
     private let searchModel: EmbeddingModelStore
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
@@ -80,10 +83,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private var isTransitioning = false
     private var transitionGeneration = 0
 
-    init(library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, searchModel: EmbeddingModelStore) {
+    init(
+        library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
+        searchModel: EmbeddingModelStore
+    ) {
         self.library = library
         self.imageProvider = imageProvider
         self.semanticIndex = semanticIndex
+        self.pictureSearch = pictureSearch
         self.searchModel = searchModel
         super.init(frame: NSRect(origin: .zero, size: Self.compactSize))
         // The glass resizes by taking a new frame on every step of an animation, not by
@@ -547,7 +554,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
             // A search that failed is not a search that found nothing, and must not read as one.
-            let found = try? await library.search(query) { [semanticIndex] in await semanticIndex.related(to: query.text) }
+            // With apps chosen, a picture's latest frame may be of another app; earlier ones are asked for too.
+            let appearanceLimit = query.bundleIDs.isEmpty ? 1 : Self.filteredAppearanceCount
+            let found = try? await library.search(
+                query, related: { [semanticIndex] in await semanticIndex.related(to: query.text) },
+                pictures: { [pictureSearch] in await pictureSearch.matches(for: query.text, appearanceLimit: appearanceLimit) }
+            )
             guard !Task.isCancelled else { return }
             let results = found ?? []
             emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"

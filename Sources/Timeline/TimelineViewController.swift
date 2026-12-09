@@ -41,7 +41,7 @@ final class TimelineViewController: NSViewController {
     private let zoomControl = TimelineZoomControl(range: -4...5, value: 3)
     private lazy var searchPanel = SearchPanelView(
         library: services.library, imageProvider: services.imageProvider,
-        semanticIndex: services.semanticIndex, searchModel: services.searchModel
+        semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, searchModel: services.searchModel
     )
 
     private var layout = TimelineLayout()

@@ -12,7 +12,8 @@ import Testing
         let index = SemanticIndex(library: library)
         let panel = SearchPanelView(
             library: library, imageProvider: FrameImageProvider(location: location),
-            semanticIndex: index, searchModel: EmbeddingModelStore(location: location, index: index)
+            semanticIndex: index, pictureSearch: PictureSearch(library: library, encoder: nil),
+            searchModel: EmbeddingModelStore(location: location, index: index)
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
