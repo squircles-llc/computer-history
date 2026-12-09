@@ -80,6 +80,9 @@
             "$(SRCROOT)/Acknowledgments/build.sh",
             "$(SRCROOT)/Acknowledgments/about.toml",
             "$(SRCROOT)/Acknowledgments/Acknowledgments.jq",
+            "$(SRCROOT)/Acknowledgments/swift-packages.sh",
+            "$(SRCROOT)/Acknowledgments/packages.json",
+            "$(SRCROOT)/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
             "$(SRCROOT)/WordIndex/Cargo.toml",
             "$(SRCROOT)/WordIndex/Cargo.lock"
           ],

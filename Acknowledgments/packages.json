@@ -1,0 +1,40 @@
+{
+  "licenseNames": {
+    "Apache-2.0": "Apache License 2.0",
+    "BSD-2-Clause": "BSD 2-Clause \"Simplified\" License"
+  },
+  "packages": {
+    "fluidaudio": {
+      "name": "FluidAudio",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "license": "Apache-2.0",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "path": "ThirdPartyLicenses/fastcluster-LICENSE.md",
+          "part": "fastcluster",
+          "license": "BSD-2-Clause",
+          "sha256": "67594dbe4a7477719c8160373e7767c2c319ef966a6042f76846a18af02cde0a"
+        },
+        {
+          "path": "ThirdPartyLicenses/vbx-LICENSE.md",
+          "part": "VBx",
+          "license": "Apache-2.0",
+          "sha256": "08e57fdb5187c816e937916f1e176aadb400ca76f4b3b493d69730ec8f10dd80"
+        }
+      ],
+      "notices": [],
+      "notBuilt": {
+        "ThirdPartyLicenses/JapaneseG2P-LICENSE.md": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/KokoroANE-v3/NOTICE": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/KokoroANE-v3/conversion-LICENSE": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/KokoroANE-v3/mattmireles-LICENSE": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/KokoroAneSpanishFrenchG2P-LICENSE.md": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/LuxTtsEnglishG2P-LICENSE.md": "TTS trait, which the app leaves out",
+        "ThirdPartyLicenses/NemoTextProcessing-LICENSE.md": "NemoTextProcessing trait, which the app leaves out"
+      }
+    }
+  }
+}

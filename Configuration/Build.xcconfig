@@ -28,3 +28,7 @@ DEAD_CODE_STRIPPING = YES
 // that import the app.
 SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/WordIndex/include $(SRCROOT)/VectorScan/include
 HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/VectorScan/include
+
+// No target declares App Intents, so the build step that extracts their metadata for
+// Shortcuts and Siri has nothing to read.
+LM_SKIP_METADATA_EXTRACTION = YES
