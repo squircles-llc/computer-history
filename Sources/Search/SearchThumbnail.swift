@@ -8,60 +8,83 @@ nonisolated enum SearchThumbnail {
     /// How much wider and taller than a matched picture the part shown is.
     private static let pictureMargin: CGFloat = 1.25
 
-    @concurrent
-    static func render(frame image: CGImage, matches: [CGRect], pictureBox: CGRect? = nil, scale: CGFloat) async -> CGImage? {
-        let width = Int(pointSize.width * scale)
-        let height = Int(pointSize.height * scale)
-        let imageSize = CGSize(width: image.width, height: image.height)
-        // Crop around the first match, or show the whole frame when there is none.
+    /// Where the parts of a thumbnail go, in pixels of the thumbnail with a bottom-left origin.
+    struct Layout: Equatable {
+        /// The part of the frame shown, in pixels of the frame with a top-left origin.
+        let crop: CGRect
+        /// Where that part is drawn; it covers the thumbnail and may overflow it.
+        let drawRect: CGRect
+        /// The outlines around what was found.
+        let outlines: [CGRect]
+    }
+
+    /// The thumbnail of a frame of `imageSize` pixels: around the first line that matched,
+    /// or around the picture that matched, or the whole frame.
+    static func layout(imageSize: CGSize, matches: [CGRect], pictureBox: CGRect?, scale: CGFloat) -> Layout {
+        let size = CGSize(width: (pointSize.width * scale).rounded(.down), height: (pointSize.height * scale).rounded(.down))
+        let aspect = pointSize.width / pointSize.height
         var crop = CGRect(origin: .zero, size: imageSize)
+        var center: CGPoint?
+        var cropWidth = imageSize.width * visibleWidthFraction
         if let match = matches.first {
-            let cropWidth = imageSize.width * visibleWidthFraction
-            let cropHeight = cropWidth * pointSize.height / pointSize.width
-            crop = CGRect(
-                x: match.midX * imageSize.width - cropWidth / 2, y: match.midY * imageSize.height - cropHeight / 2,
-                width: cropWidth, height: cropHeight
-            )
-            crop.origin.x = min(max(crop.minX, 0), imageSize.width - cropWidth)
-            crop.origin.y = min(max(crop.minY, 0), imageSize.height - cropHeight)
-        } else if let pictureBox {
+            center = CGPoint(x: match.midX, y: match.midY)
+        } else if let pictureBox, pictureBox != Self.wholeFrame {
             // The whole picture with some of what is around it, and never closer than text is shown.
-            let aspect = pointSize.width / pointSize.height
-            let wanted = max(
-                imageSize.width * visibleWidthFraction, pictureBox.width * imageSize.width * pictureMargin,
-                pictureBox.height * imageSize.height * pictureMargin * aspect
+            center = CGPoint(x: pictureBox.midX, y: pictureBox.midY)
+            cropWidth = max(
+                cropWidth, pictureBox.width * imageSize.width * pictureMargin, pictureBox.height * imageSize.height * pictureMargin * aspect
             )
-            let cropWidth = min(wanted, imageSize.width, imageSize.height * aspect)
+        }
+        if let center {
+            cropWidth = min(cropWidth, imageSize.width, imageSize.height * aspect)
             let cropHeight = cropWidth / aspect
             crop = CGRect(
-                x: pictureBox.midX * imageSize.width - cropWidth / 2, y: pictureBox.midY * imageSize.height - cropHeight / 2,
+                x: min(max(center.x * imageSize.width - cropWidth / 2, 0), imageSize.width - cropWidth),
+                y: min(max(center.y * imageSize.height - cropHeight / 2, 0), imageSize.height - cropHeight),
                 width: cropWidth, height: cropHeight
             )
-            crop.origin.x = min(max(crop.minX, 0), imageSize.width - cropWidth)
-            crop.origin.y = min(max(crop.minY, 0), imageSize.height - cropHeight)
         }
-        guard let cropped = image.cropping(to: crop),
+        // Fill the thumbnail, cropping the overflow when the whole frame is shown.
+        let fill = max(size.width / crop.width, size.height / crop.height)
+        let drawSize = CGSize(width: crop.width * fill, height: crop.height * fill)
+        let drawRect = CGRect(
+            origin: CGPoint(x: (size.width - drawSize.width) / 2, y: (size.height - drawSize.height) / 2), size: drawSize
+        )
+        // An outline marks a part of the screen. A picture that is the whole screen has none,
+        // and one that reaches the thumbnail's edge keeps its outline inside it.
+        let inside = CGRect(origin: .zero, size: size).insetBy(dx: outlineWidth * scale, dy: outlineWidth * scale)
+        let outlines = (matches + [pictureBox].compactMap(\.self).filter { $0 != Self.wholeFrame }).compactMap { found -> CGRect? in
+            // What was found has a top-left origin; the thumbnail's origin is bottom-left.
+            let rect = CGRect(
+                x: drawRect.minX + (found.minX * imageSize.width - crop.minX) * fill,
+                y: drawRect.minY + drawSize.height - (found.maxY * imageSize.height - crop.minY) * fill,
+                width: found.width * imageSize.width * fill, height: found.height * imageSize.height * fill
+            ).insetBy(dx: -3 * scale, dy: -2 * scale).intersection(inside)
+            return rect.isNull || rect.isEmpty ? nil : rect
+        }
+        return Layout(crop: crop, drawRect: drawRect, outlines: outlines)
+    }
+
+    private static let wholeFrame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private static let outlineWidth: CGFloat = 1.5
+
+    @concurrent
+    static func render(frame image: CGImage, matches: [CGRect], pictureBox: CGRect? = nil, scale: CGFloat) async -> CGImage? {
+        let layout = layout(
+            imageSize: CGSize(width: image.width, height: image.height), matches: matches, pictureBox: pictureBox, scale: scale
+        )
+        guard let cropped = image.cropping(to: layout.crop),
               let context = CGContext(
-                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  data: nil, width: Int(pointSize.width * scale), height: Int(pointSize.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
               )
         else { return nil }
         context.interpolationQuality = .high
-        // Fill the thumbnail, cropping the overflow when the whole frame is shown.
-        let fill = max(CGFloat(width) / crop.width, CGFloat(height) / crop.height)
-        let drawSize = CGSize(width: crop.width * fill, height: crop.height * fill)
-        let drawOrigin = CGPoint(x: (CGFloat(width) - drawSize.width) / 2, y: (CGFloat(height) - drawSize.height) / 2)
-        context.draw(cropped, in: CGRect(origin: drawOrigin, size: drawSize))
+        context.draw(cropped, in: layout.drawRect)
         context.setStrokeColor(CGColor(srgbRed: 1, green: 0.84, blue: 0.3, alpha: 1))
-        context.setLineWidth(1.5 * scale)
-        for match in matches + [pictureBox].compactMap(\.self) {
-            // Matches have a top-left origin; the bitmap context's origin is bottom-left.
-            let rect = CGRect(
-                x: drawOrigin.x + (match.minX * imageSize.width - crop.minX) * fill,
-                y: drawOrigin.y + drawSize.height - (match.maxY * imageSize.height - crop.minY) * fill,
-                width: match.width * imageSize.width * fill, height: match.height * imageSize.height * fill
-            ).insetBy(dx: -3 * scale, dy: -2 * scale)
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: 3 * scale, cornerHeight: 3 * scale, transform: nil))
+        context.setLineWidth(outlineWidth * scale)
+        for outline in layout.outlines {
+            context.addPath(CGPath(roundedRect: outline, cornerWidth: 3 * scale, cornerHeight: 3 * scale, transform: nil))
         }
         context.strokePath()
         return context.makeImage()

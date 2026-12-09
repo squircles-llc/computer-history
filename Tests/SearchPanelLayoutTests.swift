@@ -7,12 +7,15 @@ import Testing
     /// fully for views that are in a window.
     private func makePanel() throws -> (SearchPanelView, NSWindow) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
-        let location = LibraryLocation(directory: directory)
-        let library = try Library(location: location)
+        return try makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil)
+    }
+
+    private func makePanel(library: Library, pictureEncoder: PictureEncoder?) throws -> (SearchPanelView, NSWindow) {
+        let location = library.location
         let index = SemanticIndex(library: library)
         let panel = SearchPanelView(
             library: library, imageProvider: FrameImageProvider(location: location),
-            semanticIndex: index, pictureSearch: PictureSearch(library: library, encoder: nil),
+            semanticIndex: index, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
             searchModel: EmbeddingModelStore(location: location, index: index)
         )
         let window = NSWindow(
@@ -277,10 +280,255 @@ import Testing
         let restored = scrollView.convert(scrollView.bounds, to: panel)
         #expect(restored.minY == panel.bounds.minY || restored.maxY == panel.bounds.maxY)
     }
+
+    /// A picture that matched is shown whole with some of what is around it and an outline
+    /// that stays inside the thumbnail; a picture that is the whole screen has no outline.
+    @Test func aMatchedPictureIsShownWholeAndOutlined() {
+        let imageSize = CGSize(width: 3840, height: 2160)
+        let thumbnail = CGRect(x: 0, y: 0, width: SearchThumbnail.pointSize.width * 2, height: SearchThumbnail.pointSize.height * 2)
+        let boxes = [
+            CGRect(x: 0.3, y: 0.3, width: 0.2, height: 0.25), CGRect(x: 0, y: 0, width: 0.1, height: 0.6),
+            CGRect(x: 0.02, y: 0.05, width: 0.96, height: 0.4), CGRect(x: 0.9, y: 0.9, width: 0.1, height: 0.1),
+            CGRect(x: 0.4, y: 0.4, width: 0.01, height: 0.01),
+        ]
+        for box in boxes {
+            let layout = SearchThumbnail.layout(imageSize: imageSize, matches: [], pictureBox: box, scale: 2)
+            let pixels = CGRect(x: box.minX * imageSize.width, y: box.minY * imageSize.height, width: box.width * imageSize.width, height: box.height * imageSize.height)
+            #expect(CGRect(origin: .zero, size: imageSize).contains(layout.crop), "\(box)")
+            // A picture wider than the thumbnail's shape allows is shown at the screen's full height.
+            #expect(
+                layout.crop.insetBy(dx: -0.5, dy: -0.5).contains(pixels) || layout.crop.height == imageSize.height,
+                "the part shown \(layout.crop) holds \(pixels)"
+            )
+            #expect(layout.drawRect.insetBy(dx: -0.5, dy: -0.5).contains(thumbnail), "\(box)")
+            #expect(layout.outlines.count == 1)
+            #expect(layout.outlines.allSatisfy { thumbnail.contains($0) }, "\(layout.outlines)")
+        }
+        let whole = SearchThumbnail.layout(imageSize: imageSize, matches: [], pictureBox: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 2)
+        #expect(whole.outlines.isEmpty)
+        #expect(whole.crop == CGRect(origin: .zero, size: imageSize))
+        // A line that matched decides the part shown; the picture is not looked for then.
+        let line = CGRect(x: 0.5, y: 0.5, width: 0.1, height: 0.01)
+        let byText = SearchThumbnail.layout(imageSize: imageSize, matches: [line], pictureBox: nil, scale: 2)
+        #expect(abs(byText.crop.width - imageSize.width * 0.15) < 0.5)
+        #expect(byText.outlines.count == 1 && thumbnail.contains(byText.outlines[0]))
+    }
+
+    /// The panel with results found by words, a picture the model is sure of among them,
+    /// and pictures it is less sure of at the end. It needs the picture models for the
+    /// query (`TEST_RUNNER_PICTURE_MODEL_DIRECTORY`); the screens and how well each
+    /// picture fits the query are made here. Images go to the preview folder when one is given.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil))
+    func picturesThatMatchStandAmongTheResults() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let model = PictureModel.standard
+        let encoder = PictureEncoder(
+            model: model, directory: URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
+        )
+        try await library.preparePictures(forModel: model.identifier)
+        let query = "sailboat"
+        let queryVector = try await encoder.vector(forQuery: query)
+
+        // Six screens of one chunk: two say the word, four show a picture. The fourth
+        // picture fits the query well; the others less and less.
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let pictureBox = CGRect(x: 0.42, y: 0.3, width: 0.3, height: 0.4)
+        let screens: [(app: String, name: String, lines: [String], scene: PreviewScene?, cosine: Float?)] = [
+            ("com.apple.Notes", "Notes", ["Weekend plan", "Rent a sailboat at the harbor before noon"], nil, nil),
+            ("com.apple.Safari", "Safari", ["Sailing lessons", "Learn to handle a small sailboat in two days"], nil, nil),
+            ("com.apple.Photos", "Photos", ["Summer 2026"], .sailboat, 0.175),
+            ("com.apple.Safari", "Safari", ["Lake cabins to rent"], .lake, 0.140),
+            ("com.apple.Preview", "Preview", ["Trip ideas"], .mountains, 0.130),
+            ("com.apple.Safari", "Safari", ["Farmers market"], .fruit, 0.120),
+        ]
+        let path = "preview.mov"
+        let writer = try ChunkWriter(url: library.location.chunkURL(relativePath: path), width: 1920, height: 1080)
+        try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: 1920, height: 1080, startDate: start))
+        for (offset, screen) in screens.enumerated() {
+            let id = Int64(offset + 1)
+            let date = start.addingTimeInterval(Double(offset) * 3600)
+            _ = try await writer.append(PreviewScene.screen(lines: screen.lines, scene: screen.scene, in: pictureBox))
+            try await library.insert(frontWindow(
+                id: id, bundleID: screen.app, appName: screen.name, windowTitle: screen.lines[0], url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: offset, windowSpanID: id))
+            let lines = screen.lines.enumerated().map { index, text in
+                FrameContent.Line(text: text, box: PreviewScene.lineBox(index, text: text))
+            }
+            try await library.setReading(
+                FrameContent(lines: lines).partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id
+            )
+            if let cosine = screen.cosine {
+                let vector = PreviewScene.unitVector(at: cosine, to: queryVector, seed: UInt64(id))
+                try await library.setPictures(
+                    [FramePicture(hash: Data(repeating: UInt8(id), count: 32), vector: PictureIndex.stored(vector), box: pictureBox)], forFrame: id
+                )
+            }
+        }
+        _ = await writer.finish()
+        try await library.sealChunk(id: 1, frameCount: screens.count, byteCount: 0)
+
+        let (panel, window) = try makePanel(library: library, pictureEncoder: encoder)
+        defer { window.close() }
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        field.stringValue = query
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        panel.showAtRest()
+        let collectionView = try #require(descendants(of: panel).compactMap { $0 as? NSCollectionView }.first)
+        func thumbnails() -> [NSImageView] {
+            descendants(of: collectionView).compactMap { $0 as? NSImageView }.filter { $0.frame.size == SearchThumbnail.pointSize }
+        }
+        // The query model loads and the thumbnails are decoded in the background.
+        for _ in 0..<150 where collectionView.numberOfItems(inSection: 0) < screens.count || thumbnails().contains(where: { $0.image == nil }) {
+            try await Task.sleep(for: .milliseconds(200))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        #expect(collectionView.numberOfItems(inSection: 0) == screens.count)
+        #expect(thumbnails().count == screens.count && thumbnails().allSatisfy { $0.image != nil })
+
+        let results = try await library.search(SearchQuery(text: query), pictures: { await PictureSearch(library: library, encoder: encoder).matches(for: query) })
+        // The screens with the word and the picture the model is sure of come first; the
+        // other pictures follow, the likeliest first.
+        #expect(Set(results.prefix(3).map(\.frame.id)) == [1, 2, 3])
+        #expect(results.suffix(3).map(\.frame.id) == [4, 5, 6])
+        #expect(results.filter { $0.pictureBox != nil }.map(\.frame.id).sorted() == [3, 4, 5, 6])
+
+        if let preview = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] {
+            for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let appearance = try #require(NSAppearance(named: appearanceName))
+                window.appearance = appearance
+                window.displayIfNeeded()
+                let bitmap = try #require(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
+                appearance.performAsCurrentDrawingAppearance { panel.cacheDisplay(in: panel.bounds, to: bitmap) }
+                let data = try #require(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: preview).appending(path: "search-picture-results-\(name).png"))
+            }
+        }
+    }
 }
 
 private extension NSView {
     func descendants<T: NSView>(ofType type: T.Type) -> [T] {
         subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + $0.descendants(ofType: type) }
+    }
+}
+
+/// Screens made for the preview of picture results: a window with a heading, lines of
+/// text and, on some, a drawn picture.
+private enum PreviewScene {
+    case sailboat, lake, mountains, fruit
+
+    private static let width = 1920, height = 1080
+    private static let fontSize: CGFloat = 30
+
+    /// Where line `index` is drawn, as a unit rectangle with a top-left origin.
+    static func lineBox(_ index: Int, text: String) -> CGRect {
+        let size = NSAttributedString(string: text, attributes: [.font: font(index)]).size()
+        return CGRect(
+            x: 120 / CGFloat(width), y: (150 + CGFloat(index) * 70) / CGFloat(height),
+            width: size.width / CGFloat(width), height: size.height / CGFloat(height)
+        )
+    }
+
+    private static func font(_ index: Int) -> NSFont {
+        index == 0 ? .systemFont(ofSize: fontSize * 1.4, weight: .bold) : .systemFont(ofSize: fontSize)
+    }
+
+    static func screen(lines: [String], scene: PreviewScene?, in box: CGRect) -> CVReadOnlyPixelBuffer {
+        TestImages.pixelBuffer(width: width, height: height) { context in
+            let full = CGRect(x: 0, y: 0, width: width, height: height)
+            context.setFillColor(CGColor(gray: 0.93, alpha: 1))
+            context.fill(CGRect(x: 0, y: full.height - 90, width: full.width, height: 90))
+            for (offset, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
+                context.setFillColor(color.cgColor)
+                context.fillEllipse(in: CGRect(x: 36 + CGFloat(offset) * 40, y: full.height - 58, width: 24, height: 24))
+            }
+            for (index, line) in lines.enumerated() {
+                let box = lineBox(index, text: line)
+                NSAttributedString(string: line, attributes: [.font: font(index), .foregroundColor: NSColor.black])
+                    .draw(at: CGPoint(x: box.minX * full.width, y: full.height - box.maxY * full.height))
+            }
+            guard let scene else { return }
+            let rect = CGRect(
+                x: box.minX * full.width, y: full.height - box.maxY * full.height, width: box.width * full.width, height: box.height * full.height
+            )
+            context.saveGState()
+            context.clip(to: rect)
+            scene.draw(in: rect, context: context)
+            context.restoreGState()
+        }
+    }
+
+    private func draw(in rect: CGRect, context: CGContext) {
+        func gradient(_ colors: [NSColor], from: CGFloat, to: CGFloat) {
+            let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors.map(\.cgColor) as CFArray, locations: nil)!
+            context.saveGState()
+            context.clip(to: CGRect(x: rect.minX, y: rect.minY + rect.height * from, width: rect.width, height: rect.height * (to - from)))
+            context.drawLinearGradient(
+                gradient, start: CGPoint(x: rect.midX, y: rect.minY + rect.height * to), end: CGPoint(x: rect.midX, y: rect.minY + rect.height * from), options: []
+            )
+            context.restoreGState()
+        }
+        func polygon(_ points: [(CGFloat, CGFloat)], _ color: NSColor) {
+            context.setFillColor(color.cgColor)
+            context.beginPath()
+            for (index, point) in points.enumerated() {
+                let position = CGPoint(x: rect.minX + rect.width * point.0, y: rect.minY + rect.height * point.1)
+                if index == 0 { context.move(to: position) } else { context.addLine(to: position) }
+            }
+            context.closePath()
+            context.fillPath()
+        }
+        func disc(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ color: NSColor) {
+            context.setFillColor(color.cgColor)
+            let size = rect.width * radius
+            context.fillEllipse(in: CGRect(x: rect.minX + rect.width * x - size, y: rect.minY + rect.height * y - size, width: size * 2, height: size * 2))
+        }
+        switch self {
+        case .sailboat:
+            gradient([NSColor(red: 0.45, green: 0.70, blue: 0.95, alpha: 1), NSColor(red: 0.99, green: 0.80, blue: 0.60, alpha: 1)], from: 0.4, to: 1)
+            gradient([NSColor(red: 0.20, green: 0.50, blue: 0.70, alpha: 1), NSColor(red: 0.05, green: 0.25, blue: 0.45, alpha: 1)], from: 0, to: 0.4)
+            disc(0.78, 0.78, 0.06, NSColor(red: 1, green: 0.95, blue: 0.75, alpha: 1))
+            polygon([(0.46, 0.44), (0.46, 0.88), (0.24, 0.44)], .white)
+            polygon([(0.49, 0.44), (0.49, 0.80), (0.66, 0.44)], NSColor(white: 0.92, alpha: 1))
+            polygon([(0.22, 0.40), (0.70, 0.40), (0.62, 0.30), (0.30, 0.30)], NSColor(red: 0.55, green: 0.20, blue: 0.15, alpha: 1))
+        case .lake:
+            gradient([NSColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1), NSColor(red: 0.85, green: 0.92, blue: 0.98, alpha: 1)], from: 0.5, to: 1)
+            polygon([(0, 0.5), (0.3, 0.72), (0.55, 0.5)], NSColor(red: 0.25, green: 0.45, blue: 0.30, alpha: 1))
+            polygon([(0.4, 0.5), (0.75, 0.68), (1, 0.5)], NSColor(red: 0.20, green: 0.40, blue: 0.28, alpha: 1))
+            gradient([NSColor(red: 0.35, green: 0.60, blue: 0.75, alpha: 1), NSColor(red: 0.15, green: 0.35, blue: 0.50, alpha: 1)], from: 0, to: 0.5)
+            polygon([(0.60, 0.50), (0.60, 0.62), (0.72, 0.62), (0.72, 0.50)], NSColor(red: 0.50, green: 0.32, blue: 0.20, alpha: 1))
+            polygon([(0.58, 0.62), (0.66, 0.70), (0.74, 0.62)], NSColor(red: 0.35, green: 0.18, blue: 0.12, alpha: 1))
+        case .mountains:
+            gradient([NSColor(red: 0.30, green: 0.45, blue: 0.80, alpha: 1), NSColor(red: 0.80, green: 0.88, blue: 0.98, alpha: 1)], from: 0.3, to: 1)
+            polygon([(0, 0.3), (0.28, 0.85), (0.56, 0.3)], NSColor(white: 0.55, alpha: 1))
+            polygon([(0.20, 0.69), (0.28, 0.85), (0.36, 0.69)], .white)
+            polygon([(0.35, 0.3), (0.68, 0.75), (1, 0.3)], NSColor(white: 0.42, alpha: 1))
+            polygon([(0, 0), (0, 0.3), (1, 0.3), (1, 0)], NSColor(red: 0.30, green: 0.55, blue: 0.30, alpha: 1))
+        case .fruit:
+            polygon([(0, 0), (0, 1), (1, 1), (1, 0)], NSColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 1))
+            disc(0.36, 0.55, 0.13, NSColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1))
+            disc(0.62, 0.55, 0.13, NSColor(red: 0.98, green: 0.60, blue: 0.10, alpha: 1))
+            disc(0.49, 0.72, 0.12, NSColor(red: 0.55, green: 0.75, blue: 0.20, alpha: 1))
+            polygon([(0.14, 0.45), (0.86, 0.45), (0.72, 0.14), (0.28, 0.14)], NSColor(red: 0.45, green: 0.30, blue: 0.20, alpha: 1))
+        }
+    }
+
+    /// A unit vector whose cosine with `vector` is `cosine`: as much of `vector` as that,
+    /// and the rest from a direction at right angles to it.
+    static func unitVector(at cosine: Float, to vector: [Float], seed: UInt64) -> [Float] {
+        var state = seed &* 0x9E37_79B9_7F4A_7C15 &+ 1
+        var other = vector.map { _ -> Float in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(state >> 40) / Float(1 << 24) - 0.5
+        }
+        let along = zip(other, vector).reduce(0) { $0 + $1.0 * $1.1 }
+        for index in other.indices { other[index] -= along * vector[index] }
+        let length = other.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        let across = (1 - cosine * cosine).squareRoot()
+        return zip(vector, other).map { cosine * $0 + across * $1 / length }
     }
 }
