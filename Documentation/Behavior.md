@@ -37,6 +37,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - The Search button and the search panel morph into each other. The panel's collapse button does not close the overlay.
 - The Search button shows ⌘F after its title.
 - The "…" menu has "Close Timeline".
+- The Info button (ⓘ), ⌘I and "Get Info" in the "…" menu open a popover with everything recorded about the moment shown, in sections: the moment and its picture (when it was taken, the display), the window in front (app, title, address, document), the other windows on screen, the text (from the app, in the picture, selected; each can be read in full), what was done from 30 s before to 30 s after (clicks, typed text, shortcuts, copies, apps opened and quit), the states of the Mac that held, and what was not recorded and why. What is not known is said to be unknown ("Unknown", "None recorded", "Not read yet"); a time found by asking rather than announced says "about"; a source that was not available is listed with its reason. Off at "Now". It is the same record of a moment that any other reader of the library gets (`Library.moment(at:)`).
 - The menu bar menu has no version item.
 - Starring, unstarring and copying are confirmed on screen by `ToastPresenter`, also with the overlay closed. Starring at "Now" seals the open chunks first, so the star shows up in Starred at once.
 - This app is never recorded. While it is frontmost the probe reports the previous app.
@@ -59,7 +60,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Shortcuts
 
 - ⌃⌥Space opens the timeline, ⌃⌥S stars, and ⌃⌥-scroll opens the timeline by scrolling.
-- Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus.
+- Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘I shows the moment's info, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus.
 
 ## Capture
 
@@ -140,6 +141,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Waiting…" for a download that waits is Music's.
 - "… is not available to download." for a model that no source publishes: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
 - The opening of the acknowledgments, "Portions of this software may utilize the following copyrighted material, the use of which is hereby acknowledged.", follows the acknowledgments of Music and TV, with "this software" for "this Apple Software".
+- "Get Info" (⌘I) and the ⓘ symbol for the moment's info follow Finder's "Get Info" and the info button of Photos. "Show All" for a text shown in part follows System Settings. "None recorded", "Not read yet", "Could not be read", "Not allowed in Privacy & Security" and the section titles ("Front Window", "Other Windows", "Not Recorded") are this app's own; no first-party precedent was found for a record of a moment.
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.
 - "Audio Capture" is this app's own name for the switch, made like its "Screen Capture".
 - "Allow Microphone Access…" and "Allow System Audio Recording…" are made like this app's "Allow Screen Recording…", with the names System Settings gives the permissions ("Microphone", "System Audio Recording"). The ellipsis: the item opens System Settings, where the user acts.

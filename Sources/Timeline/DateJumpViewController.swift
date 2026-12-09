@@ -301,8 +301,3 @@ private final class SelectableButton: NSButton {
         updateAppearance()
     }
 }
-
-/// A plain view whose origin is its top-left corner, so content is laid out top to bottom.
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

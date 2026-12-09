@@ -30,11 +30,13 @@ final class TimelineViewController: NSViewController {
     private var searchTone = BackdropTone()
     /// The light or dark side each glass control is on.
     private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
-    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, textButton, moreButton, nowButton] }
+    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, textButton, infoButton, moreButton, nowButton] }
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
     private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    /// Opens what was recorded about the moment shown.
+    private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: "Get Info", shape: .circle, target: self, action: #selector(showMomentInfo))
     private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
     private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: "Return to Now", shape: .circle, target: self, action: #selector(returnToNow))
     /// Holds the zoom as the base-2 logarithm of points per second.
@@ -60,6 +62,7 @@ final class TimelineViewController: NSViewController {
     private var requestedMoment: (date: Date, frame: FrameReference?)?
     private var frameTask: Task<Void, Never>?
     private let datePopover = NSPopover()
+    private let infoPopover = NSPopover()
     /// Whether search is shown as the panel (true) or as the search button (false).
     private var isSearchExpanded = true
 
@@ -126,6 +129,7 @@ final class TimelineViewController: NSViewController {
         // A toggle: it stays pressed while the highlight is on.
         textButton.setButtonType(.pushOnPushOff)
         textButton.toolTip = "Highlight Selectable Text"
+        infoButton.toolTip = "Get Info"
 
         // All floating glass shares one container. Each control takes the light or dark
         // appearance that suits the picture behind it (see `adaptToBackdrop(_:)`).
@@ -134,7 +138,7 @@ final class TimelineViewController: NSViewController {
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controlsContainer)
         updateSearchPillTitle("Search")
-        for subview in [searchPill, timePill, zoomControl, textButton, moreButton, nowButton] {
+        for subview in [searchPill, timePill, zoomControl, textButton, infoButton, moreButton, nowButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(subview)
         }
@@ -158,7 +162,9 @@ final class TimelineViewController: NSViewController {
             searchPill.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             moreButton.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -Self.margin),
             moreButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            textButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -Self.controlSpacing),
+            infoButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -Self.controlSpacing),
+            infoButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            textButton.trailingAnchor.constraint(equalTo: infoButton.leadingAnchor, constant: -Self.controlSpacing),
             textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             // Leftmost of the group, so its platter has room to open to the left.
             zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
@@ -169,7 +175,7 @@ final class TimelineViewController: NSViewController {
         ])
         // Round buttons take the height the system gives the titled ones, so the row is even.
         // The zoom control is as tall as its own glass button, which matches these.
-        for button in [textButton, moreButton, nowButton] {
+        for button in [textButton, infoButton, moreButton, nowButton] {
             button.heightAnchor.constraint(equalTo: timePill.heightAnchor).isActive = true
         }
 
@@ -296,8 +302,11 @@ final class TimelineViewController: NSViewController {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         nowButton.isHidden = isAtNow
-        // There is no recorded frame, and so no text to highlight, at "Now".
+        // There is no recorded frame, and so no text to highlight, at "Now"; and nothing
+        // recorded about a moment that is still going on.
         textButton.isEnabled = !isAtNow
+        infoButton.isEnabled = !isAtNow
+        if isAtNow, infoPopover.isShown { infoPopover.close() }
         if isAtNow {
             requestedMoment = nil
             if !isAdaptedToPresent { adaptToPresent() }
@@ -490,6 +499,7 @@ final class TimelineViewController: NSViewController {
         }
         // A popover is a window of its own; it takes the side of the control it opens from.
         if datePopover.isShown { datePopover.appearance = timePill.effectiveAppearance }
+        if infoPopover.isShown { infoPopover.appearance = infoButton.effectiveAppearance }
     }
 
     /// At "Now" the live desktop is behind the edge and the controls. The newest recorded frame is the
@@ -684,6 +694,7 @@ final class TimelineViewController: NSViewController {
         case (24, [.command]), (24, [.command, .shift]): zoom(byMagnification: 0.5) // ⌘+
         case (27, [.command]): zoom(byMagnification: -1.0 / 3) // ⌘−, the inverse step
         case (Shortcut.copyImage.keyCode, Shortcut.copyImage.modifiers): copyImage()
+        case (Shortcut.getInfo.keyCode, Shortcut.getInfo.modifiers): showMomentInfo()
         default: return false
         }
         return true
@@ -707,6 +718,7 @@ final class TimelineViewController: NSViewController {
             shortcut: services.preferences.starShortcut)
         add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
         add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
+        add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
         let isCapturing = services.capture.state != .paused
         add(isCapturing ? "Pause Screen Capture" : "Resume Screen Capture", #selector(toggleCapture))
@@ -800,6 +812,28 @@ final class TimelineViewController: NSViewController {
     @objc private func openSettings() {
         onClose?()
         onOpenSettings?()
+    }
+
+    // MARK: Moment info
+
+    /// Shows everything recorded about the moment under the playhead, in a popover.
+    @objc private func showMomentInfo() {
+        guard !isAtNow else { return NSSound.beep() }
+        if infoPopover.isShown { return infoPopover.close() }
+        let date = layout.date(at: playheadOffset)
+        Task {
+            guard let record = try? await services.library.moment(at: date) else { return NSSound.beep() }
+            var displayNames: [UInt32: String] = [:]
+            for screen in NSScreen.screens {
+                if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+                    displayNames[number] = screen.localizedName
+                }
+            }
+            infoPopover.contentViewController = MomentInfoViewController(details: MomentDescription(record, displayNames: displayNames))
+            infoPopover.behavior = .transient
+            infoPopover.appearance = infoButton.effectiveAppearance
+            infoPopover.show(relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
+        }
     }
 
     // MARK: Date picker

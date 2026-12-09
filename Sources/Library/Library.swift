@@ -1536,6 +1536,45 @@ actor Library {
         }
     }
 
+    // MARK: Moments
+
+    /// Everything held about a moment: the frame the timeline shows for it, the spans
+    /// that held then, the text of the window in front, and the events and stars from
+    /// `reach` before it to `reach` after it.
+    func moment(at date: Date, reach: TimeInterval = 30) throws -> MomentRecord {
+        var frame: MomentRecord.Frame?
+        if let reference = try self.frame(at: date) {
+            frame = try database.query(
+                """
+                SELECT chunk.displayID, chunk.width, chunk.height, frame.textState, frame.readingID
+                FROM frame JOIN chunk ON chunk.id = frame.chunkID WHERE frame.id = ?
+                """,
+                [reference.id]
+            ) { row in
+                (UInt32(row.integer(0)), Int(row.integer(1)), Int(row.integer(2)),
+                 FrameTextState(rawValue: row.integer(3)) ?? .notRead, row.isNull(4) ? nil : row.integer(4))
+            }.first.map { display, width, height, textState, readingID in
+                MomentRecord.Frame(
+                    reference: reference, displayID: display, pixelWidth: width, pixelHeight: height, textState: textState,
+                    text: try readingID.flatMap { try Self.reading(id: $0, in: database) }
+                )
+            }
+        }
+        let spans = try spans(from: date, to: date).filter { $0.startDate <= date && ($0.endDate ?? .distantFuture) >= date }
+        var windowText: MomentRecord.WindowText?
+        if let span = spans.last(where: { $0.kind == WindowContentSource.kind }),
+           let value = try? JSONDecoder().decode(WindowContentValue.self, from: Data(span.value.utf8)),
+           let text = try Self.reading(id: value.reading, in: database) {
+            windowText = MomentRecord.WindowText(span: span, text: text, isTruncated: value.isTruncated ?? false)
+        }
+        let surroundings = DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach))
+        return MomentRecord(
+            date: date, frame: frame, spans: spans, windowText: windowText, surroundings: surroundings,
+            events: try events(from: surroundings.start, to: surroundings.end),
+            stars: try starDates(from: surroundings.start, to: surroundings.end)
+        )
+    }
+
     // MARK: Deleting
 
     /// Deletes every sealed chunk whose frames are all older than `cutoff`, and every
