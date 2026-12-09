@@ -9,6 +9,7 @@ final class AppServices {
     let imageProvider: FrameImageProvider
     let semanticIndex: SemanticIndex
     let searchModel: EmbeddingModelStore
+    let pictureSearch: PictureSearch
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds) {
         self.preferences = preferences
@@ -17,7 +18,14 @@ final class AppServices {
         self.activity = activity
         let imageProvider = FrameImageProvider(location: library.location)
         self.imageProvider = imageProvider
-        capture = CaptureController(library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider) {
+        // The picture models are used when their files are in the library's folder.
+        let pictureModel = PictureModel.standard
+        let pictureEncoder = pictureModel.isInstalled(in: library.location)
+            ? PictureEncoder(model: pictureModel, directory: pictureModel.directory(in: library.location)) : nil
+        pictureSearch = PictureSearch(library: library, encoder: pictureEncoder)
+        capture = CaptureController(
+            library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider, pictureEncoder: pictureEncoder
+        ) {
             await activity.frontWindow(at: $0)
         }
         semanticIndex = SemanticIndex(library: library)

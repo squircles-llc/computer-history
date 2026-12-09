@@ -26,6 +26,8 @@ actor CapturePipeline {
 
     private let library: Library
     private let indexer: TextIndexer
+    /// Absent while the picture models are not installed.
+    private let pictureIndexer: PictureIndexer?
     private let frontWindow: @Sendable (Date) async -> FrontWindow?
     private let commands: AsyncStream<Command>.Continuation
     private let pendingSampleCount = Atomic<Int>(0)
@@ -40,11 +42,12 @@ actor CapturePipeline {
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
-        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
+        library: Library, indexer: TextIndexer, pictureIndexer: PictureIndexer? = nil, seeds: IdentifierSeeds,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.library = library
         self.indexer = indexer
+        self.pictureIndexer = pictureIndexer
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
@@ -120,6 +123,7 @@ actor CapturePipeline {
             frameID: frame.id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }
         )
+        pictureIndexer?.enqueue(frameID: frame.id, pixelBuffer: sample.pixelBuffer)
     }
 
     /// A rectangle in global display coordinates as a unit rectangle of one display.

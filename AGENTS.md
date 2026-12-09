@@ -49,6 +49,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 
 - The commands to build, run and test are in `README.md`.
 - One unit test runs the real embedding model and is skipped unless `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of an installed one (`Models/<identifier>` in the library's folder).
+- The tests of `PictureModelTests` run the real picture models and are skipped unless `TEST_RUNNER_PICTURE_MODEL_DIRECTORY` names the folder of installed ones, in the same place.
 - The unit tests are hosted by the app. `Sources/Application/main.swift` keeps the app inert when it hosts tests, which is why they never touch the real library or start capture.
 
 ## Running the app

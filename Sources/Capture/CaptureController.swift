@@ -28,6 +28,7 @@ final class CaptureController {
     private let preferences: Preferences
     private let pipeline: CapturePipeline
     private let indexer: TextIndexer
+    private let pictureIndexer: PictureIndexer?
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
     /// Whether the screen streams are running, whatever becomes of their frames.
@@ -37,11 +38,13 @@ final class CaptureController {
     /// - Parameter frontWindow: Reports the window in front at the time a frame was taken.
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, imageProvider: FrameImageProvider,
+        pictureEncoder: PictureEncoder? = nil,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.preferences = preferences
         indexer = TextIndexer(library: library, imageProvider: imageProvider)
-        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
+        pictureIndexer = pictureEncoder.map { PictureIndexer(library: library, encoder: $0, imageProvider: imageProvider) }
+        pipeline = CapturePipeline(library: library, indexer: indexer, pictureIndexer: pictureIndexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
         }
@@ -78,10 +81,11 @@ final class CaptureController {
     /// Reads the stored frames whose text was passed over, a batch now and then, for as
     /// long as the app runs.
     func readWaitingFramesPeriodically() {
-        Task(priority: .utility) { [indexer] in
+        Task(priority: .utility) { [indexer, pictureIndexer] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 indexer.readWaitingFrames(limit: Self.waitingFramesBatch)
+                pictureIndexer?.lookAtWaitingFrames(limit: Self.waitingFramesBatch)
                 try? await Task.sleep(for: Self.waitingFramesInterval)
             }
         }
@@ -113,6 +117,7 @@ final class CaptureController {
         await recorder.stop()
         await pipeline.seal()
         await indexer.drain()
+        await pictureIndexer?.drain()
         isStreaming = false
         state = .paused
     }

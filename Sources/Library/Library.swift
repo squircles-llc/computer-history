@@ -325,6 +325,24 @@ actor Library {
         DROP TABLE passage;
         ALTER TABLE passageNew RENAME TO passage;
         """,
+        // Pictures: each kept once with its vector, and where each frame shows it. An
+        // identifier is never given twice, so vectors can be loaded from the last one seen.
+        """
+        CREATE TABLE picture (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hash BLOB NOT NULL UNIQUE,
+            vector BLOB NOT NULL
+        );
+        CREATE TABLE framePicture (
+            frameID INTEGER NOT NULL REFERENCES frame(id) ON DELETE CASCADE,
+            pictureID INTEGER NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+            box BLOB NOT NULL,
+            PRIMARY KEY (frameID, pictureID, box)
+        ) WITHOUT ROWID;
+        CREATE INDEX framePicture_picture ON framePicture(pictureID, frameID);
+        ALTER TABLE frame ADD COLUMN pictureState INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX frame_picturesNotLookedAt ON frame(id) WHERE pictureState = 0;
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -1085,6 +1103,96 @@ actor Library {
         }.first ?? (0, 0)
     }
 
+    // MARK: Pictures
+
+    /// Makes the stored pictures those of `model`: pictures of another model are deleted,
+    /// and every frame waits to be looked at again.
+    func preparePictures(forModel model: String) throws {
+        let current = try database.query("SELECT value FROM property WHERE name = 'pictureModel'") { $0.text(0) }.first
+        guard current != model else { return }
+        try database.transaction {
+            try database.execute("DELETE FROM picture")
+            try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
+            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureModel', ?)", model)
+        }
+    }
+
+    /// Which of the hashes belong to pictures that are stored.
+    func knownPictures(amongHashes hashes: [Data]) throws -> Set<Data> {
+        var known = Set<Data>()
+        for hash in Set(hashes) where try !database.query("SELECT 1 FROM picture WHERE hash = ?", [hash], map: { _ in true }).isEmpty {
+            known.insert(hash)
+        }
+        return known
+    }
+
+    /// Records the pictures a frame shows, each picture once in the library, and that the
+    /// frame was looked at. A picture given without its vector must be stored already; one
+    /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
+    func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
+        try database.transaction {
+            var state = FramePictureState.lookedAt
+            try database.run("DELETE FROM framePicture WHERE frameID = ?", frameID)
+            for picture in pictures {
+                if let vector = picture.vector {
+                    try database.run("INSERT OR IGNORE INTO picture (hash, vector) VALUES (?, ?)", picture.hash, vector)
+                }
+                guard let id = try database.query("SELECT id FROM picture WHERE hash = ?", [picture.hash], map: { $0.integer(0) }).first else {
+                    state = .notLookedAt
+                    continue
+                }
+                try database.run(
+                    "INSERT OR IGNORE INTO framePicture (frameID, pictureID, box) VALUES (?, ?, ?)", frameID, id, FramePicture.packed(picture.box)
+                )
+            }
+            try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
+        }
+    }
+
+    func setPictureState(_ state: FramePictureState, forFrame frameID: Int64) throws {
+        try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
+    }
+
+    /// The newest frames in sealed chunks that nobody has looked at for pictures.
+    func framesAwaitingPictures(limit: Int) throws -> [FrameReference] {
+        try database.query(
+            "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.pictureState = 0 ORDER BY frame.id DESC LIMIT ?", [limit],
+            map: Self.frameReference
+        )
+    }
+
+    /// How many frames were looked at for pictures, out of how many there are.
+    func pictureProgress() throws -> (lookedAt: Int, total: Int) {
+        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE pictureState != 0), (SELECT COUNT(*) FROM frame)") {
+            (Int($0.integer(0)), Int($0.integer(1)))
+        }.first ?? (0, 0)
+    }
+
+    func pictureCount() throws -> Int {
+        try database.query("SELECT COUNT(*) FROM picture") { Int($0.integer(0)) }.first ?? 0
+    }
+
+    /// Stored pictures with an identifier above `pictureID`, in order, for loading the
+    /// vectors in memory and keeping them current.
+    func pictureVectors(after pictureID: Int64) throws -> [(id: Int64, vector: Data)] {
+        try database.query("SELECT id, vector FROM picture WHERE id > ? ORDER BY id", [pictureID]) { ($0.integer(0), $0.data(1)) }
+    }
+
+    /// The frames in sealed chunks that show each picture, the latest first, `limit` at most for each.
+    func appearances(ofPictures pictureIDs: [Int64], limit: Int) throws -> [Int64: [PictureAppearance]] {
+        var appearances: [Int64: [PictureAppearance]] = [:]
+        for pictureID in pictureIDs {
+            appearances[pictureID] = try database.query(
+                """
+                SELECT \(Self.frameColumns), shown.box FROM framePicture AS shown JOIN frame ON frame.id = shown.frameID \(Self.frameJoins)
+                WHERE shown.pictureID = ? ORDER BY shown.frameID DESC LIMIT ?
+                """,
+                [pictureID, limit]
+            ) { PictureAppearance(frame: Self.frameReference($0), box: FramePicture.unpacked($0.data(Self.frameColumnCount))) }
+        }
+        return appearances
+    }
+
     // MARK: Activity log
 
     /// The row of a device, made on first use. A device is known by the identifier of its
@@ -1261,6 +1369,7 @@ actor Library {
             """
         )
         try deleteUnusedPassages()
+        try database.execute("DELETE FROM picture WHERE id NOT IN (SELECT pictureID FROM framePicture)")
         try database.run(
             """
             DELETE FROM application
@@ -1278,7 +1387,7 @@ actor Library {
     func deleteAll() throws {
         try database.transaction {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
-            for table in ["frame", "reading", "passage", "chunk", "application", "span", "event", "star"] {
+            for table in ["frame", "reading", "passage", "picture", "chunk", "application", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }
         }

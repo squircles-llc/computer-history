@@ -268,6 +268,7 @@ final class StorageSettingsViewController: SettingsPaneViewController {
                 await services.activity.shutDown()
                 try? await services.library.deleteAll()
                 await services.semanticIndex.reset()
+                await services.pictureSearch.reset()
                 services.activity.start()
                 services.capture.restart(after: .zero)
                 refreshUsage()
