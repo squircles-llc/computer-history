@@ -4,13 +4,12 @@ import IOSurface
 import Testing
 @testable import App
 
-@Suite struct ChunkWriterTests {
+@Suite(.temporaryFolder) struct ChunkWriterTests {
     /// Captured frames are surfaces of the capture stream, which has only a few and stops
     /// delivering when none is free. So the writer must let go of earlier frames without
     /// waiting for later ones.
     @Test func earlierFramesAreReleasedWithoutWaitingForLaterOnes() async throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
         let writer = try ChunkWriter(url: url, width: 5120, height: 2880)
         var surfaces: [IOSurfaceRef] = []
         for index in 0..<4 {

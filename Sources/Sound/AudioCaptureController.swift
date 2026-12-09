@@ -12,8 +12,8 @@ final class AudioCaptureController {
     /// which direction, so an app that plays sound and then opens a microphone would go
     /// unseen; it is asked instead. One look takes about 5 ms and 0.6 ms of processor time.
     /// The recorder's latency is longer than this and its tolerance together.
-    static let microphoneCheckInterval: Duration = .seconds(2)
-    static let microphoneCheckTolerance: Duration = .milliseconds(500)
+    nonisolated static let microphoneCheckInterval: Duration = .seconds(2)
+    nonisolated static let microphoneCheckTolerance: Duration = .milliseconds(500)
 
     let status: SoundCaptureStatusBox
     private let preferences: Preferences

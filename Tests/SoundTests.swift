@@ -6,7 +6,7 @@ import Testing
 
 /// The parts of sound capture that do not need a device: when a recording begins and ends,
 /// how sources are lined up in time, which microphones are chosen, and the file format.
-@Suite struct SoundTests {
+@Suite(.temporaryFolder) struct SoundTests {
     /// One second of noise at `noise`, with a burst of `burst` in its middle when given.
     private func second(noise: Float, burst: Float? = nil) -> [SoundTrack: [Float]] {
         var samples = (0..<SoundTrack.sampleRate).map { _ in Float.random(in: -noise...noise) }
@@ -85,8 +85,7 @@ import Testing
     }
 
     @Test func aSoundFileHoldsBothTracksAtTheirLength() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let url = folder.appending(path: "sound.m4a")
         let writer = try SoundFileWriter(url: url)
         let rate = SoundTrack.sampleRate
@@ -111,8 +110,7 @@ import Testing
     }
 
     @Test func aFileCutShortCanStillBeRead() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let url = folder.appending(path: "sound.m4a")
         let rate = SoundTrack.sampleRate
         do {
@@ -169,8 +167,7 @@ import Testing
     }
 
     @Test func theRecorderWritesWhatItHears() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let ended = EndCount()
         let recorder = SoundRecorder(library: library) { ended.count.withLock { $0 += 1 } }
@@ -198,8 +195,7 @@ import Testing
     }
 
     @Test func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = SoundRecorder(library: library) {}
         let start = mach_absolute_time()
@@ -262,8 +258,7 @@ import Testing
             try await Task.sleep(for: .seconds(seconds))
             return
         }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SoundTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = mode == "feed" ? nil : SoundRecorder(library: library) {}
         recorder?.start()

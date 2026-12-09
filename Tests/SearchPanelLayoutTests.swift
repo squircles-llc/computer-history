@@ -2,12 +2,19 @@ import AppKit
 import Testing
 @testable import App
 
-@Suite @MainActor struct SearchPanelLayoutTests {
+@Suite(.temporaryFolder) @MainActor struct SearchPanelLayoutTests {
     /// A search panel inside a window that is never shown. Auto Layout only resolves
     /// fully for views that are in a window.
     private func makePanel() throws -> (SearchPanelView, NSWindow) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         return try makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil)
+    }
+
+    /// Takes the window's views out, then closes it. AppKit keeps a closed window that held
+    /// a button for minutes, and with it whatever its views hold, the library among them.
+    private func close(_ window: NSWindow) {
+        window.contentView = NSView()
+        window.close()
     }
 
     private func makePanel(library: Library, pictureEncoder: PictureEncoder?) throws -> (SearchPanelView, NSWindow) {
@@ -32,7 +39,7 @@ import Testing
     /// sits on the guide lines, which are shown for as long as the drag lasts.
     @Test func aDraggedPanelSnapsToItsGuideLines() throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         func event(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws -> NSEvent {
             try #require(NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -70,7 +77,7 @@ import Testing
     /// show the panel whole, and the abandoned transition must not hide it afterwards.
     @Test func showingAtRestAbandonsATransitionInProgress() async throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         let restingSize = panel.frame.size
         #expect(restingSize.width == 340 && restingSize.height > 80)
 
@@ -90,7 +97,7 @@ import Testing
     /// window is on screen (all but transparent), since animations only run there.
     @Test func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         window.alphaValue = 0.02
         window.orderBack(nil)
         try await Task.sleep(for: .milliseconds(200))
@@ -119,7 +126,7 @@ import Testing
     /// moment, so the top edge stays exactly where it is and nothing slides inside.
     @Test func thePanelAndItsGlassResizeAsOne() async throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         window.alphaValue = 0.02
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(200))
@@ -145,7 +152,7 @@ import Testing
     /// the panel: at every moment of the animation it is where the panel is drawn.
     @Test func theAppListFollowsThePanelAsItResizes() async throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         window.alphaValue = 0.02
         window.orderFrontRegardless()
         let buttons = panel.descendants(ofType: NSButton.self)
@@ -182,7 +189,7 @@ import Testing
     /// right edge. Measured on rendered pixels, since a symbol's frame includes padding.
     @Test func collapseSymbolIsEquallyFarFromTopAndRight() throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
         let button = try #require(panel.descendants(ofType: NSButton.self).first { $0.image?.accessibilityDescription == "Collapse" })
@@ -218,7 +225,7 @@ import Testing
     /// bottom edge while the panel is compact.
     @Test func filterButtonsHaveEqualLeftAndBottomPadding() throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
         let buttons = panel.descendants(ofType: NSButton.self).filter { ["Apps", "Starred"].contains($0.title) }
@@ -238,7 +245,7 @@ import Testing
     /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
     @Test func theIndexingLineStandsBelowTheResults() async throws {
         let (panel, window) = try makePanel()
-        defer { window.close() }
+        defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         field.stringValue = "budget"
@@ -320,8 +327,7 @@ import Testing
     /// picture fits the query are made here. Images go to the preview folder when one is given.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil))
     func picturesThatMatchStandAmongTheResults() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let model = PictureModel.standard
         let encoder = PictureEncoder(
@@ -371,7 +377,7 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: screens.count, byteCount: 0)
 
         let (panel, window) = try makePanel(library: library, pictureEncoder: encoder)
-        defer { window.close() }
+        defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         field.stringValue = query

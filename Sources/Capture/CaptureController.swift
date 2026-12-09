@@ -16,6 +16,9 @@ final class CaptureController {
         case needsPermission
         /// Capture is wanted and allowed, but it could not start or frames cannot be stored.
         case failed
+        /// Capture is wanted, but the displays are asleep and show nothing. It starts again
+        /// when they wake.
+        case displaysAsleep
     }
 
     private(set) var state: State = .paused {
@@ -65,8 +68,10 @@ final class CaptureController {
             MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
         }
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+            }
         }
     }
 
@@ -156,6 +161,15 @@ final class CaptureController {
             await pipeline.seal()
             isTakingImages = false
             state = .paused
+            return
+        }
+        // Displays that sleep show nothing and the window server lends no image of them, so
+        // capture waits for them to wake instead of failing and trying again.
+        guard !SessionStateSource.areDisplaysAsleep else {
+            await recorder.stop()
+            await pipeline.seal()
+            isTakingImages = false
+            state = .displaysAsleep
             return
         }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {

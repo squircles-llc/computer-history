@@ -3,7 +3,7 @@ import CryptoKit
 import Testing
 @testable import App
 
-struct ModelStatusViewTests {
+@Suite(.temporaryFolder) @MainActor struct ModelStatusViewTests {
     private func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
 
     private func parts(of view: ModelStatusView) throws -> (note: NSTextField, button: NSButton) {
@@ -13,8 +13,7 @@ struct ModelStatusViewTests {
     /// What the row in Settings says in each state a store can be in. Images go to the
     /// preview folder when one is given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
     @Test func theRowSaysWhatIsTrueOfTheModel() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "ModelStatusViewTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "ModelStatusViewTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let server = try await TestHTTPServer()
         defer { server.stop() }

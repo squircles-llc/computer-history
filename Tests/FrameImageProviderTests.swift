@@ -2,12 +2,11 @@ import Foundation
 import Testing
 @testable import App
 
-@Suite struct FrameImageProviderTests {
+@Suite(.temporaryFolder) struct FrameImageProviderTests {
     /// The chunk being recorded grows after the timeline first reads it, and its newest
     /// frames are what a user scrolling back a little from "Now" asks for.
     @Test func framesAddedAfterAChunkWasFirstReadAreShown() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "FrameImageProviderTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "FrameImageProviderTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let path = "chunk.mov"
         let writer = try ChunkWriter(url: location.chunkURL(relativePath: path), width: 1920, height: 1080)

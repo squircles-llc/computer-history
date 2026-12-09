@@ -12,11 +12,26 @@ import OSLog
 /// answered by removing the folder and making the index again. While many passages are
 /// being added, as when the index is made again, answers do not wait: they come from the
 /// passages added so far, and `progress` says how far that is.
+///
+/// Every call into the engine runs on `engineThread`. The engine waits on threads of its
+/// own, which run at the default quality of service; calls made from a task would be raised
+/// to the priority of a search that awaits them and wait on those threads from above.
 actor WordIndex {
     /// The engine reported a failure. The index is made again at its next use.
     nonisolated struct Failure: Error {}
     /// Another process has the index open.
     nonisolated struct InUse: Error {}
+    /// The index was given up after a failure while the work was under way.
+    nonisolated struct GivenUp: Error {}
+
+    /// An open index. The engine may be used from any thread.
+    private nonisolated struct Engine: @unchecked Sendable {
+        let pointer: OpaquePointer
+    }
+
+    /// The thread that every call into the engine runs on, at the quality of service of the
+    /// engine's own threads.
+    private static let engineThread = EngineThread(name: "Word index", qualityOfService: .default)
 
     /// What an index holds of the library, to tell when the library has moved on.
     nonisolated struct Marks: Sendable, Equatable {
@@ -39,7 +54,8 @@ actor WordIndex {
     private static let commitInterval = 20_000
 
     private let directory: URL
-    private var handle: OpaquePointer?
+    private var engine: Engine?
+    private var opening: Task<Engine, any Error>?
     /// `nil` until the index was compared with the library once.
     private var marks: Marks?
     private var update: Task<Void, any Error>?
@@ -52,7 +68,7 @@ actor WordIndex {
     }
 
     isolated deinit {
-        if let handle { word_index_close(handle) }
+        if let engine { Self.engineThread.submit { word_index_close(engine.pointer) } }
     }
 
     /// The passages that hold any of the words, best first by BM25: a rare word counts for
@@ -61,10 +77,10 @@ actor WordIndex {
     /// that begins with it, so results appear while it is typed.
     func passages(rankedBy terms: [String], limit: Int, in library: Library) async throws -> [Int64] {
         try await prepareToAnswer(from: library)
-        return try guarding {
-            let words = Array(terms.joined(separator: " ").utf8)
+        let words = Array(terms.joined(separator: " ").utf8)
+        return try await guarding { index in
             var found = [UInt64](repeating: 0, count: limit)
-            let count = word_index_search(try open(), words, words.count, true, &found, limit)
+            let count = word_index_search(index, words, words.count, true, &found, limit)
             guard count >= 0 else { throw Failure() }
             return found.prefix(Int(count)).map(Int64.init)
         }
@@ -74,11 +90,11 @@ actor WordIndex {
     func passages(holding term: String, asPrefix: Bool, among passageIDs: [Int64], in library: Library) async throws -> Set<Int64> {
         guard !passageIDs.isEmpty else { return [] }
         try await prepareToAnswer(from: library)
-        return try guarding {
-            let word = Array(term.utf8)
-            let among = passageIDs.map(UInt64.init)
+        let word = Array(term.utf8)
+        let among = passageIDs.map(UInt64.init)
+        return try await guarding { index in
             var found = [UInt64](repeating: 0, count: among.count)
-            let count = word_index_holding(try open(), word, word.count, asPrefix, among, among.count, &found)
+            let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
             guard count >= 0 else { throw Failure() }
             return Set(found.prefix(Int(count)).map(Int64.init))
         }
@@ -115,7 +131,7 @@ actor WordIndex {
         guard current != marks else { return }
         defer { progress = nil }
         do {
-            let handle = try open()
+            let engine = try await open()
             var lastIdentifier = current.lastIdentifier
             if let marks, marks.removalCount == current.removalCount {
                 // Identifiers only rise, so what is new is what lies above the last one held.
@@ -126,25 +142,27 @@ actor WordIndex {
                     if passages.count == Self.batchSize, progress == nil {
                         progress = Progress(addedCount: added, totalCount: added + (try await library.passageCount(after: last)))
                     }
-                    guard let highest = try add(passages, to: handle, countingFrom: &added) else { break }
+                    guard let highest = try await add(passages, to: engine, countingFrom: &added) else { break }
                     last = highest
                 }
                 lastIdentifier = max(lastIdentifier, last)
             } else {
-                lastIdentifier = max(lastIdentifier, try await reconcile(handle, with: library))
+                lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library))
             }
-            guard word_index_commit(handle) == 0 else { throw Failure() }
+            try await run(on: engine) { index in
+                guard word_index_commit(index) == 0 else { throw Failure() }
+            }
             marks = Marks(lastIdentifier: lastIdentifier, removalCount: current.removalCount)
         } catch let failure as Failure {
-            discard()
+            await discard()
             throw failure
         }
     }
 
     /// Compares the identifiers in the index with the library's, removes what the library
     /// no longer has and adds what the index lacks. Returns the highest identifier seen.
-    private func reconcile(_ handle: OpaquePointer, with library: Library) async throws -> Int64 {
-        let indexed = try identifiers(in: handle).sorted()
+    private func reconcile(_ engine: Engine, with library: Library) async throws -> Int64 {
+        let indexed = try await identifiers(in: engine).sorted()
         var place = 0
         var extra: [UInt64] = []
         var missing: [Int64] = []
@@ -167,13 +185,15 @@ actor WordIndex {
         }
         extra += indexed[place...].map(UInt64.init)
         if !extra.isEmpty {
-            guard word_index_remove(handle, extra, extra.count) == 0 else { throw Failure() }
+            try await run(on: engine) { [extra] index in
+                guard word_index_remove(index, extra, extra.count) == 0 else { throw Failure() }
+            }
         }
         var added = 0
         if missing.count > Self.batchSize { progress = Progress(addedCount: 0, totalCount: missing.count) }
         for start in stride(from: 0, to: missing.count, by: Self.batchSize) {
             let passages = try await library.passages(identifiers: Array(missing[start..<min(start + Self.batchSize, missing.count)]))
-            _ = try add(passages, to: handle, countingFrom: &added)
+            _ = try await add(passages, to: engine, countingFrom: &added)
         }
         if !extra.isEmpty || !missing.isEmpty {
             logger.info("Reconciled the word index: \(missing.count) passages added, \(extra.count) removed")
@@ -182,60 +202,90 @@ actor WordIndex {
     }
 
     /// Adds passages and returns the identifier of the last, or `nil` when there are none.
-    private func add(_ passages: [(id: Int64, text: String)], to handle: OpaquePointer, countingFrom added: inout Int) throws -> Int64? {
-        for passage in passages {
-            let text = Array(passage.text.utf8)
-            guard word_index_add(handle, UInt64(passage.id), text, text.count) == 0 else { throw Failure() }
-            added += 1
-            progress?.addedCount = added
-            if added.isMultiple(of: Self.commitInterval) {
-                guard word_index_commit(handle) == 0 else { throw Failure() }
+    private func add(_ passages: [(id: Int64, text: String)], to engine: Engine, countingFrom added: inout Int) async throws -> Int64? {
+        guard let last = passages.last?.id else { return nil }
+        let texts = passages.map { (id: UInt64($0.id), text: Array($0.text.utf8)) }
+        let first = added
+        try await run(on: engine) { index in
+            for (offset, passage) in texts.enumerated() {
+                guard word_index_add(index, passage.id, passage.text, passage.text.count) == 0 else { throw Failure() }
+                if (first + offset + 1).isMultiple(of: Self.commitInterval) {
+                    guard word_index_commit(index) == 0 else { throw Failure() }
+                }
             }
         }
-        return passages.last?.id
+        added += passages.count
+        progress?.addedCount = added
+        return last
     }
 
-    private func identifiers(in handle: OpaquePointer) throws -> [Int64] {
-        let count = word_index_count(handle)
-        guard count >= 0 else { throw Failure() }
-        var found = [UInt64](repeating: 0, count: Int(count))
-        guard word_index_identifiers(handle, &found, found.count) == count else { throw Failure() }
-        return found.map(Int64.init)
-    }
-
-    private func open() throws -> OpaquePointer {
-        if let handle { return handle }
-        let path = directory.path(percentEncoded: false)
-        var isInUse = false
-        if let opened = word_index_open(path, &isInUse) {
-            handle = opened
-            return opened
+    private func identifiers(in engine: Engine) async throws -> [Int64] {
+        try await run(on: engine) { index in
+            let count = word_index_count(index)
+            guard count >= 0 else { throw Failure() }
+            var found = [UInt64](repeating: 0, count: Int(count))
+            guard word_index_identifiers(index, &found, found.count) == count else { throw Failure() }
+            return found.map(Int64.init)
         }
+    }
+
+    private func open() async throws -> Engine {
+        if let engine { return engine }
+        // Opening waits on the engine's thread, and the index may be opened only once.
+        if let opening { return try await opening.value }
+        let task = Task { try await Self.open(at: directory, logger: logger) }
+        opening = task
+        defer { opening = nil }
+        let opened = try await task.value
+        engine = opened
+        return opened
+    }
+
+    private static func open(at directory: URL, logger: Logger) async throws -> Engine {
+        let path = directory.path(percentEncoded: false)
+        let (opened, isInUse) = try await engineThread.run {
+            var isInUse = false
+            let opened = word_index_open(path, &isInUse).map(Engine.init)
+            return (opened, isInUse)
+        }
+        if let opened { return opened }
         // The index of a library that another process has open is that process's to keep.
         guard !isInUse else { throw InUse() }
         // Another design, or damage: the index is made again from the passages.
         logger.notice("The word index could not be opened and is made again")
         try? FileManager.default.removeItem(at: directory)
-        guard let made = word_index_open(path, &isInUse) else { throw Failure() }
-        handle = made
+        let made = try await engineThread.run {
+            var isInUse = false
+            return word_index_open(path, &isInUse).map(Engine.init)
+        }
+        guard let made else { throw Failure() }
         return made
+    }
+
+    /// Runs a use of the engine on its thread. An engine that was given up in the meantime
+    /// is closed, or is about to be, and is not used.
+    private func run<T: Sendable>(on engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
+        guard engine.pointer == self.engine?.pointer else { throw GivenUp() }
+        return try await Self.engineThread.run { try use(engine.pointer) }
     }
 
     /// Runs a use of the engine; when it fails, the index is given up so that the next use
     /// makes it again.
-    private func guarding<T>(_ body: () throws -> T) throws -> T {
+    private func guarding<T: Sendable>(_ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
         do {
-            return try body()
+            return try await run(on: try await open(), use)
         } catch let failure as Failure {
-            discard()
+            await discard()
             throw failure
         }
     }
 
-    private func discard() {
+    private func discard() async {
         logger.error("The word index failed and will be made again")
-        if let handle { word_index_close(handle) }
-        handle = nil
+        if let engine {
+            self.engine = nil
+            _ = try? await Self.engineThread.run { word_index_close(engine.pointer) }
+        }
         marks = nil
         try? FileManager.default.removeItem(at: directory)
     }

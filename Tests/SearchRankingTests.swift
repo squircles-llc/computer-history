@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import App
 
+@Suite(.temporaryFolder)
 struct SearchRankingTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
@@ -12,7 +13,7 @@ struct SearchRankingTests {
 
     /// A library with one sealed chunk, ready for frames.
     private func makeLibrary() async throws -> (Library, URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SearchRankingTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "SearchRankingTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
@@ -48,8 +49,7 @@ struct SearchRankingTests {
     }
 
     @Test func aWindowIsFoundByItsTitleAndTextInFrontComesBeforeTextBehind() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         let filler = "lorem ipsum dolor sit amet"
         // Oldest first, so recency would give the opposite order. Sizes differ so that no
         // result is taken for a look-alike of another.
@@ -71,8 +71,7 @@ struct SearchRankingTests {
     }
 
     @Test func lookAlikesAreDroppedFromTextResultsOnly() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         let window = CGRect(x: 0, y: 0, width: 1, height: 1)
         // The same line at another place, an hour later in another window: same size.
         try await record(1, in: library, minutes: 0, title: "One", content: FrameContent(lines: [
@@ -101,8 +100,7 @@ struct SearchRankingTests {
 
     /// A star marks a time. Its result is that time, showing the frame on screen then.
     @Test func aStarIsAMomentShownByTheFrameOfItsTime() async throws {
-        let (library, folder) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let (library, _) = try await makeLibrary()
         try await record(1, in: library, minutes: 1, title: "One", content: FrameContent(lines: [line("first", y: 0.1, width: 0.2)]))
         try await record(2, in: library, minutes: 2, title: "Two", content: FrameContent(lines: [line("second", y: 0.1, width: 0.2)]))
         let moment = start.addingTimeInterval(90)

@@ -6,7 +6,7 @@ import Testing
 /// Runs the real picture models when `TEST_RUNNER_PICTURE_MODEL_DIRECTORY` names the folder
 /// of installed ones (`Models/<identifier>` in the library's folder); the models are too
 /// large to keep with the tests.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil), .temporaryFolder)
 struct PictureModelTests {
     private let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
 
@@ -43,8 +43,7 @@ struct PictureModelTests {
     }
 
     @Test func aScreenIsFoundByWordsForWhatItShows() async throws {
-        let libraryDirectory = FileManager.default.temporaryDirectory.appending(path: "PictureModelTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: libraryDirectory) }
+        let libraryDirectory = TemporaryFolder.current.appending(path: "PictureModelTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: libraryDirectory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))

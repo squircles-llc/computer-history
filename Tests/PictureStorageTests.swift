@@ -5,12 +5,13 @@ import Testing
 
 /// Pictures in the library: each kept once, where each frame shows it, and what goes when
 /// frames go.
+@Suite(.temporaryFolder)
 struct PictureStorageTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     private func makeLibrary() async throws -> (Library, URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "PictureStorageTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "PictureStorageTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         for chunk in [Int64(1), 2] {
             let date = start.addingTimeInterval(Double(chunk - 1) * 3600)
@@ -28,8 +29,7 @@ struct PictureStorageTests {
     private func vector(_ values: [Float]) -> Data { PictureIndex.stored(values) }
 
     @Test func aPictureIsStoredOnceForTheFramesThatShowIt() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         try await library.preparePictures(forModel: "a")
         for id in [Int64(1), 2] { try await insertFrame(id, chunk: 1, in: library) }
         try await insertFrame(3, chunk: 2, in: library)
@@ -64,8 +64,7 @@ struct PictureStorageTests {
     }
 
     @Test func picturesGoWithTheirLastFrameAndWithTheirModel() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         try await library.preparePictures(forModel: "a")
         try await insertFrame(1, chunk: 1, in: library)
         try await insertFrame(2, chunk: 2, in: library)

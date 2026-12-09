@@ -63,7 +63,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Capture
 
-- The lock screen and the login window are recorded.
+- The lock screen and the login window are recorded. While the displays sleep nothing is taken; capture starts again when they wake.
 - Recording does not silence notifications.
 - While recording, the menu bar's screen-capture indicator is on steadily; it does not blink with each image.
 - Frames show no pointer.
@@ -102,7 +102,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - A permission that is missing is recorded as a stretch in which its source was not available.
 - The text of the window in front is recorded from what the app tells assistive software, where the app tells it. It is stored once however long it stays the same, and a small change stores only what changed.
 - The text that is selected is recorded for as long as it stays selected.
-- Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key.
+- Clicks, drags, shortcuts, typed text and what is copied are recorded with their time. Typed text is stored as bursts of what was typed, not key by key. What is done in this app's own windows and on its menu bar item is not recorded.
 - Passwords are not recorded: nothing typed into a password field or while secure input is on, and nothing a password manager marks as concealed on the pasteboard. What looks like a secret in typed or copied text is replaced by "[redacted]" before it is stored.
 - Typed text and the clipboard can each be turned off.
 - Which microphones were recorded is recorded, and so is each stretch in which sound was not: Audio Capture off, no microphone, a permission missing, the microphones left out for an excluded app (which is not named). A stretch without sound is not a pause on the timeline.

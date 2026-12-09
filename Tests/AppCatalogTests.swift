@@ -2,9 +2,9 @@ import AppKit
 import Testing
 @testable import App
 
-@Suite @MainActor struct AppCatalogTests {
+@Suite(.temporaryFolder) @MainActor struct AppCatalogTests {
     private func makeLibrary(recording bundleIDs: [String]) async throws -> Library {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         for (index, bundleID) in bundleIDs.enumerated() {
             try await library.insert(frontWindow(

@@ -42,9 +42,10 @@ One process. Capture, encoding and recognition run on background actors at utili
 
 ## Concurrency model
 
-- Default isolation is the main actor (`SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`), so interface code needs no annotations.
+- Default isolation is the main actor (`SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`), so interface code needs no annotations. The unit tests default to `nonisolated`, so that each suite runs where the code it tests runs; suites of interface code say `@MainActor`.
 - Background types are explicit: `actor Library`, `actor CapturePipeline`, `actor TextIndexer`, `actor ScreenRecorder`, `actor SemanticIndex`, `actor WordIndex`, `actor TextEmbedder`, `actor PictureEncoder`, `actor PictureIndexer`, `actor PictureSearch`, `actor ActivityRecorder`, `actor SoundRecorder`, `actor SpeechIndexer`, and `nonisolated` value types. `VectorStore` is a `nonisolated` class that is not `Sendable`: `SemanticIndex` owns it and nothing else touches it.
 - Pixel buffers cross actors as `CVReadOnlyPixelBuffer`, which is `Sendable`.
+- `WordIndex` makes every call into its engine on `EngineThread`, a thread of its own at the default quality of service, outside any task. The engine waits on threads it makes for itself, which run at the default class; a call made from a task would be raised to the priority of the search awaiting it and would wait on those threads from above.
 - Ordered background work goes through a single `AsyncStream` of commands consumed by one task, which rules out interleaving. `CapturePipeline` (samples and seal requests), `TextIndexer`, `PictureIndexer`, `ActivityRecorder`, `SoundRecorder` and `SpeechIndexer` work this way, so library rows are always written in a consistent order.
 
 ## Capture

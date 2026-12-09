@@ -4,8 +4,9 @@ import AppKit
 /// happens to the `InputEventRecorder`.
 ///
 /// Mouse events arrive without any permission; key events arrive once the user has
-/// allowed Accessibility. Events of this app's own windows do not arrive at all, which
-/// suits: what is done in the timeline is not part of the record.
+/// allowed Accessibility. What is done in this app's own windows is not part of the record:
+/// events sent to them do not arrive at all, and a press on its menu bar item, which does
+/// arrive, is left out.
 final class InputEventMonitor {
     private let recorder: InputEventRecorder
     private var monitors: [Any] = []
@@ -28,6 +29,10 @@ final class InputEventMonitor {
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             guard let self, let input = Self.input(from: event) else { return }
+            switch input {
+            case .mouseDown, .mouseUp: guard !Self.isOwnWindow(at: NSEvent.mouseLocation) else { return }
+            default: break
+            }
             let date = Date()
             Task { await self.recorder.handle(input, at: date) }
         }) {
@@ -77,6 +82,17 @@ final class InputEventMonitor {
         default:
             return nil
         }
+    }
+
+    /// Whether a point of the screen (bottom-left origin) is over one of this app's own
+    /// windows. Asking the Accessibility API what is under such a point would ask this app
+    /// itself, and AppKit answers that only on the main thread.
+    static func isOwnWindow(at point: NSPoint) -> Bool {
+        if NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)) != nil { return true }
+        // The menu bar item's window is shown by the system, and the window list does not
+        // find it at its place; it stands above every ordinary window, as do the app's
+        // other windows at its level or higher.
+        return NSApp.windows.contains { $0.isVisible && $0.level >= .statusBar && $0.frame.contains(point) }
     }
 
     private static func button(of event: NSEvent) -> InputEvent.MouseButton {

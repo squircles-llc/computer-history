@@ -5,9 +5,9 @@ import Testing
 
 /// What was heard, in the library: sounds, the speech written down from them, and how both
 /// are found, kept and deleted.
-@Suite struct SpeechTests {
+@Suite(.temporaryFolder) struct SpeechTests {
     private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SpeechTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "SpeechTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         return (try Library(location: location), location)
     }
@@ -25,8 +25,7 @@ import Testing
     }
 
     @Test func heardSpeechIsFoundAndReplaced() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         try await insertFrame(in: library)
         let sound = try await library.beginSound(at: start.addingTimeInterval(10))
         #expect(try await library.unendedSounds().map(\.id) == [sound.id])
@@ -64,7 +63,6 @@ import Testing
 
     @Test func soundsGoWithTheRecordingsTheyBelongTo() async throws {
         let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
         let old = try await library.beginSound(at: start)
         let oldURL = location.soundURL(relativePath: old.relativePath)
         try FileManager.default.createDirectory(at: oldURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -113,7 +111,6 @@ import Testing
 
     @Test func theIndexerWritesDownSoundsAndLeavesOutLoops() async throws {
         let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
         let rate = SoundTrack.sampleRate
         func record(_ seconds: [Bool], track: SoundTrack) async throws {
             let sound = try await library.beginSound(at: start)
@@ -157,8 +154,7 @@ import Testing
         let directory = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MODEL_DIRECTORY"]))
         let manifest = try String(contentsOf: URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MANIFEST"])), encoding: .utf8)
         let output = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_OUTPUT"]))
-        let folder = FileManager.default.temporaryDirectory.appending(path: "SpeechTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = TemporaryFolder.current.appending(path: "SpeechTests-\(UUID().uuidString)")
         let engines = try await SpeechIndexer.loadStandardEngines(directory)
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let results = try FileHandle(forWritingTo: output)

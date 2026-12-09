@@ -3,6 +3,7 @@ import Testing
 @testable import App
 
 /// The store of the passages' vectors: what a search finds in it, and what it keeps.
+@Suite(.temporaryFolder)
 struct VectorStoreTests {
     /// Numbers that are the same at every run.
     private struct Generator: RandomNumberGenerator {
@@ -17,7 +18,7 @@ struct VectorStoreTests {
     }
 
     private func makeFolder() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "VectorStoreTests-\(UUID().uuidString)")
+        TemporaryFolder.current.appending(path: "VectorStoreTests-\(UUID().uuidString)")
     }
 
     private func unitVector(dimension: Int, using generator: inout Generator) -> [Float] {
@@ -53,7 +54,6 @@ struct VectorStoreTests {
 
     @Test func theScanFindsWhatAComparisonWithEveryVectorFinds() throws {
         let folder = makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
         var generator = Generator(state: 0x2545_F491_4F6C_DD1D)
         let dimension = 768
         let centers = (0..<12).map { _ in unitVector(dimension: dimension, using: &generator) }
@@ -83,7 +83,6 @@ struct VectorStoreTests {
 
     @Test func aSmallDimensionAndRelatednessRules() throws {
         let folder = makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
         /// A unit vector along one axis, tilted toward the next by `tilt`.
         func vector(axis: Int, tilt: Float = 0) -> [Float] {
             var values = [Float](repeating: 0, count: 8)
@@ -109,7 +108,6 @@ struct VectorStoreTests {
 
     @Test func vectorsStayAcrossAdditionsRemovalsAndReopening() throws {
         let folder = makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
         var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
         let vectors = (1...40).map { (passageID: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
         func nearestToEach(in store: VectorStore) -> [Int64] {
@@ -143,7 +141,6 @@ struct VectorStoreTests {
 
     @Test func aTornWriteCostsOnlyTheVectorsItTouched() throws {
         let folder = makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
         var generator = Generator(state: 0xD1B5_4A32_D192_ED03)
         let vectors = (1...30).map { (passageID: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
         func write(_ bytes: Data, to name: String, at offset: UInt64) throws {
@@ -198,7 +195,6 @@ struct VectorStoreTests {
 
     @Test func theScanOfBitsFindsNearlyAllOfTheNearest() throws {
         let folder = makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
         var generator = Generator(state: 0x94D0_49BB_1331_11EB)
         let dimension = 768
         let rowCount = 3000

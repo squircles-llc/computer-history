@@ -5,7 +5,7 @@ import Testing
 @testable import App
 
 /// Downloads from a server in the test process, which fails in the ways a real one can.
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(2)), .temporaryFolder)
 nonisolated struct ModelDownloaderTests {
     /// A server with two files, a folder to download into, and a downloader that does not
     /// really wait between tries but notes how long it was asked to wait.
@@ -18,7 +18,7 @@ nonisolated struct ModelDownloaderTests {
 
         init() async throws {
             server = try await TestHTTPServer()
-            directory = FileManager.default.temporaryDirectory.appending(path: "ModelDownloaderTests-\(UUID().uuidString)")
+            directory = TemporaryFolder.current.appending(path: "ModelDownloaderTests-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var generator = SystemRandomNumberGenerator()
             weights = Data((0..<300_000).map { _ in UInt8.random(in: 0...255, using: &generator) })
@@ -28,7 +28,6 @@ nonisolated struct ModelDownloaderTests {
 
         deinit {
             server.stop()
-            try? FileManager.default.removeItem(at: directory)
         }
 
         var staging: URL { directory.appending(path: "staging") }

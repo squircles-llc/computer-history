@@ -77,7 +77,7 @@ final class FrameView: NSView {
 
     /// The size at which an image is shown: the size it had on its display, in points,
     /// made smaller in proportion where that does not fit. It is never enlarged.
-    static func fittedSize(pixelWidth: Int, pixelHeight: Int, scale: Double, in available: CGSize) -> CGSize {
+    nonisolated static func fittedSize(pixelWidth: Int, pixelHeight: Int, scale: Double, in available: CGSize) -> CGSize {
         guard pixelWidth > 0, pixelHeight > 0, scale > 0 else { return available }
         let natural = CGSize(width: CGFloat(pixelWidth) / scale, height: CGFloat(pixelHeight) / scale)
         let factor = min(1, available.width / natural.width, available.height / natural.height)

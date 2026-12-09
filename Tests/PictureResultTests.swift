@@ -4,6 +4,7 @@ import Testing
 @testable import App
 
 /// How pictures that match a query join the results found by text.
+@Suite(.temporaryFolder)
 struct PictureResultTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private let box = CGRect(x: 0.2, y: 0.2, width: 0.3, height: 0.3)
@@ -63,7 +64,7 @@ struct PictureResultTests {
 
     /// A library with three screens; the first two mention "harbor".
     private func makeLibrary() async throws -> (Library, URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "PictureResultTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "PictureResultTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
@@ -86,8 +87,7 @@ struct PictureResultTests {
     }
 
     @Test func surePicturesJoinTheResultsAndUncertainOnesFollow() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         func match(_ id: Int64, frame frameID: Int64, probability: Float) async throws -> PictureMatch {
             let frame = try #require(try await library.frame(id: frameID))
             return PictureMatch(pictureID: id, cosine: probability, probability: probability, appearances: [PictureAppearance(frame: frame, box: box)])

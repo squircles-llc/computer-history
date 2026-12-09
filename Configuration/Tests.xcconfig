@@ -11,3 +11,6 @@ BUNDLE_LOADER = $(TEST_HOST)
 // App.xcconfig, which settings of another target cannot read.
 TEST_HOST = $(BUILT_PRODUCTS_DIR)/Computer History.app/Contents/MacOS/Computer History
 TEST_HOST[config=Debug] = $(BUILT_PRODUCTS_DIR)/Computer History Debug.app/Contents/MacOS/Computer History Debug
+// Each suite runs where the code it tests runs: suites of interface code say @MainActor, and
+// the rest run off the main thread, as the app's capture, sound and library work does.
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated

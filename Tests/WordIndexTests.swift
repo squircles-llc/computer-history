@@ -4,6 +4,7 @@ import Testing
 @testable import App
 
 /// The index of the passages' words: what it finds, and how it follows the library.
+@Suite(.temporaryFolder)
 struct WordIndexTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
@@ -34,8 +35,7 @@ struct WordIndexTests {
     }
 
     @Test func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let library = try await makeLibrary(in: directory)
         try await record(1, in: library, minutes: 0, lines: ["Three zeppelins were moored", "over the harbour"])
         try await record(2, in: library, minutes: 10, lines: ["Café menu", "Crème brûlée"])
@@ -63,8 +63,7 @@ struct WordIndexTests {
     }
 
     @Test func textWithoutSpacesAndPartsOfIdentifiersAreFound() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let library = try await makeLibrary(in: directory)
         try await record(1, in: library, minutes: 0, lines: ["天鹅座分子云复合体是银河系中的巨大分子云"])
         try await record(2, in: library, minutes: 10, lines: ["東京タワーの近くに住んでいます"])
@@ -106,8 +105,7 @@ struct WordIndexTests {
     }
 
     @Test func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         do {
             let library = try await makeLibrary(in: directory)
@@ -158,8 +156,7 @@ struct WordIndexTests {
     }
 
     @Test func aLongAdditionDoesNotHoldSearchesAndEndsComplete() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WordIndexTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         do {
             let library = try await makeLibrary(in: directory)
             for id in 1...Int64(2_500) {

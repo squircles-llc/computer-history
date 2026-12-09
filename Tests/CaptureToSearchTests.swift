@@ -3,16 +3,15 @@ import Testing
 @testable import App
 
 /// Exercises the path from a captured sample to a search result, without the screen.
-@Suite struct CaptureToSearchTests {
+@Suite(.temporaryFolder) struct CaptureToSearchTests {
     private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         return (try Library(location: location), location)
     }
 
     @Test func recordedFramesAreSearchableAndDecodable() async throws {
         let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
         let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
@@ -55,8 +54,7 @@ import Testing
     }
 
     @Test func identicalScreensShareOneContentRow() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
@@ -82,8 +80,7 @@ import Testing
     }
 
     @Test func purgeRemovesOldChunksAndTheirRows() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
@@ -100,11 +97,10 @@ import Testing
     }
 }
 
-@Suite struct FrontWindowTests {
+@Suite(.temporaryFolder) struct FrontWindowTests {
     /// Frames point to the span of the window that was in front, however far apart they are.
     @Test func framesPointToTheWindowInFront() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
@@ -126,8 +122,7 @@ import Testing
 
     /// A frame recorded with no window on record is still shown.
     @Test func aFrameWithoutAWindowIsShown() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let indexer = TextIndexer(library: library)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
@@ -141,7 +136,7 @@ import Testing
     }
 }
 
-@Suite struct TimelineLayoutTests {
+@Suite(.temporaryFolder) struct TimelineLayoutTests {
     private func window(_ id: Int64, _ bundleID: String, from start: TimeInterval, to end: TimeInterval) -> FrontWindowRecord {
         frontWindow(
             id: id, bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
@@ -203,10 +198,9 @@ import Testing
     }
 }
 
-@Suite struct LibraryDateQueryTests {
+@Suite(.temporaryFolder) struct LibraryDateQueryTests {
     @Test func activeHoursAreLocalHourStartsThatHaveFrames() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         // A zone that is not a whole number of hours from UTC, where naive bucketing fails.
         let zone = try #require(TimeZone(identifier: "Asia/Kolkata"))
@@ -231,7 +225,7 @@ import Testing
     }
 }
 
-@Suite struct TimelineScaleTests {
+@Suite(.temporaryFolder) struct TimelineScaleTests {
     private let zone = TimeZone(identifier: "America/Los_Angeles")!
     private let start = Date(timeIntervalSince1970: 1_796_000_000)
 

@@ -5,6 +5,7 @@ import Testing
 
 /// The notices of the open-source software in the app, as the build writes them and the About
 /// panel shows them.
+@Suite(.temporaryFolder)
 @MainActor
 struct AcknowledgmentsTests {
     @Test func theNoticesNameThePackagesAndCarryTheirTexts() {
@@ -27,7 +28,7 @@ struct AcknowledgmentsTests {
     /// A package as the listing finds it: a resolved pin, its checkout and the list of what
     /// was read.
     private struct Fixture {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Acknowledgments-\(UUID().uuidString)")
+        let folder = TemporaryFolder.current.appending(path: "Acknowledgments-\(UUID().uuidString)")
         var license = "Permission is hereby granted, free of charge, to any person.\n"
         var extraFiles: [String: String] = [:]
         var listed = true
@@ -93,7 +94,6 @@ struct AcknowledgmentsTests {
 
     @Test func aPackageThatWasReadIsListedWithItsText() throws {
         let fixture = Fixture()
-        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let result = try fixture.run()
         #expect(result.status == 0)
         #expect(result.output.contains(#""name": "Example""#))
@@ -104,7 +104,6 @@ struct AcknowledgmentsTests {
     @Test func aPackageThatWasNotReadFailsTheBuild() throws {
         var fixture = Fixture()
         fixture.listed = false
-        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let result = try fixture.run()
         #expect(result.status != 0)
         #expect(result.error.contains("not in Acknowledgments/packages.json"))
@@ -113,7 +112,6 @@ struct AcknowledgmentsTests {
     @Test func aLicenceTextThatChangedFailsTheBuild() throws {
         var fixture = Fixture()
         fixture.checksum = Fixture.sha256(of: "The text that was read.\n")
-        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let result = try fixture.run()
         #expect(result.status != 0)
         #expect(result.error.contains("not the text that was read"))
@@ -122,7 +120,6 @@ struct AcknowledgmentsTests {
     @Test func aLicenceFileNotListedFailsTheBuild() throws {
         var fixture = Fixture()
         fixture.extraFiles = ["ThirdPartyLicenses/other-LICENSE.md": "Other terms.\n"]
-        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let result = try fixture.run()
         #expect(result.status != 0)
         #expect(result.error.contains("ThirdPartyLicenses/other-LICENSE.md"))
@@ -131,7 +128,6 @@ struct AcknowledgmentsTests {
     @Test func aLicenceNotAcceptedFailsTheBuild() throws {
         var fixture = Fixture()
         fixture.licenseID = "GPL-3.0"
-        defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let result = try fixture.run()
         #expect(result.status != 0)
         #expect(result.error.contains("does not accept"))

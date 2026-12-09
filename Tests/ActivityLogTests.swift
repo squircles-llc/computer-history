@@ -4,7 +4,7 @@ import Testing
 
 /// The activity log's bookkeeping: readings into spans, and what is stored when the log
 /// stops, resumes or is paused.
-@Suite struct ActivityLogTests {
+@Suite(.temporaryFolder) struct ActivityLogTests {
     private struct Value: Encodable {
         let name: String
     }
@@ -17,7 +17,7 @@ import Testing
     }
 
     private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "ActivityTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "ActivityTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         return (try Library(location: location), location)
     }
@@ -39,8 +39,7 @@ import Testing
     }
 
     @Test func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         let source = Source()
         let recorder = ActivityRecorder(library: library, sources: [source], device: device)
 
@@ -61,8 +60,7 @@ import Testing
     }
 
     @Test func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
         let start = Date(timeIntervalSince1970: 1_000_000)
         _ = try await library.insert(SpanRecord(
@@ -83,8 +81,7 @@ import Testing
     }
 
     @Test func aPauseEndsEverySpanAndIsStoredAsOne() async throws {
-        let (library, location) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let (library, _) = try makeLibrary()
         let source = Source()
         source.readings = [StateReading(kind: "test", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")]
         let recorder = ActivityRecorder(library: library, sources: [source], device: device)

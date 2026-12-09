@@ -4,12 +4,13 @@ import Foundation
 import Testing
 @testable import App
 
+@Suite(.temporaryFolder)
 struct SemanticSearchTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
     /// A library with three screens: two mention "budget", one is about money in other words.
     private func makeLibrary() async throws -> (Library, URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
@@ -33,8 +34,7 @@ struct SemanticSearchTests {
     }
 
     @Test func relatedPassagesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _) = try await makeLibrary()
         let query = SearchQuery(text: "budget")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
 
@@ -65,8 +65,7 @@ struct SemanticSearchTests {
             "Terminal — zsh\ngit rebase --interactive origin/main",
             "Safari — Flights\nDeparture from Lisbon at noon, seat 14C",
         ]
-        let folder = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
         let index = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
         for (offset, passage) in passages.enumerated() {
             let vector = try await embedder.embed(passage, as: .passage)

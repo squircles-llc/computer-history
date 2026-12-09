@@ -1,10 +1,11 @@
+import AppKit
 import Carbon
 import Foundation
 import Testing
 @testable import App
 
 /// What becomes of the user's input in the activity log.
-@Suite struct InputEventTests {
+@Suite(.temporaryFolder) struct InputEventTests {
     private struct Log {
         let library: Library
         let location: LibraryLocation
@@ -18,7 +19,7 @@ import Testing
     }
 
     private func makeLog(frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false) async throws -> Log {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "InputEventTests-\(UUID().uuidString)")
+        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let library = try Library(location: location)
         let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"))
@@ -51,7 +52,6 @@ import Testing
 
     @Test func nothingTypedIsKeptWhileEntryIsSecure() async throws {
         let log = try await makeLog(isSecureEntry: true)
-        defer { try? FileManager.default.removeItem(at: log.location.directory) }
         await type("hunter2", into: log.input)
         await log.input.finishTyping()
         #expect(try await log.events().isEmpty)
@@ -59,7 +59,6 @@ import Testing
 
     @Test func typingIsOneEventWithDeletionsApplied() async throws {
         let log = try await makeLog()
-        defer { try? FileManager.default.removeItem(at: log.location.directory) }
         // A delete with nothing typed yet removes something that was there before.
         await log.input.handle(key("\u{7F}", code: kVK_Delete), at: start)
         await type("helo", into: log.input)
@@ -82,7 +81,6 @@ import Testing
 
     @Test func secretsAreReplacedBeforeStoring() async throws {
         let log = try await makeLog()
-        defer { try? FileManager.default.removeItem(at: log.location.directory) }
         await type("card 4242 4242 4242 4242 ok", into: log.input)
         await log.input.finishTyping()
         await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "token ghp_abcdefghijklmnopqrstuvwxyz0123456789"), at: start)
@@ -105,7 +103,6 @@ import Testing
 
     @Test func switchesAndExclusionsAreRespected() async throws {
         let log = try await makeLog(frontBundleID: "com.example.secret")
-        defer { try? FileManager.default.removeItem(at: log.location.directory) }
         // Typed text and the clipboard can each be switched off.
         await log.input.configure(recordsTypedText: false, recordsClipboard: false)
         await type("unseen", into: log.input)
@@ -124,7 +121,6 @@ import Testing
 
     @Test func aPressThatMovesIsADrag() async throws {
         let log = try await makeLog()
-        defer { try? FileManager.default.removeItem(at: log.location.directory) }
         // Far outside any display, so that nothing is under the pointer.
         let origin = CGPoint(x: -5000, y: -5000)
         await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: "⌥"), at: start)
@@ -138,7 +134,7 @@ import Testing
     }
 }
 
-@Suite struct SelectionTests {
+@Suite(.temporaryFolder) struct SelectionTests {
     @Test func aSelectionIsRecordedWithItsRole() throws {
         let reading = try #require(SelectionStateSource.reading(text: "the quarterly plan", role: "AXTextArea", subrole: nil, bundleID: "com.apple.TextEdit"))
         let value = try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data(reading.value.utf8))
@@ -161,5 +157,47 @@ import Testing
         let value = try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data(reading.value.utf8))
         #expect(value.text.count == SelectionStateSource.maximumLength)
         #expect(value.isTruncated == true)
+    }
+}
+
+/// A press over this app's own window, such as its menu bar item or its menus, is left out
+/// before anything asks what is under it.
+@Suite @MainActor struct OwnWindowTests {
+    @Test func aWindowOnTopIsKnownAsTheAppsOwn() async throws {
+        // Opaque, as a menu is: a window that is nearly transparent lets clicks through.
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 4, height: 4), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .screenSaver
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
+        // The window server places the window after the run loop has turned.
+        try #require(await waitUntil { InputEventMonitor.isOwnWindow(at: center) })
+        window.orderOut(nil)
+        #expect(await waitUntil { !InputEventMonitor.isOwnWindow(at: center) })
+    }
+
+    @Test func theMenuBarItemIsKnownAsTheAppsOwn() async throws {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        item.button?.image = NSImage(systemSymbolName: "circle", accessibilityDescription: nil)
+        // The menu bar places the item a while after it is made, longer while other tests run.
+        let isPlaced = await waitUntil {
+            guard let window = item.button?.window, window.isVisible, window.frame.height > 0 else { return false }
+            return NSScreen.screens.contains { $0.frame.contains(NSPoint(x: window.frame.midX, y: window.frame.midY)) }
+        }
+        try #require(isPlaced, "The menu bar did not place the item")
+        let window = try #require(item.button?.window)
+        #expect(InputEventMonitor.isOwnWindow(at: NSPoint(x: window.frame.midX, y: window.frame.midY)))
+    }
+
+    /// Whether the condition came true within 10 s.
+    private func waitUntil(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
     }
 }

@@ -3,7 +3,7 @@ import Testing
 @testable import App
 
 /// The text of windows, read from the accessibility tree and stored in blocks.
-@Suite struct WindowContentTests {
+@Suite(.temporaryFolder) struct WindowContentTests {
     @Test func anElementBecomesALineWithItsRoleAndText() {
         #expect(WindowContentReader.lines(role: "AXButton", subrole: nil, title: "Send", value: nil, description: "Send message", depth: 2)
             == ["  Button: Send | Send message"])
@@ -46,8 +46,7 @@ import Testing
     }
 
     @Test func aReadingAndItsPassagesAreStoredOnceAndGoWithTheirSpan() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowContentTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WindowContentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         func reading(_ texts: [String]) -> TextReading {
             TextReading(source: .accessibility, passages: texts.map { TextReading.Passage(part: .frontWindow, text: $0) })
@@ -90,14 +89,13 @@ import Testing
 }
 
 /// Search over the text of windows.
-@Suite struct WindowTextSearchTests {
+@Suite(.temporaryFolder) struct WindowTextSearchTests {
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
 
     /// A window is found by its title, by the address of its page and by its document,
     /// at the last frame it was in front, whatever the frame's own text says.
     @Test func aWindowIsFoundByItsAddressAndItsDocument() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
@@ -138,8 +136,7 @@ import Testing
     }
 
     @Test func textOfAWindowLeadsToTheMomentItWasThere() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = TemporaryFolder.current.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
         for id in [Int64(1), 2, 3] {

@@ -11,6 +11,8 @@ nonisolated final class SessionStateSource: StateSource {
 
     let kinds: Set<String> = [screenLockedKind, displaysAsleepKind, asleepKind]
 
+    static var areDisplaysAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
     /// Sleep cannot be read while it lasts, so it is kept from the system's announcements.
     private let sleepStart = Mutex<Date?>(nil)
 
@@ -28,7 +30,7 @@ nonisolated final class SessionStateSource: StateSource {
         if session?["CGSSessionScreenIsLocked"] as? Bool == true {
             readings.append(StateReading(kind: Self.screenLockedKind))
         }
-        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+        if Self.areDisplaysAsleep {
             readings.append(StateReading(kind: Self.displaysAsleepKind))
         }
         if let began = sleepStart.withLock({ $0 }) {
