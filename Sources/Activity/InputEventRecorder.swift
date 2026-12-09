@@ -18,7 +18,7 @@ actor InputEventRecorder {
     static let clipboardKind = "clipboardChanged"
 
     /// Typing that stops for this long is written.
-    private static let typingPause: Duration = .seconds(3)
+    private let typingPause: Duration
     /// A press that moves at least this far before the release is a drag.
     private static let dragDistance: CGFloat = 8
     /// Copied text beyond this length is cut; the event says so.
@@ -86,13 +86,15 @@ actor InputEventRecorder {
     private let systemWide = AXUIElementCreateSystemWide()
 
     init(
-        log: ActivityRecorder, isSecureEntry: (@Sendable () -> Bool)? = nil, frontBundleID: @escaping @Sendable () async -> String?
+        log: ActivityRecorder, isSecureEntry: (@Sendable () -> Bool)? = nil, typingPause: Duration = .seconds(3),
+        frontBundleID: @escaping @Sendable () async -> String?
     ) {
         self.log = log
+        self.typingPause = typingPause
         self.isSecureEntry = isSecureEntry
         self.frontBundleID = frontBundleID
         // Another app that is slow to answer must not hold up the events behind this one.
-        AXUIElementSetMessagingTimeout(systemWide, 0.1)
+        AccessibilityMessaging.prepare()
     }
 
     func configure(recordsTypedText: Bool, recordsClipboard: Bool) {
@@ -196,8 +198,8 @@ actor InputEventRecorder {
         }
         typing?.last = date
         typingTimeout?.cancel()
-        typingTimeout = Task { [weak self] in
-            try? await Task.sleep(for: Self.typingPause)
+        typingTimeout = Task { [weak self, typingPause] in
+            try? await Task.sleep(for: typingPause)
             guard !Task.isCancelled else { return }
             await self?.finishTyping()
         }

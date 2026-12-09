@@ -74,7 +74,6 @@ nonisolated final class WindowContentSource: StateSource {
     private func askToBuildTree(_ pid: pid_t) -> Bool {
         guard !askedProcesses.withLock({ $0.contains(pid) }) else { return false }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.1)
         let result = AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         // An app that is still starting does not answer yet; it is asked again next time.
         guard result != .cannotComplete else { return false }

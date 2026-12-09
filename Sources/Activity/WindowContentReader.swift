@@ -3,52 +3,109 @@ import Foundation
 
 /// Reads what the focused window of an app shows, from its accessibility tree, as lines
 /// of text. The app being read pays for each question, so a read has limits on time and
-/// on the number of elements.
+/// on the number of elements, and ends when the app stops answering.
+///
+/// The window is walked from its root: each element is asked what it says and what its
+/// children are. A web page is not walked. It is asked once for all of its elements, and
+/// those are asked what they say from several threads, which takes a half to a quarter of
+/// the time of a walk for the same lines. A page that does not know that question is walked.
 nonisolated struct WindowContentReader: Sendable {
     struct Content: Sendable, Equatable {
         var lines: [String]
         var elementCount: Int
-        /// Whether a limit ended the read before the whole tree was seen.
+        /// Whether the read ended before the whole tree was seen: at a limit, or because
+        /// the app stopped answering.
         var isTruncated: Bool
     }
 
     static let maximumElementCount = 20_000
     static let maximumDuration: TimeInterval = 2
     static let maximumCharacterCount = 1_000_000
-    private static let attributes = [
-        kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, kAXChildrenAttribute,
-    ]
+    /// How many elements of a page are asked for their attributes between two looks at the limits.
+    static let batchSize = 500
+    private static let webAreaRole = "AXWebArea"
+
+    private let tree = AccessibilityTree()
 
     func read(pid: pid_t) -> Content? {
-        let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.1)
-        var focused: AnyObject?
-        guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        guard let window = tree.focusedWindow(ofProcess: pid) else { return nil }
+        return Self.read(from: window, in: tree)
+    }
+
+    static func read<Tree: WindowContentTree>(from root: Tree.Element, in tree: Tree) -> Content {
         let start = Date()
         var content = Content(lines: [], elementCount: 0, isTruncated: false)
         var characterCount = 0
+        func isOverLimit() -> Bool {
+            content.elementCount >= maximumElementCount || characterCount >= maximumCharacterCount
+                || Date().timeIntervalSince(start) >= maximumDuration
+        }
+        func add(_ attributes: WindowContentAttributes<Tree.Element>, depth: Int) {
+            let lines = lines(
+                role: attributes.role, subrole: attributes.subrole, title: attributes.title, value: attributes.value,
+                description: attributes.description, depth: depth
+            )
+            characterCount += lines.reduce(0) { $0 + $1.count }
+            content.lines += lines
+        }
         // Depth first, so the lines come in the order the window is read.
-        var stack: [(element: AXUIElement, depth: Int)] = [(focused as! AXUIElement, 0)]
-        while let (element, depth) = stack.popLast() {
-            let isOverLimit = content.elementCount >= Self.maximumElementCount || characterCount >= Self.maximumCharacterCount
-                || Date().timeIntervalSince(start) >= Self.maximumDuration
-            if isOverLimit {
+        var stack: [(element: Tree.Element, depth: Int)] = [(root, 0)]
+        walk: while let (element, depth) = stack.popLast() {
+            guard !isOverLimit() else {
                 content.isTruncated = true
                 break
             }
             content.elementCount += 1
-            var values: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(element, Self.attributes as CFArray, [], &values) == .success,
-                  let values = values as? [AnyObject], values.count == 6 else { continue }
-            let lines = Self.lines(
-                role: values[0] as? String, subrole: values[1] as? String, title: values[2] as? String,
-                value: values[3] as? String, description: values[4] as? String, depth: depth
-            )
-            characterCount += lines.reduce(0) { $0 + $1.count }
-            content.lines += lines
-            if let children = values[5] as? [AXUIElement] {
-                stack.append(contentsOf: children.reversed().map { ($0, depth + 1) })
+            let attributes: WindowContentAttributes<Tree.Element>
+            switch tree.attributes(ofEach: [element], with: .children).first {
+            case .value(let value): attributes = value
+            case .notAnswering:
+                content.isTruncated = true
+                break walk
+            case .none?, nil: continue
+            }
+            add(attributes, depth: depth)
+            guard attributes.role == webAreaRole else {
+                stack.append(contentsOf: attributes.children.reversed().map { ($0, depth + 1) })
+                continue
+            }
+            var inside: [Tree.Element]
+            switch tree.descendants(ofWebArea: element) {
+            case .value(let found): inside = found
+            case .notAnswering:
+                content.isTruncated = true
+                break walk
+            case .none:
+                stack.append(contentsOf: attributes.children.reversed().map { ($0, depth + 1) })
+                continue
+            }
+            if inside.first == element { inside.removeFirst() }
+            // The elements come in document order, so an element's parent comes before
+            // it, and its depth is its parent's plus one.
+            var depths = [element: depth]
+            var position = 0
+            while position < inside.count {
+                guard !isOverLimit() else {
+                    content.isTruncated = true
+                    break walk
+                }
+                let count = min(batchSize, maximumElementCount - content.elementCount, inside.count - position)
+                let batch = Array(inside[position..<position + count])
+                position += count
+                content.elementCount += count
+                for (member, answer) in zip(batch, tree.attributes(ofEach: batch, with: .parent)) {
+                    switch answer {
+                    case .value(let attributes):
+                        let memberDepth = attributes.parent.flatMap { depths[$0] }.map { $0 + 1 } ?? depth + 1
+                        // An element that the page gives twice keeps the depth of its first place.
+                        if depths[member] == nil { depths[member] = memberDepth }
+                        add(attributes, depth: memberDepth)
+                    case .notAnswering:
+                        content.isTruncated = true
+                        break walk
+                    case .none: continue
+                    }
+                }
             }
         }
         return content

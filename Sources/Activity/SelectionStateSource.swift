@@ -21,8 +21,8 @@ nonisolated struct SelectionStateSource: StateSource {
 
     func read() async -> [StateReading] {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return [] }
+        AccessibilityMessaging.prepare()
         let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.25)
         guard let focused = Self.attribute(kAXFocusedUIElementAttribute, of: systemWide),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return [] }
         let element = focused as! AXUIElement

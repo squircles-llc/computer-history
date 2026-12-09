@@ -24,7 +24,10 @@ import Testing
         let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"))
         recorder.start()
         await recorder.drain()
-        return Log(library: library, location: location, recorder: recorder, input: InputEventRecorder(log: recorder, isSecureEntry: { isSecureEntry }) { frontBundleID })
+        // The pause that ends typing is measured in real time; a test that is slow to run
+        // must not have its typing cut in two by it.
+        let input = InputEventRecorder(log: recorder, isSecureEntry: { isSecureEntry }, typingPause: .seconds(3600)) { frontBundleID }
+        return Log(library: library, location: location, recorder: recorder, input: input)
     }
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)

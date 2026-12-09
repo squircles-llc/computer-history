@@ -83,8 +83,8 @@ nonisolated final class WindowStateSource: StateSource {
     /// What the focused window of an app shows: the file it names as its document, and the
     /// address of the web page in it, if it holds one.
     private func content(ofFocusedWindowOf pid: pid_t) -> (url: String?, document: String?) {
+        AccessibilityMessaging.prepare()
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.25)
         guard let window = attribute(kAXFocusedWindowAttribute, of: application) else { return (nil, nil) }
         let document = attribute(kAXDocumentAttribute, of: window as! AXUIElement) as? String
         return (pageAddress(in: window as! AXUIElement), document.flatMap { $0.isEmpty ? nil : $0 })
