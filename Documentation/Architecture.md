@@ -40,7 +40,8 @@ One process. Capture, encoding and recognition run on background actors at utili
 | `WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that builds it for the app target. |
 | `Acknowledgments` | The script that writes the notices of the open-source software in the app into its resources, from the Rust packages and the Swift packages; the licences it accepts; the list of the Swift packages' licence files that were read; and the page it makes of them. |
 | `Configuration` | Build settings (`.xcconfig`) and entitlements. |
-| `Resources` | Asset catalog. |
+| `Resources` | Asset catalog: the app icon, and the menu bar icon's symbols. |
+| `Tools` | `MakeStatusSymbols.swift`, which makes the menu bar icon's symbols from the system's own: the outlines of `backward.fill`, the waveform badge of `message.badge.waveform.fill`, the "!" badge of `iphone.badge.exclamationmark` and the slash of `video.slash.fill`, with their cut-outs, read through CoreUI (a private framework, as nothing public gives a symbol's outlines). Run it from the repository's folder with `xcrun swift Tools/MakeStatusSymbols.swift`. |
 
 ## Concurrency model
 

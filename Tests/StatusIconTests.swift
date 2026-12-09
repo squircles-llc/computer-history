@@ -21,17 +21,20 @@ import Testing
         #expect(StatusIcon(isRecording: false, isRecordingAudio: false, needsAttention: true).accessibilityDescription == "Not recording, needs attention")
     }
 
-    @Test func theIconIsATemplateAndWidensForSound() {
-        let plain = StatusIcon(isRecording: true, isRecordingAudio: false, needsAttention: false).image
-        let withSound = StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: false).image
-        #expect(plain.isTemplate && withSound.isTemplate)
-        #expect(withSound.size.width > plain.size.width)
-        #expect(withSound.size.height == plain.size.height)
+    /// Each state is drawn from a symbol the app or the system has, on one canvas, so that
+    /// the symbol does not move when the state changes.
+    @Test func everyStateHasItsSymbolAndOneSize() {
+        for state in Self.states {
+            let name = state.icon.symbolName
+            #expect(NSImage(named: name) != nil || NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
+            #expect(state.icon.image.isTemplate)
+        }
+        #expect(Set(Self.states.map { "\($0.icon.image.size)" }).count == 1)
     }
 
     /// Every state on light and dark menu bars, and with Increase Contrast, where the menu
-    /// bar is solid and the icon is drawn in full black or white. The menu bar draws a
-    /// template image in its label colour; the preview does the same.
+    /// bar is solid and the icon is drawn in full black or white, at 1× and 4×. The menu bar
+    /// draws a template image in its label colour; the preview does the same.
     @Test func previews() throws {
         guard let directory = PreviewImage.directory else { return }
         let bars: [(name: String, background: NSColor, foreground: NSColor)] = [
@@ -40,7 +43,12 @@ import Testing
             ("light, more contrast", .white, .black),
             ("dark, more contrast", .black, .white),
         ]
-        let scale: CGFloat = 4
+        for scale: CGFloat in [1, 4] {
+            try preview(bars: bars, scale: scale, to: directory.appending(path: "status-icon-\(Int(scale))x.png"))
+        }
+    }
+
+    private func preview(bars: [(name: String, background: NSColor, foreground: NSColor)], scale: CGFloat, to file: URL) throws {
         let rowHeight: CGFloat = 24, labelWidth: CGFloat = 240, columnWidth: CGFloat = 60
         let size = NSSize(width: labelWidth + columnWidth * CGFloat(bars.count), height: rowHeight * CGFloat(Self.states.count + 1))
         let bitmap = try #require(NSBitmapImageRep(
@@ -74,7 +82,7 @@ import Testing
             }
         }
         NSGraphicsContext.restoreGraphicsState()
-        try bitmap.representation(using: .png, properties: [:])?.write(to: directory.appending(path: "status-icon.png"))
+        try bitmap.representation(using: .png, properties: [:])?.write(to: file)
     }
 
     private static func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
