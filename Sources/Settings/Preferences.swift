@@ -46,6 +46,7 @@ final class Preferences {
             Key.opensWithScrollGesture: true,
             Key.recordsTypedText: true,
             Key.recordsClipboard: true,
+            Key.remindsWhenPaused: true,
             Key.timelineShortcut: Shortcut.defaultTimeline.storedValue,
             Key.starShortcut: Shortcut.defaultStar.storedValue,
         ])
@@ -66,6 +67,7 @@ final class Preferences {
         static let timelineZoom = "timelineZoom"
         static let recordsTypedText = "recordsTypedText"
         static let recordsClipboard = "recordsClipboard"
+        static let remindsWhenPaused = "remindsWhenPaused"
     }
 
     var isCaptureEnabled: Bool {
@@ -122,6 +124,12 @@ final class Preferences {
     var recordsClipboard: Bool {
         get { defaults.bool(forKey: Key.recordsClipboard) }
         set { set(newValue, for: Key.recordsClipboard) }
+    }
+
+    /// Whether a notification says that recording has stayed paused for a while.
+    var remindsWhenPaused: Bool {
+        get { defaults.bool(forKey: Key.remindsWhenPaused) }
+        set { set(newValue, for: Key.remindsWhenPaused) }
     }
 
     var timelineShortcut: Shortcut? {

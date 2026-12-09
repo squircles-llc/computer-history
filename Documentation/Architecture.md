@@ -26,13 +26,15 @@ One process. Capture, encoding and recognition run on background actors at utili
 | `Sources/Library` | SQLite wrapper, schema and queries, record types, file locations, frame decoding, the index of the passages' words. |
 | `Sources/Timeline` | The full-screen overlay: frame view, timeline strip, controls. |
 | `Sources/Search` | The search panel and its results. |
-| `Sources/Sound` | Recording sound: the Mac's sound through a process tap, the microphones and the choice of them, the permissions, the recorder that lines sources up in time and decides when there is sound, the file writer and reader, the controller that starts and stops it. |
+| `Sources/Sound` | Recording sound: the Mac's sound through a process tap, the microphones and the choice of them, the recorder that lines sources up in time and decides when there is sound, the file writer and reader, the controller that starts and stops it. |
 | `Sources/Transcription` | Writing down what was said: the app's interfaces to a speech finder and a transcriber, their implementations on FluidAudio, the description of the models, the check for looping text, and the indexer that reads recorded sounds. The implementations are the only files that import FluidAudio. |
 | `Sources/Embedding` | Search by meaning: the embedding model's description, its tokenizer, the model runner, the store of the vectors with the loops that search it, and the index that ties them to the library. |
 | `Sources/Pictures` | Pictures on the screen: the models' description, the finders of pictures and the rules around them, the resizing the models expect, the encoder that runs the models, the indexer that stores a vector for each picture of each frame, the vectors in memory, and the search that compares a query with them. |
 | `Sources/Models` | What a model is on disk and where its files come from, the downloader that fetches, checks and installs a model, the store that says whether a model is on this Mac, and the view that shows it. Shared by every model. |
 | `Sources/Settings` | Preferences storage and the Settings window. |
-| `Sources/StatusItem` | The menu bar item and its menu. |
+| `Sources/StatusItem` | The menu bar item, its icon and its menu. |
+| `Sources/Permissions` | The permissions the app asks for, the names System Settings gives them, the monitor that notices a change, and the log's source for the missing ones. |
+| `Sources/Reminder` | The notification that recording has stayed paused. |
 | `Sources/Shortcuts` | Global shortcuts and the scroll gesture. |
 | `Sources/Interface` | Shared interface pieces (glass buttons, app icons and colors, light or dark from the backdrop, confirmations, trackpad taps, date formatting). |
 | `WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that builds it for the app target. |
@@ -140,3 +142,4 @@ The interface follows `LiquidGlass.md`. In the overlay, the recorded frame is th
 - The overlay is a non-activating panel, so it takes the keyboard without help. The app also makes itself the frontmost app while the overlay is up, because the system sends pinch events only there, and activates the previous app again on closing. Key presses that no view used reach the panel's `keyDown`, which hands them to the view controller (Escape, the arrow keys), so the overlay's keys do not depend on the keyboard focus.
 - `FrameImageProvider` decodes frames with `AVAssetImageGenerator`.
 - Settings are stored in `UserDefaults` through `Preferences`, which posts one notification when anything changes. The capture controller reconciles capture with the preferences on every change.
+- `PauseReminder` follows the same notification: when recording becomes paused it sets a notification with `UNUserNotificationCenter` for an hour later, and takes it back on resume. The system delivers it whether the app runs or not; its "Resume Recording" action turns capture back on. Tests give it their own scheduler.

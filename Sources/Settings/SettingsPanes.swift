@@ -71,7 +71,13 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         let dock = NSButton(checkboxWithTitle: "Show in Dock", target: self, action: #selector(dockDidChange(_:)))
         dock.state = services.preferences.showsInDock ? .on : .off
-        return makeForm([[makeLabel("Login:"), login], [makeLabel("Application:"), dock]])
+        let reminder = NSButton(checkboxWithTitle: "Remind me after recording has been paused for an hour", target: self, action: #selector(reminderDidChange(_:)))
+        reminder.state = services.preferences.remindsWhenPaused ? .on : .off
+        return makeForm([[makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminder]])
+    }
+
+    @objc private func reminderDidChange(_ sender: NSButton) {
+        services.preferences.remindsWhenPaused = sender.state == .on
     }
 
     @objc private func loginDidChange(_ sender: NSButton) {

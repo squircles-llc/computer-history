@@ -106,7 +106,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Menu bar
 
 - The menu bar icon is one symbol. While the screen is recorded it is plain, and also while the displays sleep, as recording goes on when they wake. While it is not, because recording is paused, a permission is missing or recording failed, the symbol is crossed out. A round badge with "!" at its top right shows that something needs the user: a missing permission, or recording that cannot go on. While sound is recorded, a waveform stands beside the symbol. The icon is a template image, so the menu bar colours it. Its VoiceOver description says the same, as "Recording", "Recording screen and sound" or "Not recording", with ", needs attention" when there is the badge. Its help tag says what needs the user.
-
+- When recording has been paused for an hour, a notification says so, once, with a "Resume Recording" button that resumes it. It is set when recording is paused, so it comes also when the app is not running then, and it is taken back when recording is resumed. A pause that goes on across a launch keeps its first reminder. Settings, General, "Remind me after recording has been paused for an hour", on at first, turns it off. The app asks to send notifications at the first pause, not at launch.
 
 ## Permissions
 
@@ -147,6 +147,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
 - "The library can’t be read." follows Mail's "Mail can’t open because its index can’t be read.": the thing, "can’t be", the verb.
 - "Allow" plus the name of a list in Privacy & Security follows System Settings' own "Allow System & App Protection Override"; the ellipsis because the user acts in the system's request or in System Settings. "Allowed" and "Not Allowed" are System Settings' words for the state of a privacy setting. "Open System Settings" is the button of the system's own permission requests.
+- "Recording Paused" is Voice Memos' title for the same state. "Resume Recording" follows QuickTime Player's "Stop Recording" and "resume recording". "Remind me after recording has been paused for an hour" is this app's own; no first-party checkbox of this kind was found.
 - "All Apps" in the Apps filter (Screen Time; Accessibility settings, Spoken Content).
 - "Search ⌘F": menus and the Apple Style Guide write shortcuts as symbols, modifier first, with no plus sign.
 - "Download" as the button for something fetched on request follows System Settings (dictation languages, voices), as does "Downloading…". "Search Model" and "Picture Model" are this app's own names for the things; no precedent was found for them.

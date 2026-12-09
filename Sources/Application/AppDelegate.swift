@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timelineWindowController: TimelineWindowController!
     private lazy var settingsWindowController = SettingsWindowController(services: services)
     private let scrollGestureMonitor = ScrollGestureMonitor()
+    private var pauseReminder: PauseReminder?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
@@ -47,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         applyPreferences()
+        pauseReminder = PauseReminder(preferences: preferences)
+        pauseReminder?.onResume = { [services] in services?.capture.setCaptureEnabled(true) }
         // The log starts first, so the first frame finds the window in front on record.
         services.activity.start()
         services.capture.restart(after: .zero)
