@@ -286,7 +286,7 @@ final class StorageSettingsViewController: SettingsPaneViewController {
 }
 
 final class SearchSettingsViewController: SettingsPaneViewController {
-    private let indexing = IndexingStatusView()
+    private let readiness = SearchReadinessView(width: 380)
     private var refreshTask: Task<Void, Never>?
     /// How often the counts are read again while the pane is shown.
     private static let refreshInterval: Duration = .seconds(2)
@@ -299,7 +299,7 @@ final class SearchSettingsViewController: SettingsPaneViewController {
                 makeLabel("Transcription Model:"),
                 ModelStatusView(store: services.transcriptionModel, wording: .transcription, width: 380, offersDeletion: true),
             ],
-            [makeLabel("Indexing:"), indexing],
+            [makeLabel("Status:"), readiness],
         ])
     }
 
@@ -308,7 +308,7 @@ final class SearchSettingsViewController: SettingsPaneViewController {
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             while !Task.isCancelled, let self {
-                if let progress = try? await services.indexingProgress() { indexing.show(progress) }
+                if let progress = try? await services.indexingProgress() { readiness.show(progress) }
                 try? await Task.sleep(for: Self.refreshInterval)
             }
         }

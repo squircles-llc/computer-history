@@ -63,7 +63,7 @@ final class StatusItemController: NSObject {
         statusItem?.button?.setAccessibilityLabel(icon.accessibilityDescription)
         // What needs the user, said in words.
         var problems = missingPermissions.map(\.consequence)
-        if services.capture.state == .failed { problems.insert("Recording could not start or its frames could not be stored.", at: 0) }
+        if services.capture.state == .failed { problems.insert("Recording could not start, or what was recorded could not be saved.", at: 0) }
         statusItem?.button?.toolTip = problems.isEmpty ? nil : problems.joined(separator: " ")
     }
 
