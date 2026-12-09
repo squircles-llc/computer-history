@@ -1,6 +1,11 @@
 // Product identity, versioning, signing, and Info.plist keys for the app target.
 APP_DISPLAY_NAME = Computer History
 APP_BUNDLE_IDENTIFIER = llc.squircles.computer-history
+// A Debug build is a different app to the system: its own name, bundle identifier, library
+// folder, preferences and privacy permissions. It never reads the library of the installed
+// app, and launching it (as the UI tests do) never ends the installed app.
+APP_DISPLAY_NAME[config=Debug] = Computer History Debug
+APP_BUNDLE_IDENTIFIER[config=Debug] = llc.squircles.computer-history.debug
 // The build number is a whole number that rises by one with every released build and
 // never starts over, whatever the marketing version does.
 MARKETING_VERSION = 0.2

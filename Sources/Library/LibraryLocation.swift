@@ -4,11 +4,26 @@ import Foundation
 nonisolated struct LibraryLocation: Sendable {
     let directory: URL
 
+    /// The folder named after the app's bundle identifier in Application Support, so each build
+    /// identity (the installed app, a Debug build) has its own library.
     static var standard: LibraryLocation {
+        #if DEBUG
+        // The UI tests give each launch a fresh library of its own.
+        if let path = ProcessInfo.processInfo.environment[directoryEnvironmentKey] {
+            return LibraryLocation(directory: URL(filePath: path, directoryHint: .isDirectory))
+        }
+        #endif
+        guard let identifier = Bundle.main.bundleIdentifier else {
+            preconditionFailure("The library's folder is named after the bundle identifier, and this process has none.")
+        }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let identifier = Bundle.main.bundleIdentifier ?? "llc.squircles.computer-history"
         return LibraryLocation(directory: support.appending(path: identifier, directoryHint: .isDirectory))
     }
+
+    #if DEBUG
+    /// The environment variable that names the library's folder in a Debug build.
+    static let directoryEnvironmentKey = "LIBRARY_DIRECTORY"
+    #endif
 
     var databaseURL: URL { directory.appending(path: "Library.sqlite") }
     var chunksDirectory: URL { directory.appending(path: "Chunks", directoryHint: .isDirectory) }

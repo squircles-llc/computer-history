@@ -5,13 +5,22 @@ import XCTest
 class Walkthrough: XCTestCase {
     @MainActor var app: XCUIApplication { XCUIApplication() }
 
+    /// The library this test's launch of the app records into, made fresh for the test and
+    /// removed after it. A Debug build honours `LIBRARY_DIRECTORY` (see `LibraryLocation`).
+    private var libraryDirectory: URL?
+
     @MainActor override func setUp() async throws {
         continueAfterFailure = true
-        app.launch()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
+        libraryDirectory = directory
+        let application = XCUIApplication()
+        application.launchEnvironment["LIBRARY_DIRECTORY"] = directory.path(percentEncoded: false)
+        application.launch()
     }
 
     @MainActor override func tearDown() async throws {
         app.terminate()
+        if let libraryDirectory { try? FileManager.default.removeItem(at: libraryDirectory) }
     }
 
     /// Attaches a picture of the main screen to the test result under `name`.

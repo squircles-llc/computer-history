@@ -53,6 +53,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 - The tests of `PictureModelTests` run the real picture models and are skipped unless `TEST_RUNNER_PICTURE_MODEL_DIRECTORY` names the folder of installed ones, in the same place. With it and `TEST_RUNNER_PREVIEW_DIRECTORY`, `SearchPanelLayoutTests` also writes images of the search panel with pictures among its results.
 - The tests of downloading run against an HTTP server inside the test process (`Tests/TestHTTPServer.swift`); they need no network. With `TEST_RUNNER_PREVIEW_DIRECTORY`, `ModelStatusViewTests` writes images of the models' rows in Settings.
 - The unit tests are hosted by the app. `Sources/Application/main.swift` keeps the app inert when it hosts tests, which is why they never touch the real library or start capture.
+- A Debug build is Computer History Debug, bundle identifier `llc.squircles.computer-history.debug`: its own library folder, settings and permissions. Nothing in the code names either identifier; the library folder follows `Bundle.main.bundleIdentifier`.
 
 ## Running the app
 
@@ -68,7 +69,7 @@ xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derived
 xcrun xcresulttool export attachments --path /path/to/result.xcresult --output-path /path/to/shots
 ```
 
-- What the UI tests do to the Mac is in `README.md` under "Tests". Do not run them while the user is using the Mac (it may be in use remotely): ask first, or rely on unit tests until they say it is free. Relaunch the app afterwards.
+- What the UI tests do to the Mac is in `README.md` under "Tests". Each launch records into a fresh library of its own (`LIBRARY_DIRECTORY`), so a walkthrough that needs recorded content records it first. Do not run them while the user is using the Mac (it may be in use remotely): they take over the pointer and keyboard. Ask first, or rely on unit tests until they say it is free.
 - Add a walkthrough step and a `capture("name")` for every interface change, then review the screenshot for spacing, alignment and legibility before calling the change done.
 - Screenshots show the whole screen, including the user's other windows. Keep them in a scratch folder, never in the repository.
 - Custom-drawn views can be reviewed through unit tests: set `TEST_RUNNER_PREVIEW_DIRECTORY=/some/folder` and `TimelineStripPreviewTests` writes images of the timeline strip there.

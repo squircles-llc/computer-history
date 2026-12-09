@@ -29,10 +29,12 @@ xcodebuild build -project App.xcodeproj -scheme App -configuration Debug -derive
 ```
 
 ```bash
-open "build/Build/Products/Debug/Computer History.app"
+open "build/Build/Products/Debug/Computer History Debug.app"
 ```
 
 Or open `App.xcodeproj` in Xcode and run the `App` scheme.
+
+A Debug build is named Computer History Debug and has its own bundle identifier (`llc.squircles.computer-history.debug`), so it has its own library, settings and privacy permissions, and it runs beside an installed Computer History without touching it.
 
 On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows.
 
@@ -46,7 +48,7 @@ xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derived
 
 Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries and never start capture.
 
-The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the real app with your real library, add to it, take over the pointer and keyboard while they run, and quit the app at the end.
+The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. They need Computer History Debug to have the Screen Recording and Accessibility permissions.
 
 ## License
 

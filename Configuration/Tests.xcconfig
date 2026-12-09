@@ -7,4 +7,7 @@ PRODUCT_BUNDLE_IDENTIFIER = llc.squircles.computer-history.tests
 CODE_SIGN_STYLE = Automatic
 GENERATE_INFOPLIST_FILE = YES
 BUNDLE_LOADER = $(TEST_HOST)
+// The host is the app built in the same configuration; its name follows APP_DISPLAY_NAME in
+// App.xcconfig, which settings of another target cannot read.
 TEST_HOST = $(BUILT_PRODUCTS_DIR)/Computer History.app/Contents/MacOS/Computer History
+TEST_HOST[config=Debug] = $(BUILT_PRODUCTS_DIR)/Computer History Debug.app/Contents/MacOS/Computer History Debug
