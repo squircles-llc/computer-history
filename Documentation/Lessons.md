@@ -49,6 +49,9 @@ What was learned while building, that the next change should not have to learn a
 - **Saving app icons** costs 10 to 23 KB per app, and PNG encoding 1 to 19 ms per app once per launch; the row is written only when the look differs.
 - **AVFoundation.** `AVAssetWriterInputPixelBufferAdaptor`, `startWriting()` and `isReadyForMoreMediaData` are deprecated in macOS 27. The writer uses `inputPixelBufferReceiver(for:pixelBufferAttributes:)`, `start()` and the receiver's async `append`.
 - **⌃⌥Space** is the system's "Select next source in Input menu", which is off by default.
+- **A write whose source is a mapped page of the same file does not return.** `pwrite` from a pointer into a `MAP_SHARED` mapping of the file being written hung the process for good. Copy the bytes out of the mapping first.
+- **A mapping may be longer than its file.** `mmap` accepts a length beyond the end of the file; only reading a page that lies wholly beyond the end faults. `VectorStore` maps twice what it needs, so that the file can grow for a long time before the mapping is made again, and never reads past its count of rows.
+- **All vectors can be compared with a query without holding them in memory.** With the vectors of the passages in a mapped file and the first pass in integers, a search of 1,000,000 vectors of 768 bytes took 2.9 ms (median of 175 searches, eight threads, an M4 Max with a load average of 3.5) with 4 MB of the app's own memory; the same vectors in one block of memory compared as floating-point numbers with Accelerate on one thread took 84 ms and 768 MB. At 67,000 vectors: 0.4 ms against 5.3 ms. The two give the same passages. The first pass over one bit per number, with 20,000 rows rescored, took 6.0 ms at 1,000,000 and gave the same passages on that set. Checking the CRC-32 of all 1,000,000 rows took 38 ms with the file in the cache.
 
 ## AppKit and glass
 

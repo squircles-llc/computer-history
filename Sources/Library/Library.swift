@@ -22,7 +22,7 @@ actor Library {
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         database = try SQLiteDatabase(url: location.databaseURL)
         try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
-        try Self.migrate(database, device: device)
+        try Self.migrate(database, location: location, device: device)
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
     }
 
@@ -343,6 +343,12 @@ actor Library {
         ALTER TABLE frame ADD COLUMN pictureState INTEGER NOT NULL DEFAULT 0;
         CREATE INDEX frame_picturesNotLookedAt ON frame(id) WHERE pictureState = 0;
         """,
+        // The vectors of passages are kept in files of their own (`VectorStore`), where a
+        // search reads them without loading them. `moveVectorsToFiles` copies them first.
+        """
+        DROP TABLE embedding;
+        DELETE FROM property WHERE name = 'embeddingModel';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -351,6 +357,33 @@ actor Library {
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
     private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [12: moveTextToReadings, 14: moveTitlesToWindowDescriptions]
+
+    /// Work that takes stored data out of the database, by the schema version whose entry
+    /// then drops it. It runs before the entry, and again from the start if the entry is not kept.
+    private static let dataExports: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [17: moveVectorsToFiles]
+
+    /// Copies the vectors of passages into the store of the model that made them.
+    private static func moveVectorsToFiles(_ database: SQLiteDatabase, location: LibraryLocation) throws {
+        guard let model = try database.query("SELECT value FROM property WHERE name = 'embeddingModel'", map: { $0.text(0) }).first else { return }
+        let directory = location.vectorsDirectory(forModel: model)
+        try? FileManager.default.removeItem(at: directory)
+        let store = try VectorStore(directory: directory, dimension: EmbeddingModel.dimension)
+        var rows: [(passageID: Int64, vector: Data)] = []
+        var failure: (any Error)?
+        func write() {
+            do { try store.append(rows) } catch { failure = failure ?? error }
+            rows.removeAll(keepingCapacity: true)
+        }
+        _ = try database.query("SELECT passageID, vector FROM embedding ORDER BY id") { row in
+            rows.append((row.integer(0), row.data(1)))
+            if rows.count == vectorExportBatchSize { write() }
+        }
+        write()
+        if let failure { throw failure }
+    }
+
+    /// How many vectors go to the store at a time when they leave the database.
+    private static let vectorExportBatchSize = 4096
 
     /// Moves recognized text and window text from the stores they had into readings.
     private static func moveTextToReadings(_ database: SQLiteDatabase) throws {
@@ -385,7 +418,7 @@ actor Library {
         }
     }
 
-    private static func migrate(_ database: SQLiteDatabase, device: DeviceIdentity) throws {
+    private static func migrate(_ database: SQLiteDatabase, location: LibraryLocation, device: DeviceIdentity) throws {
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
@@ -395,6 +428,7 @@ actor Library {
             if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
             defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
             try database.transaction {
+                try dataExports[index + 1]?(database, location)
                 try database.execute(migration)
                 try dataMoves[index + 1]?(database)
                 if rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
@@ -1153,49 +1187,6 @@ actor Library {
     private func deleteUnusedPassages() throws {
         try database.run("DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM readingPassage)")
         if try database.query("SELECT changes()", map: { $0.integer(0) }).first ?? 0 > 0 { passageRemovalCount += 1 }
-    }
-
-    // MARK: Embeddings
-
-    /// Makes the stored vectors belong to `model`: vectors another model made are deleted,
-    /// since they cannot be compared with this model's.
-    func prepareEmbeddings(forModel model: String) throws {
-        let current = try database.query("SELECT value FROM property WHERE name = 'embeddingModel'") { $0.text(0) }.first
-        guard current != model else { return }
-        try database.transaction {
-            try database.execute("DELETE FROM embedding")
-            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('embeddingModel', ?)", model)
-        }
-    }
-
-    /// The newest passages that have no vector yet.
-    func passagesAwaitingEmbedding(limit: Int) throws -> [(id: Int64, text: String)] {
-        try database.query(
-            """
-            SELECT id, text FROM passage WHERE NOT EXISTS (SELECT 1 FROM embedding WHERE embedding.passageID = passage.id)
-            ORDER BY id DESC LIMIT ?
-            """,
-            [limit]
-        ) { ($0.integer(0), $0.text(1)) }
-    }
-
-    func insertEmbedding(_ vector: Data, forPassage passageID: Int64) throws {
-        try database.run("INSERT OR REPLACE INTO embedding (passageID, vector) VALUES (?, ?)", passageID, vector)
-    }
-
-    /// Stored vectors with a row identifier above `rowID`, in order, for loading the
-    /// in-memory index and keeping it current.
-    func embeddings(after rowID: Int64) throws -> [StoredEmbedding] {
-        try database.query("SELECT id, passageID, vector FROM embedding WHERE id > ? ORDER BY id", [rowID]) {
-            StoredEmbedding(rowID: $0.integer(0), passageID: $0.integer(1), vector: $0.data(2))
-        }
-    }
-
-    /// How many passages have a vector, out of how many there are.
-    func embeddingProgress() throws -> (embedded: Int, total: Int) {
-        try database.query("SELECT (SELECT COUNT(*) FROM embedding), (SELECT COUNT(*) FROM passage)") {
-            (Int($0.integer(0)), Int($0.integer(1)))
-        }.first ?? (0, 0)
     }
 
     // MARK: Pictures

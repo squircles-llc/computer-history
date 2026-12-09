@@ -7,32 +7,6 @@ import Testing
 struct SemanticSearchTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// A unit vector along one axis, tilted toward the next by `tilt`.
-    private func vector(axis: Int, tilt: Float = 0, dimension: Int = 8) -> [Float] {
-        var values = [Float](repeating: 0, count: dimension)
-        values[axis] = (1 - tilt * tilt).squareRoot()
-        values[(axis + 1) % dimension] = tilt
-        return values
-    }
-
-    @Test func theIndexReturnsThePassagesClosestToTheQuery() {
-        var index = VectorIndex(dimension: 8)
-        let stored: [(Int64, [Float])] = [
-            (40, vector(axis: 0, tilt: 0.6)), (10, vector(axis: 0, tilt: 0.1)), (20, vector(axis: 0, tilt: 0.3)),
-            (30, vector(axis: 4)),
-        ]
-        for (row, (passageID, values)) in stored.enumerated() {
-            index.append(StoredEmbedding(rowID: Int64(row + 1), passageID: passageID, vector: VectorIndex.quantized(values)))
-        }
-        #expect(index.lastRowID == 4)
-        let hits = index.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 1, limit: 10)
-        #expect(hits.map(\.passageID) == [10, 20, 40])
-        #expect(abs(hits[0].score - 0.995) < 0.01)
-        // Only what is close to the best match counts, however much clears the minimum.
-        #expect(index.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 0.02, limit: 10).map(\.passageID) == [10])
-        #expect(index.nearest(to: vector(axis: 2), minimumScore: 0.5, margin: 1, limit: 10).isEmpty)
-    }
-
     /// A library with three screens: two mention "budget", one is about money in other words.
     private func makeLibrary() async throws -> (Library, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
@@ -80,25 +54,6 @@ struct SemanticSearchTests {
         #expect(filtered.map(\.frame.id) == [1])
     }
 
-    @Test func vectorsAreStoredPerPassageAndDiscardedWhenTheModelChanges() async throws {
-        let (library, directory) = try await makeLibrary()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try await library.prepareEmbeddings(forModel: "first")
-        #expect(try await library.passagesAwaitingEmbedding(limit: 10).map(\.id) == [6, 5, 4, 3, 2, 1])
-        #expect(try await library.passagesAwaitingEmbedding(limit: 1).first?.text == "spending plan and costs")
-        try await library.insertEmbedding(Data([1, 2]), forPassage: 6)
-        try await library.insertEmbedding(Data([3, 4]), forPassage: 4)
-        #expect(try await library.passagesAwaitingEmbedding(limit: 10).map(\.id) == [5, 3, 2, 1])
-        #expect(try await library.embeddings(after: 0).map(\.passageID) == [6, 4])
-        #expect(try await library.embeddings(after: 1).map(\.vector) == [Data([3, 4])])
-        #expect(try await library.embeddingProgress() == (2, 6))
-
-        try await library.prepareEmbeddings(forModel: "first")
-        #expect(try await library.embeddings(after: 0).count == 2)
-        try await library.prepareEmbeddings(forModel: "second")
-        #expect(try await library.embeddings(after: 0).isEmpty)
-    }
-
     @Test func downloadedFilesAreCheckedAndKeptAcrossAttempts() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -143,11 +98,13 @@ struct SemanticSearchTests {
             "Terminal — zsh\ngit rebase --interactive origin/main",
             "Safari — Flights\nDeparture from Lisbon at noon, seat 14C",
         ]
-        var index = VectorIndex()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
         for (offset, passage) in passages.enumerated() {
             let vector = try await embedder.embed(passage, as: .passage)
             #expect(vector.count == EmbeddingModel.dimension)
-            index.append(StoredEmbedding(rowID: Int64(offset + 1), passageID: Int64(offset + 1), vector: VectorIndex.quantized(vector)))
+            try index.append([(Int64(offset + 1), VectorStore.quantized(vector))])
         }
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
             let hits = index.nearest(to: try await embedder.embed(query, as: .query), minimumScore: 0, margin: 2, limit: 3)

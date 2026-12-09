@@ -151,13 +151,6 @@ nonisolated struct RelatedPassage: Sendable, Equatable {
     let score: Float
 }
 
-/// One stored vector: a unit vector as signed bytes (each component times 127).
-nonisolated struct StoredEmbedding: Sendable {
-    let rowID: Int64
-    let passageID: Int64
-    let vector: Data
-}
-
 /// How an app looks: what stands for it when it is no longer installed.
 nonisolated struct ApplicationAppearance: Sendable, Equatable {
     /// The app's icon as PNG data.

@@ -141,6 +141,16 @@ import Testing
             let found = try await library.search(SearchQuery(text: host))
             #expect(found.contains { $0.frame.url?.contains(host) == true })
         }
+        // The vectors of its passages are in their store, each as it was written.
+        let location = LibraryLocation(directory: directory)
+        let folders = (try? FileManager.default.contentsOfDirectory(at: location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            let store = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
+            #expect(store.count > 0)
+            #expect(try store.verify() == 0)
+            #expect(Set(store.passageIDs).count == store.count)
+            print("Vectors of \(folder.lastPathComponent): \(store.count)")
+        }
         print("Migrated library: \(seeds.frame) frames, \(windows.count) windows, \(applications.count) apps, \(layout.spans.count) bars, \(layout.gaps.count) gaps")
     }
 }

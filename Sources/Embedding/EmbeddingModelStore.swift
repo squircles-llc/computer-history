@@ -80,8 +80,8 @@ final class EmbeddingModelStore {
         downloadTask?.cancel()
     }
 
-    /// Deletes the model. The vectors already made stay in the library and are used again
-    /// if the model is downloaded later.
+    /// Deletes the model. The vectors already made stay beside the library and are used
+    /// again if the model is downloaded later.
     func delete() {
         guard state == .installed else { return }
         try? FileManager.default.removeItem(at: model.directory(in: location))

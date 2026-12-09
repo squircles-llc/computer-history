@@ -6,6 +6,10 @@ import OSLog
 ///
 /// It works only while the embedding model is installed. Without it nothing is indexed and
 /// `related(to:)` finds nothing, which leaves search matching words alone.
+///
+/// The vectors are in a `VectorStore`, in a folder named after the model that made them.
+/// The store is their only record; the library says which passages there are. A passage
+/// without a vector gets one, and a vector without a passage goes.
 actor SemanticIndex {
     /// Similarities below this are unrelated text. Queries about nothing in a library still
     /// score up to about 0.7 against it; right answers average 0.76.
@@ -15,10 +19,18 @@ actor SemanticIndex {
     private static let scoreMargin: Float = 0.05
     private static let maximumResultCount = 100
     private static let batchSize = 32
+    private static let identifierPageSize = 100_000
 
     private let library: Library
     private var embedder: TextEmbedder?
-    private var index: VectorIndex?
+    private var store: VectorStore?
+    /// The passages that have no vector yet, the newest first.
+    private var waiting: [Int64] = []
+    /// What the store was last compared with: the newest passage seen, and how many times
+    /// passages had been deleted. `nil` until every passage was compared.
+    private var compared: WordIndex.Marks?
+    /// Whether every row was checked against its checksum since the store was opened.
+    private var isVerified = false
     private var isIndexing = false
     private let logger = Logger(subsystem: "Embedding", category: "SemanticIndex")
 
@@ -28,22 +40,43 @@ actor SemanticIndex {
 
     /// Starts using an installed model, or stops when `directory` is `nil`.
     func setModel(_ model: EmbeddingModel, directory: URL?) async {
-        index = nil
+        forget()
+        store = nil
         guard let directory else {
             embedder = nil
             return
         }
         do {
-            try await library.prepareEmbeddings(forModel: model.identifier)
+            // Vectors of another model cannot be compared with this model's.
+            let folder = library.location.vectorsDirectory(forModel: model.identifier)
+            let others = (try? FileManager.default.contentsOfDirectory(at: library.location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+            for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
+            store = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
             embedder = TextEmbedder(directory: directory, functionName: model.functionName)
         } catch {
-            logger.error("Could not prepare the embeddings: \(error.localizedDescription)")
+            logger.error("Could not open the vectors: \(String(describing: error))")
         }
     }
 
-    /// Forgets the vectors in memory, after the library's were deleted.
+    /// Removes every vector, after the library's passages were deleted.
     func reset() {
-        index = nil
+        forget()
+        do {
+            if let store {
+                try store.removeAll()
+            } else if FileManager.default.fileExists(atPath: library.location.vectorsDirectory.path) {
+                // No model is in use, so no store is open: the files go as they are.
+                try FileManager.default.removeItem(at: library.location.vectorsDirectory)
+            }
+        } catch {
+            logger.error("Could not remove the vectors: \(String(describing: error))")
+        }
+    }
+
+    private func forget() {
+        waiting = []
+        compared = nil
+        isVerified = false
     }
 
     /// The passages close in meaning to `text`, best first.
@@ -52,34 +85,90 @@ actor SemanticIndex {
         guard let embedder, !text.isEmpty else { return [] }
         do {
             let query = try await embedder.embed(text, as: .query)
-            var index = self.index ?? VectorIndex()
-            for embedding in try await library.embeddings(after: index.lastRowID) { index.append(embedding) }
-            self.index = index
-            return index.nearest(
+            return store?.nearest(
                 to: query, minimumScore: Self.minimumScore, margin: Self.scoreMargin, limit: Self.maximumResultCount
-            )
+            ) ?? []
         } catch {
             logger.error("Semantic search failed: \(error.localizedDescription)")
             return []
         }
     }
 
-    /// Makes a vector for each passage that has none, newest first, until none are left.
+    /// Makes a vector for each passage that has none, newest first, until none are left,
+    /// and removes the vectors of passages that are gone.
     func indexPending() async {
-        guard let embedder, !isIndexing else { return }
+        guard let embedder, let store, !isIndexing else { return }
         isIndexing = true
         defer { isIndexing = false }
         do {
-            while self.embedder === embedder {
-                let passages = try await library.passagesAwaitingEmbedding(limit: Self.batchSize)
-                guard !passages.isEmpty else { return }
+            if !isVerified || store.hasDamage {
+                let removed = try store.verify()
+                if removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
+                isVerified = true
+                compared = nil
+            }
+            try await compare(store)
+            while self.embedder === embedder, self.store === store, !waiting.isEmpty {
+                let batch = Array(waiting.prefix(Self.batchSize))
+                // A passage deleted since it was listed is not among those returned.
+                let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
+                var rows: [(passageID: Int64, vector: Data)] = []
                 for passage in passages {
-                    let vector = VectorIndex.quantized(try await embedder.embed(passage.text, as: .passage))
-                    try await library.insertEmbedding(vector, forPassage: passage.id)
+                    rows.append((passage.id, VectorStore.quantized(try await embedder.embed(passage.text, as: .passage))))
                 }
+                guard self.store === store else { return }
+                try store.append(rows)
+                let done = Set(batch)
+                waiting.removeAll(where: done.contains)
             }
         } catch {
-            logger.error("Indexing stopped: \(error.localizedDescription)")
+            logger.error("Indexing stopped: \(String(describing: error))")
         }
+    }
+
+    /// Finds the passages that have no vector, and removes the vectors whose passage is gone.
+    ///
+    /// Every passage is compared at first use and after passages were deleted. Otherwise
+    /// only the passages that came since the last time are new.
+    private func compare(_ store: VectorStore) async throws {
+        let marks = try await library.passageMarks()
+        let isComplete = compared?.removalCount != marks.removalCount
+        var existing: [Int64] = []
+        var last = isComplete ? 0 : compared?.lastIdentifier ?? 0
+        while true {
+            let page = try await library.passageIdentifiers(after: last, limit: Self.identifierPageSize)
+            guard let highest = page.last else { break }
+            existing += page
+            last = highest
+        }
+        guard self.store === store else { return }
+        if isComplete {
+            let held = store.passageIDs.sorted()
+            let (missing, extra) = Self.differences(between: existing, and: held)
+            try store.remove(passageIDs: Set(extra))
+            waiting = missing.reversed()
+        } else {
+            waiting = existing.reversed() + waiting
+        }
+        compared = WordIndex.Marks(lastIdentifier: max(last, marks.lastIdentifier), removalCount: marks.removalCount)
+    }
+
+    /// What each of two ascending lists holds that the other does not.
+    static func differences(between first: [Int64], and second: [Int64]) -> (onlyFirst: [Int64], onlySecond: [Int64]) {
+        var (onlyFirst, onlySecond): ([Int64], [Int64]) = ([], [])
+        var (i, j) = (0, 0)
+        while i < first.count || j < second.count {
+            if j == second.count || (i < first.count && first[i] < second[j]) {
+                onlyFirst.append(first[i])
+                i += 1
+            } else if i == first.count || second[j] < first[i] {
+                onlySecond.append(second[j])
+                j += 1
+            } else {
+                i += 1
+                j += 1
+            }
+        }
+        return (onlyFirst, onlySecond)
     }
 }

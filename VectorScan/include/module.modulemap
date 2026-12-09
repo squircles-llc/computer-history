@@ -1,0 +1,4 @@
+module CVectorScan {
+    header "vector_scan.h"
+    export *
+}

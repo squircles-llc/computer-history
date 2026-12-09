@@ -58,7 +58,7 @@ import Testing
         #expect(second != first)
         #expect(try await library.reading(id: second) == reading(["beta", "gamma", "alpha"]))
         // Five passages were named and three are kept.
-        #expect(try await library.embeddingProgress().total == 3)
+        #expect(try await library.passageCount(after: 0) == 3)
 
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -71,10 +71,10 @@ import Testing
         try await library.purge(before: date)
         #expect(try await library.reading(id: first) != nil)
         #expect(try await library.reading(id: second) == nil)
-        #expect(try await library.embeddingProgress().total == 2)
+        #expect(try await library.passageCount(after: 0) == 2)
         try await library.purge(before: date.addingTimeInterval(60))
         #expect(try await library.reading(id: first) == nil)
-        #expect(try await library.embeddingProgress().total == 0)
+        #expect(try await library.passageCount(after: 0) == 0)
     }
 
     @Test func aWindowIsReadAgainOnlyWhenItMayHaveChanged() {

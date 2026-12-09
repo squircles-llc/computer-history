@@ -24,5 +24,7 @@ DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 ENABLE_TESTABILITY[config=Debug] = YES
 ONLY_ACTIVE_ARCH[config=Debug] = YES
 DEAD_CODE_STRIPPING = YES
-// The C interface of the word index, for the app and for the tests that import the app.
-SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/WordIndex/include
+// The C interfaces of the word index and of the vector scan, for the app and for the tests
+// that import the app.
+SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/WordIndex/include $(SRCROOT)/VectorScan/include
+HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/VectorScan/include
