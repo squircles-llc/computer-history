@@ -124,4 +124,23 @@ struct PictureChainTests {
         let unpacked = FramePicture.unpacked(FramePicture.packed(box))
         #expect(abs(unpacked.minX - 0.25) < 0.0001 && abs(unpacked.height - 0.0625) < 0.0001)
     }
+
+    /// A picture's pixels are the image's own values, top row first, from an image and from a captured frame alike.
+    @Test func pixelsAreReadFromAnImageUnchanged() throws {
+        let draw: (CGContext) -> Void = { context in
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 20, width: 10, height: 10))
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 30, y: 0, width: 10, height: 10))
+        }
+        let fromImage = try PixelImage(TestImages.screenImage(width: 40, height: 30, draw: draw))
+        let fromFrame = try PixelImage(TestImages.pixelBuffer(width: 40, height: 30, draw: draw))
+        for picture in [fromImage, fromFrame] {
+            #expect(picture.width == 40 && picture.height == 30)
+            func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.bytes[(y * 40 + x) * 4..<(y * 40 + x) * 4 + 3]) }
+            #expect(pixel(5, 5) == [255, 0, 0])
+            #expect(pixel(35, 25) == [0, 0, 255])
+            #expect(pixel(20, 15) == [255, 255, 255])
+        }
+    }
 }
