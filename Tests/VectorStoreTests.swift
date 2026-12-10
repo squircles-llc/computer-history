@@ -46,9 +46,8 @@ struct VectorStoreTests {
         return scores
     }
 
-    private func related(_ scores: [Int64: Float], minimumScore: Float, margin: Float, limit: Int) -> [Int64] {
-        guard let top = scores.values.max(), top >= minimumScore else { return [] }
-        return scores.filter { $0.value >= max(minimumScore, top - margin) }
+    private func nearest(_ scores: [Int64: Float], limit: Int) -> [Int64] {
+        scores
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.prefix(limit).map(\.key)
     }
 
@@ -70,18 +69,18 @@ struct VectorStoreTests {
         for center in centers.prefix(4) {
             let query = vector(near: center, share: 0.2, using: &generator)
             let expected = scores(of: stored, against: query)
-            for (minimumScore, margin, limit) in [(Float(0.5), Float(0.05), 100), (0, 2, 100), (0.3, 0.2, 10)] {
-                let found = store.nearest(to: query, minimumScore: minimumScore, margin: margin, limit: limit)
+            for limit in [100, 10] {
+                let found = store.nearest(to: query, limit: limit)
                 // Sums of the same products in another order differ in the last digit, so
                 // two vectors a digit apart may change places.
-                #expect(Set(found.map(\.passageID)) == Set(related(expected, minimumScore: minimumScore, margin: margin, limit: limit)))
+                #expect(Set(found.map(\.passageID)) == Set(nearest(expected, limit: limit)))
                 #expect(zip(found, found.dropFirst()).allSatisfy { $0.score >= $1.score })
                 #expect(found.allSatisfy { abs($0.score - (expected[$0.passageID] ?? 2)) < 1e-4 })
             }
         }
     }
 
-    @Test func aSmallDimensionAndRelatednessRules() throws {
+    @Test func aSmallDimensionAndTheOrderOfTheNearest() throws {
         let folder = makeFolder()
         /// A unit vector along one axis, tilted toward the next by `tilt`.
         func vector(axis: Int, tilt: Float = 0) -> [Float] {
@@ -98,12 +97,11 @@ struct VectorStoreTests {
         ])
         // A vector of another length is not kept.
         #expect(store.passageIDs == [40, 10, 20, 30])
-        let hits = store.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 1, limit: 10)
-        #expect(hits.map(\.passageID) == [10, 20, 40])
+        // Nothing is left out by its similarity: the nearest come first, as many as asked for.
+        let hits = store.nearest(to: vector(axis: 0), limit: 10)
+        #expect(hits.map(\.passageID) == [10, 20, 40, 30])
         #expect(abs(hits[0].score - 0.995) < 0.01)
-        // Only what is close to the best match counts, however much clears the minimum.
-        #expect(store.nearest(to: vector(axis: 0), minimumScore: 0.5, margin: 0.02, limit: 10).map(\.passageID) == [10])
-        #expect(store.nearest(to: vector(axis: 2), minimumScore: 0.5, margin: 1, limit: 10).isEmpty)
+        #expect(store.nearest(to: vector(axis: 0), limit: 2).map(\.passageID) == [10, 20])
     }
 
     @Test func aPassageWithSeveralRowsCountsOnceAtItsBestRow() throws {
@@ -118,10 +116,10 @@ struct VectorStoreTests {
         // Passage 1 is long: its windows are about different things.
         try store.append([(1, VectorStore.quantized(vector(axis: 0))), (1, VectorStore.quantized(vector(axis: 3))), (2, VectorStore.quantized(vector(axis: 3)))])
         #expect(store.passageIDs == [1, 2])
-        let hits = store.nearest(to: vector(axis: 0), minimumScore: -1, margin: 2, limit: 10)
+        let hits = store.nearest(to: vector(axis: 0), limit: 10)
         #expect(hits.map(\.passageID) == [1, 2])
         #expect(abs(hits[0].score - 1) < 0.01)
-        #expect(store.nearest(to: vector(axis: 3), minimumScore: -1, margin: 2, limit: 10).map(\.passageID) == [2, 1])
+        #expect(store.nearest(to: vector(axis: 3), limit: 10).map(\.passageID) == [2, 1])
         // The first pass keeps enough rows for the nearest passages however many rows one has.
         func tilted(_ tilt: Float) -> Data {
             var values = [Float](repeating: 0, count: 8)
@@ -131,7 +129,7 @@ struct VectorStoreTests {
         }
         let narrow = try VectorStore(directory: folder.appending(path: "narrow"), dimension: 8, scanCandidateCount: 2)
         try narrow.append([(7, tilted(0)), (7, tilted(0.05)), (7, tilted(0.1)), (8, tilted(0.2)), (9, tilted(0.5))])
-        #expect(narrow.nearest(to: vector(axis: 5), minimumScore: -1, margin: 2, limit: 2).map(\.passageID) == [7, 8])
+        #expect(narrow.nearest(to: vector(axis: 5), limit: 2).map(\.passageID) == [7, 8])
         // The windows of one passage are not taken for a removal that stopped halfway.
         #expect(try store.verify() == 0)
         #expect(store.count == 3)
@@ -146,7 +144,7 @@ struct VectorStoreTests {
         func nearestToEach(in store: VectorStore) -> [Int64] {
             vectors.compactMap { row in
                 let query = row.vector.map { Float(Int8(bitPattern: $0)) / 127 }
-                return store.nearest(to: query, minimumScore: 0.9, margin: 0.01, limit: 1).first?.passageID
+                return store.nearest(to: query, limit: 1).first.flatMap { $0.score >= 0.9 ? $0.passageID : nil }
             }
         }
         do {
@@ -198,7 +196,7 @@ struct VectorStoreTests {
         try write(Data(repeating: 5, count: 10), to: "vectors", at: 64 * 11 + 20)
         store = try VectorStore(directory: folder, dimension: 64)
         let query = vectors[11].vector.map { Float(Int8(bitPattern: $0)) / 127 }
-        #expect(store.nearest(to: query, minimumScore: 0, margin: 2, limit: 30).contains { $0.passageID == 12 } == false)
+        #expect(store.nearest(to: query, limit: 30).contains { $0.passageID == 12 } == false)
         #expect(store.hasDamage)
         #expect(try store.verify() == 1)
         #expect(missing(from: store) == [12])
@@ -249,7 +247,7 @@ struct VectorStoreTests {
         for number in 0..<queryCount {
             let query = vector(near: centers[number * 7], share: 0.4, using: &generator)
             let exact = scores(of: stored, against: query).sorted { $0.value > $1.value }.prefix(10).map(\.key)
-            let found = store.nearest(to: query, minimumScore: -100, margin: 1000, limit: 10).map(\.passageID)
+            let found = store.nearest(to: query, limit: 10).map(\.passageID)
             foundCount += Set(found).intersection(exact).count
         }
         #expect(Double(foundCount) / Double(queryCount * 10) >= 0.9)

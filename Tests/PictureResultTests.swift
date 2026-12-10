@@ -59,7 +59,7 @@ struct PictureResultTests {
     @Test func uncertainPicturesFollowWithoutRepeating() {
         let fused = [moment(1), moment(2, picture: true)]
         let others = [moment(2, picture: true), moment(5, picture: true), moment(5, picture: true), moment(6, picture: true), moment(7, picture: true)]
-        #expect(Library.following(fused, with: others, limit: 2).map(\.frame.id) == [5, 6])
+        #expect(Library.following(fused, with: others).map(\.frame.id) == [5, 6, 7])
     }
 
     /// A library with three screens; the first two mention "harbor".
@@ -98,7 +98,7 @@ struct PictureResultTests {
         ]
         let query = SearchQuery(text: "harbor")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
-        let results = try await library.search(query, pictures: { matches })
+        let results = try await library.search(query, pictures: { _ in matches })
         // The screen that words and a sure picture both found is first; the sure picture
         // without the word is among the results; the uncertain picture comes last, and the
         // uncertain one of a screen already found is not repeated.
@@ -111,7 +111,7 @@ struct PictureResultTests {
         #expect(results.first { $0.frame.id == 1 }?.pictureBox == nil)
 
         // With apps chosen, a picture is shown only where one of them showed it.
-        let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: { matches })
+        let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: { _ in matches })
         #expect(filtered.map(\.frame.id) == [3, 4])
         // The place a picture was last seen in an app is found however many later frames of
         // other apps show it.
@@ -126,6 +126,6 @@ struct PictureResultTests {
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a", "b"], limit: 1)[pictureID]?.map(\.frame.id) == [2])
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["z"], limit: 1)[pictureID]?.isEmpty == true)
         // Pictures do not join a search among the starred moments or by app alone.
-        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { matches }).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _ in matches }).map(\.frame.id) == [1])
     }
 }

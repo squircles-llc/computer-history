@@ -5,7 +5,7 @@ import OSLog
 /// compares a query's vector with them.
 ///
 /// It works only while the embedding model is installed. Without it nothing is indexed and
-/// `related(to:)` finds nothing, which leaves search matching words alone.
+/// `related(to:limit:)` finds nothing, which leaves search matching words alone.
 ///
 /// The vectors are in a `VectorStore`, in a folder named by their provenance: the files
 /// and the code that made them.
@@ -13,13 +13,6 @@ import OSLog
 /// without a vector gets one, and a vector without a passage goes. A passage longer than
 /// the model reads at once has a vector for each window of it.
 actor SemanticIndex {
-    /// Similarities below this are unrelated text. Queries about nothing in a library still
-    /// score up to about 0.7 against it; right answers average 0.76.
-    private static let minimumScore: Float = 0.68
-    /// Only vectors this close to the best match count, so a query with one clear answer
-    /// does not drag in everything that clears the minimum.
-    private static let scoreMargin: Float = 0.05
-    private static let maximumResultCount = 100
     private static let batchSize = 32
     private static let identifierPageSize = 100_000
 
@@ -83,15 +76,14 @@ actor SemanticIndex {
         isVerified = false
     }
 
-    /// The passages close in meaning to `text`, best first.
-    func related(to text: String) async -> [RelatedPassage] {
+    /// The passages closest in meaning to `text`, best first. Nothing is left out by how
+    /// close it is: the nearest `limit` are given, and the order says how related each is.
+    func related(to text: String, limit: Int) async -> [RelatedPassage] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let embedder, !text.isEmpty else { return [] }
         do {
             let query = try await embedder.embed(query: text)
-            return store?.nearest(
-                to: query, minimumScore: Self.minimumScore, margin: Self.scoreMargin, limit: Self.maximumResultCount
-            ) ?? []
+            return store?.nearest(to: query, limit: limit) ?? []
         } catch {
             logger.error("Semantic search failed: \(error.localizedDescription)")
             return []

@@ -41,14 +41,14 @@ struct SemanticSearchTests {
         // The index finds the screen without the word, and prefers the second of the two with it.
         // Each window stored its title, then each screen its text: the texts are passages 2, 4 and 6.
         let related = [RelatedPassage(passageID: 6, score: 0.8), RelatedPassage(passageID: 4, score: 0.75)]
-        let merged = try await library.search(query) { related }
+        let merged = try await library.search(query) { _ in related }
         #expect(merged.count == 3)
         #expect(merged.first?.frame.id == 2)
         #expect(Set(merged.map(\.frame.id)) == [1, 2, 3])
         #expect(merged.first { $0.frame.id == 3 }?.matches.isEmpty == true)
 
         // Filters apply to related passages too, and one that is gone is passed over.
-        let filtered = try await library.search(SearchQuery(text: "budget", bundleIDs: ["a"])) {
+        let filtered = try await library.search(SearchQuery(text: "budget", bundleIDs: ["a"])) { _ in
             related + [RelatedPassage(passageID: 99, score: 0.7)]
         }
         #expect(filtered.map(\.frame.id) == [1])
@@ -73,7 +73,7 @@ struct SemanticSearchTests {
             try index.append([(Int64(offset + 1), VectorStore.quantized(vectors[0]))])
         }
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
-            let hits = index.nearest(to: try await embedder.embed(query: query), minimumScore: 0, margin: 2, limit: 3)
+            let hits = index.nearest(to: try await embedder.embed(query: query), limit: 3)
             #expect(hits.first?.passageID == Int64(expected), "\(query): \(hits)")
         }
         // A passage longer than the model reads at once is read in windows, and what stands
@@ -84,7 +84,7 @@ struct SemanticSearchTests {
         #expect(windows.count > 1)
         let store = try VectorStore(directory: folder.appending(path: "long"), dimension: EmbeddingModel.dimension)
         try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler)[0]))])
-        let plane = store.nearest(to: try await embedder.embed(query: "when does my plane leave Lisbon"), minimumScore: 0, margin: 2, limit: 2)
+        let plane = store.nearest(to: try await embedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
         #expect(plane.first?.passageID == 9)
     }
 }

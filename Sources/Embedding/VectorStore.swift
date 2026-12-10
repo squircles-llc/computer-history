@@ -215,16 +215,13 @@ nonisolated final class VectorStore {
     }
 
     /// The passages closest to `query`, best first, each with its similarity: that of its
-    /// closest row.
+    /// closest row. Nothing is left out by its similarity; the order says how related each is.
     ///
     /// A first pass picks the nearest rows by a cheap measure, and those get the exact
     /// score. While the vectors fit the scan budget the first pass is the dot product of
     /// the bytes with the query rounded to bytes; beyond it, the number of bits that
     /// differ (binary quantization with rescoring).
-    /// - Parameters:
-    ///   - minimumScore: Vectors less similar than this never count as related.
-    ///   - margin: How far below the best match a vector may be and still count.
-    func nearest(to query: [Float], minimumScore: Float, margin: Float, limit: Int) -> [RelatedPassage] {
+    func nearest(to query: [Float], limit: Int) -> [RelatedPassage] {
         guard query.count == dimension, count > 0 else { return [] }
         let candidates = count * dimension <= scanBudget ? nearestByDot(to: query) : nearestByBits(to: query)
         var best: [Int64: (score: Float, row: Int)] = [:]
@@ -234,12 +231,10 @@ nonisolated final class VectorStore {
             vDSP_vflt8(vectors.row(row).assumingMemoryBound(to: Int8.self), 1, &floats, 1, vDSP_Length(dimension))
             vDSP_dotpr(floats, 1, query, 1, &product, vDSP_Length(dimension))
             let score = product / 127
-            guard score >= minimumScore else { continue }
             let passageID = passageID(ofRow: row)
-            if score > best[passageID]?.score ?? -1 { best[passageID] = (score, row) }
+            if score > best[passageID]?.score ?? -2 { best[passageID] = (score, row) }
         }
-        guard let top = best.values.map(\.score).max() else { return [] }
-        return best.filter { $0.value.score >= top - margin }
+        return best
             .sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.key > $1.key }
             .prefix(limit)
             .filter { found in

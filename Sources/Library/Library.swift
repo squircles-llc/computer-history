@@ -988,14 +988,16 @@ actor Library {
     /// period keeps every result within it. A starred search goes
     /// through the stars: each with the frame shown at its time, kept when the text of
     /// that moment holds every word.
-    /// - Parameter related: Gives the passages close in meaning to the query, best first,
-    ///   as the semantic index finds them. It runs while the words are looked up. Leave it
-    ///   out to search by words alone.
+    /// Each order gives as many as `orderLength`.
+    /// - Parameter related: Gives the passages closest in meaning to the query, best first and
+    ///   as many as asked for, as the semantic index finds them. It runs while the words are
+    ///   looked up. Leave it out to search by words alone.
     /// - Parameter pictures: Gives the recorded pictures most like what the query describes,
-    ///   best first, as the picture search finds them. Leave it out to search text alone.
+    ///   best first and as many as asked for, as the picture search finds them. Leave it out
+    ///   to search text alone.
     func search(
-        _ query: SearchQuery, limit: Int = 300, related: (@Sendable () async -> [RelatedPassage])? = nil,
-        pictures: (@Sendable () async -> [PictureMatch])? = nil
+        _ query: SearchQuery, limit: Int = 300, related: (@Sendable (_ limit: Int) async -> [RelatedPassage])? = nil,
+        pictures: (@Sendable (_ limit: Int) async -> [PictureMatch])? = nil
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
@@ -1008,9 +1010,9 @@ actor Library {
         } else if terms.isEmpty {
             candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, period: query.period, limit: limit)
         } else {
-            async let byMeaning = related?() ?? []
-            async let byPicture = pictures?() ?? []
-            let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.rankedPassageCount, in: self)
+            async let byMeaning = related?(Self.orderLength) ?? []
+            async let byPicture = pictures?(Self.orderLength) ?? []
+            let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.orderLength, in: self)
             let votes = Self.votes(of: [byWords, await byMeaning.map(\.passageID)])
             let isFiltered = !query.bundleIDs.isEmpty || query.period != nil
             let readings = try readings(holding: Self.order(of: votes), limit: limit * (isFiltered ? Self.filterAllowance : 1))
@@ -1035,7 +1037,7 @@ actor Library {
             for moment in fused { passages[moment.frame.id] = moment.passageID }
             let unsure = shown.filter { $0.probability < Self.surePictureProbability }
                 .sorted { $0.probability > $1.probability }.map(\.moment)
-            let tail = Self.following(fused, with: unsure, limit: Self.uncertainPictureCount)
+            let tail = Self.following(fused, with: unsure)
             uncertain = tail.map { ($0.frame, $0.date) }
             for moment in fused + tail { pictureBoxes[moment.frame.id] = moment.pictureBox }
         }
@@ -1132,13 +1134,10 @@ actor Library {
         return moments.indices.sorted { votes[$0] != votes[$1] ? votes[$0] > votes[$1] : $0 < $1 }.map { moments[$0] }
     }
 
-    /// The first of `others`, at most `limit`, whose frames are not among `moments` and
-    /// differ from each other.
-    nonisolated static func following(_ moments: [SearchMoment], with others: [SearchMoment], limit: Int) -> [SearchMoment] {
+    /// Those of `others` whose frames are not among `moments` and differ from each other.
+    nonisolated static func following(_ moments: [SearchMoment], with others: [SearchMoment]) -> [SearchMoment] {
         var seen = Set(moments.map(\.frame.id))
-        var tail: [SearchMoment] = []
-        for other in others where tail.count < limit && seen.insert(other.frame.id).inserted { tail.append(other) }
-        return tail
+        return others.filter { seen.insert($0.frame.id).inserted }
     }
 
     /// The readings that hold the passages, in the order of the best passage each holds.
@@ -1325,10 +1324,12 @@ actor Library {
         "[" + identifiers.map(String.init).joined(separator: ",") + "]"
     }
 
-    /// The constant of reciprocal rank fusion: how quickly an order's vote falls with position.
+    /// The constant of reciprocal rank fusion: how quickly an order's vote falls with position
+    /// (60, as published by Cormack, Clarke and Büttcher, 2009).
     private static let fusionOffset = 60
-    /// How many passages the words bring into the merge; the semantic index gives as many at most.
-    private static let rankedPassageCount = 100
+    /// How many each order brings into the merge: passages by words, passages by meaning
+    /// and pictures alike.
+    static let orderLength = 100
     /// How many times more readings are looked up when only some apps or a period are asked
     /// for, since the readings of other apps and times drop out afterwards.
     private static let filterAllowance = 8
@@ -1336,8 +1337,6 @@ actor Library {
     /// A picture match at or above this probability, the picture model's own point between
     /// "belongs to the query" and "does not", joins the merged order; one below it follows.
     private static let surePictureProbability: Float = 0.5
-    /// How many of the pictures the model is less sure of follow the other results.
-    private static let uncertainPictureCount = 20
 
     /// How many of the latest accepted search results a new one is compared with.
     private static let lookAlikeLookback = 20

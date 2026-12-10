@@ -33,7 +33,7 @@ actor PictureSearch {
     ///   - limit: How many pictures at most.
     ///   - bundleIDs: When not empty, only frames of these apps count as places a picture was seen.
     ///   - appearanceLimit: How many of the frames that show a picture are given, the latest first.
-    func matches(for text: String, in bundleIDs: Set<String> = [], limit: Int = 100, appearanceLimit: Int = 1) async -> [PictureMatch] {
+    func matches(for text: String, in bundleIDs: Set<String> = [], limit: Int, appearanceLimit: Int = 1) async -> [PictureMatch] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let encoder, !text.isEmpty else { return [] }
         do {
