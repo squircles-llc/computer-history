@@ -152,13 +152,14 @@ import Testing
         #expect(details.missing.first?.reason == "Not allowed in Privacy & Security")
         // Each group in a row of its own, with what is in it in a few words. What Was Said held
         // only the quote the headline shows, so it is left out.
-        #expect(details.groups.map(\.kind) == [.done, .text, .windows, .states, .details])
-        #expect(details.groups.map(\.summary).prefix(4) == [
+        #expect(details.groups.map(\.kind) == [.done, .text, .windows, .states, .notRecorded, .details])
+        #expect(details.groups.map(\.summary).prefix(5) == [
             "4 actions within 30 seconds", "From Safari, the picture, and a selection", "Mail", "Microphone in use by zoom.us",
+            "Input and window text",
         ])
         #expect(details.groups.last?.summary.hasPrefix("Picture, Display, App, and ") == true)
         // A group whose summary says all there is does not open.
-        #expect(details.groups.map(\.canOpen) == [true, true, true, false, true])
+        #expect(details.groups.map(\.canOpen) == [true, true, true, false, true, true])
         // Every symbol named is one the system has.
         let symbols = details.marks.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
         for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
@@ -199,6 +200,25 @@ import Testing
     }
 
     /// The groups the user opened are open again for the next moment; the rest start closed.
+    /// What was not recorded is a group of its own, after the states of the Mac; when nothing
+    /// at all was recorded the first line says so and no group repeats it.
+    @Test func whatWasNotRecordedIsAGroup() async throws {
+        let library = try makeLibrary()
+        try await library.insert(span(
+            SpanRecord.unavailableKind, from: 0, to: nil, identifier: Permission.accessibility.identifier, value: #"{"reason":"permissionMissing"}"#
+        ))
+        try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
+        let some = MomentDescription(try await library.moment(at: date(100)))
+        let group = try #require(some.groups.first { $0.kind == .notRecorded })
+        #expect(group.summary == "Input and window text, sound")
+        #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio Capture was off"])
+
+        try await library.insert(span(SpanRecord.unavailableKind, from: 50, to: nil, identifier: "activity", value: #"{"reason":"paused"}"#))
+        let none = MomentDescription(try await library.moment(at: date(100)))
+        #expect(none.headline?.text == "Recording paused")
+        #expect(!none.groups.contains { $0.kind == .notRecorded })
+    }
+
     @Test func openGroupsAreRemembered() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
@@ -231,7 +251,6 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         for group in details.groups { controller.setGroup(group.kind, isOpen: true) }
-        controller.showMissing(true)
         window.layoutIfNeeded()
 
         // Within half a point, one pixel at 2×: an image view's alignment rectangle can fall
@@ -287,6 +306,81 @@ import Testing
         #expect(centres.count == 1)
     }
 
+    /// Every "Show All" opens a page that shows its whole text: the quotes, typed and copied
+    /// text, the selection, the window's text and the picture's, each through the button's
+    /// own action in a window of the popover's size, measured on the text view's layout.
+    @Test func everyShowAllShowsItsText() async throws {
+        let long = (1...60).map { "Line \($0) of a long text that goes on past the excerpt." }.joined(separator: "\n")
+        let library = try makeLibrary()
+        let front = WindowValue(
+            bundleID: "com.apple.Safari", applicationName: "Safari", title: "Notes", url: nil, document: nil, displayID: 1,
+            frame: [0, 0, 1200, 800], isFront: true
+        )
+        let frontID = try await library.insert(span(SpanRecord.windowKind, from: 60, to: nil, identifier: "11", value: json(front)))
+        let windowReading = try await library.store(TextReading(windowLines: long.components(separatedBy: "\n")))
+        try await library.insert(span(
+            WindowContentSource.kind, from: 90, to: 110,
+            value: json(WindowContentValue(bundleID: "com.apple.Safari", reading: windowReading, elementCount: 40, isTruncated: false))
+        ))
+        try await library.insert(span(SelectionStateSource.kind, from: 95, to: 120, value: json(["text": long])))
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 98, value: json(["text": long])))
+        try await library.insert(event(InputEventRecorder.clipboardKind, at: 105, value: json(["text": long])))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 3024, height: 1964, startDate: date(0)))
+        try await library.insert(FrameRecord(id: 1, date: date(97), chunkID: 1, chunkIndex: 0, windowSpanID: frontID))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 10)
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: long)], layout: Data(count: 16)), forFrame: 1)
+        try await library.setTextState(.read, forFrame: 1)
+        let sound = try await library.beginSound(at: date(80))
+        try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
+        let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        try await library.setSpeech(
+            [
+                HeardSpeech(track: .microphone, startDate: date(99), endDate: date(101), text: "Now."),
+                HeardSpeech(track: .microphone, startDate: date(90), endDate: date(95), text: long),
+            ],
+            forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read
+        )
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        details.groups.forEach { controller.setGroup($0.kind, isOpen: true) }
+        window.layoutIfNeeded()
+
+        func buttons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).flatMap { $0.title == "Show All" || $0.attributedTitle.string == "Show All" ? [$0] : nil }
+                ?? view.subviews.flatMap(buttons(in:))
+        }
+        // As a popover holds it: closed groups, the content view sized to the controller's
+        // preferred size.
+        details.groups.forEach { controller.setGroup($0.kind, isOpen: false) }
+        let all = buttons(in: controller.view)
+        // Said, typed, copied, from the app, in the picture, selected.
+        #expect(all.count == 6)
+        for (index, button) in all.enumerated() {
+            #expect(button.sendAction(button.action, to: button.target))
+            window.layoutIfNeeded()
+            let textView = try #require(controller.fullTextView)
+            let layoutManager = try #require(textView.layoutManager), container = try #require(textView.textContainer)
+            layoutManager.ensureLayout(for: container)
+            let glyphs = layoutManager.glyphRange(for: container)
+            #expect(textView.string.count > 500, "Show All \(index)")
+            #expect(glyphs.length == layoutManager.numberOfGlyphs && glyphs.length >= (textView.string as NSString).length, "Show All \(index): \(glyphs) laid out")
+            #expect(textView.frame.width > 300 && textView.frame.height > layoutManager.usedRect(for: container).height, "Show All \(index): \(textView.frame)")
+            let page = try #require(textView.enclosingScrollView?.superview)
+            #expect(page.subviews.allSatisfy { !$0.hasAmbiguousLayout }, "Show All \(index): the page's layout is ambiguous")
+            #expect(textView.visibleRect.width > 300 && textView.visibleRect.height > 100, "Show All \(index): sees \(textView.visibleRect)")
+            if index == 0 {
+                for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                    try PreviewImage.write(controller.view, appearance: appearance, name: "moment-info-show-all-\(name)")
+                }
+            }
+            controller.showInfoPage()
+        }
+    }
+
     @Test func previews() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
@@ -297,17 +391,24 @@ import Testing
             displayID: 1, frame: [0, 0, 800, 600], isFront: true
         )
         try await sparse.insert(span(SpanRecord.windowKind, from: 1000, to: 1100, identifier: "21", value: json(editor)))
-        // A moment with sources missing: recording paused, the screen not allowed, the screen locked.
+        // A moment with sources missing: the screen not allowed, and sound with Audio Capture off.
         let missing = try makeLibrary()
-        try await missing.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
+        try await missing.insert(span(SpanRecord.windowKind, from: 290, to: 400, identifier: "21", value: json(editor)))
         try await missing.insert(span(
             SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#
         ))
-        try await missing.insert(span(SessionStateSource.screenLockedKind, from: 290, to: 400))
+        try await missing.insert(span(SpanRecord.unavailableKind, from: 280, to: 400, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
+        // A moment while recording was paused: nothing of it was recorded.
+        let paused = try makeLibrary()
+        try await paused.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
+        try await paused.insert(span(
+            SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#
+        ))
         let cases = [
             ("rich", MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])),
             ("sparse", MomentDescription(try await sparse.moment(at: date(1050)))),
             ("missing", MomentDescription(try await missing.moment(at: date(350)))),
+            ("paused", MomentDescription(try await paused.moment(at: date(350)))),
         ]
         for (name, details) in cases {
             let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
@@ -325,12 +426,11 @@ import Testing
                 ("\(name)-closed", {}),
                 ("\(name)-open", { controller.setGroup(opened, isOpen: true) }),
             ]
-            if !details.missing.isEmpty {
-                pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.showMissing(true) }))
+            if details.groups.contains(where: { $0.kind == .notRecorded }) {
+                pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.setGroup(.notRecorded, isOpen: true) }))
             }
             // Every group open, to measure every list's columns and baselines.
             pages.append(("\(name)-all", {
-                controller.showMissing(false)
                 details.groups.forEach { controller.setGroup($0.kind, isOpen: true) }
             }))
             if name == "rich", let fullText = details.texts.first?.fullText {

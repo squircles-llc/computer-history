@@ -42,7 +42,7 @@ struct MomentDescription: Equatable {
     /// A group of the info after the first lines, shown closed as one row with a summary.
     struct Group: Equatable {
         enum Kind: String, CaseIterable {
-            case said, done, text, windows, states, details
+            case said, done, text, windows, states, notRecorded, details
 
             var title: String {
                 switch self {
@@ -51,6 +51,7 @@ struct MomentDescription: Equatable {
                 case .text: "Text"
                 case .windows: "Other Windows"
                 case .states: "State of the Mac"
+                case .notRecorded: "Not Recorded"
                 case .details: "Details"
                 }
             }
@@ -116,11 +117,11 @@ struct MomentDescription: Equatable {
     /// A source that was not available at the moment.
     struct Missing: Equatable {
         let source: String
+        let symbolName: String
         let reason: String
         let since: String
-
-        /// The source, its reason and since when, on one line.
-        var line: String { "\(source): \(reason) · \(since)" }
+        /// Whether nothing at all was recorded: recording was paused or the app not running.
+        let isEverything: Bool
     }
 
     struct FullText: Equatable {
@@ -302,7 +303,10 @@ struct MomentDescription: Equatable {
         // What could not be recorded then.
         missing = moment.unavailableSources.map { span in
             let reason = Self.object(span.value)?["reason"] as? String
-            return Missing(source: Self.sourceName(span.identifier), reason: Self.reasonText(reason), since: since(span))
+            return Missing(
+                source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason),
+                since: since(span), isEverything: span.identifier == "activity"
+            )
         }
 
         // The one line of what was happening: a state that says it by itself, or else what was
@@ -311,7 +315,10 @@ struct MomentDescription: Equatable {
         self.marks = marks.filter { $0 != state }
         self.quotes = quotes
         self.actions = actions
-        if let state {
+        if let nothing = missing.first(where: \.isEverything) {
+            let text = nothing.reason == Self.reasonText("paused") ? "Recording paused" : nothing.reason
+            headline = Headline(symbolName: nothing.symbolName, text: text, note: nothing.since, group: .notRecorded)
+        } else if let state {
             headline = Headline(symbolName: state.symbolName, text: state.text, note: nil, group: .states)
         } else {
             let quote = quotes.min { abs($0.offset) < abs($1.offset) }
@@ -356,6 +363,16 @@ struct MomentDescription: Equatable {
         }
         if !marks.isEmpty {
             groups.append(Group(kind: .states, summary: Self.someOf(marks.map(\.text), shown: 1), canOpen: marks.count > 1))
+        }
+        // When nothing was recorded, or the Mac was locked or asleep, the first line says so
+        // and what else was missing says nothing more.
+        let nothingRecorded = headline.map { $0.group == .notRecorded || $0.group == .states } ?? false
+        if !missing.isEmpty, !nothingRecorded {
+            let sources = Self.unique(missing.map(\.source))
+            // In sentence case, as a list of the sources: "Input and window text, sound".
+            let list = sources.map { $0.lowercased() }.joined(separator: ", ")
+            let summary = list.prefix(1).uppercased() + list.dropFirst()
+            groups.append(Group(kind: .notRecorded, summary: summary, canOpen: true))
         }
         if !details.isEmpty {
             groups.append(Group(kind: .details, summary: Self.someOf(Self.unique(details.map(\.label)), shown: 3), canOpen: true))
@@ -499,6 +516,18 @@ struct MomentDescription: Equatable {
         case "activity": "Recording"
         case let identifier?: identifier
         case nil: "Unknown"
+        }
+    }
+
+    private static func sourceSymbol(_ identifier: String?) -> String {
+        switch identifier {
+        case Permission.screenRecording.identifier: "display"
+        case Permission.accessibility.identifier: "keyboard"
+        case SoundStateSource.soundIdentifier: "waveform"
+        case Permission.microphone.identifier: "mic"
+        case Permission.systemAudio.identifier: "speaker.wave.2"
+        case "activity": "pause.circle"
+        default: "questionmark.circle"
         }
     }
 

@@ -34,11 +34,9 @@ final class MomentInfoViewController: NSViewController {
     private let infoScrollView = NSScrollView()
     private let stack = NSStackView()
     private var heightConstraint: NSLayoutConstraint?
-    private let missingList = NSStackView()
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
-    private let textPage = NSView()
-    private let textTitle = NSTextField(labelWithString: "")
-    private let textView = NSTextView()
+    /// The page of a text shown in full, in place of the info while it is open.
+    private var textPage: TextPage?
 
 
     /// - Parameters:
@@ -63,10 +61,6 @@ final class MomentInfoViewController: NSViewController {
         stack.edgeInsets = NSEdgeInsets(top: Metrics.padding, left: Metrics.padding, bottom: Metrics.padding, right: Metrics.padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(makeHeader())
-        if !details.missing.isEmpty {
-            makeMissingList()
-            stack.addArrangedSubview(missingList)
-        }
         if let headline = details.headline { stack.addArrangedSubview(makeHeadline(headline)) }
         let groups = details.groups
         if !groups.isEmpty {
@@ -101,9 +95,6 @@ final class MomentInfoViewController: NSViewController {
         content.widthAnchor.constraint(equalTo: infoScrollView.contentView.widthAnchor).isActive = true
 
         root.addSubview(infoScrollView)
-        makeTextPage()
-        textPage.isHidden = true
-        root.addSubview(textPage)
         let height = root.heightAnchor.constraint(equalToConstant: 0)
         heightConstraint = height
         NSLayoutConstraint.activate([
@@ -113,10 +104,6 @@ final class MomentInfoViewController: NSViewController {
             infoScrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             infoScrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             infoScrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            textPage.topAnchor.constraint(equalTo: root.topAnchor),
-            textPage.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            textPage.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            textPage.trailingAnchor.constraint(equalTo: root.trailingAnchor),
         ])
         view = root
         fitHeight()
@@ -189,7 +176,6 @@ final class MomentInfoViewController: NSViewController {
         timeLabel.setAccessibilityLabel(details.header.isStarred ? "\(details.header.time), starred" : details.header.time)
         var timeRow: [NSView] = [timeLabel]
         if details.header.isStarred { timeRow.append(Self.symbolImage("star.fill", font: Metrics.small, color: .systemYellow, width: nil)) }
-        if !details.missing.isEmpty { timeRow.append(makeMissingMark()) }
         lines.append(BaselineLine(timeRow, spacing: 6))
         let text = NSStackView(views: lines)
         text.orientation = .vertical
@@ -199,43 +185,6 @@ final class MomentInfoViewController: NSViewController {
         header.alignment = .top
         header.spacing = 10
         return header
-    }
-
-    /// A quiet mark after the time when a source was not recorded then. Its help tag says
-    /// which and why; a click shows the same under the header.
-    private func makeMissingMark() -> NSView {
-        let image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: Metrics.small.pointSize, weight: .regular))!
-        let button = NSButton(title: "Not recorded", image: image, target: self, action: #selector(toggleMissing))
-        button.isBordered = false
-        button.imagePosition = .imageLeading
-        button.font = Metrics.small
-        button.contentTintColor = .tertiaryLabelColor
-        button.toolTip = details.missing.map(\.line).joined(separator: "\n")
-        button.setAccessibilityLabel("Not recorded: " + details.missing.map(\.line).joined(separator: "; "))
-        return button
-    }
-
-    private func makeMissingList() {
-        for missing in details.missing {
-            missingList.addArrangedSubview(Self.quietLabel(missing.line, width: Metrics.contentWidth - Metrics.iconSide - 10))
-        }
-        missingList.orientation = .vertical
-        missingList.alignment = .leading
-        missingList.spacing = 2
-        missingList.edgeInsets = NSEdgeInsets(top: 0, left: Metrics.iconSide + 10, bottom: 0, right: 0)
-        missingList.isHidden = true
-    }
-
-    @objc private func toggleMissing() {
-        missingList.isHidden.toggle()
-        fitHeight()
-    }
-
-    /// Shows or hides what was not recorded, for tests and previews.
-    func showMissing(_ isShown: Bool) {
-        missingList.isHidden = !isShown
-        fitHeight()
     }
 
     /// The one line of what was happening, under the header.
@@ -302,6 +251,7 @@ final class MomentInfoViewController: NSViewController {
         case .text: makeTexts()
         case .windows: makeOtherWindows()
         case .states: makeStates()
+        case .notRecorded: makeNotRecorded()
         case .details: [makeDetails()]
         }
         let column = NSStackView(views: rows)
@@ -496,6 +446,23 @@ final class MomentInfoViewController: NSViewController {
 
     /// How far a borderless button's title stands in from the button's edge: the button
     /// centers its title in a width a little larger than the title's.
+    /// What was not recorded then: each source, why, and since when.
+    private func makeNotRecorded() -> [NSView] {
+        details.missing.map { missing in
+            let title = NSTextField(labelWithString: missing.source)
+            title.font = Metrics.body
+            let reason = NSTextField(wrappingLabelWithString: missing.reason)
+            reason.font = Metrics.body
+            reason.textColor = .secondaryLabelColor
+            reason.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
+            let column = NSStackView(views: [title, reason, Self.quietLabel(missing.since, width: Metrics.groupWidth - Metrics.symbolWidth - 6)])
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = 2
+            return MomentRow(symbol: Self.symbolImage(missing.symbolName), content: column, baseline: title)
+        }
+    }
+
     private static func linkInset(of button: NSButton) -> CGFloat {
         (button.intrinsicContentSize.width - button.attributedTitle.size().width) / 2
     }
@@ -555,62 +522,31 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: Full text
 
-    private func makeTextPage() {
-        let back = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!, target: self, action: #selector(showInfo))
-        back.bezelStyle = .accessoryBarAction
-        back.isBordered = false
-        textTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        textTitle.lineBreakMode = .byTruncatingTail
-        let header = NSStackView(views: [back, textTitle])
-        header.spacing = 4
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.drawsBackground = false
-        textView.font = Metrics.body
-        textView.textContainerInset = NSSize(width: Metrics.padding - 5, height: 8)
-        textView.isVerticallyResizable = true
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-        let scroll = NSScrollView()
-        scroll.documentView = textView
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let separator = NSBox()
-        separator.boxType = .separator
-        for subview in [header, separator, scroll] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            textPage.addSubview(subview)
-        }
-        textPage.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: textPage.topAnchor, constant: 10),
-            header.leadingAnchor.constraint(equalTo: textPage.leadingAnchor, constant: 8),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: textPage.trailingAnchor, constant: -Metrics.padding),
-            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-            separator.leadingAnchor.constraint(equalTo: textPage.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: textPage.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: separator.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: textPage.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: textPage.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: textPage.bottomAnchor),
-        ])
-    }
-
+    /// Shows a text in full on a page of its own, made for it, in place of the info.
     @objc private func showText(_ sender: ShowTextButton) {
         guard let fullText = sender.fullText else { return }
-        textTitle.stringValue = fullText.title
-        textView.string = fullText.text
-        textView.textColor = .labelColor
-        textView.scrollToBeginningOfDocument(nil)
+        textPage?.removeFromSuperview()
+        let page = TextPage(fullText, target: self, back: #selector(showInfo))
+        view.addSubview(page)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: view.topAnchor),
+            page.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        textPage = page
         infoScrollView.isHidden = true
-        textPage.isHidden = false
     }
 
     @objc private func showInfo() {
-        textPage.isHidden = true
+        textPage?.removeFromSuperview()
+        textPage = nil
         infoScrollView.isHidden = false
     }
+
+    /// The view of the text shown in full, and the way back from it, for tests.
+    var fullTextView: NSTextView? { textPage?.textView }
+    func showInfoPage() { showInfo() }
 
     /// Opens a text in full, for tests and previews.
     func showFullText(_ fullText: MomentDescription.FullText) {
@@ -618,6 +554,63 @@ final class MomentInfoViewController: NSViewController {
         button.fullText = fullText
         showText(button)
     }
+}
+
+/// A text in full: a back button and the text's title over the text, which scrolls.
+private final class TextPage: NSView {
+    let textView: NSTextView
+
+    init(_ fullText: MomentDescription.FullText, target: AnyObject, back: Selector) {
+        // The system's own text view in a scroll view, made to grow with its text and to
+        // wrap at the scroll view's width.
+        let scroll = NSTextView.scrollableTextView()
+        textView = scroll.documentView as! NSTextView
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!, target: target, action: back)
+        backButton.bezelStyle = .accessoryBarAction
+        backButton.isBordered = false
+        let title = NSTextField(labelWithString: fullText.title)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        let header = NSStackView(views: [backButton, title])
+        header.spacing = 4
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.font = Metrics.body
+        textView.textColor = .labelColor
+        textView.textContainerInset = NSSize(width: Metrics.padding - 5, height: 8)
+        textView.string = fullText.text
+        scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
+        let separator = NSBox()
+        separator.boxType = .separator
+        for subview in [header, separator, scroll] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.padding),
+            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            // The separator is one line high, and the text takes the rest of the page. A
+            // separator box's own height is not known at its first layout: left to it, the box
+            // took the page's height and drew its line across the middle, with no room left
+            // for the text.
+            separator.heightAnchor.constraint(equalToConstant: 1),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 /// A button that carries the text it shows.
