@@ -5,12 +5,13 @@ import Testing
 
 /// The order in which frames are worked on and the priority: the newest first, frames just
 /// captured before the frames that wait in the library, at background priority; the frames
-/// since a time at utility priority while they are raised.
+/// since a time at user-initiated priority while they are raised.
 struct FrameWorkQueueTests {
     private static func name(of priority: TaskPriority) -> String {
         switch priority {
         case .background: "background"
         case .utility: "utility"
+        case .userInitiated: "user-initiated"
         default: "another"
         }
     }
@@ -115,7 +116,7 @@ struct FrameWorkQueueTests {
         #expect(done.withLock { $0 } == ["first", "fourth", "third"])
     }
 
-    /// While raised, the frames captured since the raise's time are done at utility priority:
+    /// While raised, the frames captured since the raise's time are done at user-initiated priority:
     /// those that wait in the library, without being asked for, and those just captured.
     @Test(.timeLimit(.minutes(1))) func aRaiseDoesTheFramesSinceItsTimeAtUtilityPriority() async {
         let date = Date(timeIntervalSinceReferenceDate: 1000)
@@ -141,7 +142,7 @@ struct FrameWorkQueueTests {
         queue.lower()
         queue.enqueue("later")
         await queue.drain()
-        #expect(done.withLock { $0 } == ["waiting at utility", "waiting at utility", "captured at utility", "later at background"])
+        #expect(done.withLock { $0 } == ["waiting at user-initiated", "waiting at user-initiated", "captured at user-initiated", "later at background"])
     }
 
     /// The frame in work when the raise begins is in the way of the raised frames, or one of them.
@@ -159,7 +160,7 @@ struct FrameWorkQueueTests {
         queue.enqueue("captured")
         for await _ in starts { break }
         #expect(await queue.raise(since: .now))
-        #expect(done.withLock { $0 } == ["from background to utility"])
+        #expect(done.withLock { $0 } == ["from background to user-initiated"])
     }
 
     /// The raised frames go before the others that wait: a batch of those stops for them.

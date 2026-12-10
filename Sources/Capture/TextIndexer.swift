@@ -73,7 +73,7 @@ actor TextIndexer {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
     }
 
-    /// Has the frames captured since `date` read at utility priority until `lower()`, those
+    /// Has the frames captured since `date` read at user-initiated priority until `lower()`, those
     /// that wait in the library too, for someone who looks for what was just recorded.
     /// Returns `true` once none of them waits in the library, `false` when that cannot be
     /// said: reading failed, the frames were given up, or the raise ended before.

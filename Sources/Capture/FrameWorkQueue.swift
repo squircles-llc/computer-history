@@ -18,8 +18,10 @@ import Synchronization
 ///
 /// The rule has one exception, the raise, for the time someone looks for what was recorded
 /// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
-/// time are done at utility priority, those that wait in the library too, without being
-/// asked for. The frame in work is raised with them.
+/// time are done at user-initiated priority, those that wait in the library too, without
+/// being asked for. The frame in work is raised with them. The raise is for the user's own
+/// action, a search, and must be prompt also while every core is busy: work of default
+/// priority goes before utility priority, and with it before a raise to that.
 ///
 /// Work that is given up is stopped, also the frame in work: frames that are not done stay
 /// waiting in the library.
@@ -124,7 +126,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 let replaced = state.raise?.continuation
                 state.raise = Raise(identifier: state.makeIdentifier(), since: date, continuation: continuation)
                 // Whatever frame is in work is in the way of the raised ones, or one of them.
-                state.inWork?.escalatePriority(to: .utility)
+                state.inWork?.escalatePriority(to: .userInitiated)
                 beginNext(&state)
                 return replaced
             }
@@ -180,12 +182,12 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     private func beginNext(_ state: inout State) {
         guard state.inWork == nil, let captured = state.captured, let waiting = state.waiting else { return }
         if let job = state.jobs.popLast() {
-            state.inWork = Task(priority: state.raise == nil ? .background : .utility) { [self] in
+            state.inWork = Task(priority: state.raise == nil ? .background : .userInitiated) { [self] in
                 await captured(job)
                 ended(.captured, outcome: .continuing)
             }
         } else if let raise = state.raise, raise.continuation != nil {
-            state.inWork = Task(priority: .utility) { [self] in
+            state.inWork = Task(priority: .userInitiated) { [self] in
                 let outcome = await waiting(Self.batchSize, raise.since) { [self] in
                     self.state.withLock { !$0.jobs.isEmpty || $0.raise?.identifier != raise.identifier || $0.raise?.continuation == nil }
                 }

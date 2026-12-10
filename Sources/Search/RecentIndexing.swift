@@ -5,7 +5,7 @@ import Foundation
 /// All indexing of what is recorded runs at background priority, which the system serves only
 /// when nothing else wants the processor. On a busy Mac the newest frames therefore wait, and
 /// a search would not find what was on screen a minute ago. While search is open, the frames
-/// captured within `reach` are raised to utility priority (`FrameWorkQueue`), those that wait
+/// captured within `reach` are raised to user-initiated priority (`FrameWorkQueue`), those that wait
 /// in the library too, and once they are done the words and the vectors of what they said
 /// are indexed.
 final class RecentIndexing {
@@ -41,7 +41,7 @@ final class RecentIndexing {
         self.since = since
         mostWaiting = 0
         isWorking = true
-        work = Task(priority: .utility) { [capture, library, semanticIndex] in
+        work = Task(priority: .userInitiated) { [capture, library, semanticIndex] in
             mostWaiting = await capture.framesAwaiting(since: since)
             _ = await capture.raise(since: since)
             guard !Task.isCancelled else { return }

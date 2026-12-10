@@ -117,8 +117,8 @@ final class CaptureController {
         await pictureIndexer?.lookAtWaitingFrames(shouldDefer: shouldDefer) ?? true
     }
 
-    /// Has the frames captured since `date` read and looked at for pictures at utility
-    /// priority until `lower()`, those that wait in the library too. Returns `true` once
+    /// Has the frames captured since `date` read and looked at for pictures at
+    /// user-initiated priority until `lower()`, those that wait in the library too. Returns `true` once
     /// none of them waits in the library, `false` when that cannot be said: the work
     /// failed or was given up, or the raise ended before.
     func raise(since date: Date) async -> Bool {
