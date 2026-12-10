@@ -46,7 +46,7 @@ Unit tests:
 xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:Tests
 ```
 
-Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries and never start capture.
+Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries, never start capture and show nothing on screen.
 
 The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. They need Computer History Debug to have the Screen Recording and Accessibility permissions.
 

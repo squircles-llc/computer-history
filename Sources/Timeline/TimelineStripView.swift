@@ -76,7 +76,7 @@ final class TimelineStripView: NSView {
     /// position when it began, and when that was.
     private var glide: (distance: CGFloat, start: CFTimeInterval)?
     private var glideLink: CADisplayLink?
-    private static let glideDuration: CFTimeInterval = 0.3
+    static let glideDuration: CFTimeInterval = 0.3
     /// The buttons at the edges of the pauses in view, reused as pauses scroll in and out.
     private var gapButtons: [TimelineGapButton.Direction: [TimelineGapButton]] = [:]
     /// The offset before the latest scroll, which tells the direction of the next one.
@@ -224,13 +224,20 @@ final class TimelineStripView: NSView {
         }
     }
 
+    /// How far the drawing still is from the scroll position, a time after a glide over
+    /// `distance` began: all of it at first, none at the end. Fast at first and settling at
+    /// the end, like something arriving.
+    static func glideShift(of distance: CGFloat, after elapsed: TimeInterval) -> CGFloat {
+        let progress = min(max(elapsed / glideDuration, 0), 1)
+        return progress < 1 ? distance * CGFloat(pow(1 - progress, 3)) : 0
+    }
+
     @objc private func advanceGlide() {
         guard let glide else { return }
-        let progress = min((CACurrentMediaTime() - glide.start) / Self.glideDuration, 1)
-        // Fast at first and settling at the end, like something arriving.
-        track.displayShift = progress < 1 ? glide.distance * CGFloat(pow(1 - progress, 3)) : 0
+        let elapsed = CACurrentMediaTime() - glide.start
+        track.displayShift = Self.glideShift(of: glide.distance, after: elapsed)
         placeGapButtons()
-        if progress == 1 {
+        if elapsed >= Self.glideDuration {
             self.glide = nil
             glideLink?.invalidate()
             glideLink = nil

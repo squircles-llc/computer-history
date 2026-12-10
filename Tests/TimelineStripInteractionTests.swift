@@ -49,13 +49,11 @@ import Testing
     }
 
     /// A press released in place is a click, not a drag: the timeline goes to the moment
-    /// clicked, at once as far as the frame shown is concerned, and the drawing glides.
-    @Test func aClickGoesToTheMomentAndTheDrawingGlidesThere() async throws {
+    /// clicked, at once as far as the frame shown is concerned. (In a window not on screen
+    /// nothing glides, so the drawing is there at once too; the glide is in the UI tests.)
+    @Test func aClickGoesToTheMoment() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        // The glide is driven by the display; this window is on screen but all but invisible.
-        window.alphaValue = 0.02
-        window.orderFrontRegardless()
         let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
         var reported: [TimeInterval] = []
         strip.onScroll = { reported.append($0) }
@@ -66,14 +64,21 @@ import Testing
         let clicked = 1800 - 149 / pointsPerSecond
         #expect(abs(strip.playheadOffset - clicked) < 0.0001)
         #expect(reported.count == 1 && abs(reported[0] - clicked) < 0.0001)
-        // The drawing starts where it was, the clicked moment still under the pointer.
-        #expect(abs(track.x(for: clicked) - 301) < 0.001)
-        // The display drives the glide, and drives nothing while it sleeps; the test then
-        // fails instead of waiting for ever.
-        let deadline = ContinuousClock.now + .seconds(5)
-        while track.displayShift != 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(track.displayShift == 0, "The glide did not end: the display may be asleep")
         #expect(abs(track.x(for: clicked) - 450) < 0.001)
+    }
+
+    /// The drawing glides from where it was to the scroll position: at first it is all the
+    /// distance away, so what was under the pointer stays there; it closes in fast and
+    /// settles, and is there when the glide's time is up.
+    @Test func theGlideStartsWhereTheDrawingWasAndSettles() {
+        let duration = TimelineStripView.glideDuration
+        #expect(TimelineStripView.glideShift(of: 149, after: 0) == 149)
+        #expect(TimelineStripView.glideShift(of: 149, after: duration) == 0)
+        #expect(TimelineStripView.glideShift(of: -80, after: duration * 2) == 0)
+        let steps = (0...20).map { TimelineStripView.glideShift(of: 149, after: duration * Double($0) / 20) }
+        #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 > $1 || $1 == 0 })
+        // Fast at first: in the first fifth of the time, more of the way than at an even pace.
+        #expect(TimelineStripView.glideShift(of: 149, after: duration / 5) < 149 * 4 / 5)
     }
 
     /// The timeline moves like a plain scroll view because it is one: scroll events are

@@ -235,50 +235,22 @@ import Testing
         #expect(location == place)
     }
 
-    @Test func aWindowOnTopIsKnownAsTheAppsOwn() async throws {
-        // Opaque, as a menu is: a window that is nearly transparent lets clicks through.
-        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 4, height: 4), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.level = .screenSaver
-        window.orderFrontRegardless()
-        defer { window.close() }
-        let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
-        // The window server places the window after the run loop has turned.
-        try #require(await waitUntil { InputEventMonitor.isOwnWindow(at: center) })
-        window.orderOut(nil)
-        #expect(await waitUntil { !InputEventMonitor.isOwnWindow(at: center) })
-    }
-
-    @Test func theMenuBarItemIsKnownAsTheAppsOwn() async throws {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        // Removing a status item makes AppKit log faults about its scenes (`Lessons.md`), so
-        // the item is emptied to no width and kept until the test host exits.
-        Self.items.append(item)
-        defer {
-            item.button?.image = nil
-            item.length = 0
-        }
-        item.button?.image = NSImage(systemSymbolName: "circle", accessibilityDescription: nil)
-        // The menu bar places the item a while after it is made, longer while other tests run.
-        let isPlaced = await waitUntil {
-            guard let window = item.button?.window, window.isVisible, window.frame.height > 0 else { return false }
-            return NSScreen.screens.contains { $0.frame.contains(NSPoint(x: window.frame.midX, y: window.frame.midY)) }
-        }
-        try #require(isPlaced, "The menu bar did not place the item")
-        let window = try #require(item.button?.window)
-        #expect(InputEventMonitor.isOwnWindow(at: NSPoint(x: window.frame.midX, y: window.frame.midY)))
-    }
-
-    /// The status items made by the tests, kept until the test host exits.
-    private static var items: [NSStatusItem] = []
-
-    /// Whether the condition came true within 10 s.
-    private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return true
+    /// A press on one of the app's own windows is known as such: one the window server
+    /// says is on top at the point, or one at the menu bar's level or higher that covers it,
+    /// as the menu bar item's window does, which the window server does not report there.
+    @Test func aWindowOfTheAppsIsKnownAsItsOwn() {
+        typealias Window = InputEventMonitor.OwnWindow
+        let point = NSPoint(x: 210, y: 210)
+        let ordinary = Window(number: 7, isVisible: true, level: .normal, frame: NSRect(x: 200, y: 200, width: 40, height: 40))
+        let menuBarItem = Window(number: 9, isVisible: true, level: .statusBar, frame: NSRect(x: 200, y: 200, width: 40, height: 24))
+        // On top at the point.
+        #expect(InputEventMonitor.isOwnWindow(at: point, topWindowNumber: 7, windows: [ordinary]))
+        // Another app's window on top, over an ordinary window of the app.
+        #expect(!InputEventMonitor.isOwnWindow(at: point, topWindowNumber: 40, windows: [ordinary]))
+        // The menu bar item, which the window server does not report at its place.
+        #expect(InputEventMonitor.isOwnWindow(at: point, topWindowNumber: 0, windows: [menuBarItem]))
+        #expect(!InputEventMonitor.isOwnWindow(at: NSPoint(x: 300, y: 300), topWindowNumber: 0, windows: [menuBarItem]))
+        let hidden = Window(number: 9, isVisible: false, level: .statusBar, frame: menuBarItem.frame)
+        #expect(!InputEventMonitor.isOwnWindow(at: point, topWindowNumber: 0, windows: [hidden]))
     }
 }

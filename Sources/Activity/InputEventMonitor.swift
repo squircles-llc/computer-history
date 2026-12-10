@@ -100,11 +100,28 @@ final class InputEventMonitor {
     /// windows. Asking the Accessibility API what is under such a point would ask this app
     /// itself, and AppKit answers that only on the main thread.
     static func isOwnWindow(at point: NSPoint) -> Bool {
-        if NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)) != nil { return true }
+        isOwnWindow(
+            at: point, topWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0),
+            windows: NSApp.windows.map { OwnWindow(number: $0.windowNumber, isVisible: $0.isVisible, level: $0.level, frame: $0.frame) }
+        )
+    }
+
+    /// One of the app's windows, as far as the check above needs it.
+    struct OwnWindow {
+        let number: Int
+        let isVisible: Bool
+        let level: NSWindow.Level
+        let frame: NSRect
+    }
+
+    /// The check, from what the window server says is on top at the point and from the
+    /// app's windows.
+    static func isOwnWindow(at point: NSPoint, topWindowNumber: Int, windows: [OwnWindow]) -> Bool {
+        if windows.contains(where: { $0.number == topWindowNumber }) { return true }
         // The menu bar item's window is shown by the system, and the window list does not
         // find it at its place; it stands above every ordinary window, as do the app's
         // other windows at its level or higher.
-        return NSApp.windows.contains { $0.isVisible && $0.level >= .statusBar && $0.frame.contains(point) }
+        return windows.contains { $0.isVisible && $0.level >= .statusBar && $0.frame.contains(point) }
     }
 
     private static func button(of event: NSEvent) -> InputEvent.MouseButton {

@@ -80,7 +80,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         CGPoint(x: bounds.midX, y: bounds.maxY * 0.78)
     }
     /// True while the panel is growing out of or shrinking into the search button.
-    private var isTransitioning = false
+    private(set) var isTransitioning = false
     private var transitionGeneration = 0
 
     init(
@@ -569,6 +569,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             collectionView.reloadData()
             followIndexing()
         }
+    }
+
+    /// Returns once the search in progress has shown its results and the line about the
+    /// index of words has caught up with it.
+    func searchSettled() async {
+        await searchTask?.value
+        await indexingTask?.value
     }
 
     /// Shows how far the index of words has come while a search is answered without part

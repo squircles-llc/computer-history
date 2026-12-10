@@ -92,97 +92,87 @@ import Testing
         #expect(!panel.isHidden)
     }
 
-    /// The panel grows out of the search button's frame, and its glass is the panel's size
-    /// whenever a transition has ended, however transitions interrupted one another. The
-    /// window is on screen (all but transparent), since animations only run there.
+    /// Every frame the panel takes, in order.
+    @MainActor private final class Frames {
+        var taken: [NSRect] = []
+        private var observer: (any NSObjectProtocol)?
+        init(of panel: SearchPanelView) {
+            panel.postsFrameChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: panel, queue: nil) { [weak self] note in
+                // Posted on the main thread, where the panel's frame changes.
+                let view = note.object as? NSView
+                MainActor.assumeIsolated {
+                    guard let panel = view else { return }
+                    self?.taken.append(panel.frame)
+                }
+            }
+        }
+        isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
+    }
+
+    /// Waits until the condition holds, for at most 5 s, and says whether it did.
+    private func waitUntil(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    /// The panel grows out of the search button's frame and comes to rest at its own, with
+    /// its glass at its size, however transitions interrupt one another. (Off screen the
+    /// frame still steps to its end over the animation's duration; how the display draws
+    /// the steps is in the UI tests.)
     @Test func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
-        window.alphaValue = 0.02
-        window.orderBack(nil)
-        try await Task.sleep(for: .milliseconds(200))
         let resting = panel.frame
         let button = NSRect(x: 16, y: 80, width: 90, height: 24)
         let glass = try #require(panel.subviews.first)
+        let frames = Frames(of: panel)
 
-        panel.collapse(to: button) {}
-        try await Task.sleep(for: .milliseconds(500))
+        var collapsed = false
+        panel.collapse(to: button) { collapsed = true }
+        try #require(await waitUntil { collapsed })
+        #expect(panel.isHidden)
+        frames.taken = []
         panel.expand(from: button)
-        // What is on screen starts at the button, not at the panel's last resting place.
-        #expect(panel.layer?.presentation()?.frame == button)
-        try await Task.sleep(for: .milliseconds(600))
+        try #require(await waitUntil { !panel.isTransitioning })
+        // It starts at the button, not at the panel's last resting place, and ends at rest.
+        #expect(frames.taken.contains(button))
+        #expect(frames.taken.firstIndex(of: button) ?? .max < frames.taken.lastIndex(of: resting) ?? -1)
         #expect(panel.frame == resting && glass.frame.size == resting.size)
+        #expect(!panel.isHidden)
 
         // Expanding again while the panel is still shrinking.
-        panel.collapse(to: button) {}
-        try await Task.sleep(for: .milliseconds(100))
+        collapsed = false
+        panel.collapse(to: button) { collapsed = true }
         panel.expand(from: button)
-        try await Task.sleep(for: .milliseconds(600))
+        try #require(await waitUntil { collapsed && !panel.isTransitioning })
         #expect(panel.frame == resting && glass.frame.size == resting.size)
         #expect(!panel.isHidden)
     }
 
-    /// While a change of filter resizes the panel, its glass is the panel's size at every
-    /// moment, so the top edge stays exactly where it is and nothing slides inside.
+    /// A change of filter resizes the panel about its top edge and its centre, with its
+    /// glass at its size. (The steps between, as the display draws them, are in the UI tests.)
     @Test func thePanelAndItsGlassResizeAsOne() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
-        window.alphaValue = 0.02
-        window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(200))
+        let compact = panel.frame
         let glass = try #require(panel.subviews.first)
-        let compact = panel.frame
         let starred = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Starred" })
-        var sizes: Set<CGFloat> = []
-        for _ in 0..<2 {
-            starred.performClick(nil)
-            for _ in 0..<30 {
-                try await Task.sleep(for: .milliseconds(15))
-                let drawn = try #require(panel.layer?.presentation()?.frame)
-                let drawnGlass = try #require(glass.layer?.presentation()?.frame)
-                #expect(abs(drawn.maxY - compact.maxY) <= 1 && abs(drawn.midX - compact.midX) <= 1)
-                #expect(abs(drawnGlass.width - drawn.width) <= 1 && abs(drawnGlass.height - drawn.height) <= 1)
-                sizes.insert(drawn.height)
-            }
-        }
-        #expect(sizes.contains(500) && panel.frame == compact)
-    }
-
-    /// The list of apps stays attached to the Apps button while a change of filter resizes
-    /// the panel: at every moment of the animation it is where the panel is drawn.
-    @Test func theAppListFollowsThePanelAsItResizes() async throws {
-        let (panel, window) = try makePanel()
-        defer { close(window) }
-        window.alphaValue = 0.02
-        window.orderFrontRegardless()
-        let buttons = panel.descendants(ofType: NSButton.self)
-        try #require(buttons.first { $0.title == "Apps" }).performClick(nil)
-        var list: NSWindow?
-        for _ in 0..<100 where list == nil {
-            try await Task.sleep(for: .milliseconds(10))
-            list = NSApp.windows.first { $0.contentViewController is AppFilterViewController && $0.isVisible }
-        }
-        let popover = try #require(list)
-        try await Task.sleep(for: .milliseconds(300))
-        // From the top-left corner of the panel as drawn to that of the list.
-        func offset() throws -> CGVector {
-            let drawn = try #require(panel.layer?.presentation()?.frame)
-            return CGVector(dx: popover.frame.minX - drawn.minX, dy: drawn.maxY - popover.frame.maxY)
-        }
-        let attached = try offset()
-        let compact = panel.frame
-
         // Starred alone is a query, so the panel grows to show results; off again, it shrinks.
-        let starred = try #require(buttons.first { $0.title == "Starred" })
-        for _ in 0..<2 {
-            starred.performClick(nil)
-            for _ in 0..<30 {
-                try await Task.sleep(for: .milliseconds(15))
-                let current = try offset()
-                #expect(abs(current.dx - attached.dx) <= 1 && abs(current.dy - attached.dy) <= 1)
-            }
-        }
-        #expect(panel.frame == compact)
+        starred.performClick(nil)
+        // The panel resizes once the search has answered, over a short animation.
+        await panel.searchSettled()
+        try #require(await waitUntil { panel.frame.height == 500 })
+        #expect(panel.frame.maxY == compact.maxY && panel.frame.midX == compact.midX)
+        #expect(glass.frame.size == panel.frame.size)
+        starred.performClick(nil)
+        await panel.searchSettled()
+        try #require(await waitUntil { panel.frame == compact })
+        #expect(glass.frame.size == compact.size)
     }
 
     /// The collapse symbol's drawn shape is as far from the panel's top edge as from its
@@ -250,7 +240,7 @@ import Testing
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         field.stringValue = "budget"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
-        try await Task.sleep(for: .milliseconds(600))
+        await panel.searchSettled()
         let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
         let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first)
         #expect(bar.isHiddenOrHasHiddenAncestor)

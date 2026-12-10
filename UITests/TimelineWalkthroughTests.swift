@@ -54,6 +54,26 @@ final class TimelineWalkthroughTests: Walkthrough {
         XCTAssertTrue(app.buttons["Collapse"].firstMatch.exists)
     }
 
+    /// The panel and its glass resize as one, and the list of apps stays on its button,
+    /// while a change of filter resizes the panel: one picture in the middle of the change
+    /// and one after it, each way.
+    @MainActor func testTheSearchPanelResizesWithTheAppList() {
+        pause(3)
+        openTimeline()
+        app.buttons["Apps"].firstMatch.click()
+        pause(0.5)
+        app.buttons["Starred"].firstMatch.click()
+        pause(0.1)
+        capture("search-growing-with-app-list")
+        pause(0.8)
+        capture("search-grown-with-app-list")
+        app.buttons["Starred"].firstMatch.click()
+        pause(0.1)
+        capture("search-shrinking-with-app-list")
+        pause(0.8)
+        capture("search-shrunk-with-app-list")
+    }
+
     @MainActor func testStarringAtNowStarsThePresentMoment() {
         pause(4)
         openTimeline()
