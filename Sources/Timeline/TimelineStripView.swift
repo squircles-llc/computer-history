@@ -60,9 +60,18 @@ final class TimelineStripView: NSView {
         set { track.starredOffsets = newValue }
     }
 
-    /// Called when the user scrolls or drags the timeline, with the new playhead offset.
-    /// While the timeline bounces at an end the offset can lie outside the timeline.
-    var onScroll: ((TimeInterval) -> Void)?
+    /// How the playhead came to a new offset.
+    enum Movement {
+        /// By scrolling or dragging, through everything on the way.
+        case continuous
+        /// At once: a click, a button, a step made with a key.
+        case jump
+    }
+
+    /// Called when the user scrolls, drags or steps the timeline or goes to a moment on
+    /// it, with the new playhead offset. While the timeline bounces at an end the offset
+    /// can lie outside the timeline.
+    var onScroll: ((TimeInterval, Movement) -> Void)?
 
     /// The standard scroll view that does all the scrolling.
     let scrollView = NSScrollView()
@@ -201,7 +210,7 @@ final class TimelineStripView: NSView {
         // The drawing travels the distance, so the ticks on the way are passed.
         place(at: min(max(offset, 0), layout.duration))
         glide(from: origin)
-        onScroll?(playheadOffset)
+        onScroll?(playheadOffset, .jump)
     }
 
     /// Lets the drawing catch up with a scroll position that has just jumped.
@@ -288,7 +297,7 @@ final class TimelineStripView: NSView {
             let destination = layout.skippingGaps(from: previousOffset, to: playheadOffset)
             if destination != playheadOffset { playheadOffset = destination }
         }
-        onScroll?(playheadOffset)
+        onScroll?(playheadOffset, isStepping ? .jump : .continuous)
     }
 
     /// Where the momentum of a swipe should end, asked by the scroll view when the

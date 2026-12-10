@@ -36,7 +36,7 @@ import Testing
         defer { window.close() }
         let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
         var reported: [TimeInterval] = []
-        strip.onScroll = { reported.append($0) }
+        strip.onScroll = { offset, _ in reported.append(offset) }
 
         track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 400, in: window))
         for x in [410.0, 437.5, 520.0] {
@@ -56,7 +56,7 @@ import Testing
         defer { window.close() }
         let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
         var reported: [TimeInterval] = []
-        strip.onScroll = { reported.append($0) }
+        strip.onScroll = { offset, _ in reported.append(offset) }
         track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 300, in: window))
         track.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 301, in: window))
         track.mouseUp(with: try mouseEvent(.leftMouseUp, x: 301, in: window))
@@ -140,7 +140,7 @@ import Testing
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
         var reported: [TimeInterval] = []
-        strip.onScroll = { reported.append($0) }
+        strip.onScroll = { offset, _ in reported.append(offset) }
         strip.playheadOffset = 3720
         strip.scrollView.contentView.scroll(to: NSPoint(x: 3680 * pointsPerSecond, y: 0))
         #expect(strip.playheadOffset == 3680)
@@ -240,7 +240,7 @@ import Testing
         defer { window.close() }
         // In an unshown window nothing glides, so positions are final at once.
         var reported: [TimeInterval] = []
-        strip.onScroll = { reported.append($0) }
+        strip.onScroll = { offset, _ in reported.append(offset) }
         func button(_ direction: TimelineGapButton.Direction) -> TimelineGapButton? {
             strip.subviews.compactMap { $0 as? TimelineGapButton }.first { $0.direction == direction && !$0.isHidden }
         }
@@ -272,7 +272,7 @@ import Testing
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
         var reported: [TimeInterval] = []
-        strip.onScroll = { reported.append($0) }
+        strip.onScroll = { offset, _ in reported.append(offset) }
         strip.playheadOffset = 3720
         strip.scroll(byPoints: -24)
         #expect(strip.playheadOffset == 3716)

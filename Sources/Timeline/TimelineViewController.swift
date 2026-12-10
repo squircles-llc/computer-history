@@ -36,11 +36,20 @@ final class TimelineViewController: NSViewController {
     private var searchTone = BackdropTone()
     /// The light or dark side each glass control is on.
     private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
-    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, textButton, infoButton, moreButton, nowButton] }
+    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, playButton, textButton, infoButton, moreButton, nowButton] }
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
     private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    /// Plays the recording from the moment shown on, or pauses it.
+    private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: "Play", shape: .circle, target: self, action: #selector(togglePlayback))
+    /// Whether the recording plays: its sound is heard, and the timeline moves with it
+    /// while the user does not move it.
+    private var isPlaying = false
+    /// Moves the timeline with the sound while it plays.
+    private var playbackFollowing: Task<Void, Never>?
+    /// When the user last moved the playhead while the recording played.
+    private var lastPlayheadMovement: ContinuousClock.Instant?
     /// Opens what was recorded about the moment shown.
     private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: "Get Info", shape: .circle, target: self, action: #selector(showMomentInfo))
     private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
@@ -81,6 +90,8 @@ final class TimelineViewController: NSViewController {
     private var isSearchExpanded = true
 
     private static let loadingInterval: TimeInterval = 14 * 24 * 3600
+    /// How often the timeline looks where the sound has come to while it plays.
+    private static let playbackFollowingInterval: Duration = .milliseconds(33)
     /// How far one press of an arrow key moves the timeline, in points.
     private static let arrowKeyDistance: CGFloat = 24
     private static let stripHeight: CGFloat = 44
@@ -126,11 +137,12 @@ final class TimelineViewController: NSViewController {
             root.addSubview(subview)
         }
         stripView.pointsPerSecond = pointsPerSecond
-        stripView.onScroll = { [weak self] offset in
+        stripView.onScroll = { [weak self] offset, movement in
             guard let self else { return }
             frameView.highlights = []
             collapseSearchIfIdle()
             playheadDidMove(to: offset)
+            playheadDidMoveWhilePlaying(movement)
         }
 
         if let zoom = services.preferences.timelineZoom { zoomControl.value = zoom }
@@ -144,6 +156,7 @@ final class TimelineViewController: NSViewController {
         textButton.setButtonType(.pushOnPushOff)
         textButton.toolTip = "Highlight Selectable Text"
         infoButton.toolTip = "Get Info"
+        playButton.toolTip = "Play"
 
         // All floating glass shares one container. Each control takes the light or dark
         // appearance that suits the picture behind it (see `adaptToBackdrop(brightness:)`).
@@ -152,7 +165,7 @@ final class TimelineViewController: NSViewController {
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controlsContainer)
         updateSearchPillTitle("Search")
-        for subview in [searchPill, timePill, zoomControl, textButton, infoButton, moreButton, nowButton] {
+        for subview in [searchPill, timePill, zoomControl, playButton, textButton, infoButton, moreButton, nowButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(subview)
         }
@@ -181,7 +194,9 @@ final class TimelineViewController: NSViewController {
             textButton.trailingAnchor.constraint(equalTo: infoButton.leadingAnchor, constant: -Self.controlSpacing),
             textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             // Leftmost of the group, so its platter has room to open to the left.
-            zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
+            playButton.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
+            playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            zoomControl.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -Self.controlSpacing),
             zoomControl.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             zoomControl.heightAnchor.constraint(equalTo: timePill.heightAnchor),
             nowButton.leadingAnchor.constraint(equalTo: timePill.trailingAnchor, constant: Self.controlSpacing),
@@ -189,7 +204,7 @@ final class TimelineViewController: NSViewController {
         ])
         // Round buttons take the height the system gives the titled ones, so the row is even.
         // The zoom control is as tall as its own glass button, which matches these.
-        for button in [textButton, infoButton, moreButton, nowButton] {
+        for button in [playButton, textButton, infoButton, moreButton, nowButton] {
             button.heightAnchor.constraint(equalTo: timePill.heightAnchor).isActive = true
         }
 
@@ -373,6 +388,7 @@ final class TimelineViewController: NSViewController {
     private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
         stripView.playheadOffset = min(max(offset, 0), layout.duration)
         playheadDidMove(to: offset, showing: exactFrame)
+        playheadDidMoveWhilePlaying(.jump)
     }
 
     /// Shows what was recorded at an offset the timeline has already been moved to,
@@ -696,6 +712,64 @@ final class TimelineViewController: NSViewController {
         frameView.isSelectableTextHighlighted = textButton.state == .on
     }
 
+    // MARK: Playback
+
+    /// Where playing stops: the start of the next pause in recording, or the end of the
+    /// timeline. In a pause there is nothing to play.
+    private var playbackLimit: Date {
+        guard layout.gap(containing: playheadOffset) == nil else { return layout.date(at: playheadOffset) }
+        return layout.date(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
+    }
+
+    /// Tells the player where the user moved the playhead: the sound passes as the
+    /// playhead does, and where the playhead goes at once, so does the sound.
+    private func playheadDidMoveWhilePlaying(_ movement: TimelineStripView.Movement) {
+        guard isPlaying else { return }
+        lastPlayheadMovement = .now
+        let date = layout.date(at: playheadOffset)
+        services.playback.send(movement == .continuous ? .scrub(to: date, limit: playbackLimit) : .seek(to: date, limit: playbackLimit))
+    }
+
+    @objc private func togglePlayback() {
+        setPlaying(!isPlaying)
+    }
+
+    /// Plays the recording from the moment shown on, or stops playing it.
+    private func setPlaying(_ isPlaying: Bool) {
+        guard isPlaying != self.isPlaying else { return }
+        self.isPlaying = isPlaying
+        // The button names what a click does, as a player's does.
+        let title = isPlaying ? "Pause" : "Play"
+        playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
+        playButton.setAccessibilityLabel(title)
+        playButton.toolTip = title
+        playbackFollowing?.cancel()
+        playbackFollowing = nil
+        lastPlayheadMovement = nil
+        let player = services.playback
+        guard isPlaying else { return player.send(.stop) }
+        player.send(.start(at: layout.date(at: playheadOffset), limit: playbackLimit))
+        playbackFollowing = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.playbackFollowingInterval)
+                guard let date = await player.playingDate, !Task.isCancelled else { continue }
+                self?.followPlayback(to: date)
+            }
+        }
+    }
+
+    /// Moves the timeline to the moment being heard, once it is drawn elsewhere or shows
+    /// another second. The player hears of a movement of the playhead a little after it
+    /// was made, so for as long as the player takes to go on by itself after one, where
+    /// it says the sound is does not move the timeline.
+    private func followPlayback(to date: Date) {
+        if let lastPlayheadMovement, ContinuousClock.now - lastPlayheadMovement < SoundPlayer.restDelay { return }
+        let offset = layout.offset(for: date)
+        guard isPlaying, abs(offset - playheadOffset) * TimeInterval(pointsPerSecond) >= 0.5 || abs(offset - playheadOffset) >= 1 else { return }
+        stripView.playheadOffset = offset
+        playheadDidMove(to: offset)
+    }
+
 
     // MARK: Search
 
@@ -776,6 +850,7 @@ final class TimelineViewController: NSViewController {
         // like the arrow keys of any scrolling view.
         case (123, []): nudgeTimeline(forward: false) // Left arrow
         case (124, []): nudgeTimeline(forward: true) // Right arrow
+        case (49, []): togglePlayback() // Space, as in every player
         default: return false
         }
         return true
@@ -915,12 +990,14 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Stops what the overlay does only for someone looking at it: reading the text of the
-    /// picture, and the popovers. A popover's window does not go away with the window it
+    /// picture, playing, and the popovers. A popover's window does not go away with the window it
     /// points into, so the overlay closes its popovers when it closes.
     /// - Parameter animated: Whether the popovers fade, as when the user closes the overlay;
     ///   not when the app quits, where nothing may be left of them when the app's windows are closed.
     func willClose(animated: Bool) {
         frameView.stopAnalysis()
+        // A recording does not play on with nobody looking, nor start by itself at the next opening.
+        setPlaying(false)
         for place in [infoPopover, datePopover] + searchPanel.popoverPlaces {
             place.close(animated: animated)
         }
