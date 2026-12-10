@@ -131,13 +131,15 @@ final class AppServices {
     }
 
     /// Has the work that waits in the library done, at times the system chooses, for as long
-    /// as the app runs.
+    /// as the app runs. Text comes first, since most searches are for text; then the
+    /// pictures, then the sounds.
     func scheduleWaitingWork() {
         guard waitingWork == nil else { return }
         let capture = capture
         let speechIndexer = speechIndexer
         waitingWork = WaitingWork([
-            { shouldDefer in await capture.doWaitingFrames(shouldDefer: shouldDefer) },
+            { shouldDefer in await capture.readWaitingFrames(shouldDefer: shouldDefer) },
+            { shouldDefer in await capture.lookAtWaitingFrames(shouldDefer: shouldDefer) },
             { shouldDefer in await speechIndexer.readWaitingSounds(shouldDefer: shouldDefer) },
         ])
     }

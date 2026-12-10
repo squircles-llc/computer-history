@@ -64,4 +64,27 @@ struct TimeLimitTests {
         var isSet: Bool { value.load(ordering: .relaxed) }
         func set() { value.store(true, ordering: .relaxed) }
     }
+
+    /// The work is the waiting task's own: when that task is raised, because work of a higher priority waits for it, the work is raised with it.
+    @Test(.timeLimit(.minutes(1))) func theWorkFollowsThePriorityOfTheTaskThatWaits() async throws {
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let waiting = Task(priority: .background) {
+            try await TimeLimit.run(.seconds(3600)) {
+                let before = Task.currentPriority
+                start.yield()
+                while Task.currentPriority == before { try await Task.sleep(for: .milliseconds(1)) }
+                return [before, Task.currentPriority]
+            }
+        }
+        for await _ in starts { break }
+        // The test's own task has a higher priority still, so it does not wait for a task: it waits for the answer.
+        let (answers, answer) = AsyncStream.makeStream(of: [TaskPriority].self)
+        Task(priority: .utility) { answer.yield((try? await waiting.value) ?? []) }
+        var priorities: [TaskPriority] = []
+        for await given in answers {
+            priorities = given
+            break
+        }
+        #expect(priorities == [.background, .utility])
+    }
 }

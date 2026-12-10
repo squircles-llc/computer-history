@@ -103,12 +103,16 @@ final class CaptureController {
         observers.append((center, token))
     }
 
-    /// Has the frames that wait in the library done, their text read and their pictures
-    /// found, until none waits or `shouldDefer` says to stop. Returns whether none waits.
-    func doWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
-        let isTextDone = await indexer.readWaitingFrames(shouldDefer: shouldDefer)
-        let arePicturesDone = await pictureIndexer?.lookAtWaitingFrames(shouldDefer: shouldDefer) ?? true
-        return isTextDone && arePicturesDone
+    /// Has the text of the frames that wait in the library read, until none waits or
+    /// `shouldDefer` says to stop. Returns whether none waits.
+    func readWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
+        await indexer.readWaitingFrames(shouldDefer: shouldDefer)
+    }
+
+    /// Has the pictures of the frames that wait in the library found, until none waits or
+    /// `shouldDefer` says to stop. Returns whether none waits.
+    func lookAtWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
+        await pictureIndexer?.lookAtWaitingFrames(shouldDefer: shouldDefer) ?? true
     }
 
     /// Has the pictures of frames found with installed models from now on, or no longer

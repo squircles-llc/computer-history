@@ -59,6 +59,46 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0 } == ["waiting", "captured", "waiting", "waiting", "waiting", "waiting"])
     }
 
+    /// Frames that wait are catch-up, which gives way to everything else; frames just captured are live work.
+    @Test(.timeLimit(.minutes(1))) func waitingFramesAreDoneAtBackgroundPriority() async {
+        let priorities = Mutex<[String: TaskPriority]>([:])
+        let isWaitingDone = Mutex(false)
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(
+            captured: { _ in priorities.withLock { $0["captured"] = Task.currentPriority } },
+            waiting: { _, _ in
+                guard !isWaitingDone.withLock({ $0 }) else { return .finished }
+                isWaitingDone.withLock { $0 = true }
+                priorities.withLock { $0["waiting"] = Task.currentPriority }
+                return .continuing
+            }
+        )
+        queue.enqueue("captured")
+        await queue.drain()
+        #expect(await queue.doWaitingFrames(shouldDefer: { false }))
+        #expect(priorities.withLock { $0 } == ["captured": .utility, "waiting": .background])
+    }
+
+    /// A frame just captured waits only for the one waiting frame in work, which is raised to its priority meanwhile.
+    @Test(.timeLimit(.minutes(1))) func aCapturedFrameRaisesTheWaitingFrameInWork() async {
+        let done = Mutex<[String]>([])
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(
+            captured: { name in done.withLock { $0.append(name) } },
+            waiting: { _, shouldStop in
+                guard done.withLock({ $0.isEmpty }) else { return .finished }
+                let before = Task.currentPriority
+                queue.enqueue("captured")
+                // The frame in work goes on until it is raised; the test's time limit ends it if it never is.
+                while Task.currentPriority == before { try? await Task.sleep(for: .milliseconds(1)) }
+                done.withLock { $0.append("waiting from \(before == .background ? "background" : "another") to \(Task.currentPriority == .utility ? "utility" : "another"), asked to stop: \(shouldStop())") }
+                return .continuing
+            }
+        )
+        #expect(await queue.doWaitingFrames(shouldDefer: { false }))
+        #expect(done.withLock { $0 } == ["waiting from background to utility, asked to stop: true", "captured"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func workStopsWhenTheSystemAsks() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)

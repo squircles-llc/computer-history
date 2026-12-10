@@ -31,6 +31,8 @@ nonisolated enum TimeLimit {
             work.withLock { $0 }?.cancel()
         }
         return try await withTaskCancellationHandler {
+            // The work is the waiting task's own, so it follows that task's priority when it is raised.
+            try await withTaskPriorityEscalationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 waiting.withLock { $0 = continuation }
                 timer.withLock {
@@ -49,6 +51,9 @@ nonisolated enum TimeLimit {
                 }
                 // Cancelled before the work began: the handler found nothing to stop.
                 if Task.isCancelled { stop(with: CancellationError()) }
+            }
+            } onPriorityEscalated: { _, priority in
+                work.withLock { $0 }?.escalatePriority(to: priority)
             }
         } onCancel: {
             stop(with: CancellationError())
