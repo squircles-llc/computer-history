@@ -1,0 +1,55 @@
+import zlib
+
+/// Decides whether a window is decoded again, the way Whisper does (Radford and others, 2022,
+/// section 4.5, and `decode_with_fallback` in its `transcribe.py`): a window is decoded with
+/// the likeliest token at each step first, and again with tokens drawn at a rising temperature
+/// while its text compresses too well, which is how a decoder caught in a loop writes, or the
+/// model was not sure of its tokens. The first decoding that passes is kept. When none passes,
+/// the one kept is chosen as faster-whisper chooses it (`generate_with_fallback` in its
+/// `transcribe.py`): the decoding the model was surest of among those that do not compress
+/// too well, or among all when every one does. Nothing is dropped. The values are Whisper's.
+///
+/// Neither sign alone tells a loop from speech, and a text is never left out for them: a
+/// speaker who repeats a sentence compresses as well as a loop does, every decoding of such a
+/// window fails, and the surest of them is most often the first.
+nonisolated enum DecodingFallback {
+    /// The temperatures a window is decoded at, in order; 0 takes the likeliest token.
+    static let temperatures: [Float] = [0, 0.2, 0.4, 0.6, 0.8, 1]
+    /// The most a text's bytes may shrink under zlib.
+    static let compressionRatioLimit = 2.4
+    /// The least the mean log-probability of a decoding's tokens may be.
+    static let averageLogProbabilityLimit: Float = -1
+
+    /// Decodes with `decode` at each temperature in turn until a transcript passes, and returns
+    /// it; when none passes, the surest of those that do not compress too well, or of all.
+    static func transcript(_ decode: (_ temperature: Float) async throws -> Transcript) async rethrows -> Transcript {
+        var failed: [Transcript] = []
+        for temperature in temperatures {
+            let transcript = try await decode(temperature)
+            if passes(transcript) { return transcript }
+            failed.append(transcript)
+        }
+        let loose = failed.filter { compressionRatio(of: $0.text) <= compressionRatioLimit }
+        // Of equals the first, the lowest temperature, as Python's `max` gives.
+        let candidates = loose.isEmpty ? failed : loose
+        var kept = candidates[0]
+        for transcript in candidates.dropFirst() where transcript.averageLogProbability > kept.averageLogProbability {
+            kept = transcript
+        }
+        return kept
+    }
+
+    static func passes(_ transcript: Transcript) -> Bool {
+        compressionRatio(of: transcript.text) <= compressionRatioLimit && transcript.averageLogProbability >= averageLogProbabilityLimit
+    }
+
+    /// The length of the text's UTF-8 bytes over their length as zlib compresses them at its
+    /// default level, the stream's header and checksum counted, as Python's `zlib.compress` does.
+    static func compressionRatio(of text: String) -> Double {
+        let bytes = Array(text.utf8)
+        var length = compressBound(uLong(bytes.count))
+        var compressed = [UInt8](repeating: 0, count: Int(length))
+        guard compress2(&compressed, &length, bytes, uLong(bytes.count), Z_DEFAULT_COMPRESSION) == Z_OK, length > 0 else { return 0 }
+        return Double(bytes.count) / Double(length)
+    }
+}

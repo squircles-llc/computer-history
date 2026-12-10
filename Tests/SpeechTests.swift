@@ -149,7 +149,7 @@ import os
     /// A transcriber that answers from a script, to test the order of the work without models.
     private struct ScriptedTranscriber: Transcriber {
         let transcripts: @Sendable (Int) -> Transcript
-        func transcribe(_ samples: [Float]) async throws -> Transcript {
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
             transcripts(samples.count)
         }
     }
@@ -234,10 +234,45 @@ import os
         }
     }
 
+    /// A transcriber caught in a loop until it draws its tokens at 0.4 or above.
+    private final class LoopingTranscriber: Transcriber, Sendable {
+        let temperatures = OSAllocatedUnfairLock(initialState: [Float]())
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+            temperatures.withLock { $0.append(temperature) }
+            guard temperature < 0.4 else {
+                return Transcript(text: "Numbers, numbers.", words: [.init(text: "Numbers,", start: 0.5, end: 0.9)], averageLogProbability: -0.3)
+            }
+            return Transcript(text: [String](repeating: "Numbers,", count: 120).joined(separator: " "), words: [], averageLogProbability: -0.2)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aWindowWhoseTextLoopsIsDecodedAgain() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        for _ in 0..<2 {
+            try await writer.append([.microphone: (0..<SoundTrack.sampleRate).map { Float(sin(Double($0) * 0.3)) * 0.5 }])
+        }
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: await writer.finish())
+        let transcriber = LoopingTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
+
+        #expect(transcriber.temperatures.withLock { $0 } == [0, 0.2, 0.4])
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spans.count == 1)
+        #expect(try await library.speech(ofSound: sound.id, track: .microphone, from: .distantPast, to: .distantFuture) == ["Numbers, numbers."])
+    }
+
     /// A transcriber that counts the windows it is given and says which each was, by its length.
     private final class CountingTranscriber: Transcriber, Sendable {
         let count = OSAllocatedUnfairLock(initialState: 0)
-        func transcribe(_ samples: [Float]) async throws -> Transcript {
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
             count.withLock { $0 += 1 }
             return Transcript(text: "A window of \(samples.count) samples.", words: [.init(text: "A", start: 0.5, end: 0.6)])
         }
@@ -311,7 +346,7 @@ import os
     /// for quiet ones, and counts what it is given.
     private final class LevelTranscriber: Transcriber, Sendable {
         let count = OSAllocatedUnfairLock(initialState: 0)
-        func transcribe(_ samples: [Float]) async throws -> Transcript {
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
             count.withLock { $0 += 1 }
             let text = (samples.map(abs).max() ?? 0) > 0.2 ? "The Mac played this sentence aloud." : "The user said something else entirely."
             return Transcript(text: text, words: [.init(text: "The", start: 0.5, end: 0.6)])
@@ -345,7 +380,7 @@ import os
     private final class BusyTranscriber: Transcriber, Sendable {
         let isBusy = OSAllocatedUnfairLock(initialState: true)
         struct Busy: Error {}
-        func transcribe(_ samples: [Float]) async throws -> Transcript {
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
             guard !isBusy.withLock({ $0 }) else { throw Busy() }
             return Transcript(text: "Said while the Mac was busy.", words: [.init(text: "Said", start: 0.5, end: 0.6)])
         }

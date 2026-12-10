@@ -21,6 +21,15 @@ nonisolated struct Transcript: Sendable, Equatable {
     /// The words the model timed, in the order of the text. A word that is only punctuation
     /// has no time.
     let words: [Word]
+    /// How sure the model was of the text: the mean of the log-probabilities it gave the
+    /// pieces it wrote, the end of the text among them. 0 is certain.
+    let averageLogProbability: Float
+
+    init(text: String, words: [Word], averageLogProbability: Float = 0) {
+        self.text = text
+        self.words = words
+        self.averageLogProbability = averageLogProbability
+    }
 
     /// The sentences of the text, as the system's sentence tokenizer finds them, each with the
     /// time of its words.

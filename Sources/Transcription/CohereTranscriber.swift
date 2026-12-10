@@ -3,8 +3,8 @@ import Foundation
 
 /// Transcribes speech with Cohere Transcribe 2 Nano, run on the Neural Engine by the
 /// pipeline in `FluidAudioCohere`. The model finds the language by itself, among the fourteen it knows. It
-/// decodes as the model is published: greedy, with no penalty on repeated words, and each
-/// window stops at the model's own token budget. The model's word time heads then time each
+/// decodes as the model is published, with no penalty on repeated words, and each window
+/// stops at the model's own token budget. The model's word time heads then time each
 /// word: a CTC head aligns the text on the encoder's frames, and a boundary head moves each
 /// word's start and end to the 10 ms frame it prefers, as Cohere's processor does.
 nonisolated final class CohereTranscriber: Transcriber {
@@ -18,6 +18,10 @@ nonisolated final class CohereTranscriber: Transcriber {
     /// Neural Engine, Core ML runs most of them on the processor in pieces, about 4 s a window.
     private static let alignmentComputeUnits: MLComputeUnits = .cpuOnly
 
+    /// What the draws at a temperature above 0 start from: a fixed value, so that the same
+    /// samples give the same text each time they are transcribed.
+    private static let seed: UInt64 = 0
+
     private let pipeline = CoherePipeline()
     private let models: CoherePipeline.LoadedModels
 
@@ -30,13 +34,14 @@ nonisolated final class CohereTranscriber: Transcriber {
         )
     }
 
-    func transcribe(_ samples: [Float]) async throws -> Transcript {
+    func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
         let result = try await pipeline.transcribe(
-            audio: samples, models: models, language: nil, transcriptMode: .verbatim
+            audio: samples, models: models, language: nil, transcriptMode: .verbatim, temperature: temperature, seed: Self.seed
         )
         return Transcript(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            words: (result.wordTimings ?? []).map { Transcript.Word(text: $0.word, start: $0.startTime, end: $0.endTime) }
+            words: (result.wordTimings ?? []).map { Transcript.Word(text: $0.word, start: $0.startTime, end: $0.endTime) },
+            averageLogProbability: result.averageLogProb ?? 0
         )
     }
 }

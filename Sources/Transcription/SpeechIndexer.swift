@@ -11,16 +11,17 @@ import Synchronization
 /// later, however long the recording goes on. A microphone window whose transcript repeats what
 /// the Mac played over its time (`EchoInTranscript`) is transcribed again cleaned of what it
 /// heard of the Mac's own sound (`EchoCancellation`); elsewhere it is kept exactly as heard.
-/// The model transcribes each window
-/// within a time limit. The text is kept as the model writes it, one sentence at a time, each
-/// placed at its words, under the provenance of the models' files and this code, and each
-/// window is noted as transcribed, so that after a restart the reading goes on from there. A
-/// window the model fails on, or does not finish in time, is not given up: that happens while
-/// other work keeps the Neural Engine busy, and says more about the Mac at the time than about
-/// the sound. Its sound waits, the other sounds are read meanwhile, and the window is tried
-/// again at the next reading: when more sound is on disk, or when the system has the work that
-/// waits done (`WaitingWork`). The models are loaded when a window is ready, and let go of a
-/// while after the last one.
+/// The model transcribes each window within a time limit, and again at a temperature while
+/// its text looks like a loop or the model was not sure of it (`DecodingFallback`). The text
+/// is kept as the model writes it, one sentence at a time, each placed at its words, under
+/// the provenance of the models' files and this code, and each window is noted as
+/// transcribed, so that after a restart the reading goes on from there. A window the model
+/// fails on, or does not finish in time, is not given up: that happens while other work keeps
+/// the Neural Engine busy, and says more about the Mac at the time than about the sound. Its
+/// sound waits, the other sounds are read meanwhile, and the window is tried again at the
+/// next reading: when more sound is on disk, or when the system has the work that waits done
+/// (`WaitingWork`). The models are loaded when a window is ready, and let go of a while after
+/// the last one.
 actor SpeechIndexer {
     /// What transcribes the speech of a sound, loaded from the models' folder.
     struct Engines: Sendable {
@@ -63,14 +64,15 @@ actor SpeechIndexer {
     /// tracks (`SoundFileReader`), the windows (`SoundReading`, `TranscriptionWindows`), the delay
     /// step and the stretches the canceller runs over (`EchoDelay`, `EchoCancellation`), running
     /// the canceller (`DTLNEchoCanceller`, `BlockFFT`), where its output is used
-    /// (`EchoInTranscript`), the transcriber's settings (`CohereTranscriber`), and the
-    /// sentences and their times (`Transcript`, here). Raise it
-    /// with any change there that changes what is stored: the speech is kept under it
-    /// (`Provenance`), and a new version transcribes every sound again.
-    static let processingVersion = 2
+    /// (`EchoInTranscript`), the transcriber's settings (`CohereTranscriber`), when a window is
+    /// decoded again (`DecodingFallback`), and the sentences and their times (`Transcript`,
+    /// here). Raise it with any change there that changes what is stored: the speech is kept
+    /// under it (`Provenance`), and a new version transcribes every sound again.
+    static let processingVersion = 3
 
-    /// The longest a window may take before it is left for a later reading. A window of 35
-    /// seconds takes about a second on the Neural Engine; this allows for a busy Mac.
+    /// The longest one decoding of a window may take before the window is left for a later
+    /// reading. A window of 35 seconds takes about a second on the Neural Engine; this allows
+    /// for a busy Mac.
     static let windowTimeLimit: Duration = .seconds(60)
     /// How long the model stays loaded after the last work.
     static let idleTime: Duration = .seconds(120)
@@ -324,12 +326,15 @@ actor SpeechIndexer {
         return kept ? .done : .notKept
     }
 
-    /// The transcript of a window's samples, or `nil` when the model failed on them or did not
-    /// finish in time.
+    /// The transcript of a window's samples, decoded again while it looks like a loop or the
+    /// model was not sure of it (`DecodingFallback`), or `nil` when the model failed on them or
+    /// did not finish a decoding in time.
     private func transcribe(_ samples: [Float], with engines: Engines) async -> Transcript? {
         do {
-            return try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
-                try await engines.transcriber.transcribe(samples)
+            return try await DecodingFallback.transcript { temperature in
+                try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
+                    try await engines.transcriber.transcribe(samples, temperature: temperature)
+                }
             }
         } catch {
             let reason = error is TimeLimit.Exceeded ? "it took longer than the time limit" : String(describing: error)
