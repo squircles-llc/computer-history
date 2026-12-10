@@ -44,14 +44,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
     private let modelButton = NSButton(title: "Search Model", target: nil, action: nil)
-    private let modelPopover = NSPopover()
+    private let modelPopover = PopoverPlace()
     private let field = NSTextField()
     private let glass = NSGlassEffectView()
     private let content = NSView()
     private let appsButton = NSButton(title: "Apps", target: nil, action: nil)
-    private let appFilterPopover = NSPopover()
-    /// The popovers the panel shows, for the overlay to close with itself.
-    var popovers: [NSPopover] { [modelPopover, appFilterPopover] }
+    private let appFilterPopover = PopoverPlace()
+    /// Where the panel shows popovers, for the overlay to close them with itself.
+    var popoverPlaces: [PopoverPlace] { [modelPopover, appFilterPopover] }
     private let starredButton = NSButton(title: "Starred", target: nil, action: nil)
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
@@ -486,7 +486,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if appFilterPopover.isShown { appFilterPopover.appearance = effectiveAppearance }
+        // A popover is a window of its own; it takes the panel's light or dark side.
+        for place in popoverPlaces { place.setAppearance(effectiveAppearance) }
     }
 
     @objc private func collapseButtonPressed() {
@@ -512,10 +513,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             status.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
         ])
         controller.view = container
-        modelPopover.contentViewController = controller
-        modelPopover.behavior = .transient
-        modelPopover.appearance = effectiveAppearance
-        modelPopover.show(relativeTo: modelButton.bounds, of: modelButton, preferredEdge: .minY)
+        modelPopover.show(controller, relativeTo: modelButton.bounds, of: modelButton, preferredEdge: .minY)
     }
 
     /// The button stands among the filters while there is something to say: the model is
@@ -546,11 +544,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 self?.query.bundleIDs = $0
                 self?.appsDidChange()
             }
-            appFilterPopover.contentViewController = controller
-            appFilterPopover.behavior = .transient
-            // A popover is a window of its own; it takes the panel's light or dark side.
-            appFilterPopover.appearance = effectiveAppearance
-            appFilterPopover.show(relativeTo: appsButton.bounds, of: appsButton, preferredEdge: .minY)
+            appFilterPopover.show(controller, relativeTo: appsButton.bounds, of: appsButton, preferredEdge: .minY)
         }
     }
 

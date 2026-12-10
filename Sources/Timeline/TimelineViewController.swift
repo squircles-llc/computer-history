@@ -69,8 +69,8 @@ final class TimelineViewController: NSViewController {
     private var momentDate: Date?
     /// The info of the moments the playhead was moved to while the info is shown.
     private lazy var infoRequests = LatestRequests<Date> { [weak self] in await self?.updateMomentInfo(at: $0) }
-    private let datePopover = NSPopover()
-    private let infoPopover = NSPopover()
+    private let datePopover = PopoverPlace()
+    private let infoPopover = PopoverPlace()
     /// Whether search is shown as the panel (true) or as the search button (false).
     private var isSearchExpanded = true
 
@@ -315,7 +315,7 @@ final class TimelineViewController: NSViewController {
         // recorded about a moment that is still going on.
         textButton.isEnabled = !isAtNow
         infoButton.isEnabled = !isAtNow
-        if isAtNow, infoPopover.isShown { infoPopover.close() }
+        if isAtNow { infoPopover.close() }
         if isAtNow {
             momentDate = nil
             frameRequests.dropWaiting()
@@ -495,8 +495,8 @@ final class TimelineViewController: NSViewController {
             searchPanel.appearance = NSAppearance(named: searchTone.appearanceName)
         }
         // A popover is a window of its own; it takes the side of the control it opens from.
-        if datePopover.isShown { datePopover.appearance = timePill.effectiveAppearance }
-        if infoPopover.isShown { infoPopover.appearance = infoButton.effectiveAppearance }
+        datePopover.setAppearance(timePill.effectiveAppearance)
+        infoPopover.setAppearance(infoButton.effectiveAppearance)
     }
 
     /// At "Now" the live desktop is behind the edge and the controls. The newest recorded frame is the
@@ -812,17 +812,14 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Stops what the overlay does only for someone looking at it: reading the text of the
-    /// picture, and the popovers. A popover's window belongs to the popover, not to the app:
-    /// it is closed only through its popover, and it does not go away with the window it
+    /// picture, and the popovers. A popover's window does not go away with the window it
     /// points into, so the overlay closes its popovers when it closes.
     /// - Parameter animated: Whether the popovers fade, as when the user closes the overlay;
     ///   not when the app quits, where nothing may be left of them when the app's windows are closed.
     func willClose(animated: Bool) {
         frameView.stopAnalysis()
-        for popover in [infoPopover, datePopover] + searchPanel.popovers where popover.isShown {
-            popover.animates = animated
-            popover.close()
-            popover.animates = true
+        for place in [infoPopover, datePopover] + searchPanel.popoverPlaces {
+            place.close(animated: animated)
         }
     }
 
@@ -837,10 +834,7 @@ final class TimelineViewController: NSViewController {
             let controller = MomentInfoViewController(
                 details: describe(record), siteIcon: record.site?.icon.flatMap(NSImage.init(data:)), preferences: services.preferences
             )
-            infoPopover.contentViewController = controller
-            infoPopover.behavior = .transient
-            infoPopover.appearance = infoButton.effectiveAppearance
-            infoPopover.show(relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
+            infoPopover.show(controller, relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
             await fetchSiteIcon(of: record, for: controller)
             // The playhead may have moved while the info was read.
             if self.momentDate != momentDate, let date = self.momentDate { infoRequests.request(date) }
@@ -881,9 +875,6 @@ final class TimelineViewController: NSViewController {
             library: services.library, date: layout.date(at: playheadOffset), now: now
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
-        datePopover.contentViewController = controller
-        datePopover.behavior = .transient
-        datePopover.appearance = timePill.effectiveAppearance
-        datePopover.show(relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)
+        datePopover.show(controller, relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)
     }
 }
