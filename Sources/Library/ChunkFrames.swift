@@ -1,0 +1,63 @@
+import AVFoundation
+import CoreMedia
+
+/// Decodes chosen frames of one chunk in the order the chunk holds them, with one decoding
+/// session for all of them: for work that goes through many stored frames, such as reading
+/// the text of frames that were passed over. A single frame at a time, as the timeline asks
+/// for them, comes from `FrameImageProvider`.
+///
+/// One request to an image generator sets up a whole decoding pipeline for one frame;
+/// reading the frames of a chunk in order sets it up once. On recorded chunks that took
+/// about a fifteenth of the energy and an eighth of the processor time per frame.
+nonisolated final class ChunkFrames {
+    private let wanted: [Int]
+    private var position = 0
+    /// Frames asked for that the file went past without holding.
+    private var skipped: [Int] = []
+    private let reader: AVAssetReader
+    private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+
+    /// - Parameter indexes: The frames' places in the chunk, in ascending order.
+    init(_ indexes: [Int], ofChunkAt url: URL) async throws {
+        precondition(zip(indexes, indexes.dropFirst()).allSatisfy { $0 < $1 }, "The frames of a chunk are read in the order it holds them.")
+        wanted = indexes
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
+        }
+        reader = try AVAssetReader(asset: asset)
+        // The pixel format of captured frames, so that work on a frame is the same whether
+        // it was captured just now or decoded from its chunk.
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        if let first = indexes.first, let last = indexes.last {
+            // Decoding starts at the key frame before the first frame asked for.
+            reader.timeRange = CMTimeRange(start: Self.time(of: first), end: Self.time(of: last + 1))
+        }
+        provider = reader.outputProvider(for: output)
+        try reader.start()
+    }
+
+    /// The next of the frames asked for, or `nil` once the file holds no more of them.
+    func next() async throws -> (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)? {
+        while position < wanted.count, let sample = try await provider.next() {
+            try Task.checkCancellation()
+            guard let frame = CMReadySampleBuffer<CVReadOnlyPixelBuffer>(sample) else { continue }
+            let index = Int((frame.presentationTimeStamp.seconds * Double(ChunkRecord.frameRate)).rounded())
+            while position < wanted.count, wanted[position] < index {
+                skipped.append(wanted[position])
+                position += 1
+            }
+            guard position < wanted.count, wanted[position] == index else { continue }
+            position += 1
+            return (index, frame.content)
+        }
+        return nil
+    }
+
+    /// The frames asked for that the file does not hold, once `next()` returned `nil`.
+    var missing: [Int] { skipped + wanted[position...] }
+
+    private static func time(of index: Int) -> CMTime {
+        CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
+    }
+}

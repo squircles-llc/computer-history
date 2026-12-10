@@ -9,9 +9,8 @@ nonisolated protocol TextReader: Sendable {
     var usesAdditionalLanguages: Bool { get set }
     /// Gets ready to read with the languages set, before the first frame.
     func prepare() async throws
+    /// Reads a frame, captured just now or decoded from its chunk.
     func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent
-    /// Reads a frame decoded from its chunk.
-    func recognize(_ image: CGImage) async throws -> FrameContent
 }
 
 /// Finds the text in a captured frame, with Vision.
@@ -60,10 +59,6 @@ nonisolated struct TextRecognizer: TextReader {
         // Vision only reads the buffer, which nothing mutates once it has been captured.
         let buffer = pixelBuffer.withUnsafeBuffer { UnsafeBuffer(value: $0) }
         return content(of: try await request.perform(on: buffer.value))
-    }
-
-    func recognize(_ image: CGImage) async throws -> FrameContent {
-        content(of: try await request.perform(on: image))
     }
 
     private var request: RecognizeTextRequest {

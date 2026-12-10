@@ -7,7 +7,8 @@ import OSLog
 /// at a time (`FrameWorkQueue`). When frames arrive faster than they can be read, new ones
 /// are skipped and stay without text for the time being: the library keeps them as not
 /// read, and they are read later from their chunks. A frame whose reading failed or took
-/// too long is unfinished, and is read again after those.
+/// too long is unfinished, and is read again after those. Frames read later are read a chunk
+/// at a time (`ChunkFrames`), the chunk of the newest first.
 actor TextIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -25,8 +26,6 @@ actor TextIndexer {
     static let recognitionTimeLimit: Duration = .seconds(10)
 
     private let library: Library
-    /// Decodes stored frames, for reading the ones that were passed over.
-    private let imageProvider: FrameImageProvider?
     private let queue = FrameWorkQueue<Job>(maximumCapturedCount: TextIndexer.maximumPendingJobCount)
     private let recognitionTimeLimit: Duration
     private var reader: any TextReader
@@ -39,12 +38,11 @@ actor TextIndexer {
 
     /// - Parameter reader: What reads the text; Vision unless a test gives its own.
     init(
-        library: Library, imageProvider: FrameImageProvider? = nil, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
+        library: Library, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
         reader: any TextReader = TextRecognizer()
     ) {
         self.library = library
         self.reader = reader
-        self.imageProvider = imageProvider
         self.recognitionTimeLimit = recognitionTimeLimit
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
@@ -62,7 +60,7 @@ actor TextIndexer {
         queue.enqueue(Job(frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow))
     }
 
-    /// Reads the stored frames whose text is still to be read, newest first, between newly
+    /// Reads the stored frames whose text is still to be read, by chunk, newest first, between newly
     /// captured frames, until none is left. Returns `false` when it stopped before that:
     /// reading failed for a reason that is not the frame's, `shouldDefer` returned `true`,
     /// or the frames were given up.
@@ -112,7 +110,6 @@ actor TextIndexer {
     }
 
     private func readWaitingFrames(limit: Int, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
-        guard let imageProvider else { return .finished }
         let waiting: [FrameAwaitingText]
         do {
             waiting = try await library.framesAwaitingText(limit: limit)
@@ -120,21 +117,33 @@ actor TextIndexer {
             logger.error("Could not look up the frames whose text is to be read: \(error.localizedDescription)")
             return .failed
         }
-        guard !waiting.isEmpty else { return .finished }
-        for item in waiting {
-            guard !shouldStop() else { return .continuing }
-            let image: CGImage
+        guard let chunk = waiting.first?.frame.chunkRelativePath else { return .finished }
+        let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
+        let frames: ChunkFrames
+        do {
+            frames = try await ChunkFrames(waiting.map(\.frame.chunkIndex), ofChunkAt: library.location.chunkURL(relativePath: chunk))
+        } catch {
+            if Task.isCancelled { return .continuing }
+            logger.error("Could not decode a stored chunk, whose frames' text is given up on: \(error.localizedDescription)")
+            for item in waiting { try? await library.setTextState(.unreadable, forFrame: item.frame.id) }
+            return .continuing
+        }
+        while !shouldStop() {
+            let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
-                image = try await imageProvider.image(for: item.frame)
+                next = try await frames.next()
             } catch {
-                // Given up: the frame stays waiting.
                 if Task.isCancelled { return .continuing }
-                logger.error("Could not decode a stored frame, whose text is given up on: \(error.localizedDescription)")
-                try? await library.setTextState(.unreadable, forFrame: item.frame.id)
-                continue
+                logger.error("Could not decode a stored chunk, whose remaining frames' text is given up on: \(error.localizedDescription)")
+                next = nil
+            }
+            guard let next, let item = items[next.index] else {
+                // The file holds no more of the frames: they cannot be read.
+                for item in frames.missing.compactMap({ items[$0] }) { try? await library.setTextState(.unreadable, forFrame: item.frame.id) }
+                return .continuing
             }
             do {
-                let recognized = try await recognize { try await $0.recognize(image) }
+                let recognized = try await recognize { try await $0.recognize(next.pixelBuffer) }
                 guard !recognized.lines.isEmpty else {
                     try await library.setTextState(.read, forFrame: item.frame.id)
                     continue

@@ -36,7 +36,6 @@ final class CaptureController {
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
     private let library: Library
-    private let imageProvider: FrameImageProvider
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
     private var waitingFrameWork: WaitingFrameWork?
@@ -50,14 +49,13 @@ final class CaptureController {
     ///   - stateBox: Where the state is kept for the activity log to read.
     ///   - frontWindow: Reports the window in front at the time a frame was taken.
     init(
-        library: Library, seeds: IdentifierSeeds, preferences: Preferences, imageProvider: FrameImageProvider, stateBox: CaptureStateBox,
+        library: Library, seeds: IdentifierSeeds, preferences: Preferences, stateBox: CaptureStateBox,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.stateBox = stateBox
         self.preferences = preferences
         self.library = library
-        self.imageProvider = imageProvider
-        indexer = TextIndexer(library: library, imageProvider: imageProvider)
+        indexer = TextIndexer(library: library)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
@@ -96,7 +94,7 @@ final class CaptureController {
     /// when `encoder` is `nil`.
     func setPictureEncoder(_ encoder: PictureEncoder?) async {
         let previous = pictureIndexer
-        pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0, imageProvider: imageProvider) }
+        pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0) }
         await pipeline.setPictureIndexer(pictureIndexer)
         previous?.giveUpWaitingFrames()
         await previous?.drain()

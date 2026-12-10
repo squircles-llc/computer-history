@@ -33,12 +33,11 @@ final class AppServices {
             library: library, preferences: preferences, status: soundStatus,
             onSoundEnded: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
         )
-        let imageProvider = FrameImageProvider(location: library.location)
-        self.imageProvider = imageProvider
+        imageProvider = FrameImageProvider(location: library.location)
         let pictureSearch = PictureSearch(library: library)
         self.pictureSearch = pictureSearch
         let capture = CaptureController(
-            library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider, stateBox: captureState
+            library: library, seeds: seeds, preferences: preferences, stateBox: captureState
         ) {
             await activity.frontWindow(at: $0)
         }

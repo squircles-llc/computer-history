@@ -20,14 +20,12 @@ nonisolated struct TestReader: TextReader {
     func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
         started?.yield()
         try await Task.sleep(for: duration)
-        return FrameContent(lines: TestImages.lines(of: pixelBuffer))
-    }
-
-    func recognize(_ image: CGImage) async throws -> FrameContent {
-        started?.yield()
-        try await Task.sleep(for: duration)
-        return FrameContent(lines: linesOfStoredFrames.enumerated().map { index, text in
-            FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + Double(index) * 0.1, width: 0.5, height: 0.04))
-        })
+        // A frame decoded from its chunk carries no record of the lines drawn on it.
+        guard let drawn = TestImages.lines(of: pixelBuffer) else {
+            return FrameContent(lines: linesOfStoredFrames.enumerated().map { index, text in
+                FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + Double(index) * 0.1, width: 0.5, height: 0.04))
+            })
+        }
+        return FrameContent(lines: drawn)
     }
 }

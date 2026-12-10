@@ -26,9 +26,9 @@ enum TestImages {
         return buffer
     }
 
-    /// The lines `pixelBuffer(lines:)` drew on a buffer.
-    nonisolated static func lines(of buffer: CVReadOnlyPixelBuffer) -> [FrameContent.Line] {
-        buffer.withUnsafeBuffer { (CVBufferCopyAttachment($0, linesKey, nil) as? DrawnLines)?.lines } ?? []
+    /// The lines `pixelBuffer(lines:)` drew on a buffer, or `nil` for a buffer it did not make.
+    nonisolated static func lines(of buffer: CVReadOnlyPixelBuffer) -> [FrameContent.Line]? {
+        buffer.withUnsafeBuffer { (CVBufferCopyAttachment($0, linesKey, nil) as? DrawnLines)?.lines }
     }
 
     private nonisolated static var linesKey: CFString { "TestImagesLines" as CFString }

@@ -656,13 +656,21 @@ actor Library {
         try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID)
     }
 
-    /// The viewable frames whose text is still to be read: the newest that nobody has tried
-    /// first, then the newest whose reading did not finish.
+    /// Viewable frames whose text is still to be read, from one chunk, in the order the chunk
+    /// holds them, so that the chunk is decoded once for all of them. The chunk is the one
+    /// that holds the newest frame nobody has tried, or, when every frame has been tried, the
+    /// newest frame whose reading did not finish; of that chunk come the frames in the same
+    /// state as that frame.
     func framesAwaitingText(limit: Int) throws -> [FrameAwaitingText] {
         try database.query(
             """
+            WITH newest AS (
+                SELECT frame.chunkID, frame.textState FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
+                WHERE frame.textState IN (0, 3) ORDER BY frame.textState, frame.id DESC LIMIT 1
+            )
             SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
-            WHERE frame.textState IN (0, 3) ORDER BY frame.textState, frame.id DESC LIMIT ?
+            WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest)
+            ORDER BY frame.chunkIndex LIMIT ?
             """,
             [limit]
         ) { row in
@@ -1368,10 +1376,20 @@ actor Library {
         try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
     }
 
-    /// The newest frames in sealed chunks that nobody has looked at for pictures.
+    /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
+    /// order the chunk holds them, so that the chunk is decoded once for all of them: the
+    /// chunk that holds the newest of them.
     func framesAwaitingPictures(limit: Int) throws -> [FrameReference] {
         try database.query(
-            "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.pictureState = 0 ORDER BY frame.id DESC LIMIT ?", [limit],
+            """
+            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+            WHERE frame.pictureState = 0 AND frame.chunkID = (
+                SELECT frame.chunkID FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
+                WHERE frame.pictureState = 0 ORDER BY frame.id DESC LIMIT 1
+            )
+            ORDER BY frame.chunkIndex LIMIT ?
+            """,
+            [limit],
             map: Self.frameReference
         )
     }

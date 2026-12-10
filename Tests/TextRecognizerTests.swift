@@ -11,7 +11,7 @@ import Testing
     @Test func visionReadsTheLinesOfAFrame() async throws {
         let lines = ["Quarterly budget review", "Flight confirmation ZX81"]
         let buffer = TestImages.pixelBuffer(lines: lines)
-        let drawn = TestImages.lines(of: buffer)
+        let drawn = try #require(TestImages.lines(of: buffer))
         let recognizer = TextRecognizer()
         var failures: [String] = []
         for _ in 0..<12 {

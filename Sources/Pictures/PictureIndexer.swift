@@ -5,7 +5,7 @@ import OSLog
 ///
 /// It works like the text indexer, on a `FrameWorkQueue`: one frame at a time at low
 /// priority; when frames arrive faster than they can be done, new ones are skipped and stay
-/// not looked at, and those are done later from their chunks.
+/// not looked at, and those are done later from their chunks, a chunk at a time.
 actor PictureIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -17,15 +17,12 @@ actor PictureIndexer {
 
     private let library: Library
     private let encoder: PictureEncoder
-    /// Decodes stored frames, for the ones that were passed over.
-    private let imageProvider: FrameImageProvider?
     private let queue = FrameWorkQueue<Job>(maximumCapturedCount: PictureIndexer.maximumPendingJobCount)
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
-    init(library: Library, encoder: PictureEncoder, imageProvider: FrameImageProvider? = nil) {
+    init(library: Library, encoder: PictureEncoder) {
         self.library = library
         self.encoder = encoder
-        self.imageProvider = imageProvider
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
             waiting: { [weak self] limit, shouldStop in await self?.lookAtWaitingFrames(limit: limit, shouldStop: shouldStop) ?? .finished }
@@ -36,7 +33,7 @@ actor PictureIndexer {
         queue.enqueue(Job(frameID: frameID, pixelBuffer: pixelBuffer))
     }
 
-    /// Does the stored frames that were not looked at yet, newest first, between newly
+    /// Does the stored frames that were not looked at yet, by chunk, newest first, between newly
     /// captured frames, until none is left. Returns `false` when it stopped before that:
     /// the models or the library failed, `shouldDefer` returned `true`, or the frames were
     /// given up.
@@ -66,7 +63,6 @@ actor PictureIndexer {
     }
 
     private func lookAtWaitingFrames(limit: Int, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
-        guard let imageProvider else { return .finished }
         let waiting: [FrameReference]
         do {
             waiting = try await library.framesAwaitingPictures(limit: limit)
@@ -74,17 +70,37 @@ actor PictureIndexer {
             logger.error("Could not look up the frames whose pictures are to be found: \(error.localizedDescription)")
             return .failed
         }
-        guard !waiting.isEmpty else { return .finished }
-        for frame in waiting {
-            guard !shouldStop() else { return .continuing }
-            guard let image = try? await imageProvider.image(for: frame), let screen = try? PixelImage(image) else {
-                // Given up: the frame stays waiting.
+        guard let chunk = waiting.first?.chunkRelativePath else { return .finished }
+        let ids = Dictionary(uniqueKeysWithValues: waiting.map { ($0.chunkIndex, $0.id) })
+        let frames: ChunkFrames
+        do {
+            frames = try await ChunkFrames(waiting.map(\.chunkIndex), ofChunkAt: library.location.chunkURL(relativePath: chunk))
+        } catch {
+            if Task.isCancelled { return .continuing }
+            logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
+            for frame in waiting { try? await library.setPictureState(.unreadable, forFrame: frame.id) }
+            return .continuing
+        }
+        while !shouldStop() {
+            let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
+            do {
+                next = try await frames.next()
+            } catch {
                 if Task.isCancelled { return .continuing }
-                try? await library.setPictureState(.unreadable, forFrame: frame.id)
+                logger.error("Could not decode a stored chunk, whose remaining frames' pictures are given up on: \(error.localizedDescription)")
+                next = nil
+            }
+            guard let next, let id = ids[next.index] else {
+                // The file holds no more of the frames: they cannot be looked at.
+                for id in frames.missing.compactMap({ ids[$0] }) { try? await library.setPictureState(.unreadable, forFrame: id) }
+                return .continuing
+            }
+            guard let screen = try? PixelImage(next.pixelBuffer) else {
+                try? await library.setPictureState(.unreadable, forFrame: id)
                 continue
             }
             // When the models fail, the rest of the batch would fail the same way.
-            guard await store(picturesOf: screen, forFrame: frame.id) else { return Task.isCancelled ? .continuing : .failed }
+            guard await store(picturesOf: screen, forFrame: id) else { return Task.isCancelled ? .continuing : .failed }
         }
         return .continuing
     }

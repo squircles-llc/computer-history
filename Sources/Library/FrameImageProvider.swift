@@ -1,7 +1,9 @@
 import AVFoundation
 import CoreGraphics
 
-/// Decodes the image of a recorded frame from its chunk.
+/// Decodes the image of one recorded frame from its chunk, for what shows a frame: the
+/// timeline, search results. Work that goes through many frames reads them a chunk at a
+/// time, with `ChunkFrames`.
 actor FrameImageProvider {
     private let location: LibraryLocation
     /// Assets of recently used chunks, most recent last. Keeping them avoids reparsing

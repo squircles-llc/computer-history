@@ -234,14 +234,24 @@ import Testing
         try await library.setTextState(.unreadable, forFrame: 3)
         try await library.setTextState(.unfinished, forFrame: 4)
 
-        // Frames nobody has tried come before those whose reading did not finish.
-        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [5, 4])
         #expect(try await library.textProgress() == (read: 3, total: 5))
+        // A chunk at a time, the chunk of the newest frame first, its frames in the order it
+        // holds them; frames nobody has tried come before those whose reading did not finish.
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(10)))
+        for id in [Int64(6), 7] {
+            try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 2, chunkIndex: Int(id) - 6, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 2, frameCount: 2, byteCount: 1)
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [6, 7])
+        for id in [Int64(6), 7] { try await library.setTextState(.read, forFrame: id) }
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [5])
+        try await library.setTextState(.read, forFrame: 5)
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [4])
     }
 
     /// A frame that was passed over when it was captured is read later from its chunk.
     @Test func framesPassedOverAreReadLater() async throws {
-        let (library, location) = try makeLibrary()
+        let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Postponed reading"]), displayID: 1, date: date(0)))
@@ -253,7 +263,7 @@ import Testing
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
         let later = TextIndexer(
-            library: library, imageProvider: FrameImageProvider(location: location), reader: TestReader(linesOfStoredFrames: ["Postponed reading"])
+            library: library, reader: TestReader(linesOfStoredFrames: ["Postponed reading"])
         )
         #expect(await later.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
@@ -263,7 +273,7 @@ import Testing
     /// A frame not read in time is unfinished, whether it was read as it was captured or
     /// from its chunk, and is read again once reading is quick enough.
     @Test func framesNotReadInTimeAreReadAgain() async throws {
-        let (library, location) = try makeLibrary()
+        let (library, _) = try makeLibrary()
         let slow = TestReader(duration: .seconds(3600))
         let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), reader: slow)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
@@ -274,13 +284,13 @@ import Testing
         #expect(try await library.textProgress() == (read: 0, total: 1))
 
         let busy = TextIndexer(
-            library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .milliseconds(10), reader: slow
+            library: library, recognitionTimeLimit: .milliseconds(10), reader: slow
         )
         #expect(await busy.readWaitingFrames() == false)
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
         let quiet = TextIndexer(
-            library: library, imageProvider: FrameImageProvider(location: location), reader: TestReader(linesOfStoredFrames: ["Slow reading"])
+            library: library, reader: TestReader(linesOfStoredFrames: ["Slow reading"])
         )
         #expect(await quiet.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
@@ -329,7 +339,7 @@ import Testing
         indexer.giveUpWaitingFrames()
         await indexer.drain()
         // Not read comes before unfinished: the frame given up is still not read.
-        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [1, 2])
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [1])
     }
 }
 

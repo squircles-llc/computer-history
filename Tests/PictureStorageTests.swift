@@ -38,7 +38,12 @@ struct PictureStorageTests {
         try await library.preparePictures(for: files("a"))
         for id in [Int64(1), 2] { try await insertFrame(id, chunk: 1, in: library) }
         try await insertFrame(3, chunk: 2, in: library)
-        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [3, 2, 1])
+        // A chunk at a time, the chunk of the newest frame first, its frames in the order it
+        // holds them.
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [3])
+        try await library.setPictureState(.unreadable, forFrame: 3)
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [1, 2])
+        try await library.setPictureState(.notLookedAt, forFrame: 3)
 
         let pear = Data([1]), screenOne = Data([2]), screenTwo = Data([3])
         let pearBox = CGRect(x: 0.5, y: 0.25, width: 0.25, height: 0.25)
