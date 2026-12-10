@@ -32,6 +32,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Escape always closes the overlay, also from the search field, and never beeps.
 - Opened by the scroll gesture, the overlay starts at the present, scrolled back by the gesture. Opened any other way within 30 s of closing, it resumes where it was left; later, it starts over at the present. Scrolling that comes while the overlay opens is not lost.
 - The overlay appears already showing the moment it opens on, complete: that moment's picture (none at the present), the timeline at it, the time and the controls matched to the picture behind them. Its fade-in is the only change seen; nothing of the moment it was left on shows first.
+- The Play button stands between the zoom control and the Highlight Text button.
 - The zoom control is the leftmost of its group. Clicked, it expands leftward into a glass platter with the slider on the left and the icon on the right; the icon stays in the same place in both states.
 - The overlay has its own "Highlight Text" toggle for selectable text. The text of the picture shown is read for selecting once the picture has settled, once for each picture, and only while the overlay is open; only the reading of text is asked for.
 - The date and time picker is this app's own: a month calendar beside an hour list, with only days and hours that have recordings enabled.
@@ -66,7 +67,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Shortcuts
 
 - ⌃⌥Space opens the timeline, ⌃⌥S stars, and ⌃⌥-scroll opens the timeline by scrolling.
-- Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘I shows the moment's info, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus.
+- Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘I shows the moment's info, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus. Space plays and pauses; it is a key press like the arrow keys, so in the search field it types a space.
 
 ## Capture
 
@@ -97,6 +98,20 @@ What the app is required to do, where the code alone would not tell a requiremen
 - After a restart, transcription goes on from where it was. When the transcription model changes, every recording is transcribed again, and what was said stays found until it is.
 - Without the transcription model, sound is recorded and waits to be transcribed.
 - Deleting recordings deletes the sound of the same time and what was said in it.
+
+## Playback
+
+- The overlay has a Play button. While it is on, the recording plays from the moment shown: the sound recorded then is heard, and the timeline moves with it at the speed of the clock, at every zoom, so the picture, the time and the moment's info follow. Space turns it on and off while the search field does not have the keyboard. The button shows what a click does: Play while off, Pause while on.
+- While it is on and the user scrolls or drags the timeline, the sound passes as the playhead passes over it, forward or backward, at the playhead's speed and at its own pitch. The same movement of the fingers passes more time at a wider zoom, so the sound is faster there. When the user stops, the recording plays on from where the timeline was left, after 0.15 s.
+- Sound is heard only where it passes at 1/32 to 32 times its own speed. Faster than that, or with the timeline held still under the fingers for less than 0.15 s, nothing is heard.
+- Where the playhead goes at once (a click on the timeline, a skip button, an arrow key, a search result, the date picker, a link), the recording plays on from there with a short cross-fade, without the sound in between.
+- Both tracks are heard together: what the Mac played and what the microphones heard, as they were recorded.
+- Time in which no sound was recorded plays as silence of the same length; the timeline goes on moving through it.
+- Playing stops at the start of a pause in recording and at the end of the timeline; the button stays on, and the recording plays on when the timeline is moved to where there is more. In a pause nothing plays.
+- Nothing is heard of a stretch in which an app that is excluded now played sound or used a microphone, also when it was recorded before the app was excluded.
+- What the app plays is not recorded as the Mac's sound, and the app is not listed among the apps that played sound.
+- Closing the overlay turns Play off; the overlay never opens playing.
+- The sound plays on the Mac's sound output at the Mac's volume, and follows a change of output device.
 
 ## Activity log
 
@@ -193,6 +208,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 - "Get Info" (⌘I) and the ⓘ symbol for the moment's info follow Finder's "Get Info" and the info button of Photos. "Show All" for a text shown in part follows System Settings. The info that follows the moment follows the inspectors of Finder (⌥⌘I) and Preview. A run of actions shown as one row with its count follows the system log, which writes a repeated message once with how many times it came, and Photos, which shows a burst as one photo that opens to the rest; its highlight under the pointer follows the rows of a sidebar; its actions, one level in with the lighter symbol and text, follow the child rows of an outline, as Finder's list view shows a folder's items under it. The popover that keeps its height while parts open and close under the row clicked follows Finder's Get Info and outlines in a fixed frame, as in System Settings, where the edge nearest the click stays still. The page of a text in full replaces the info at once, as a level in System Settings does, whose navigation does not animate; its back button and ⌘[ follow the back item of a window's toolbar on macOS 27 (the chevron at 20 points, regular, in a glass circle of 36 points; the title at 15 points, semibold, 12 points after it), which is how System Settings goes back. "None recorded", "Not read yet", "Could not be read", "Not allowed in Privacy & Security", "Could not be captured", "Recorded From", "Heard by the microphone", "Played by the Mac", "Audio Capture was off", "At this moment", the summaries ("4 actions within 30 seconds", "1 more quote within 30 seconds", "From Safari, the picture, and a selection") and the group titles ("What Was Said", "What Was Done", "Other Windows", "State of the Mac", "Not Recorded", "This Moment"), "Recording paused", "Pressed ⌘W 9 times", "11 actions" are this app's own; no first-party precedent was found for a record of a moment. The layout follows Photos' and Music's info (the item's picture beside its title, the most used facts under it), Finder's Get Info (sections behind disclosure triangles, the title always shown), and System Settings' rows (a value at the trailing edge of a row) for the closed groups' summaries; the Human Interface Guidelines ask a disclosure control to keep details hidden until they are wanted and a popover to stay as small as its content.
 - "Status:", "Checking…", "Preparing…" and "Updating the search index" follow Software Update's and Spotlight's use of the words. "About 12 minutes remaining", "Less than a minute remaining" and "Estimating time remaining…" are the Finder's words for the time a copy takes. "Transcribing" follows Voice Memos. "Pictures of the screen" matches the moment's info ("Picture", "In the Picture").
 - A real space as a key equivalent is spelled out as "Space" by `NSMenu`; "␣" keeps it in line with the other keys.
+- "Play" and "Pause", with the symbols `play.fill` and `pause.fill` on one button that shows what a click does, and Space for both, follow QuickTime Player and the system's media controls.
 - "Audio Capture" is this app's own name for the switch, made like its "Screen Capture".
 - "No Microphone" for Audio Capture on with no input device: no first-party string for this case was found in the bundles looked at. To be replaced when a precedent is found.
 - "Not transcribed yet" and "Could not be transcribed" follow Voice Memos ("Transcription in progress…", "Couldn’t Transcribe Audio"), in the form of the info's own "Not read yet" and "Could not be read"; the app says "transcribe" wherever it speaks of it, as in "Transcribing 2 audio recordings".
