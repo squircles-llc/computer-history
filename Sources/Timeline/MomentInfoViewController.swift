@@ -8,12 +8,14 @@ private enum Metrics {
     static let contentWidth = width - 2 * padding
     static let iconSide: CGFloat = 40
     static let rowSpacing: CGFloat = 8
-    /// How far a group's contents stand in from its row: the width of its disclosure triangle.
-    static let groupIndent: CGFloat = 18
+    /// The column of the rows' symbols and the groups' disclosure triangles, one column for both.
+    static let symbolWidth: CGFloat = 18
+    /// How far a group's title and contents stand in: the symbol column and the space after it,
+    /// so that they start where the text of the line above the groups starts.
+    static let groupIndent: CGFloat = symbolWidth + 6
     static let groupWidth = contentWidth - groupIndent
     /// The width of the times in the timeline: as wide as "12:59:59 PM".
     static let timeWidth: CGFloat = 70
-    static let symbolWidth: CGFloat = 18
     static let detailsLabelWidth: CGFloat = 96
     static let body = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small) + 1)
     static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -71,7 +73,7 @@ final class MomentInfoViewController: NSViewController {
             addSeparator()
             let open = preferences.openMomentInfoGroups
             let list = NSStackView(views: groups.map { group in
-                let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, indent: Metrics.groupIndent)
+                let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
                 view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
                 view.onToggle = { [weak self] isOpen in self?.groupToggled(group.kind, isOpen: isOpen) }
                 groupViews[group.kind] = view
@@ -401,9 +403,13 @@ final class MomentInfoViewController: NSViewController {
     private func makeOtherWindows() -> [NSView] {
         details.otherWindows.map { window in
             let icon = NSImageView(image: AppCatalog.shared.icon(for: window.bundleID))
-            icon.imageScaling = .scaleProportionallyUpOrDown
+            // At 16 points, centred in the symbol column, as the other lists' symbols are.
+            icon.imageScaling = .scaleProportionallyDown
+            icon.imageAlignment = .alignCenter
             icon.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16)])
+            NSLayoutConstraint.activate([
+                icon.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth), icon.heightAnchor.constraint(equalToConstant: 16),
+            ])
             let name = NSTextField(labelWithString: window.applicationName)
             name.font = Metrics.body
             let title = NSTextField(labelWithString: window.title)
@@ -727,7 +733,7 @@ private final class GroupView: NSStackView {
         }
     }
 
-    init(group: MomentDescription.Group, content: NSView?, width: CGFloat, indent: CGFloat) {
+    init(group: MomentDescription.Group, content: NSView?, width: CGFloat, column: CGFloat, indent: CGFloat) {
         canOpen = content != nil
         super.init(frame: .zero)
         disclosure.setButtonType(.pushOnPushOff)
@@ -755,7 +761,7 @@ private final class GroupView: NSStackView {
         holder.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             holder.widthAnchor.constraint(equalToConstant: indent),
-            disclosure.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            disclosure.centerXAnchor.constraint(equalTo: holder.leadingAnchor, constant: column / 2),
         ])
         let row = NSStackView(views: [holder, title, summary])
         row.spacing = 0

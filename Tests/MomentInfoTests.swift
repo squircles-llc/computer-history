@@ -328,8 +328,16 @@ import Testing
             if !details.missing.isEmpty {
                 pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.showMissing(true) }))
             }
+            // Every group open, to measure every list's columns and baselines.
+            pages.append(("\(name)-all", {
+                controller.showMissing(false)
+                details.groups.forEach { controller.setGroup($0.kind, isOpen: true) }
+            }))
             if name == "rich", let fullText = details.texts.first?.fullText {
-                pages.append(("\(name)-text", { controller.setGroup(opened, isOpen: false); controller.showFullText(fullText) }))
+                pages.append(("\(name)-text", {
+                    details.groups.forEach { controller.setGroup($0.kind, isOpen: false) }
+                    controller.showFullText(fullText)
+                }))
             }
             for (page, show) in pages {
                 show()
