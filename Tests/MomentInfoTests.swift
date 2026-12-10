@@ -9,6 +9,14 @@ import Testing
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private func date(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
 
+    /// The info, showing its changes at once, so that a test reads each layout and page as it
+    /// ends. `changesAreAnimated` checks what is asked for otherwise.
+    private static func makeController(details: MomentDescription, preferences: Preferences) -> MomentInfoViewController {
+        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        controller.motion = MomentInfoMotion(changeLayout: { $0() }, pageTransition: { _ in [] })
+        return controller
+    }
+
     private func makeLibrary() throws -> Library {
         try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
     }
@@ -262,7 +270,7 @@ import Testing
         #expect(details.groups.first { $0.kind == .done }?.summary == "14 more actions within 30 seconds")
 
         // Opened, a run shows its actions one by one under it.
-        let controller = MomentInfoViewController(details: details, preferences: Preferences(
+        let controller = Self.makeController(details: details, preferences: Preferences(
             defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)"))
         ))
         let window = NSWindow(contentViewController: controller)
@@ -278,6 +286,18 @@ import Testing
         window.layoutIfNeeded()
         #expect(shownRows() == 6 + 13)
         #expect(controller.preferredContentSize.height > closedHeight)
+        // A run's actions are secondary to it: one level in, each symbol under the text of the
+        // run's row, their text in the secondary colour, every row on its own one baseline.
+        let shown = MomentInfoViewController.rows(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }
+        let levels = Dictionary(grouping: shown.filter(\.hasTime), by: \.level)
+        #expect(levels[1]?.count == 13)
+        let centres = levels.mapValues { Set($0.map { (Self.symbolCentre($0) * 2).rounded() / 2 }) }
+        #expect(centres[0]?.count == 1 && centres[1]?.count == 1)
+        if let top = centres[0]?.first, let inner = centres[1]?.first { #expect(abs(inner - top - MomentRow.levelIndent) <= 0.5) }
+        for row in levels[1] ?? [] {
+            #expect((row.columns[0] as? NSTextField)?.textColor == .secondaryLabelColor)
+            for part in row.columns.dropFirst() { #expect(abs(Self.baseline(part) - Self.baseline(row.columns[0])) <= 0.5) }
+        }
         controller.setRunsOpen(false)
 
         // To VoiceOver a run is a disclosure triangle named with its text and count, and it
@@ -306,7 +326,7 @@ import Testing
     @Test func theMomentsDotAndLineMeet() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
-        let controller = MomentInfoViewController(
+        let controller = Self.makeController(
             details: MomentDescription(try await library.moment(at: date(100))),
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         )
@@ -354,7 +374,7 @@ import Testing
         let later = MomentDescription(try await library.moment(at: date(150)))
         let empty = MomentDescription(try await library.moment(at: date(5000)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let controller = MomentInfoViewController(details: first, preferences: preferences)
+        let controller = Self.makeController(details: first, preferences: preferences)
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -396,7 +416,7 @@ import Testing
         let dates = (0..<60).map { start.addingTimeInterval(end.timeIntervalSince(start) * Double($0) / 60) }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         preferences.openMomentInfoGroups = Set(MomentDescription.Group.Kind.allCases.map(\.rawValue))
-        let controller = MomentInfoViewController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences)
+        let controller = Self.makeController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences)
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -424,7 +444,7 @@ import Testing
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let first = MomentInfoViewController(details: details, preferences: preferences)
+        let first = Self.makeController(details: details, preferences: preferences)
         _ = first.view
         #expect(MomentDescription.Group.Kind.allCases.allSatisfy { !first.isGroupOpen($0) })
         first.setGroup(.done, isOpen: true)
@@ -434,19 +454,33 @@ import Testing
         first.setGroup(.states, isOpen: true)
         #expect(preferences.openMomentInfoGroups == ["done"])
 
-        let next = MomentInfoViewController(details: details, preferences: preferences)
+        let next = Self.makeController(details: details, preferences: preferences)
         _ = next.view
         #expect(next.isGroupOpen(.done) && !next.isGroupOpen(.said) && !next.isGroupOpen(.details))
     }
 
     /// In every row of the info, the texts and symbols side by side stand on one baseline, and
     /// the symbols of a list stand in one column.
+    /// Where a view's first baseline is, in its window: its offset from the top of its
+    /// alignment rectangle, which for a symbol image runs from the baseline to the cap height.
+    private static func baseline(_ view: NSView) -> CGFloat {
+        let superview = view.superview!
+        let rect = view.alignmentRect(forFrame: view.frame)
+        let y = superview.isFlipped ? rect.minY + view.firstBaselineOffsetFromTop : rect.maxY - view.firstBaselineOffsetFromTop
+        return superview.convert(NSPoint(x: 0, y: y), to: nil).y
+    }
+
+    /// Where a row's symbol is centred across, in its window.
+    private static func symbolCentre(_ row: MomentRow) -> CGFloat {
+        row.symbol.superview!.convert(NSPoint(x: row.symbol.alignmentRect(forFrame: row.symbol.frame).midX, y: 0), to: nil).x
+    }
+
     @Test func everyRowStandsOnOneBaseline() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        let controller = Self.makeController(details: details, preferences: preferences)
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -455,14 +489,7 @@ import Testing
 
         // Within half a point, one pixel at 2×: an image view's alignment rectangle can fall
         // half a point from its anchor once its frame is set on the pixel grid.
-        // Where the view's first baseline anchor is: its offset from the top of its alignment
-        // rectangle, which for a symbol image runs from the baseline to the cap height.
-        func baseline(_ view: NSView) -> CGFloat {
-            let superview = view.superview!
-            let rect = view.alignmentRect(forFrame: view.frame)
-            let y = superview.isFlipped ? rect.minY + view.firstBaselineOffsetFromTop : rect.maxY - view.firstBaselineOffsetFromTop
-            return superview.convert(NSPoint(x: 0, y: y), to: nil).y
-        }
+        let baseline = Self.baseline
         func texts(in view: NSView) -> [NSView] {
             if view.isHidden { return [] }
             if view is NSTextField || view is NSButton && !(view as! NSButton).title.isEmpty || (view as? NSButton)?.attributedTitle.length ?? 0 > 0 { return [view] }
@@ -501,7 +528,7 @@ import Testing
             for part in parts.dropFirst() {
                 #expect(abs(baseline(part) - baseline(parts[0])) <= 0.5, "\((parts[0] as? NSTextField)?.stringValue ?? ""): \(part) is \(baseline(part) - baseline(parts[0])) off")
             }
-            if row.hasTime { centres.insert(row.symbol.superview!.convert(NSPoint(x: row.symbol.alignmentRect(forFrame: row.symbol.frame).midX, y: 0), to: nil).x) }
+            if row.hasTime { centres.insert(Self.symbolCentre(row)) }
         }
         #expect(centres.count == 1)
     }
@@ -542,7 +569,7 @@ import Testing
         )
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        let controller = Self.makeController(details: details, preferences: preferences)
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -571,7 +598,7 @@ import Testing
             #expect(textView.frame.width > 300 && textView.frame.height > layoutManager.usedRect(for: container).height, "Show All \(index): \(textView.frame)")
             let page = try #require(textView.enclosingScrollView?.superview)
             #expect(page.subviews.allSatisfy { !$0.hasAmbiguousLayout }, "Show All \(index): the page's layout is ambiguous")
-            #expect(textView.visibleRect.width > 300 && textView.visibleRect.height > 100, "Show All \(index): sees \(textView.visibleRect)")
+            #expect(textView.visibleRect.width > 300 && textView.visibleRect.height > 100, "Show All \(index): sees \(textView.visibleRect) in \(page.frame) of \(String(describing: page.superview?.frame)), \(textView.enclosingScrollView!.frame)")
             if index == 0 {
                 for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
                     try PreviewImage.write(controller.view, appearance: appearance, name: "moment-info-show-all-\(name)")
@@ -579,6 +606,54 @@ import Testing
             }
             controller.showInfoPage()
         }
+    }
+
+    /// Opening and closing a group or a run asks for an animated change of layout, and Show All
+    /// and the way back ask for a page to be pushed and popped; AppKit animates both, except
+    /// with Reduce Motion.
+    @Test func changesAreAnimated() async throws {
+        let library = try makeLibrary()
+        try await fillRuns(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        var layoutChanges = 0
+        var pages: [Bool] = []
+        controller.motion = MomentInfoMotion(
+            changeLayout: { changes in layoutChanges += 1; changes() },
+            pageTransition: { forward in pages.append(forward); return [] }
+        )
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        // A click on a group's triangle.
+        let triangle = try #require(views(NSButton.self, in: controller.view).first { $0.bezelStyle == .disclosure && !$0.isHidden })
+        triangle.performClick(nil)
+        #expect(layoutChanges == 1 && controller.isGroupOpen(.done))
+        // A press on a run's row.
+        let run = try #require(views(NSView.self, in: controller.view).first { $0.accessibilityRole() == .disclosureTriangle && !($0 is NSButton) })
+        #expect(run.accessibilityPerformPress())
+        #expect(layoutChanges == 2)
+
+        controller.showFullText(MomentDescription.FullText(title: "Typed", text: "A text in full"))
+        #expect(controller.fullTextView != nil)
+        controller.showInfoPage()
+        #expect(pages == [true, false] && controller.fullTextView == nil)
+
+        // The system's way: implicit animation of layout, and a slide forward and back; with
+        // Reduce Motion, changes at once and a cross-fade.
+        var context: (allowsImplicitAnimation: Bool, duration: TimeInterval)?
+        let system = MomentInfoMotion.system(reducesMotion: { false })
+        system.changeLayout { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
+        #expect(context?.allowsImplicitAnimation == true && (context?.duration ?? 0) > 0)
+        #expect(system.pageTransition(true) == .slideForward && system.pageTransition(false) == .slideBackward)
+        let reduced = MomentInfoMotion.system(reducesMotion: { true })
+        reduced.changeLayout { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
+        #expect(context?.allowsImplicitAnimation == false && context?.duration == 0)
+        #expect(reduced.pageTransition(true) == .crossfade && reduced.pageTransition(false) == .crossfade)
     }
 
     @Test func previews() async throws {
@@ -616,7 +691,7 @@ import Testing
         ]
         for (name, details) in cases {
             let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-            let controller = MomentInfoViewController(details: details, preferences: preferences)
+            let controller = Self.makeController(details: details, preferences: preferences)
             let window = NSWindow(contentViewController: controller)
             window.styleMask = [.borderless]
             window.isReleasedWhenClosed = false

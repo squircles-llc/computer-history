@@ -24,6 +24,29 @@ private enum Metrics {
     static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 }
 
+/// How the moment's info shows its changes. Tests give their own, to see what is asked for.
+struct MomentInfoMotion {
+    /// Runs changes that show or hide part of the info, with the popover's change of height.
+    var changeLayout: (_ changes: () -> Void) -> Void
+    /// How one page of the info replaces another: forward to a text in full, back to the info.
+    var pageTransition: (_ forward: Bool) -> NSViewController.TransitionOptions
+
+    /// AppKit's own animations: views of a stack shown and hidden, and the popover's size, with
+    /// implicit animation; a page pushed and popped with AppKit's slides for a level in and back.
+    /// With Reduce Motion, changes at once and a cross-fade from page to page.
+    static func system(reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) -> MomentInfoMotion {
+        MomentInfoMotion(
+            changeLayout: { changes in
+                NSAnimationContext.runAnimationGroup { context in
+                    if reducesMotion() { context.duration = 0 } else { context.allowsImplicitAnimation = true }
+                    changes()
+                }
+            },
+            pageTransition: { forward in reducesMotion() ? .crossfade : forward ? .slideForward : .slideBackward }
+        )
+    }
+}
+
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
 /// the moment is: the header, with a mark when a source was not recorded then, and one line
 /// of what was happening. Then one row for each group that holds something, closed, with a
@@ -36,11 +59,14 @@ final class MomentInfoViewController: NSViewController {
     private var siteIcon: NSImage?
     private let siteView = NSImageView()
     private let infoScrollView = NSScrollView()
+    /// The page of the info, the first level; a text in full is a page pushed over it.
+    private let infoPage = NSViewController()
     private let stack = NSStackView()
-    private var heightConstraint: NSLayoutConstraint?
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
     /// The page of a text shown in full, in place of the info while it is open.
-    private var textPage: TextPage?
+    private var textPage: (controller: NSViewController, view: TextPage)?
+    /// How changes are shown.
+    var motion = MomentInfoMotion.system()
 
 
     /// - Parameters:
@@ -57,7 +83,10 @@ final class MomentInfoViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
+        // Sized by its host from `preferredContentSize`, as a popover sizes its content.
         let root = NSView()
+        // A transition from page to page animates layers.
+        root.wantsLayer = true
         let content = FlippedView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -78,22 +107,23 @@ final class MomentInfoViewController: NSViewController {
         infoScrollView.drawsBackground = false
         infoScrollView.hasVerticalScroller = true
         infoScrollView.autohidesScrollers = true
-        infoScrollView.translatesAutoresizingMaskIntoConstraints = false
         content.widthAnchor.constraint(equalTo: infoScrollView.contentView.widthAnchor).isActive = true
 
-        root.addSubview(infoScrollView)
-        let height = root.heightAnchor.constraint(equalToConstant: 0)
-        heightConstraint = height
-        NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: Metrics.width),
-            height,
-            infoScrollView.topAnchor.constraint(equalTo: root.topAnchor),
-            infoScrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            infoScrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            infoScrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        ])
         view = root
         fitHeight()
+        root.setFrameSize(preferredContentSize)
+        infoPage.view = infoScrollView
+        addPage(infoPage)
+        root.addSubview(infoScrollView)
+    }
+
+    /// A page fills the popover. Pages are placed by their frames, which a transition from one
+    /// to another sets.
+    private func addPage(_ page: NSViewController) {
+        addChild(page)
+        page.view.translatesAutoresizingMaskIntoConstraints = true
+        page.view.autoresizingMask = [.width, .height]
+        page.view.frame = view.bounds
     }
 
     /// The info of the moment, in the stack: the header, the headline and the groups, each
@@ -110,7 +140,7 @@ final class MomentInfoViewController: NSViewController {
         let list = NSStackView(views: groups.map { group in
             let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
             view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
-            view.onToggle = { [weak self] isOpen in self?.groupToggled(group.kind, isOpen: isOpen) }
+            view.onToggle = { [weak self] isOpen in self?.setGroup(group.kind, isOpen: isOpen) }
             groupViews[group.kind] = view
             return view
         })
@@ -129,7 +159,7 @@ final class MomentInfoViewController: NSViewController {
         self.siteIcon = siteIcon
         guard isViewLoaded else { return }
         fillStack()
-        if let page = textPage {
+        if let page = textPage?.view {
             if let fullText = Self.fullTexts(of: details).first(where: { $0.title == page.title }) {
                 page.show(fullText.text)
             } else {
@@ -144,11 +174,19 @@ final class MomentInfoViewController: NSViewController {
         details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText) + details.texts.compactMap(\.fullText)
     }
 
-    /// The popover is as tall as the info, up to a limit beyond which the info scrolls.
+    /// The popover is as tall as the info, up to a limit beyond which the info scrolls. A
+    /// popover animates a change of its content's size itself.
     private func fitHeight() {
-        let height = min(stack.fittingSize.height, Metrics.maximumHeight)
-        heightConstraint?.constant = height
-        preferredContentSize = NSSize(width: Metrics.width, height: height)
+        preferredContentSize = NSSize(width: Metrics.width, height: min(stack.fittingSize.height, Metrics.maximumHeight))
+    }
+
+    /// Shows or hides part of the info, and fits the popover to it, as `motion` shows changes.
+    private func changeLayout(_ changes: () -> Void) {
+        motion.changeLayout {
+            changes()
+            fitHeight()
+            view.layoutSubtreeIfNeeded()
+        }
     }
 
     private func addSeparator() {
@@ -257,18 +295,13 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: Groups
 
-    private func groupToggled(_ kind: MomentDescription.Group.Kind, isOpen: Bool) {
+    /// Opens or closes a group, as a click on its row does, and remembers it for the next moment.
+    func setGroup(_ kind: MomentDescription.Group.Kind, isOpen: Bool) {
+        guard let view = groupViews[kind], view.canOpen else { return }
+        changeLayout { view.isOpen = isOpen }
         var open = preferences.openMomentInfoGroups
         if isOpen { open.insert(kind.rawValue) } else { open.remove(kind.rawValue) }
         preferences.openMomentInfoGroups = open
-        fitHeight()
-    }
-
-    /// Opens or closes a group, as a click on its row does, for tests and previews.
-    func setGroup(_ kind: MomentDescription.Group.Kind, isOpen: Bool) {
-        guard let view = groupViews[kind], view.canOpen else { return }
-        view.isOpen = isOpen
-        groupToggled(kind, isOpen: isOpen)
     }
 
     /// The rows of the lists under a view, for tests.
@@ -386,13 +419,12 @@ final class MomentInfoViewController: NSViewController {
             case .action(let action):
                 rows.append(makeActionRow(action))
             case .run(let run):
-                // The run's row, which opens to its actions under it.
-                let actionRows = run.actions.map(makeActionRow)
+                // The run's row, which opens to its actions under it, one level in.
+                let actionRows = run.actions.map { makeActionRow($0, isInRun: true) }
                 actionRows.forEach { $0.isHidden = true }
                 let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
                 rows.append(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self] isOpen in
-                    actionRows.forEach { $0.isHidden = !isOpen }
-                    self?.fitHeight()
+                    self?.changeLayout { actionRows.forEach { $0.isHidden = !isOpen } }
                 })
                 rows += actionRows
             }
@@ -401,24 +433,32 @@ final class MomentInfoViewController: NSViewController {
         return rows
     }
 
-    private func makeActionRow(_ action: MomentDescription.Action) -> NSView {
+    private func makeActionRow(_ action: MomentDescription.Action, isInRun: Bool = false) -> NSView {
+        let width = Metrics.actionTextWidth - (isInRun ? MomentRow.levelIndent : 0)
         var lines: [NSView] = []
-        if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: Metrics.actionTextWidth)) }
+        if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: width)) }
         if let fullText = action.fullText { lines.append(makeShowAll(fullText)) }
-        return makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines)
+        return makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines, isInRun: isInRun)
     }
 
-    /// A row of What Was Done: the time, the symbol, the text and the lines under it.
-    private func makeActionRow(time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true) -> NSView {
+    /// A row of What Was Done: the time, the symbol, the text and the lines under it. A row of
+    /// an action of a run is secondary to the run's row, as a child row in an outline is: one
+    /// level in, so that its symbol stands under the run's text, with its symbol at the small
+    /// scale and its text in the secondary colour, on the same baselines as every row.
+    private func makeActionRow(
+        time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true, isInRun: Bool = false
+    ) -> NSView {
         let text = NSTextField(wrappingLabelWithString: string)
         text.font = Metrics.body
         text.isSelectable = isSelectable
-        text.preferredMaxLayoutWidth = Metrics.actionTextWidth
+        text.preferredMaxLayoutWidth = Metrics.actionTextWidth - (isInRun ? MomentRow.levelIndent : 0)
+        if isInRun { text.textColor = .secondaryLabelColor }
         let column = NSStackView(views: [text] + lines)
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 2
-        return MomentRow(time: Self.timeLabel(time), symbol: Self.symbolImage(symbolName), content: column, baseline: text)
+        let symbol = isInRun ? Self.symbolImage(symbolName, scale: .small, color: .tertiaryLabelColor) : Self.symbolImage(symbolName)
+        return MomentRow(time: Self.timeLabel(time), symbol: symbol, content: column, baseline: text, level: isInRun ? 1 : 0)
     }
 
     /// The text there was: from the app, in the picture, selected.
@@ -619,30 +659,29 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: Full text
 
-    /// Shows a text in full on a page of its own, made for it, in place of the info.
+    /// Shows a text in full on a page of its own, made for it, pushed over the info.
     @objc private func showText(_ sender: ShowTextButton) {
-        guard let fullText = sender.fullText else { return }
-        textPage?.removeFromSuperview()
+        guard let fullText = sender.fullText, textPage == nil else { return }
         let page = TextPage(fullText, target: self, back: #selector(showInfo))
-        view.addSubview(page)
-        NSLayoutConstraint.activate([
-            page.topAnchor.constraint(equalTo: view.topAnchor),
-            page.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            page.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        textPage = page
-        infoScrollView.isHidden = true
+        let controller = NSViewController()
+        controller.view = page
+        addPage(controller)
+        textPage = (controller, page)
+        transition(from: infoPage, to: controller, options: motion.pageTransition(true))
     }
 
+    /// Goes back from a text in full to the info.
     @objc private func showInfo() {
-        textPage?.removeFromSuperview()
+        guard let (controller, _) = textPage else { return }
         textPage = nil
-        infoScrollView.isHidden = false
+        transition(from: controller, to: infoPage, options: motion.pageTransition(false)) {
+            // AppKit calls this on the main thread, once the page is out of sight.
+            MainActor.assumeIsolated { controller.removeFromParent() }
+        }
     }
 
     /// The view of the text shown in full, and the way back from it, for tests.
-    var fullTextView: NSTextView? { textPage?.textView }
+    var fullTextView: NSTextView? { textPage?.view.textView }
     func showInfoPage() { showInfo() }
 
     /// Opens a text in full, for tests and previews.
@@ -666,7 +705,6 @@ private final class TextPage: NSView {
         textView = scroll.documentView as! NSTextView
         title = fullText.title
         super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
         let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!, target: target, action: back)
         backButton.bezelStyle = .accessoryBarAction
         backButton.isBordered = false
@@ -766,15 +804,19 @@ private final class BaselineLine: NSView {
 /// Every list of the info is made of these rows, so their columns and baselines line up.
 final class MomentRow: NSView {
     private static let spacing: CGFloat = 6
+    /// How far a row of the next level stands in: its symbol under the text of its parent.
+    static let levelIndent: CGFloat = Metrics.symbolWidth + spacing
 
     /// - Parameter baseline: The text in `content` whose first baseline the row stands on.
     let symbol: NSImageView
     private let time: NSTextField?
     private let baselineView: NSView
 
-    init(time: NSTextField? = nil, symbol: NSImageView, content: NSView, baseline: NSView) {
+    /// - Parameter level: 0 for a row of the list, 1 for a row under another.
+    init(time: NSTextField? = nil, symbol: NSImageView, content: NSView, baseline: NSView, level: Int = 0) {
         self.symbol = symbol
         self.time = time
+        self.level = level
         baselineView = baseline
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -798,10 +840,10 @@ final class MomentRow: NSView {
                 time.widthAnchor.constraint(equalToConstant: Metrics.timeWidth),
                 time.firstBaselineAnchor.constraint(equalTo: baseline.firstBaselineAnchor),
                 time.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
-                symbol.leadingAnchor.constraint(equalTo: time.trailingAnchor, constant: Self.spacing),
+                symbol.leadingAnchor.constraint(equalTo: time.trailingAnchor, constant: Self.spacing + CGFloat(level) * Self.levelIndent),
             ]
         } else {
-            constraints.append(symbol.leadingAnchor.constraint(equalTo: leadingAnchor))
+            constraints.append(symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(level) * Self.levelIndent))
         }
         NSLayoutConstraint.activate(constraints)
     }
@@ -812,12 +854,9 @@ final class MomentRow: NSView {
     /// The row's text, its symbol and its time, for tests: the views that share its baseline.
     var columns: [NSView] { [baselineView, symbol] + (time.map { [$0] } ?? []) }
     var hasTime: Bool { time != nil }
+    let level: Int
 }
 
-/// A group of the moment's info: a row with a disclosure triangle, the group's title and a
-/// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
-/// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
-/// A group whose summary says all there is has no triangle and does not open.
 /// The mark of the moment in What Was Done: a dot and a line that runs on from it, drawn as
 /// one shape in one colour, so that they meet without a gap or a darker overlap.
 final class MomentLine: NSView {
@@ -939,6 +978,11 @@ private final class RunRow: NSView {
     }
 }
 
+/// A group of the moment's info: a row with a disclosure triangle, the group's title and a
+/// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
+/// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
+/// A group whose summary says all there is has no triangle and does not open.
+/// The row asks to open or close (`onToggle`); whoever shows the info sets `isOpen`.
 private final class GroupView: NSStackView {
     var onToggle: ((Bool) -> Void)?
     let canOpen: Bool
@@ -1018,8 +1062,8 @@ private final class GroupView: NSStackView {
         disclosureClicked()
     }
 
+    /// The triangle has turned already; the contents follow when `isOpen` is set.
     @objc private func disclosureClicked() {
-        contentHolder?.isHidden = !isOpen
         onToggle?(isOpen)
     }
 }
