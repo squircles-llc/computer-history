@@ -26,8 +26,10 @@ nonisolated final class ChunkFrames {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
         }
         reader = try AVAssetReader(asset: asset)
-        // The pixel format of captured frames, so that work on a frame is the same whether
-        // it was captured just now or decoded from its chunk.
+        // Four bytes a pixel, which is what the picture models read. A frame just captured is
+        // 4:2:0, as the encoder takes it, and its pixels are converted on the processor when
+        // read (7 to 8 ms for 5,120 × 2,880); here the decoder converts as it decodes, off the
+        // processor (2 ms for decoding and reading together), and the values are the same.
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         if let first = indexes.first, let last = indexes.last {
             // Decoding starts at the key frame before the first frame asked for.
