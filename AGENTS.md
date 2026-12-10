@@ -44,7 +44,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 ## Project format
 
 - `[owner]` Use "the latest Xcode project structure, the JSON project file".
-- `App.xcodeproj/project.xcproj` is Xcode's JSON project. `Sources/`, `Resources/` and `Tests/` are synchronized folders: a file added there joins its target automatically.
+- `App.xcodeproj/project.xcproj` is Xcode's JSON project. `Sources/`, `Resources/`, `Tests/`, `UITests/` and the `Sources` folders of `Packages/FluidAudioCohere` and `Packages/VectorScan` are synchronized folders: a file added there joins its target automatically.
 - Build settings live in `Configuration/*.xcconfig`, not in the project file.
 - `[owner]` Marketing versions are whole numbers from the first proper release: "1, 2, 3, and so on". Pre-releases before it are `0.N`: 0.1, 0.2, and so on. N is a counter, not a decimal, so 0.10 follows 0.9. The version is `MARKETING_VERSION` in `Configuration/App.xcconfig`.
 - The build number is `CURRENT_PROJECT_VERSION` in the same file: a whole number that rises by one with every released build and never starts over.

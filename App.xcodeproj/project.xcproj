@@ -10,6 +10,7 @@
   "files": [
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/FluidAudioCohere/Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Packages/VectorScan/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
     { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
