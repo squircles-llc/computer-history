@@ -219,6 +219,74 @@ import Testing
         #expect(next.isGroupOpen(.done) && !next.isGroupOpen(.said) && !next.isGroupOpen(.details))
     }
 
+    /// In every row of the info, the texts and symbols side by side stand on one baseline, and
+    /// the symbols of a list stand in one column.
+    @Test func everyRowStandsOnOneBaseline() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = MomentInfoViewController(details: details, preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for group in details.groups { controller.setGroup(group.kind, isOpen: true) }
+        controller.showMissing(true)
+        window.layoutIfNeeded()
+
+        // Within half a point, one pixel at 2×: an image view's alignment rectangle can fall
+        // half a point from its anchor once its frame is set on the pixel grid.
+        // Where the view's first baseline anchor is: its offset from the top of its alignment
+        // rectangle, which for a symbol image runs from the baseline to the cap height.
+        func baseline(_ view: NSView) -> CGFloat {
+            let superview = view.superview!
+            let rect = view.alignmentRect(forFrame: view.frame)
+            let y = superview.isFlipped ? rect.minY + view.firstBaselineOffsetFromTop : rect.maxY - view.firstBaselineOffsetFromTop
+            return superview.convert(NSPoint(x: 0, y: y), to: nil).y
+        }
+        func texts(in view: NSView) -> [NSView] {
+            if view.isHidden { return [] }
+            if view is NSTextField || view is NSButton && !(view as! NSButton).title.isEmpty || (view as? NSButton)?.attributedTitle.length ?? 0 > 0 { return [view] }
+            return view.subviews.flatMap(texts(in:))
+        }
+        var lines = 0
+        func check(_ view: NSView) {
+            let line: [NSView]? = if let stack = view as? NSStackView, stack.orientation == .horizontal, stack.alignment == .firstBaseline {
+                stack.arrangedSubviews
+            } else if String(describing: type(of: view)) == "BaselineLine" {
+                view.subviews
+            } else {
+                nil
+            }
+            if let line {
+                // The first text of each view, side by side.
+                let firsts = line.compactMap { texts(in: $0).first }
+                if let first = firsts.first {
+                    for other in firsts.dropFirst() {
+                        #expect(abs(baseline(other) - baseline(first)) <= 0.5, "\(texts(in: other).first.map { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title ?? "" } ?? "") is \(baseline(other) - baseline(first)) off the baseline of \((first as? NSTextField)?.stringValue ?? "")")
+                    }
+                    lines += 1
+                }
+            }
+            view.subviews.forEach(check)
+        }
+        check(controller.view)
+        #expect(lines > 3)
+        // The rows of the timeline, This Moment among them: time, symbol and text on one
+        // baseline, and the symbols in one column.
+        let rows = MomentInfoViewController.rows(in: controller.view)
+        #expect(rows.count >= details.actions.count + 1)
+        var centres = Set<CGFloat>()
+        for row in rows {
+            let parts = row.columns
+            for part in parts.dropFirst() {
+                #expect(abs(baseline(part) - baseline(parts[0])) <= 0.5, "\((parts[0] as? NSTextField)?.stringValue ?? ""): \(part) is \(baseline(part) - baseline(parts[0])) off")
+            }
+            if row.hasTime { centres.insert(row.symbol.superview!.convert(NSPoint(x: row.symbol.alignmentRect(forFrame: row.symbol.frame).midX, y: 0), to: nil).x) }
+        }
+        #expect(centres.count == 1)
+    }
+
     @Test func previews() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)

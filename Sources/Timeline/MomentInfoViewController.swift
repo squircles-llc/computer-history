@@ -1,5 +1,24 @@
 import AppKit
 
+/// The measures of the moment's info, shared by its rows.
+private enum Metrics {
+    static let width: CGFloat = 380
+    static let maximumHeight: CGFloat = 560
+    static let padding: CGFloat = 16
+    static let contentWidth = width - 2 * padding
+    static let iconSide: CGFloat = 40
+    static let rowSpacing: CGFloat = 8
+    /// How far a group's contents stand in from its row: the width of its disclosure triangle.
+    static let groupIndent: CGFloat = 18
+    static let groupWidth = contentWidth - groupIndent
+    /// The width of the times in the timeline: as wide as "12:59:59 PM".
+    static let timeWidth: CGFloat = 70
+    static let symbolWidth: CGFloat = 18
+    static let detailsLabelWidth: CGFloat = 96
+    static let body = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small) + 1)
+    static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+}
+
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
 /// the moment is: the header, with a mark when a source was not recorded then, and one line
 /// of what was happening. Then one row for each group that holds something, closed, with a
@@ -19,23 +38,6 @@ final class MomentInfoViewController: NSViewController {
     private let textTitle = NSTextField(labelWithString: "")
     private let textView = NSTextView()
 
-    private enum Metrics {
-        static let width: CGFloat = 380
-        static let maximumHeight: CGFloat = 560
-        static let padding: CGFloat = 16
-        static let contentWidth = width - 2 * padding
-        static let iconSide: CGFloat = 40
-        static let rowSpacing: CGFloat = 8
-        /// How far a group's contents stand in from its row: the width of its disclosure triangle.
-        static let groupIndent: CGFloat = 18
-        static let groupWidth = contentWidth - groupIndent
-        /// The width of the times in the timeline: as wide as "12:59:59 PM".
-        static let timeWidth: CGFloat = 70
-        static let symbolWidth: CGFloat = 18
-        static let detailsLabelWidth: CGFloat = 96
-        static let body = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small) + 1)
-        static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-    }
 
     /// - Parameters:
     ///   - siteIcon: The icon of the site the window in front showed, when the library holds one.
@@ -179,16 +181,14 @@ final class MomentInfoViewController: NSViewController {
             }
         }
         // A star the user put near the moment, after the time, as Photos marks a favorite.
-        let timeLabel = NSTextField(labelWithAttributedString: Self.symbolText(
-            details.header.isStarred ? "star.fill" : nil, details.header.time, color: .secondaryLabelColor, symbolColor: .systemYellow,
-            trailing: true
-        ))
+        let timeLabel = NSTextField(labelWithString: details.header.time)
+        timeLabel.font = Metrics.small
+        timeLabel.textColor = .secondaryLabelColor
         timeLabel.setAccessibilityLabel(details.header.isStarred ? "\(details.header.time), starred" : details.header.time)
         var timeRow: [NSView] = [timeLabel]
+        if details.header.isStarred { timeRow.append(Self.symbolImage("star.fill", font: Metrics.small, color: .systemYellow, width: nil)) }
         if !details.missing.isEmpty { timeRow.append(makeMissingMark()) }
-        let time = NSStackView(views: timeRow)
-        time.spacing = 8
-        lines.append(time)
+        lines.append(BaselineLine(timeRow, spacing: 6))
         let text = NSStackView(views: lines)
         text.orientation = .vertical
         text.alignment = .leading
@@ -202,9 +202,13 @@ final class MomentInfoViewController: NSViewController {
     /// A quiet mark after the time when a source was not recorded then. Its help tag says
     /// which and why; a click shows the same under the header.
     private func makeMissingMark() -> NSView {
-        let button = NSButton(title: "", target: self, action: #selector(toggleMissing))
+        let image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(pointSize: Metrics.small.pointSize, weight: .regular))!
+        let button = NSButton(title: "Not recorded", image: image, target: self, action: #selector(toggleMissing))
         button.isBordered = false
-        button.attributedTitle = Self.symbolText("eye.slash", "Not recorded", color: .tertiaryLabelColor)
+        button.imagePosition = .imageLeading
+        button.font = Metrics.small
+        button.contentTintColor = .tertiaryLabelColor
         button.toolTip = details.missing.map(\.line).joined(separator: "\n")
         button.setAccessibilityLabel("Not recorded: " + details.missing.map(\.line).joined(separator: "; "))
         return button
@@ -234,16 +238,13 @@ final class MomentInfoViewController: NSViewController {
 
     /// The one line of what was happening, under the header.
     private func makeHeadline(_ headline: MomentDescription.Headline) -> NSView {
-        let symbol = Self.symbolView(headline.symbolName)
-        symbol.translatesAutoresizingMaskIntoConstraints = false
-        symbol.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth).isActive = true
         let text = NSTextField(labelWithString: headline.text)
         text.font = Metrics.body
         text.lineBreakMode = .byTruncatingTail
         text.isSelectable = true
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.toolTip = headline.text
-        var views: [NSView] = [symbol, text]
+        var views: [NSView] = [text]
         if let note = headline.note {
             let label = NSTextField(labelWithString: note)
             label.font = Metrics.small
@@ -251,10 +252,8 @@ final class MomentInfoViewController: NSViewController {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             views.append(label)
         }
-        let row = NSStackView(views: views)
-        row.alignment = .firstBaseline
-        row.spacing = 6
-        row.translatesAutoresizingMaskIntoConstraints = false
+        let line = BaselineLine(views, spacing: 6)
+        let row = MomentRow(symbol: Self.symbolImage(headline.symbolName), content: line, baseline: text)
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth).isActive = true
         return row
     }
@@ -284,6 +283,11 @@ final class MomentInfoViewController: NSViewController {
         guard let view = groupViews[kind], view.canOpen else { return }
         view.isOpen = isOpen
         groupToggled(kind, isOpen: isOpen)
+    }
+
+    /// The rows of the lists under a view, for tests.
+    static func rows(in view: NSView) -> [MomentRow] {
+        (view as? MomentRow).map { [$0] } ?? view.subviews.flatMap { rows(in: $0) }
     }
 
     /// Whether a group is open.
@@ -341,14 +345,13 @@ final class MomentInfoViewController: NSViewController {
         var rows: [NSView] = []
         var marked = false
         func markMoment() {
-            let time = Self.timeLabel(details.momentTime, color: .controlAccentColor)
-            let dot = NSImageView(image: NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)!
-                .withSymbolConfiguration(.init(pointSize: 6, weight: .regular))!)
-            dot.contentTintColor = .controlAccentColor
             let label = NSTextField(labelWithString: "This Moment")
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+            label.font = .systemFont(ofSize: Metrics.body.pointSize, weight: .medium)
             label.textColor = .controlAccentColor
-            rows.append(Self.timelineRow(time: time, symbol: dot, content: label))
+            rows.append(MomentRow(
+                time: Self.timeLabel(details.momentTime, color: .controlAccentColor),
+                symbol: Self.symbolImage("smallcircle.filled.circle", color: .controlAccentColor), content: label, baseline: label
+            ))
             marked = true
         }
         for action in details.actions {
@@ -364,7 +367,7 @@ final class MomentInfoViewController: NSViewController {
             column.orientation = .vertical
             column.alignment = .leading
             column.spacing = 2
-            rows.append(Self.timelineRow(time: Self.timeLabel(action.time), symbol: Self.symbolView(action.symbolName), content: column))
+            rows.append(MomentRow(time: Self.timeLabel(action.time), symbol: Self.symbolImage(action.symbolName), content: column, baseline: text))
         }
         if !marked { markMoment() }
         return rows
@@ -381,10 +384,8 @@ final class MomentInfoViewController: NSViewController {
             value.lineBreakMode = .byTruncatingTail
             value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             var line: [NSView] = [title, value]
-            if let fullText = item.fullText { line.append(makeShowAll(fullText)) }
-            let first = NSStackView(views: line)
-            first.spacing = 6
-            first.translatesAutoresizingMaskIntoConstraints = false
+            if let fullText = item.fullText { line.append(makeShowAllButton(fullText)) }
+            let first = BaselineLine(line, spacing: 6)
             first.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth - Metrics.symbolWidth - 6).isActive = true
             var lines: [NSView] = [first]
             if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
@@ -392,7 +393,7 @@ final class MomentInfoViewController: NSViewController {
             column.orientation = .vertical
             column.alignment = .leading
             column.spacing = 2
-            return Self.symbolRow(item.symbolName, column)
+            return MomentRow(symbol: Self.symbolImage(item.symbolName), content: column, baseline: title)
         }
     }
 
@@ -424,7 +425,7 @@ final class MomentInfoViewController: NSViewController {
             let label = NSTextField(wrappingLabelWithString: mark.text)
             label.font = Metrics.body
             label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
-            return Self.symbolRow(mark.symbolName, label)
+            return MomentRow(symbol: Self.symbolImage(mark.symbolName), content: label, baseline: label)
         }
     }
 
@@ -463,11 +464,17 @@ final class MomentInfoViewController: NSViewController {
     // MARK: Pieces
 
     /// A link in the run of the text, as Settings shows "Show All".
-    private func makeShowAll(_ fullText: MomentDescription.FullText) -> NSView {
+    private func makeShowAllButton(_ fullText: MomentDescription.FullText) -> NSButton {
         let button = ShowTextButton(title: "", target: self, action: #selector(showText(_:)))
         button.fullText = fullText
         button.isBordered = false
         button.attributedTitle = NSAttributedString(string: "Show All", attributes: [.font: Metrics.small, .foregroundColor: NSColor.linkColor])
+        return button
+    }
+
+    /// "Show All" on a line of its own, its text in line with the text above it.
+    private func makeShowAll(_ fullText: MomentDescription.FullText) -> NSView {
+        let button = makeShowAllButton(fullText)
         // The button's title is inset from its edge; the link lines up with the text beside it.
         let holder = NSView()
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -487,27 +494,6 @@ final class MomentInfoViewController: NSViewController {
         (button.intrinsicContentSize.width - button.attributedTitle.size().width) / 2
     }
 
-    private static func timelineRow(time: NSView, symbol: NSView, content: NSView) -> NSView {
-        time.translatesAutoresizingMaskIntoConstraints = false
-        time.widthAnchor.constraint(equalToConstant: Metrics.timeWidth).isActive = true
-        symbol.translatesAutoresizingMaskIntoConstraints = false
-        symbol.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth).isActive = true
-        let row = NSStackView(views: [time, symbol, content])
-        row.alignment = .firstBaseline
-        row.spacing = 6
-        return row
-    }
-
-    private static func symbolRow(_ symbolName: String, _ content: NSView) -> NSView {
-        let symbol = symbolView(symbolName)
-        symbol.translatesAutoresizingMaskIntoConstraints = false
-        symbol.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth).isActive = true
-        let row = NSStackView(views: [symbol, content])
-        row.alignment = .firstBaseline
-        row.spacing = 6
-        return row
-    }
-
     private static func timeLabel(_ string: String, color: NSColor = .tertiaryLabelColor) -> NSTextField {
         let label = NSTextField(labelWithString: string)
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
@@ -516,34 +502,39 @@ final class MomentInfoViewController: NSViewController {
         return label
     }
 
-    private static func symbolView(_ name: String, color: NSColor = .secondaryLabelColor) -> NSImageView {
+
+    /// A symbol of a row, at the rows' text size, centred in its column. A symbol image's
+    /// alignment rectangle runs from the text's baseline to its cap height, so the view stands
+    /// on the text's baseline as the symbol would in a line of that text.
+    private static func symbolImage(
+        _ name: String, font: NSFont = Metrics.body, color: NSColor = .secondaryLabelColor, width: CGFloat? = Metrics.symbolWidth
+    ) -> NSImageView {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: nil)!
-        let view = NSImageView(image: image.withSymbolConfiguration(.init(pointSize: NSFont.smallSystemFontSize + 1, weight: .regular))!)
+        let view = NSImageView(image: image.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular, scale: .medium)
+        )!)
         view.contentTintColor = color
+        view.imageAlignment = .alignCenter
+        view.imageScaling = .scaleNone
+        view.translatesAutoresizingMaskIntoConstraints = false
+        if let width { view.widthAnchor.constraint(equalToConstant: width).isActive = true }
         return view
     }
 
     /// A symbol and a text in one run, so that a run of them wraps as text does.
-    private static func symbolText(
-        _ symbolName: String?, _ text: String, color: NSColor, symbolColor: NSColor? = nil, trailing: Bool = false
-    ) -> NSAttributedString {
+    private static func symbolText(_ symbolName: String?, _ text: String, color: NSColor) -> NSAttributedString {
         let attributes: [NSAttributedString.Key: Any] = [.font: Metrics.small, .foregroundColor: color]
         let string = NSMutableAttributedString(string: text, attributes: attributes)
         guard let symbolName, let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else { return string }
-        var configuration = NSImage.SymbolConfiguration(pointSize: NSFont.smallSystemFontSize, weight: .regular)
-        configuration = configuration.applying(.init(hierarchicalColor: symbolColor ?? color))
         let attachment = NSTextAttachment()
-        attachment.image = image.withSymbolConfiguration(configuration)
+        attachment.image = image.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: Metrics.small.pointSize, weight: .regular).applying(.init(hierarchicalColor: color))
+        )
         let symbol = NSMutableAttributedString(attachment: attachment)
+        symbol.append(NSAttributedString(string: " "))
         symbol.addAttributes(attributes, range: NSRange(location: 0, length: symbol.length))
-        if trailing {
-            string.append(NSAttributedString(string: " ", attributes: attributes))
-            string.append(symbol)
-        } else {
-            symbol.append(NSAttributedString(string: " ", attributes: attributes))
-            string.insert(symbol, at: 0)
-        }
+        string.insert(symbol, at: 0)
         return string
     }
 
@@ -628,6 +619,95 @@ private final class ShowTextButton: NSButton {
     var fullText: MomentDescription.FullText?
 }
 
+/// Views side by side on one first baseline, the first's: a line of texts of different sizes,
+/// or of a text and a button, without the rounding a stack view's centring brings.
+private final class BaselineLine: NSView {
+    init(_ views: [NSView], spacing: CGFloat) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        var constraints: [NSLayoutConstraint] = []
+        var previous: NSView?
+        for view in views {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            constraints += [
+                view.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+                view.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            ]
+            let hug = view.topAnchor.constraint(equalTo: topAnchor)
+            hug.priority = .defaultLow
+            constraints.append(hug)
+            if let previous {
+                constraints.append(view.leadingAnchor.constraint(equalTo: previous.trailingAnchor, constant: spacing))
+                constraints.append(view.firstBaselineAnchor.constraint(equalTo: views[0].firstBaselineAnchor))
+            } else {
+                constraints.append(view.leadingAnchor.constraint(equalTo: leadingAnchor))
+            }
+            previous = view
+        }
+        if let previous { constraints.append(previous.trailingAnchor.constraint(equalTo: trailingAnchor)) }
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    override var firstBaselineOffsetFromTop: CGFloat { subviews.first.map { $0.frame.minY + $0.firstBaselineOffsetFromTop } ?? 0 }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// A row of a list in the moment's info: a time column when the list has times, a symbol
+/// column, and the row's text, with the time and the symbol on the first baseline of the text.
+/// Every list of the info is made of these rows, so their columns and baselines line up.
+final class MomentRow: NSView {
+    private static let spacing: CGFloat = 6
+
+    /// - Parameter baseline: The text in `content` whose first baseline the row stands on.
+    let symbol: NSImageView
+    private let time: NSTextField?
+    private let baselineView: NSView
+
+    init(time: NSTextField? = nil, symbol: NSImageView, content: NSView, baseline: NSView) {
+        self.symbol = symbol
+        self.time = time
+        baselineView = baseline
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        var columns: [NSView] = [symbol, content]
+        if let time { columns.insert(time, at: 0) }
+        for view in columns {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        var constraints = [
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: Self.spacing),
+            symbol.firstBaselineAnchor.constraint(equalTo: baseline.firstBaselineAnchor),
+            symbol.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+        ]
+        if let time {
+            constraints += [
+                time.leadingAnchor.constraint(equalTo: leadingAnchor),
+                time.widthAnchor.constraint(equalToConstant: Metrics.timeWidth),
+                time.firstBaselineAnchor.constraint(equalTo: baseline.firstBaselineAnchor),
+                time.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+                symbol.leadingAnchor.constraint(equalTo: time.trailingAnchor, constant: Self.spacing),
+            ]
+        } else {
+            constraints.append(symbol.leadingAnchor.constraint(equalTo: leadingAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The row's text, its symbol and its time, for tests: the views that share its baseline.
+    var columns: [NSView] { [baselineView, symbol] + (time.map { [$0] } ?? []) }
+    var hasTime: Bool { time != nil }
+}
+
 /// A group of the moment's info: a row with a disclosure triangle, the group's title and a
 /// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
 /// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
@@ -676,16 +756,19 @@ private final class GroupView: NSStackView {
         NSLayoutConstraint.activate([
             holder.widthAnchor.constraint(equalToConstant: indent),
             disclosure.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-            disclosure.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
         ])
         let row = NSStackView(views: [holder, title, summary])
         row.spacing = 0
         row.setCustomSpacing(12, after: title)
-        row.alignment = .centerY
+        row.alignment = .firstBaseline
         row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
-        holder.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
+        // The holder has no text; it takes the title's height and the triangle its centre.
+        NSLayoutConstraint.activate([
+            holder.topAnchor.constraint(equalTo: title.topAnchor), holder.bottomAnchor.constraint(equalTo: title.bottomAnchor),
+            disclosure.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+        ])
         if canOpen { row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(rowClicked))) }
         orientation = .vertical
         alignment = .leading
