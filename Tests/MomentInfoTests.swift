@@ -313,6 +313,87 @@ import Testing
         #expect(labelEnd > textStart + 200)
     }
 
+    /// The info follows the moment: another moment is shown in place, with the groups as the
+    /// user left them; a text shown in full is the same text of the new moment, or the info
+    /// when the new moment has none.
+    @Test func theInfoFollowsTheMoment() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        // Typed texts long enough to be read in full: one near each moment.
+        let longer = String(repeating: "later words ", count: 20)
+        let earlier = String(repeating: "earlier words ", count: 20)
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 140, value: #"{"duration":1,"text":"\#(longer)"}"#))
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 75, value: #"{"duration":1,"text":"\#(earlier)"}"#))
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: 145, value: #"{"keys":"⌘S","modifiers":["command"]}"#))
+        let first = MomentDescription(try await library.moment(at: date(100)))
+        let later = MomentDescription(try await library.moment(at: date(150)))
+        let empty = MomentDescription(try await library.moment(at: date(5000)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = MomentInfoViewController(details: first, preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        controller.setGroup(.done, isOpen: true)
+        window.layoutIfNeeded()
+        let height = controller.preferredContentSize.height
+
+        controller.show(later, siteIcon: nil)
+        window.layoutIfNeeded()
+        #expect(controller.details == later)
+        #expect(controller.isGroupOpen(.done))
+        func labels(in view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
+        }
+        #expect(labels(in: controller.view).contains { $0.hasPrefix("Typed “later words") })
+        #expect(controller.preferredContentSize.height != height)
+
+        // A typed text in full follows to the typed text of the next moment.
+        let typed = try #require(later.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
+        controller.showFullText(typed)
+        controller.show(first, siteIcon: nil)
+        let shown = try #require(controller.fullTextView)
+        #expect(shown.string == earlier)
+        // With no such text, the info is shown again.
+        controller.show(empty, siteIcon: nil)
+        #expect(controller.fullTextView == nil)
+    }
+
+    /// How long the info takes to follow the moment on a copy of a real library, when
+    /// `TEST_RUNNER_LIBRARY_COPY_DIRECTORY` names its folder: reading the moment, putting it in
+    /// words and showing it, at moments spread over the whole recording.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))
+    func followingARealLibraryIsQuick() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"]!)
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let windows = try await library.frontWindows(from: .distantPast, to: .distantFuture)
+        let start = try #require(windows.first?.startDate)
+        let end = windows.last?.endDate ?? Date()
+        let dates = (0..<60).map { start.addingTimeInterval(end.timeIntervalSince(start) * Double($0) / 60) }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = Set(MomentDescription.Group.Kind.allCases.map(\.rawValue))
+        let controller = MomentInfoViewController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var reading: [Duration] = []
+        var showing: [Duration] = []
+        let clock = ContinuousClock()
+        for date in dates {
+            var record: MomentRecord?
+            reading.append(try await clock.measure { record = try await library.moment(at: date) })
+            let moment = try #require(record)
+            showing.append(clock.measure {
+                controller.show(MomentDescription(moment), siteIcon: nil)
+                window.layoutIfNeeded()
+            })
+        }
+        func summary(_ durations: [Duration]) -> String {
+            let sorted = durations.sorted()
+            return "median \(sorted[sorted.count / 2]), 90th \(sorted[sorted.count * 9 / 10]), most \(sorted.last!)"
+        }
+        print("Following the moment: reading \(summary(reading)); showing, every group open, \(summary(showing))")
+    }
+
     @Test func openGroupsAreRemembered() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)

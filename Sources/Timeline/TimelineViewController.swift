@@ -59,8 +59,16 @@ final class TimelineViewController: NSViewController {
     private(set) var currentFrame: FrameReference?
     /// The moment whose picture is wanted next, and the exact frame when it is known.
     /// Only the newest is kept: a position scrolled past before its turn is never decoded.
-    private var requestedMoment: (date: Date, frame: FrameReference?)?
-    private var frameTask: Task<Void, Never>?
+    /// The pictures of the moments the playhead was moved to: decoding a frame takes several
+    /// times longer than the interval between scroll events, so the picture follows a scroll
+    /// at the rate frames can be decoded.
+    private lazy var frameRequests = LatestRequests<(date: Date, frame: FrameReference?)> { [weak self] in
+        await self?.showMoment(at: $0.date, frame: $0.frame)
+    }
+    /// The moment the timeline shows, which its info is about; `nil` at "Now".
+    private var momentDate: Date?
+    /// The info of the moments the playhead was moved to while the info is shown.
+    private lazy var infoRequests = LatestRequests<Date> { [weak self] in await self?.updateMomentInfo(at: $0) }
     private let datePopover = NSPopover()
     private let infoPopover = NSPopover()
     /// Whether search is shown as the panel (true) or as the search button (false).
@@ -308,7 +316,9 @@ final class TimelineViewController: NSViewController {
         infoButton.isEnabled = !isAtNow
         if isAtNow, infoPopover.isShown { infoPopover.close() }
         if isAtNow {
-            requestedMoment = nil
+            momentDate = nil
+            frameRequests.dropWaiting()
+            infoRequests.dropWaiting()
             if !isAdaptedToPresent { adaptToPresent() }
             currentFrame = nil
             unreadableFrame = nil
@@ -321,6 +331,8 @@ final class TimelineViewController: NSViewController {
         }
         var date = layout.date(at: playheadOffset)
         timePill.title = MomentFormatter.string(for: exactFrame?.date ?? date, relativeTo: now)
+        momentDate = exactFrame?.date ?? date
+        if infoPopover.isShown, let momentDate { infoRequests.request(momentDate) }
         let pause = layout.gap(containing: playheadOffset)
         showPause(pause)
         if let pause, exactFrame == nil {
@@ -332,43 +344,27 @@ final class TimelineViewController: NSViewController {
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
-        requestedMoment = (date, exactFrame)
-        if frameTask == nil {
-            frameTask = Task {
-                await showRequestedMoments()
-                frameTask = nil
-            }
-        }
+        frameRequests.request((date, exactFrame))
     }
 
-    /// Shows the picture of the requested moment, then of whichever moment was requested
-    /// meanwhile, until none is waiting.
-    ///
-    /// Decoding a frame takes several times longer than the interval between scroll
-    /// events. A decode that was started is therefore finished and shown even when the
-    /// playhead has moved on, so the picture follows a scroll at the rate frames can be
-    /// decoded. Abandoning it for each newer position would show nothing until the
-    /// scrolling stopped.
-    private func showRequestedMoments() async {
-        while let moment = requestedMoment {
-            requestedMoment = nil
-            var frame = moment.frame
-            if frame == nil { frame = try? await services.library.frame(at: moment.date) }
-            guard let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id else { continue }
-            guard let image = try? await services.imageProvider.image(for: frame) else {
-                if !isAtNow { await showUnreadable(frame) }
-                continue
-            }
-            // The playhead may have reached "Now" meanwhile, where no frame is shown.
-            guard !isAtNow else { continue }
-            unreadableFrame = nil
-            updateNotice()
-            currentFrame = frame
-            frameView.show(image, scale: frame.scale)
-            if !isAdaptedToPause { adaptToBackdrop(image) }
-            isAdaptedToPresent = false
-            setFrameVisible(true)
+    /// Shows the picture of a moment, the given frame or the one the library has there.
+    private func showMoment(at date: Date, frame: FrameReference?) async {
+        var frame = frame
+        if frame == nil { frame = try? await services.library.frame(at: date) }
+        guard let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id else { return }
+        guard let image = try? await services.imageProvider.image(for: frame) else {
+            if !isAtNow { await showUnreadable(frame) }
+            return
         }
+        // The playhead may have reached "Now" meanwhile, where no frame is shown.
+        guard !isAtNow else { return }
+        unreadableFrame = nil
+        updateNotice()
+        currentFrame = frame
+        frameView.show(image, scale: frame.scale)
+        if !isAdaptedToPause { adaptToBackdrop(image) }
+        isAdaptedToPresent = false
+        setFrameVisible(true)
     }
 
     /// Says that a frame cannot be shown, over the blurred frames from before and after
@@ -831,32 +827,48 @@ final class TimelineViewController: NSViewController {
 
     /// Shows everything recorded about the moment under the playhead, in a popover.
     @objc private func showMomentInfo() {
-        guard !isAtNow else { return NSSound.beep() }
+        guard let momentDate else { return NSSound.beep() }
         if infoPopover.isShown { return infoPopover.close() }
-        let date = layout.date(at: playheadOffset)
         Task {
-            guard let record = try? await services.library.moment(at: date) else { return NSSound.beep() }
-            var displayNames: [UInt32: String] = [:]
-            for screen in NSScreen.screens {
-                if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
-                    displayNames[number] = screen.localizedName
-                }
-            }
-            let details = MomentDescription(record, displayNames: displayNames)
+            guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
-                details: details, siteIcon: record.site?.icon.flatMap(NSImage.init(data:)), preferences: services.preferences
+                details: describe(record), siteIcon: record.site?.icon.flatMap(NSImage.init(data:)), preferences: services.preferences
             )
             infoPopover.contentViewController = controller
             infoPopover.behavior = .transient
             infoPopover.appearance = infoButton.effectiveAppearance
             infoPopover.show(relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
-            // A site shown for the first time is asked for its icon, unless its app is excluded.
-            if record.site == nil, let host = record.windows.first(where: \.value.isFront).flatMap({ front in
-                services.preferences.excludedBundleIDs.contains(front.value.bundleID) ? nil : front.value.url.flatMap(SiteRecord.host(of:))
-            }), let data = await services.siteIcons.icon(for: host), let icon = NSImage(data: data) {
-                controller.setSiteIcon(icon)
+            await fetchSiteIcon(of: record, for: controller)
+            // The playhead may have moved while the info was read.
+            if self.momentDate != momentDate, let date = self.momentDate { infoRequests.request(date) }
+        }
+    }
+
+    /// Shows the info of the moment the timeline was moved to, in the info that is open.
+    private func updateMomentInfo(at date: Date) async {
+        guard infoPopover.isShown, let controller = infoPopover.contentViewController as? MomentInfoViewController,
+              let record = try? await services.library.moment(at: date), infoPopover.isShown else { return }
+        controller.show(describe(record), siteIcon: record.site?.icon.flatMap(NSImage.init(data:)))
+        await fetchSiteIcon(of: record, for: controller)
+    }
+
+    private func describe(_ record: MomentRecord) -> MomentDescription {
+        var displayNames: [UInt32: String] = [:]
+        for screen in NSScreen.screens {
+            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+                displayNames[number] = screen.localizedName
             }
         }
+        return MomentDescription(record, displayNames: displayNames)
+    }
+
+    /// Asks a site shown for the first time for its icon, unless its app is excluded, and
+    /// shows it if the info still shows that moment.
+    private func fetchSiteIcon(of record: MomentRecord, for controller: MomentInfoViewController) async {
+        guard record.site == nil, let host = record.windows.first(where: \.value.isFront).flatMap({ front in
+            services.preferences.excludedBundleIDs.contains(front.value.bundleID) ? nil : front.value.url.flatMap(SiteRecord.host(of:))
+        }), let data = await services.siteIcons.icon(for: host), let icon = NSImage(data: data) else { return }
+        if controller.details.header.host == host { controller.setSiteIcon(icon) }
     }
 
     // MARK: Date picker

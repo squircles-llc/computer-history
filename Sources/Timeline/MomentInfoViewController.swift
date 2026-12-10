@@ -29,8 +29,9 @@ private enum Metrics {
 /// of what was happening. Then one row for each group that holds something, closed, with a
 /// summary of what is in it; a group opens in place under its row, and the groups the user
 /// opened stay open for the next moment. A text can be read in full on a page of its own.
+/// It follows the moment the timeline shows, as an inspector follows the selection.
 final class MomentInfoViewController: NSViewController {
-    private let details: MomentDescription
+    private(set) var details: MomentDescription
     private let preferences: Preferences
     private var siteIcon: NSImage?
     private let siteView = NSImageView()
@@ -63,24 +64,7 @@ final class MomentInfoViewController: NSViewController {
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: Metrics.padding, left: Metrics.padding, bottom: Metrics.padding, right: Metrics.padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(makeHeader())
-        if let headline = details.headline { stack.addArrangedSubview(makeHeadline(headline)) }
-        let groups = details.groups
-        if !groups.isEmpty {
-            addSeparator()
-            let open = preferences.openMomentInfoGroups
-            let list = NSStackView(views: groups.map { group in
-                let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
-                view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
-                view.onToggle = { [weak self] isOpen in self?.groupToggled(group.kind, isOpen: isOpen) }
-                groupViews[group.kind] = view
-                return view
-            })
-            list.orientation = .vertical
-            list.alignment = .leading
-            list.spacing = 6
-            stack.addArrangedSubview(list)
-        }
+        fillStack()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: content.topAnchor),
@@ -110,6 +94,54 @@ final class MomentInfoViewController: NSViewController {
         ])
         view = root
         fitHeight()
+    }
+
+    /// The info of the moment, in the stack: the header, the headline and the groups, each
+    /// open as the user left it.
+    private func fillStack() {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        groupViews = [:]
+        stack.addArrangedSubview(makeHeader())
+        if let headline = details.headline { stack.addArrangedSubview(makeHeadline(headline)) }
+        let groups = details.groups
+        guard !groups.isEmpty else { return }
+        addSeparator()
+        let open = preferences.openMomentInfoGroups
+        let list = NSStackView(views: groups.map { group in
+            let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
+            view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
+            view.onToggle = { [weak self] isOpen in self?.groupToggled(group.kind, isOpen: isOpen) }
+            groupViews[group.kind] = view
+            return view
+        })
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 6
+        stack.addArrangedSubview(list)
+    }
+
+    /// Shows another moment in place, as an inspector shows the next selection: the groups
+    /// stay as the user left them, and the popover keeps its place and changes its height.
+    /// A text shown in full is the same text of the new moment, or the info when the new
+    /// moment has no such text.
+    func show(_ details: MomentDescription, siteIcon: NSImage?) {
+        self.details = details
+        self.siteIcon = siteIcon
+        guard isViewLoaded else { return }
+        fillStack()
+        if let page = textPage {
+            if let fullText = Self.fullTexts(of: details).first(where: { $0.title == page.title }) {
+                page.show(fullText.text)
+            } else {
+                showInfo()
+            }
+        }
+        fitHeight()
+    }
+
+    /// Every text of a moment that can be read in full.
+    private static func fullTexts(of details: MomentDescription) -> [MomentDescription.FullText] {
+        details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText) + details.texts.compactMap(\.fullText)
     }
 
     /// The popover is as tall as the info, up to a limit beyond which the info scrolls.
@@ -620,12 +652,15 @@ final class MomentInfoViewController: NSViewController {
 /// A text in full: a back button and the text's title over the text, which scrolls.
 private final class TextPage: NSView {
     let textView: NSTextView
+    /// The title of the text, by which the same text of another moment is found.
+    let title: String
 
     init(_ fullText: MomentDescription.FullText, target: AnyObject, back: Selector) {
         // The system's own text view in a scroll view, made to grow with its text and to
         // wrap at the scroll view's width.
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
+        title = fullText.title
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!, target: target, action: back)
@@ -672,6 +707,13 @@ private final class TextPage: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Shows the same kind of text of another moment, from its start.
+    func show(_ text: String) {
+        guard text != textView.string else { return }
+        textView.string = text
+        textView.scrollToBeginningOfDocument(nil)
+    }
 }
 
 /// A button that carries the text it shows.
