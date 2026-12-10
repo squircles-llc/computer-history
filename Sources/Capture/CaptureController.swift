@@ -39,6 +39,7 @@ final class CaptureController {
     private let imageProvider: FrameImageProvider
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
+    private var waitingFrameWork: WaitingFrameWork?
     /// Whether images of the screen are being taken, whatever becomes of them.
     private var isTakingImages = false
     /// How long after capture could not start it is tried again.
@@ -84,21 +85,11 @@ final class CaptureController {
         }
     }
 
-    /// How often stored frames that nobody has read yet are read, and how many at a time.
-    private static let waitingFramesInterval: Duration = .seconds(600)
-    private static let waitingFramesBatch = 60
-
-    /// Reads the stored frames whose text was passed over, a batch now and then, for as
+    /// Has the frames that wait in the library done, at times the system chooses, for as
     /// long as the app runs.
-    func readWaitingFramesPeriodically() {
-        Task(priority: .utility) { [indexer, weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                indexer.readWaitingFrames(limit: Self.waitingFramesBatch)
-                self?.pictureIndexer?.lookAtWaitingFrames(limit: Self.waitingFramesBatch)
-                try? await Task.sleep(for: Self.waitingFramesInterval)
-            }
-        }
+    func scheduleWaitingFrameWork() {
+        guard waitingFrameWork == nil else { return }
+        waitingFrameWork = WaitingFrameWork(textIndexer: indexer) { [weak self] in self?.pictureIndexer }
     }
 
     /// Has the pictures of frames found with installed models from now on, or no longer
@@ -133,7 +124,7 @@ final class CaptureController {
 
     /// Stops capture and finishes all files. Frames that wait for their text or their
     /// pictures are given up, however many there are: they are done from their chunks
-    /// after capture starts again.
+    /// the next time the waiting work runs.
     func endCapture() async {
         restartTask?.cancel()
         await recorder.stop()

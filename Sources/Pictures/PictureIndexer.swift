@@ -1,22 +1,15 @@
 import CoreVideo
 import OSLog
-import Synchronization
 
 /// Finds the pictures of captured frames in the background and stores a vector for each.
 ///
-/// It works like the text indexer: one frame at a time at low priority; when frames arrive
-/// faster than they can be done, new ones are skipped and stay not looked at, and those are
-/// done later from their chunks, a few at a time, while nothing new is waiting.
+/// It works like the text indexer, on a `FrameWorkQueue`: one frame at a time at low
+/// priority; when frames arrive faster than they can be done, new ones are skipped and stay
+/// not looked at, and those are done later from their chunks.
 actor PictureIndexer {
     private struct Job: Sendable {
         let frameID: Int64
         let pixelBuffer: CVReadOnlyPixelBuffer
-    }
-
-    private enum Command: Sendable {
-        case index(Job, round: Int)
-        case lookAtWaitingFrames(limit: Int, round: Int)
-        case drain(CheckedContinuation<Void, Never>)
     }
 
     /// Frames waiting beyond this are skipped rather than queued without bound.
@@ -26,10 +19,7 @@ actor PictureIndexer {
     private let encoder: PictureEncoder
     /// Decodes stored frames, for the ones that were passed over.
     private let imageProvider: FrameImageProvider?
-    private let commands: AsyncStream<Command>.Continuation
-    private let pendingJobCount = Atomic<Int>(0)
-    /// Raised when the frames that wait are given up: work asked for in an earlier round is not begun.
-    private let round = Atomic<Int>(0)
+    private let queue = FrameWorkQueue<Job>(maximumCapturedCount: PictureIndexer.maximumPendingJobCount)
     private var isPrepared = false
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
@@ -37,49 +27,37 @@ actor PictureIndexer {
         self.library = library
         self.encoder = encoder
         self.imageProvider = imageProvider
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .utility) { [weak self] in
-            for await command in stream {
-                switch command {
-                case .index(let job, let round):
-                    await self?.index(job, round: round)
-                case .lookAtWaitingFrames(let limit, let round):
-                    await self?.lookAtWaitingFrames(limit: limit, round: round)
-                case .drain(let continuation):
-                    continuation.resume()
-                }
-            }
-        }
+        queue.start(
+            captured: { [weak self] job in await self?.index(job) },
+            waiting: { [weak self] limit, shouldStop in await self?.lookAtWaitingFrames(limit: limit, shouldStop: shouldStop) ?? .finished }
+        )
     }
 
     nonisolated func enqueue(frameID: Int64, pixelBuffer: CVReadOnlyPixelBuffer) {
-        guard pendingJobCount.load(ordering: .relaxed) < Self.maximumPendingJobCount else { return }
-        pendingJobCount.add(1, ordering: .relaxed)
-        commands.yield(.index(Job(frameID: frameID, pixelBuffer: pixelBuffer), round: round.load(ordering: .relaxed)))
+        queue.enqueue(Job(frameID: frameID, pixelBuffer: pixelBuffer))
     }
 
-    /// Does up to `limit` stored frames that were not looked at yet, newest first. It stops
-    /// as soon as a newly captured frame waits: those come first.
-    nonisolated func lookAtWaitingFrames(limit: Int) {
-        commands.yield(.lookAtWaitingFrames(limit: limit, round: round.load(ordering: .relaxed)))
+    /// Does the stored frames that were not looked at yet, newest first, between newly
+    /// captured frames, until none is left. Returns `false` when it stopped before that:
+    /// the models or the library failed, `shouldDefer` returned `true`, or the frames were
+    /// given up.
+    nonisolated func lookAtWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool = { false }) async -> Bool {
+        await queue.doWaitingFrames(shouldDefer: shouldDefer)
     }
 
     /// Gives up the frames that wait. They stay not looked at, and are done later from
     /// their chunks. The frame in work is finished; frames enqueued from here on are done
     /// as before.
     nonisolated func giveUpWaitingFrames() {
-        round.add(1, ordering: .relaxed)
+        queue.giveUp()
     }
 
     /// Returns once every frame enqueued so far has been done, or given up.
     nonisolated func drain() async {
-        await withCheckedContinuation { commands.yield(.drain($0)) }
+        await queue.drain()
     }
 
-    private func index(_ job: Job, round: Int) async {
-        defer { pendingJobCount.subtract(1, ordering: .relaxed) }
-        guard round == self.round.load(ordering: .relaxed) else { return }
+    private func index(_ job: Job) async {
         guard let screen = try? PixelImage(job.pixelBuffer) else {
             try? await library.setPictureState(.unreadable, forFrame: job.frameID)
             return
@@ -87,18 +65,27 @@ actor PictureIndexer {
         await store(picturesOf: screen, forFrame: job.frameID)
     }
 
-    private func lookAtWaitingFrames(limit: Int, round: Int) async {
-        guard round == self.round.load(ordering: .relaxed), let imageProvider, (try? await prepare()) != nil,
-              let waiting = try? await library.framesAwaitingPictures(limit: limit) else { return }
+    private func lookAtWaitingFrames(limit: Int, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+        guard let imageProvider else { return .finished }
+        let waiting: [FrameReference]
+        do {
+            try await prepare()
+            waiting = try await library.framesAwaitingPictures(limit: limit)
+        } catch {
+            logger.error("Could not look up the frames whose pictures are to be found: \(error.localizedDescription)")
+            return .failed
+        }
+        guard !waiting.isEmpty else { return .finished }
         for frame in waiting {
-            guard pendingJobCount.load(ordering: .relaxed) == 0, round == self.round.load(ordering: .relaxed) else { return }
+            guard !shouldStop() else { return .continuing }
             guard let image = try? await imageProvider.image(for: frame), let screen = try? PixelImage(image) else {
                 try? await library.setPictureState(.unreadable, forFrame: frame.id)
                 continue
             }
             // When the models fail, the rest of the batch would fail the same way.
-            guard await store(picturesOf: screen, forFrame: frame.id) else { return }
+            guard await store(picturesOf: screen, forFrame: frame.id) else { return .failed }
         }
+        return .continuing
     }
 
     /// Vectors of another model cannot be compared with this one's: they go before the first is stored.

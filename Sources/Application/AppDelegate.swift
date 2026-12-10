@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The log starts first, so the first frame finds the window in front on record.
         services.activity.start()
         services.capture.restart(after: .zero)
-        services.capture.readWaitingFramesPeriodically()
+        services.capture.scheduleWaitingFrameWork()
         services.audio.synchronize()
         services.speechIndexer.readWaitingSounds()
 

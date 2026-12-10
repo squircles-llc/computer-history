@@ -253,8 +253,7 @@ import Testing
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
         let later = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
-        later.readWaitingFrames(limit: 10)
-        await later.drain()
+        #expect(await later.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
     }
@@ -274,13 +273,11 @@ import Testing
         #expect(try await library.textProgress() == (read: 0, total: 1))
 
         let busy = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .nanoseconds(1))
-        busy.readWaitingFrames(limit: 10)
-        await busy.drain()
+        #expect(await busy.readWaitingFrames() == false)
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
         let quiet = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
-        quiet.readWaitingFrames(limit: 10)
-        await quiet.drain()
+        #expect(await quiet.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "slow")).count == 1)
     }
