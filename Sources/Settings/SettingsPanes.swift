@@ -92,7 +92,6 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         ])
         agentsStack.orientation = .vertical
         agentsStack.alignment = .leading
-        agentsStack.spacing = 6
         commandRow.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
         return makeForm([
             [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminder], [makeLabel("Agents:"), agentsStack],
