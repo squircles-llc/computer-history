@@ -26,42 +26,56 @@ final class ActivityController {
     }
 
     private let preferences: Preferences
+    private let permissions: PermissionMonitor
+    private let announcements: SystemAnnouncements
     private let recorder: ActivityRecorder
-    private let session = SessionStateSource()
-    private let windows = WindowStateSource()
-    private let windowContent: WindowContentSource
+    private let session: SessionStateSource
+    private let windows: any StateSource
     private let input: InputEventRecorder
-    private let inputMonitor: InputEventMonitor
+    private let inputSource: any InputEventSource
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// - Parameters:
+    ///   - permissions: Announces a permission given or taken away.
+    ///   - sources: What the log reads of the Mac.
+    ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture also waits on.
+    ///   - announcements: Where the system says what changed.
     ///   - soundStatus: What sound capture records, for the log to keep.
     ///   - captureState: The state of screen capture, for the log to keep.
-    init(library: Library, preferences: Preferences, soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox) {
+    init(
+        library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
+        displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements,
+        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox
+    ) {
         self.preferences = preferences
-        let windowContent = WindowContentSource { [library] reading in try? await library.store(reading) }
-        self.windowContent = windowContent
+        self.permissions = permissions
+        self.announcements = announcements
+        session = sources.session
+        windows = sources.windows
         recorder = ActivityRecorder(
             library: library,
-            sources: [
-                session, windows, windowContent, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
-                SystemStateSource(), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
-            ]
+            sources: [session, windows] + sources.others + [SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState)],
+            displaysAreAsleep: displaysAreAsleep
         )
-        input = InputEventRecorder(log: recorder) {
-            await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
-        }
-        inputMonitor = InputEventMonitor(recorder: input)
+        input = InputEventRecorder(log: recorder, context: sources.inputContext)
+        inputSource = sources.input
+    }
+
+    isolated deinit {
+        inputSource.stop()
+        for observer in observers { observer.center.removeObserver(observer.token) }
     }
 
     /// Begins the log and starts listening for the system's announcements.
     func start() {
         applyPreferences()
         recorder.start()
-        inputMonitor.start()
+        inputSource.start { [input] event, date in
+            Task { await input.handle(event, at: date) }
+        }
         guard observers.isEmpty else { return }
-        let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
+        let workspace = announcements.workspace
+        let distributed = announcements.distributed
         observe(workspace, NSWorkspace.willSleepNotification) { [session, recorder] _ in
             session.systemWillSleep(at: Date())
             recorder.refresh(announcing: [SessionStateSource.asleepKind])
@@ -83,8 +97,7 @@ final class ActivityController {
         observe(distributed, Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.inputSourceKind])
         }
-        observe(.default, .captureStateDidChange) { [recorder] _ in recorder.refresh(announcing: [SpanRecord.unavailableKind]) }
-        observe(.default, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
+        observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.displayKind])
         }
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder, input] _ in
@@ -98,15 +111,15 @@ final class ActivityController {
         observe(workspace, NSWorkspace.didTerminateApplicationNotification) { [recorder] notification in
             Self.record(Self.applicationQuitKind, from: notification, with: recorder)
         }
-        observe(.default, .preferencesDidChange) { [weak self] _ in
+        observe(.default, .preferencesDidChange, of: preferences) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         // A permission given or taken away ends or begins its span of "not available" at
         // once. The listener for input is set up again, since key events reach a listener
         // only as the Accessibility permission allows.
-        observe(.default, .permissionsDidChange) { [weak self, recorder] _ in
+        observe(.default, .permissionsDidChange, of: permissions) { [weak self, recorder] _ in
             recorder.refresh(announcing: [SpanRecord.unavailableKind])
-            MainActor.assumeIsolated { self?.inputMonitor.restart() }
+            MainActor.assumeIsolated { self?.inputSource.restart() }
         }
     }
 
@@ -122,6 +135,11 @@ final class ActivityController {
         return nil
     }
 
+    /// Has the log read at once the state of screen capture, which just changed.
+    func captureStateDidChange() {
+        recorder.refresh(announcing: [SpanRecord.unavailableKind])
+    }
+
     /// Has the log read at once what sound capture records, which just changed.
     func soundStatusDidChange() {
         recorder.refresh(announcing: SoundStateSource.announcedKinds)
@@ -129,21 +147,22 @@ final class ActivityController {
 
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
-        inputMonitor.stop()
+        inputSource.stop()
         await input.finishTyping()
         await recorder.stop()
     }
 
     private func applyPreferences() {
         recorder.configure(isPaused: !preferences.isCaptureEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
-        windowContent.setExcludedBundleIDs(preferences.excludedBundleIDs)
         Task { [input, preferences] in
             await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
         }
     }
 
-    private func observe(_ center: NotificationCenter, _ name: Notification.Name, handler: @escaping @Sendable (Notification) -> Void) {
-        observers.append((center, center.addObserver(forName: name, object: nil, queue: .main, using: handler)))
+    private func observe(
+        _ center: NotificationCenter, _ name: Notification.Name, of object: AnyObject? = nil, handler: @escaping @Sendable (Notification) -> Void
+    ) {
+        observers.append((center, center.addObserver(forName: name, object: object, queue: .main, using: handler)))
     }
 
     private nonisolated static func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {

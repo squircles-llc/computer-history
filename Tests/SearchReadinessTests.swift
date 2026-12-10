@@ -23,7 +23,7 @@ import Testing
 
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchReadinessTests-\(UUID().uuidString)"))),
-            library: library, seeds: try await library.identifierSeeds()
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
         let progress = try await services.indexingProgress()
         #expect(progress.text == .init(done: 2, total: 3))

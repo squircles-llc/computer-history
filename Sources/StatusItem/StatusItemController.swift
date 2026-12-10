@@ -30,8 +30,11 @@ final class StatusItemController: NSObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
-        for name in [Notification.Name.permissionsDidChange, .soundStatusDidChange, .preferencesDidChange] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        let announcers: [(Notification.Name, AnyObject)] = [
+            (.permissionsDidChange, services.permissions), (.soundStatusDidChange, services.audio), (.preferencesDidChange, services.preferences),
+        ]
+        for (name, announcer) in announcers {
+            NotificationCenter.default.addObserver(forName: name, object: announcer, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.update() }
             }
         }
@@ -129,6 +132,6 @@ final class StatusItemController: NSObject {
     @objc private func openSettings() { onOpenSettings?() }
 
     @objc private func allowPermission(_ sender: NSMenuItem) {
-        (sender.representedObject as? String).flatMap(Permission.init(rawValue:))?.request()
+        (sender.representedObject as? String).flatMap(Permission.init(rawValue:)).map(services.permissions.request)
     }
 }

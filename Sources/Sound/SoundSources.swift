@@ -1,0 +1,29 @@
+import CoreAudio
+
+/// The Mac's sound as `AudioCaptureController` records it. The app runs with `real`; a
+/// test gives its own, so that nothing it makes opens a microphone or taps the Mac's sound.
+struct SoundSources {
+    var makeSystemSoundInput: () -> any SystemSoundInput
+    /// The microphones to record now, or that they are left out for an excluded app.
+    var microphoneChoice: (_ excludedBundleIDs: Set<String>) -> MicrophoneChoice.Choice
+    var makeMicrophoneInput: (MicrophoneDevice) -> any MicrophoneRecording
+    /// Has `action` called on the main queue whenever a property of Core Audio's system
+    /// object changes. Returns the way to stop, or `nil` when the property cannot be listened to.
+    var listen: (_ selector: AudioObjectPropertySelector, _ action: @escaping @MainActor @Sendable () -> Void) -> (() -> Void)?
+
+    static let real = SoundSources(
+        makeSystemSoundInput: { SystemSoundTap() },
+        microphoneChoice: MicrophoneChoice.current(excluding:),
+        makeMicrophoneInput: { MicrophoneInput(device: $0) },
+        listen: { selector, action in
+            var address = AudioObjectProperty.address(selector)
+            let system = AudioObjectID(kAudioObjectSystemObject)
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in MainActor.assumeIsolated { action() } }
+            guard AudioObjectAddPropertyListenerBlock(system, &address, .main, listener) == noErr else { return nil }
+            return {
+                var address = AudioObjectProperty.address(selector)
+                AudioObjectRemovePropertyListenerBlock(system, &address, .main, listener)
+            }
+        }
+    )
+}

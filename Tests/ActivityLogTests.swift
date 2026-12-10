@@ -58,7 +58,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
-        let recorder = ActivityRecorder(library: library, sources: [source], device: device)
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device) { false }
 
         source.readings = [StateReading(kind: "test", identifier: "ID-1", value: Value(name: "Laptop"))]
         recorder.start()
@@ -101,7 +101,7 @@ import Testing
         let (library, _) = try makeLibrary()
         let source = Source()
         source.readings = [StateReading(kind: "test", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")]
-        let recorder = ActivityRecorder(library: library, sources: [source], device: device)
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device) { false }
 
         recorder.start()
         recorder.configure(isPaused: true, excludedBundleIDs: [])
@@ -178,7 +178,8 @@ import Testing
         // Reads the real state of this Mac. What it is cannot be asserted; that every
         // source answers with readings of its own kinds can.
         let sources: [any StateSource] = [
-            SessionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(), SystemStateSource(),
+            SessionStateSource(isScreenLocked: { SessionStateSource.isScreenLocked }, areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }),
+            InputIdleSource(), AudioStateSource(), CameraStateSource(), SystemStateSource(),
         ]
         for source in sources {
             let readings = await source.read()

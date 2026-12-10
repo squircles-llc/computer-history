@@ -439,7 +439,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
         stack.alignment = .leading
         stack.spacing = 24
         update()
-        observer = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+        observer = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: services.permissions, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
         return stack
@@ -465,6 +465,6 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
     }
 
     @objc private func allow(_ sender: NSButton) {
-        Permission.allCases[sender.tag].request()
+        services.permissions.request(Permission.allCases[sender.tag])
     }
 }

@@ -33,9 +33,10 @@ actor SiteIcons {
     static let side = 64
     private nonisolated static let logger = Logger(subsystem: "Activity", category: "SiteIcons")
 
-    /// - Parameter isOnline: Whether the Mac starts out online; then the system's network
-    ///   path says. For tests.
-    init(library: Library, isOnline: Bool? = nil, fetch: @escaping Fetch = SiteIcons.askSite) {
+    /// - Parameters:
+    ///   - isOnline: Whether the Mac is online. When `nil`, the system's network path says.
+    ///   - fetch: Asks a site for its icon.
+    init(library: Library, isOnline: Bool?, fetch: @escaping Fetch) {
         self.library = library
         self.fetch = fetch
         self.isOnline = isOnline ?? true

@@ -39,7 +39,7 @@ actor ScreenRecorder {
     ///   - clock: Measures the capture interval and the time limit; a test gives one it moves itself.
     init(
         imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration> = ContinuousClock(),
-        displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay] = ScreenContent.displays(for:),
+        displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay],
         sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void
     ) {
         self.imageTimeLimit = imageTimeLimit
@@ -49,7 +49,11 @@ actor ScreenRecorder {
         self.onInterruption = onInterruption
     }
 
-    /// Begins taking images: one of every display before this returns, so that a display
+    deinit {
+        timer?.cancel()
+    }
+
+        /// Begins taking images: one of every display before this returns, so that a display
     /// that gives none is known at once, then one every interval.
     func start(_ configuration: CaptureConfiguration) async throws {
         stop()

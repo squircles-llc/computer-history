@@ -54,7 +54,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "GeneralSettingsPreviewTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsPreviewTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
         let pane = GeneralSettingsViewController(services: services, title: "General", symbolName: "gearshape")
         let window = NSWindow(contentViewController: pane)
         window.isReleasedWhenClosed = false

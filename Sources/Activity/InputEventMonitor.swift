@@ -7,8 +7,8 @@ import AppKit
 /// allowed Accessibility. What is done in this app's own windows is not part of the record:
 /// events sent to them do not arrive at all, and a press on its menu bar item, which does
 /// arrive, is left out.
-final class InputEventMonitor {
-    private let recorder: InputEventRecorder
+final class InputEventMonitor: InputEventSource {
+    private var handler: ((InputEvent, Date) -> Void)?
     private var monitors: [Any] = []
     private var clipboardTimer: Timer?
     private var clipboardChangeCount = NSPasteboard.general.changeCount
@@ -20,12 +20,9 @@ final class InputEventMonitor {
         "com.agilebits.onepassword",
     ]
 
-    init(recorder: InputEventRecorder) {
-        self.recorder = recorder
-    }
-
-    func start() {
+    func start(handler: @escaping (InputEvent, Date) -> Void) {
         guard monitors.isEmpty else { return }
+        self.handler = handler
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             guard let self, let input = Self.input(from: event) else { return }
@@ -34,8 +31,7 @@ final class InputEventMonitor {
                 guard !Self.isOwnWindow(at: Self.screenPoint(fromGlobal: location)) else { return }
             default: break
             }
-            let date = Date()
-            Task { await self.recorder.handle(input, at: date) }
+            self.handler?(input, Date())
         }) {
             monitors.append(monitor)
         }
@@ -48,9 +44,9 @@ final class InputEventMonitor {
 
     /// Sets the listener up again, if it is listening.
     func restart() {
-        guard !monitors.isEmpty else { return }
+        guard !monitors.isEmpty, let handler else { return }
         stop()
-        start()
+        start(handler: handler)
     }
 
     func stop() {
@@ -58,6 +54,7 @@ final class InputEventMonitor {
         monitors = []
         clipboardTimer?.invalidate()
         clipboardTimer = nil
+        handler = nil
     }
 
     private func checkClipboard() {
@@ -67,9 +64,7 @@ final class InputEventMonitor {
         let types = (pasteboard.types ?? []).map(\.rawValue)
         guard Self.privateClipboardTypes.isDisjoint(with: types) else { return }
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        let input = InputEvent.clipboard(types: types, text: pasteboard.string(forType: .string), files: files)
-        let date = Date()
-        Task { await recorder.handle(input, at: date) }
+        handler?(.clipboard(types: types, text: pasteboard.string(forType: .string), files: files), Date())
     }
 
     /// What an event says the user did. A press is located where the event says it

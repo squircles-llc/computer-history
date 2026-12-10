@@ -25,12 +25,17 @@ final class CaptureController {
         didSet {
             guard state != oldValue else { return }
             stateBox.set(state)
+            onStateChange()
             NotificationCenter.default.post(name: .captureStateDidChange, object: self)
         }
     }
 
     private let stateBox: CaptureStateBox
     private let preferences: Preferences
+    private let permissions: PermissionMonitor
+    private let screen: ScreenSource
+    private let onStateChange: () -> Void
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     private let pipeline: CapturePipeline
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
@@ -45,14 +50,22 @@ final class CaptureController {
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
 
     /// - Parameters:
+    ///   - permissions: Asked whether the screen may be recorded, and to ask the user.
+    ///   - screen: The displays that images are taken of.
+    ///   - announcements: Where the system says that the displays changed, slept or woke.
     ///   - stateBox: Where the state is kept for the activity log to read.
+    ///   - onStateChange: Called when the state changed, after `stateBox` has it.
     ///   - frontWindow: Reports the window in front at the time a frame was taken.
     init(
-        library: Library, seeds: IdentifierSeeds, preferences: Preferences, stateBox: CaptureStateBox,
+        library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
+        announcements: SystemAnnouncements, stateBox: CaptureStateBox, onStateChange: @escaping () -> Void,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.stateBox = stateBox
         self.preferences = preferences
+        self.permissions = permissions
+        self.screen = screen
+        self.onStateChange = onStateChange
         self.library = library
         indexer = TextIndexer(library: library)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
@@ -60,26 +73,34 @@ final class CaptureController {
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
         }
         recorder = ScreenRecorder(
+            displays: screen.displays,
             sink: { [pipeline] in pipeline.submit($0) },
             onInterruption: { [weak self] in Task { @MainActor in self?.restart(after: .seconds(2)) } }
         )
-        let center = NotificationCenter.default
-        center.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restart(after: .zero) }
-        }
-        center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
-        }
+        observe(.default, .preferencesDidChange, of: preferences) { $0.restart(after: .zero) }
+        observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { $0.restart(after: .seconds(1)) }
         // Capture starts once the permission is given, and stops when it is taken away.
-        center.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.permissionsDidChange() }
-        }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        observe(.default, .permissionsDidChange, of: permissions) { $0.permissionsDidChange() }
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
-            workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.restart(after: .seconds(1)) }
+            observe(announcements.workspace, name) { $0.restart(after: .seconds(1)) }
+        }
+    }
+
+    isolated deinit {
+        restartTask?.cancel()
+        for observer in observers { observer.center.removeObserver(observer.token) }
+    }
+
+    private func observe(
+        _ center: NotificationCenter, _ name: Notification.Name, of object: AnyObject? = nil, action: @escaping @MainActor @Sendable (CaptureController) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                action(self)
             }
         }
+        observers.append((center, token))
     }
 
     /// Has the frames that wait in the library done, their text read and their pictures
@@ -154,7 +175,7 @@ final class CaptureController {
     }
 
     private func permissionsDidChange() {
-        let isGranted = Permission.screenRecording.isGranted
+        let isGranted = permissions.isGranted(.screenRecording)
         if (state == .needsPermission) == isGranted, state != .paused { restart(after: .zero) }
     }
 
@@ -176,14 +197,14 @@ final class CaptureController {
         // Displays that sleep show nothing and the window server lends no image of them, so
         // while every display sleeps capture waits for them to wake instead of failing and
         // trying again.
-        guard !SessionStateSource.areDisplaysAsleep else {
+        guard !screen.areDisplaysAsleep() else {
             await recorder.stop()
             await pipeline.seal()
             isTakingImages = false
             state = .displaysAsleep
             return
         }
-        guard Permission.screenRecording.isGranted || CGRequestScreenCaptureAccess() else {
+        guard permissions.isGranted(.screenRecording) || permissions.askForScreenRecording() else {
             isTakingImages = false
             state = .needsPermission
             return
@@ -199,7 +220,7 @@ final class CaptureController {
             logger.error("Could not start capture: \(error.localizedDescription)")
             isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
-            state = Permission.screenRecording.isGranted ? .failed : .needsPermission
+            state = permissions.isGranted(.screenRecording) ? .failed : .needsPermission
             // A display that gave no image may give one later; nothing else would ask again.
             if state == .failed { restart(after: Self.retryDelay) }
         }

@@ -55,7 +55,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)

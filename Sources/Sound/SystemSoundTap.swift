@@ -8,12 +8,12 @@ import CoreAudio
 ///
 /// The system asks the user once whether the app may record the Mac's sound. Until the
 /// user allows it, the tap gives silence.
-final class SystemSoundTap {
+final class SystemSoundTap: SystemSoundInput {
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private let input = AudioDeviceInput(label: "SystemSoundTap")
     /// The process objects the tap leaves out.
-    private(set) var excludedProcesses: Set<AudioObjectID> = []
+    private var excludedProcesses: Set<AudioObjectID> = []
 
     /// Starts recording the Mac's sound, leaving out the apps in `excludedBundleIDs` and
     /// the processes that play for them.
@@ -54,6 +54,12 @@ final class SystemSoundTap {
 
     private func check(_ step: String, _ status: OSStatus) throws {
         guard status == noErr else { throw AudioDeviceInput.Failure(step: step, status: status) }
+    }
+
+    /// A process comes into Core Audio's list when it first uses sound, so the processes to
+    /// leave out can be more than those the tap was made with.
+    func leavesOutAll(of excludedBundleIDs: Set<String>) -> Bool {
+        Self.processes(excluding: excludedBundleIDs) == excludedProcesses
     }
 
     /// The process objects of this app and of the excluded apps.

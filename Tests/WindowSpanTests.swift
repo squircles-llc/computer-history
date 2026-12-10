@@ -33,7 +33,7 @@ import Testing
         let source = Source()
         let recorder = ActivityRecorder(
             library: library, sources: [source], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1")
-        )
+        ) { false }
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
         // Before the log is being written there is nothing to point a frame to.

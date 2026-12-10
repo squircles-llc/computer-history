@@ -22,26 +22,34 @@ final class AppServices {
     let agentExclusions = AgentExclusions()
     private var waitingWork: WaitingWork?
 
-    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, permissions: PermissionMonitor = PermissionMonitor()) {
+    /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
+    ///   None of them is reached any other way.
+    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) {
         self.preferences = preferences
+        let permissions = PermissionMonitor(system: system.permissions)
         self.permissions = permissions
         self.library = library
-        siteIcons = SiteIcons(library: library)
+        siteIcons = system.siteIcons(library)
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
-        let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus, captureState: captureState)
+        let activity = ActivityController(
+            library: library, preferences: preferences, permissions: permissions, sources: system.activity(library),
+            displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements,
+            soundStatus: soundStatus, captureState: captureState
+        )
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library)
         self.speechIndexer = speechIndexer
         audio = AudioCaptureController(
-            library: library, preferences: preferences, status: soundStatus,
+            library: library, preferences: preferences, permissions: permissions, sources: system.sound, status: soundStatus,
             onSoundWritten: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
         )
         imageProvider = FrameImageProvider(location: library.location)
         let pictureSearch = PictureSearch(library: library)
         self.pictureSearch = pictureSearch
         let capture = CaptureController(
-            library: library, seeds: seeds, preferences: preferences, stateBox: captureState
+            library: library, seeds: seeds, preferences: preferences, permissions: permissions, screen: system.screen,
+            announcements: system.announcements, stateBox: captureState, onStateChange: { activity.captureStateDidChange() }
         ) {
             await activity.frontWindow(at: $0)
         }

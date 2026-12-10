@@ -3,7 +3,7 @@ import CoreAudio
 /// Records one microphone through an input procedure on its device. There is no voice
 /// processing, so the sound of other apps is left as it is, and nothing is set on the
 /// device, so opening it changes nothing for the other apps that use it.
-final class MicrophoneInput {
+final class MicrophoneInput: MicrophoneRecording {
     let device: MicrophoneDevice
     private let input = AudioDeviceInput(label: "MicrophoneInput")
 

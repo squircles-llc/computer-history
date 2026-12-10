@@ -103,7 +103,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         case (.microphone, .notDecided):
-            Task { _ = await Self.askForMicrophone() }
+            Task { await Self.askForMicrophone() }
         case (.screenRecording, .refused):
             // The system shows its request only the first time it is asked.
             _ = CGRequestScreenCaptureAccess()
@@ -113,12 +113,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         }
     }
 
-    /// Shows the system's request for the microphone when the user has not decided, and
-    /// says what they decided.
-    static func askForMicrophone() async -> PermissionState {
-        guard microphone.state == .notDecided else { return microphone.state }
+    /// Shows the system's request for the microphone when the user has not decided.
+    static func askForMicrophone() async {
+        guard microphone.state == .notDecided else { return }
         _ = await AVCaptureDevice.requestAccess(for: .audio)
-        return microphone.state
     }
 
     /// The permission to record what the Mac plays. The system has no public call that

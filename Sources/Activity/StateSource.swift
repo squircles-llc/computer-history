@@ -13,9 +13,16 @@ nonisolated protocol StateSource: Sendable {
     /// nothing; its states end when the displays sleep and are read again when they wake.
     var readsScreen: Bool { get }
 
+    /// Apps that the source leaves out of what it reads. Only a source that reads more of
+    /// an app than its readings say takes note; the log itself drops the readings of an
+    /// excluded app.
+    func setExcludedBundleIDs(_ bundleIDs: Set<String>)
+
     func read() async -> [StateReading]
 }
 
 nonisolated extension StateSource {
     var readsScreen: Bool { false }
+
+    func setExcludedBundleIDs(_ bundleIDs: Set<String>) {}
 }

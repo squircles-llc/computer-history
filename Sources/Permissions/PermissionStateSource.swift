@@ -10,10 +10,12 @@ nonisolated struct PermissionStateSource: StateSource {
         let reason = "permissionMissing"
     }
 
+    /// Whether a permission is given now.
+    let isGranted: @Sendable (Permission) -> Bool
     let kinds: Set<String> = [SpanRecord.unavailableKind]
 
     func read() async -> [StateReading] {
-        Permission.allCases.filter { !$0.isForSound && !$0.isGranted }.map {
+        Permission.allCases.filter { !$0.isForSound && !isGranted($0) }.map {
             StateReading(kind: SpanRecord.unavailableKind, identifier: $0.identifier, value: Value())
         }
     }

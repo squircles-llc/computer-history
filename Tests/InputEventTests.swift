@@ -22,12 +22,13 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let library = try Library(location: location)
-        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"))
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1")) { false }
         recorder.start()
         await recorder.drain()
         // The pause that ends typing is measured in real time; a test that is slow to run
         // must not have its typing cut in two by it.
-        let input = InputEventRecorder(log: recorder, isSecureEntry: { isSecureEntry }, typingPause: .seconds(3600)) { frontBundleID }
+        let context = InputContext(frontBundleID: { frontBundleID }, isSecureEntry: { isSecureEntry }, element: { _ in nil })
+        let input = InputEventRecorder(log: recorder, context: context, typingPause: .seconds(3600))
         return Log(library: library, location: location, recorder: recorder, input: input)
     }
 
@@ -179,7 +180,6 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aPressThatMovesIsADrag() async throws {
         let log = try await makeLog()
-        // Far outside any display, so that nothing is under the pointer.
         let origin = CGPoint(x: -5000, y: -5000)
         await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: [.option]), at: start)
         await log.input.handle(.mouseUp(button: .left, location: CGPoint(x: -5000, y: -4998)), at: start.addingTimeInterval(0.1))

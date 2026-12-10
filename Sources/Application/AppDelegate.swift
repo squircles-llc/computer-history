@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let library = try Library(location: .standard)
             await ChunkRecovery.sealInterruptedChunks(in: library)
             await SoundRecorder.endInterruptedSounds(in: library)
-            services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
+            services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .real)
             await AppCatalog.shared.restore(from: library)
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.

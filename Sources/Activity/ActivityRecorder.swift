@@ -61,7 +61,7 @@ actor ActivityRecorder {
     ///   capture also waits on.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
-        displaysAreAsleep: @escaping @Sendable () -> Bool = { SessionStateSource.areDisplaysAsleep }
+        displaysAreAsleep: @escaping @Sendable () -> Bool
     ) {
         self.library = library
         self.sources = sources
@@ -164,6 +164,7 @@ actor ActivityRecorder {
                 let changed = isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs
                 self.isPaused = isPaused
                 self.excludedBundleIDs = excludedBundleIDs
+                for source in sources { source.setExcludedBundleIDs(excludedBundleIDs) }
                 // A pause the user asks for begins and ends at the moment of asking.
                 if changed, isRunning { try await refresh(announcedKinds: [SpanRecord.unavailableKind], at: Date()) }
             case .drain(let continuation):

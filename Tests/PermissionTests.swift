@@ -26,15 +26,15 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func theLogNamesWhatIsMissing() async {
-        let missing = Set(await PermissionStateSource().read().map(\.identifier))
+        let missing = Set(await PermissionStateSource { $0 == .screenRecording }.read().map(\.identifier))
         // The permissions for sound are the sound source's to report, with its reasons.
-        #expect(missing == Set(Permission.allCases.filter { !$0.isForSound && !$0.isGranted }.map(\.identifier)))
+        #expect(missing == [Permission.accessibility.identifier])
         #expect(Permission.screenRecording.identifier == "screen" && Permission.accessibility.identifier == "accessibility")
     }
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
         var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio]
-        let monitor = PermissionMonitor { granted.contains($0) }
+        let monitor = PermissionMonitor(system: .test { granted.contains($0) })
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }
         let count = Count()
@@ -64,7 +64,7 @@ import Testing
         for (name, granted) in [("missing", Set<Permission>([.screenRecording, .microphone])), ("allowed", Set(Permission.allCases))] {
             let services = AppServices(
                 preferences: preferences, library: library, seeds: try await library.identifierSeeds(),
-                permissions: PermissionMonitor { granted.contains($0) }
+                system: .test { granted.contains($0) }
             )
             let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
             let window = NSWindow(contentViewController: pane)
@@ -88,7 +88,7 @@ import Testing
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)"))),
             library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
-            permissions: PermissionMonitor { granted.contains($0) }
+            system: .test { granted.contains($0) }
         )
         let controller = StatusItemController(services: services, statusBar: nil)
         let titles = { controller.menu.items.map(\.title) }
@@ -114,7 +114,7 @@ import Testing
         let services = AppServices(
             preferences: preferences,
             library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
-            permissions: PermissionMonitor { _ in true }
+            system: .test()
         )
         let controller = StatusItemController(services: services, statusBar: nil)
         let audio = { try #require(controller.menu.items.first { $0.title == "Audio Capture" }) }

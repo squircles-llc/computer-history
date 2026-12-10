@@ -1,5 +1,3 @@
-import AppKit
-import ApplicationServices
 import Carbon
 import Foundation
 
@@ -25,25 +23,13 @@ actor InputEventRecorder {
     /// Copied text beyond this length is cut; the event says so.
     private static let maximumClipboardLength = 20_000
 
-    private struct Element: Encodable {
-        var role: String?
-        var subrole: String?
-        var title: String?
-        var identifier: String?
-        /// The app the element belongs to, by its identifier beside its name.
-        var bundleID: String?
-        var applicationName: String?
-        /// The title of the window the element is in.
-        var window: String?
-    }
-
     private struct ClickValue: Encodable {
         let button: InputEvent.MouseButton
         let clickCount: Int
         let modifiers: [InputEvent.Modifier]?
         let x: Double
         let y: Double
-        let target: Element?
+        let target: InputElement?
     }
 
     private struct DragValue: Encodable {
@@ -91,27 +77,18 @@ actor InputEventRecorder {
     }
 
     private let log: ActivityRecorder
-    /// Reports the app in front, which an event belongs to.
-    private let frontBundleID: @Sendable () async -> String?
-    /// Stands in for asking the system whether what is typed now is a secret, in tests.
-    private let isSecureEntry: (@Sendable () -> Bool)?
+    private let context: InputContext
     private var recordsTypedText = true
     private var recordsClipboard = true
     private var typing: Typing?
     private var typingTimeout: Task<Void, Never>?
     private var press: (button: InputEvent.MouseButton, location: CGPoint)?
-    private let systemWide = AXUIElementCreateSystemWide()
 
-    init(
-        log: ActivityRecorder, isSecureEntry: (@Sendable () -> Bool)? = nil, typingPause: Duration = .seconds(3),
-        frontBundleID: @escaping @Sendable () async -> String?
-    ) {
+    /// - Parameter context: What is asked about the Mac when the user does something.
+    init(log: ActivityRecorder, context: InputContext, typingPause: Duration = .seconds(3)) {
         self.log = log
+        self.context = context
         self.typingPause = typingPause
-        self.isSecureEntry = isSecureEntry
-        self.frontBundleID = frontBundleID
-        // Another app that is slow to answer must not hold up the events behind this one.
-        AccessibilityMessaging.prepare()
     }
 
     func configure(recordsTypedText: Bool, recordsClipboard: Bool) {
@@ -125,10 +102,10 @@ actor InputEventRecorder {
         case .mouseDown(let button, let location, let clickCount, let modifiers):
             await finishTyping()
             press = (button, location)
-            let target = element(at: location)
+            let target = context.element(location)
             // A click belongs to the app it lands in, which is not yet in front when the
             // click brings it forward.
-            let bundleID = if let bundleID = target?.bundleID { bundleID } else { await frontBundleID() }
+            let bundleID = if let bundleID = target?.bundleID { bundleID } else { await context.frontBundleID() }
             log.record(
                 event: Self.clickKind, identifier: nil,
                 value: ClickValue(
@@ -144,7 +121,7 @@ actor InputEventRecorder {
             log.record(
                 event: Self.dragKind, identifier: nil,
                 value: DragValue(button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y),
-                bundleID: await frontBundleID(), at: date
+                bundleID: await context.frontBundleID(), at: date
             )
         case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
             await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, at: date)
@@ -158,7 +135,7 @@ actor InputEventRecorder {
                     types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
                     files: files.isEmpty ? nil : files.map { ClipboardValue.File(path: $0.path(percentEncoded: false), name: $0.lastPathComponent) }
                 ),
-                bundleID: await frontBundleID(), at: date
+                bundleID: await context.frontBundleID(), at: date
             )
         }
     }
@@ -197,7 +174,7 @@ actor InputEventRecorder {
                     keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
                     keyCode: keyCode, modifiers: modifiers.isEmpty ? nil : modifiers
                 ),
-                bundleID: await frontBundleID(), at: date
+                bundleID: await context.frontBundleID(), at: date
             )
             return
         }
@@ -209,8 +186,8 @@ actor InputEventRecorder {
         }
         guard recordsTypedText, isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
         if typing == nil {
-            guard !(isSecureEntry?() ?? (IsSecureEventInputEnabled() || isPasswordFieldFocused())) else { return }
-            typing = Typing(start: date, last: date, bundleID: await frontBundleID())
+            guard !context.isSecureEntry() else { return }
+            typing = Typing(start: date, last: date, bundleID: await context.frontBundleID())
         }
         if isDelete {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
@@ -224,44 +201,5 @@ actor InputEventRecorder {
             guard !Task.isCancelled else { return }
             await self?.finishTyping()
         }
-    }
-
-    // MARK: Accessibility
-
-    private static func string(_ attribute: String, of element: AXUIElement) -> String? {
-        var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return (value as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
-    }
-
-    /// What is under a point of the screen, as far as the app there tells.
-    private func element(at location: CGPoint) -> Element? {
-        guard AXIsProcessTrusted() else { return nil }
-        var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &found) == .success,
-              let found else { return nil }
-        let subrole = Self.string(kAXSubroleAttribute, of: found)
-        var processIdentifier: pid_t = 0
-        let application = AXUIElementGetPid(found, &processIdentifier) == .success
-            ? NSRunningApplication(processIdentifier: processIdentifier) : nil
-        var window: AnyObject?
-        let windowTitle = AXUIElementCopyAttributeValue(found, kAXWindowAttribute as CFString, &window) == .success
-            && window.map({ CFGetTypeID($0) == AXUIElementGetTypeID() }) == true
-            ? Self.string(kAXTitleAttribute, of: window as! AXUIElement) : nil
-        return Element(
-            role: Self.string(kAXRoleAttribute, of: found), subrole: subrole,
-            // What a password field shows is its dots; its name is enough.
-            title: Self.string(kAXTitleAttribute, of: found) ?? Self.string(kAXDescriptionAttribute, of: found),
-            identifier: Self.string(kAXIdentifierAttribute, of: found),
-            bundleID: application?.bundleIdentifier, applicationName: application?.localizedName, window: windowTitle
-        )
-    }
-
-    private func isPasswordFieldFocused() -> Bool {
-        guard AXIsProcessTrusted() else { return false }
-        var focused: AnyObject?
-        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        return Self.string(kAXSubroleAttribute, of: focused as! AXUIElement) == (kAXSecureTextFieldSubrole as String)
     }
 }

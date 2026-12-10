@@ -1,0 +1,70 @@
+import AppKit
+@testable import App
+
+extension PermissionSystem {
+    /// Permissions that `isGranted` decides. Nothing asks the system or the user.
+    @MainActor static func test(isGranted: @escaping (Permission) -> Bool) -> PermissionSystem {
+        PermissionSystem(
+            state: { isGranted($0) ? .allowed : .refused }, askForScreenRecording: { isGranted(.screenRecording) },
+            askForMicrophone: {}, request: { _ in }
+        )
+    }
+}
+
+extension SystemSources {
+    /// A Mac with nothing on it, for services made in a test: no display, no sound, no
+    /// window, no input and no network, and announcements only from the test. Nothing of
+    /// the Mac that runs the test is read or asked.
+    @MainActor static func test(isGranted: @escaping (Permission) -> Bool = { _ in true }) -> SystemSources {
+        SystemSources(
+            permissions: .test(isGranted: isGranted),
+            announcements: SystemAnnouncements(application: NotificationCenter(), workspace: NotificationCenter(), distributed: NotificationCenter()),
+            screen: ScreenSource(displays: { _ in [] }, areDisplaysAsleep: { false }),
+            sound: SoundSources(
+                makeSystemSoundInput: { NoSystemSound() }, microphoneChoice: { _ in .record([]) },
+                makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil }
+            ),
+            activity: { _ in
+                ActivitySources(
+                    session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
+                    windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], input: NoInput(),
+                    inputContext: InputContext(frontBundleID: { nil }, isSecureEntry: { false }, element: { _ in nil })
+                )
+            },
+            siteIcons: { SiteIcons(library: $0, isOnline: false) { _ in nil } }
+        )
+    }
+}
+
+/// A source with no state to report.
+struct NoStates: StateSource {
+    let kinds: Set<String>
+
+    func read() async -> [StateReading] { [] }
+}
+
+/// Input that never comes.
+@MainActor final class NoInput: InputEventSource {
+    func start(handler: @escaping (InputEvent, Date) -> Void) {}
+    func restart() {}
+    func stop() {}
+}
+
+/// A Mac that plays nothing.
+@MainActor final class NoSystemSound: SystemSoundInput {
+    func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {}
+    func stop() {}
+    func leavesOutAll(of excludedBundleIDs: Set<String>) -> Bool { true }
+}
+
+/// A microphone that hears nothing.
+@MainActor final class NoMicrophone: MicrophoneRecording {
+    let device: MicrophoneDevice
+
+    init(device: MicrophoneDevice) {
+        self.device = device
+    }
+
+    func start(sink: @escaping AudioDeviceInput.Sink, onInterruption: @escaping @MainActor () -> Void) throws {}
+    func stop() {}
+}

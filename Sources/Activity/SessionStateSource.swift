@@ -21,8 +21,23 @@ nonisolated final class SessionStateSource: StateSource {
         return displays.prefix(Int(count)).allSatisfy { CGDisplayIsAsleep($0) != 0 }
     }
 
+    /// Whether the screen is locked, as the login session says.
+    static var isScreenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    private let isScreenLocked: @Sendable () -> Bool
+    private let areDisplaysAsleep: @Sendable () -> Bool
     /// Sleep cannot be read while it lasts, so it is kept from the system's announcements.
     private let sleepStart = Mutex<Date?>(nil)
+
+    /// - Parameters:
+    ///   - isScreenLocked: Whether the screen is locked now.
+    ///   - areDisplaysAsleep: Whether every display sleeps now.
+    init(isScreenLocked: @escaping @Sendable () -> Bool, areDisplaysAsleep: @escaping @Sendable () -> Bool) {
+        self.isScreenLocked = isScreenLocked
+        self.areDisplaysAsleep = areDisplaysAsleep
+    }
 
     func systemWillSleep(at date: Date) {
         sleepStart.withLock { $0 = $0 ?? date }
@@ -34,11 +49,10 @@ nonisolated final class SessionStateSource: StateSource {
 
     func read() async -> [StateReading] {
         var readings: [StateReading] = []
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        if session?["CGSSessionScreenIsLocked"] as? Bool == true {
+        if isScreenLocked() {
             readings.append(StateReading(kind: Self.screenLockedKind))
         }
-        if Self.areDisplaysAsleep {
+        if areDisplaysAsleep() {
             readings.append(StateReading(kind: Self.displaysAsleepKind))
         }
         if let began = sleepStart.withLock({ $0 }) {
