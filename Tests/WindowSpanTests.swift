@@ -242,7 +242,7 @@ import Testing
     /// A frame that was passed over when it was captured is read later from its chunk.
     @Test func framesPassedOverAreReadLater() async throws {
         let (library, location) = try makeLibrary()
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Postponed reading"]), displayID: 1, date: date(0)))
         await pipeline.seal()
@@ -252,19 +252,20 @@ import Testing
         try await library.setTextState(.notRead, forFrame: frame.id)
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
-        let later = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
+        let later = TextIndexer(
+            library: library, imageProvider: FrameImageProvider(location: location), reader: TestReader(linesOfStoredFrames: ["Postponed reading"])
+        )
         #expect(await later.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
     }
 
     /// A frame not read in time is unfinished, whether it was read as it was captured or
-    /// from its chunk, and is read again once reading is quick enough. The models are made
-    /// ready before the clock starts, and that is checked on a sample line.
+    /// from its chunk, and is read again once reading is quick enough.
     @Test func framesNotReadInTimeAreReadAgain() async throws {
-        try await TextRecognizer().prepare()
         let (library, location) = try makeLibrary()
-        let indexer = TextIndexer(library: library, recognitionTimeLimit: .nanoseconds(1))
+        let slow = TestReader(duration: .seconds(3600))
+        let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), reader: slow)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Slow reading"]), displayID: 1, date: date(0)))
         await pipeline.seal()
@@ -272,11 +273,15 @@ import Testing
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
         #expect(try await library.textProgress() == (read: 0, total: 1))
 
-        let busy = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .nanoseconds(1))
+        let busy = TextIndexer(
+            library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .milliseconds(10), reader: slow
+        )
         #expect(await busy.readWaitingFrames() == false)
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
-        let quiet = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
+        let quiet = TextIndexer(
+            library: library, imageProvider: FrameImageProvider(location: location), reader: TestReader(linesOfStoredFrames: ["Slow reading"])
+        )
         #expect(await quiet.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "slow")).count == 1)
@@ -287,7 +292,7 @@ import Testing
     @Test func framesThatWaitCanBeGivenUp() async throws {
         let (library, _) = try makeLibrary()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         for id in [Int64(1), 2, 3] {
             try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
         }

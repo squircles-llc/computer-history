@@ -1,16 +1,41 @@
 import AppKit
 import CoreVideo
+@testable import App
 
 /// Makes pixel buffers that look like screen content, for exercising the capture path.
 enum TestImages {
+    /// A screen with the lines drawn on it, one under the other. The buffer carries the lines
+    /// and where they stand, for `TestReader`.
     static func pixelBuffer(lines: [String], width: Int = 1920, height: Int = 1080) -> CVReadOnlyPixelBuffer {
-        pixelBuffer(width: width, height: height) { _ in
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 36), .foregroundColor: NSColor.black]
+        var drawn: [FrameContent.Line] = []
+        let buffer = pixelBuffer(width: width, height: height) { _ in
             for (index, line) in lines.enumerated() {
-                let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 36), .foregroundColor: NSColor.black]
-                NSAttributedString(string: line, attributes: attributes)
-                    .draw(at: CGPoint(x: 120, y: CGFloat(height) - 160 - CGFloat(index) * 90))
+                let text = NSAttributedString(string: line, attributes: attributes)
+                let origin = CGPoint(x: 120, y: CGFloat(height) - 160 - CGFloat(index) * 90)
+                text.draw(at: origin)
+                // The line's box as a unit rectangle with a top-left origin.
+                let size = text.size()
+                drawn.append(FrameContent.Line(text: line, box: CGRect(
+                    x: origin.x / CGFloat(width), y: 1 - (origin.y + size.height) / CGFloat(height),
+                    width: size.width / CGFloat(width), height: size.height / CGFloat(height)
+                )))
             }
         }
+        buffer.withUnsafeBuffer { CVBufferSetAttachment($0, linesKey, DrawnLines(drawn), .shouldNotPropagate) }
+        return buffer
+    }
+
+    /// The lines `pixelBuffer(lines:)` drew on a buffer.
+    nonisolated static func lines(of buffer: CVReadOnlyPixelBuffer) -> [FrameContent.Line] {
+        buffer.withUnsafeBuffer { (CVBufferCopyAttachment($0, linesKey, nil) as? DrawnLines)?.lines } ?? []
+    }
+
+    private nonisolated static var linesKey: CFString { "TestImagesLines" as CFString }
+
+    private nonisolated final class DrawnLines: NSObject, Sendable {
+        let lines: [FrameContent.Line]
+        init(_ lines: [FrameContent.Line]) { self.lines = lines }
     }
 
     /// A white screen with whatever `draw` adds, in a context whose origin is bottom-left.

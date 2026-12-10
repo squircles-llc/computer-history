@@ -12,7 +12,7 @@ import Testing
 
     @Test func recordedFramesAreSearchableAndDecodable() async throws {
         let (library, location) = try makeLibrary()
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -55,7 +55,7 @@ import Testing
 
     @Test func identicalScreensShareOneContentRow() async throws {
         let (library, _) = try makeLibrary()
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -81,7 +81,7 @@ import Testing
 
     @Test func purgeRemovesOldChunksAndTheirRows() async throws {
         let (library, _) = try makeLibrary()
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
@@ -102,7 +102,7 @@ import Testing
     @Test func framesPointToTheWindowInFront() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "a", appName: "A", title: "W", at: date)
         }
@@ -124,7 +124,7 @@ import Testing
     @Test func aFrameWithoutAWindowIsShown() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let indexer = TextIndexer(library: library)
+        let indexer = TextIndexer(library: library, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Line"]), displayID: 1, date: start))

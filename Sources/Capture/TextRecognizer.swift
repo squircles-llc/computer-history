@@ -3,8 +3,19 @@ import CoreVideo
 import Foundation
 import Vision
 
-/// Finds the text in a captured frame.
-nonisolated struct TextRecognizer: Sendable, Equatable {
+/// Reads the text of frames for `TextIndexer`.
+nonisolated protocol TextReader: Sendable {
+    /// Whether languages beyond English are read.
+    var usesAdditionalLanguages: Bool { get set }
+    /// Gets ready to read with the languages set, before the first frame.
+    func prepare() async throws
+    func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent
+    /// Reads a frame decoded from its chunk.
+    func recognize(_ image: CGImage) async throws -> FrameContent
+}
+
+/// Finds the text in a captured frame, with Vision.
+nonisolated struct TextRecognizer: TextReader {
     /// Recognizes languages beyond English at some cost in speed.
     var usesAdditionalLanguages = false
 
@@ -51,7 +62,6 @@ nonisolated struct TextRecognizer: Sendable, Equatable {
         return content(of: try await request.perform(on: buffer.value))
     }
 
-    /// Recognizes the text of a frame decoded from its chunk.
     func recognize(_ image: CGImage) async throws -> FrameContent {
         content(of: try await request.perform(on: image))
     }

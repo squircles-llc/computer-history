@@ -1,0 +1,29 @@
+import CoreGraphics
+import CoreVideo
+@testable import App
+
+/// Reads text without Vision, for tests of what is done with text: the lines `TestImages`
+/// drew on a captured frame, and lines given here for a frame decoded from its chunk, which
+/// carries no record of them. Vision's own reading is tested in `TextRecognizerTests`; its
+/// models fail at times while other work keeps the Neural Engine busy.
+nonisolated struct TestReader: TextReader {
+    var usesAdditionalLanguages = false
+    /// What a frame decoded from its chunk says.
+    var linesOfStoredFrames: [String] = []
+    /// How long a reading takes; a reading is cancelled when it is given up on.
+    var duration: Duration = .zero
+
+    func prepare() async throws {}
+
+    func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
+        try await Task.sleep(for: duration)
+        return FrameContent(lines: TestImages.lines(of: pixelBuffer))
+    }
+
+    func recognize(_ image: CGImage) async throws -> FrameContent {
+        try await Task.sleep(for: duration)
+        return FrameContent(lines: linesOfStoredFrames.enumerated().map { index, text in
+            FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + Double(index) * 0.1, width: 0.5, height: 0.04))
+        })
+    }
+}

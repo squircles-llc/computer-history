@@ -29,16 +29,21 @@ actor TextIndexer {
     private let imageProvider: FrameImageProvider?
     private let queue = FrameWorkQueue<Job>(maximumCapturedCount: TextIndexer.maximumPendingJobCount)
     private let recognitionTimeLimit: Duration
-    private var recognizer = TextRecognizer()
-    /// The recognizer as it was last made ready, with the same languages.
-    private var preparedRecognizer: TextRecognizer?
+    private var reader: any TextReader
+    /// The languages setting the reader was last made ready with.
+    private var preparedLanguages: Bool?
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
-    init(library: Library, imageProvider: FrameImageProvider? = nil, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit) {
+    /// - Parameter reader: What reads the text; Vision unless a test gives its own.
+    init(
+        library: Library, imageProvider: FrameImageProvider? = nil, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
+        reader: any TextReader = TextRecognizer()
+    ) {
         self.library = library
+        self.reader = reader
         self.imageProvider = imageProvider
         self.recognitionTimeLimit = recognitionTimeLimit
         queue.start(
@@ -79,7 +84,7 @@ actor TextIndexer {
     }
 
     func setUsesAdditionalLanguages(_ usesAdditionalLanguages: Bool) {
-        recognizer.usesAdditionalLanguages = usesAdditionalLanguages
+        reader.usesAdditionalLanguages = usesAdditionalLanguages
     }
 
     private func index(_ job: Job) async {
@@ -157,17 +162,17 @@ actor TextIndexer {
         }
     }
 
-    /// Recognizes the text of a frame within the time limit, once the recognizer is ready.
+    /// Recognizes the text of a frame within the time limit, once the reader is ready.
     private func recognize(
-        _ work: @escaping @Sendable (TextRecognizer) async throws -> FrameContent
+        _ work: @escaping @Sendable (any TextReader) async throws -> FrameContent
     ) async throws(RecognitionFailure) -> FrameContent {
-        let recognizer = recognizer
+        let reader = reader
         do {
-            if preparedRecognizer != recognizer {
-                try await recognizer.prepare()
-                preparedRecognizer = recognizer
+            if preparedLanguages != reader.usesAdditionalLanguages {
+                try await reader.prepare()
+                preparedLanguages = reader.usesAdditionalLanguages
             }
-            return try await TimeLimit.run(recognitionTimeLimit) { try await work(recognizer) }
+            return try await TimeLimit.run(recognitionTimeLimit) { try await work(reader) }
         } catch {
             throw RecognitionFailure(reason: error)
         }
