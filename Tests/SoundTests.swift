@@ -60,6 +60,21 @@ import Testing
         #expect(timeline.take(upTo: 116) == [0, 0, 7])
     }
 
+    @Test(arguments: [48_000.0, 44_100.0])
+    func theResamplerGivesEverySampleOfAStream(rate: Double) throws {
+        let resampler = try #require(SoundResampler(inputRate: rate))
+        // A tone of exactly one second, in buffers of 10 ms as a device delivers them.
+        let tone = (0..<Int(rate)).map { Float(sin(Double($0) * 2 * .pi * 440 / rate) * 0.5) }
+        var resampled: [Float] = []
+        for start in stride(from: 0, to: tone.count, by: Int(rate) / 100) {
+            resampled += resampler.resample(Array(tone[start..<min(start + Int(rate) / 100, tone.count)]))
+        }
+        resampled += resampler.finish()
+        #expect(resampled.count == SoundTrack.sampleRate)
+        // The tone lasts to the end.
+        #expect((resampled.suffix(SoundTrack.sampleRate / 500).map(abs).max() ?? 0) > 0.4)
+    }
+
     private func device(_ uid: String) -> MicrophoneDevice {
         MicrophoneDevice(id: 1, uid: uid, name: uid, transport: "builtIn")
     }
@@ -192,6 +207,34 @@ import Testing
             let lastBurst = samples[(SoundTrack.sampleRate * 25 / 10)..<min(samples.count, SoundTrack.sampleRate * 28 / 10)]
             #expect((lastBurst.map(abs).max() ?? 0) > 0.2)
         }
+    }
+
+    @Test func aDeviceThatChangesItsRateKeepsWhatItSent() async throws {
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = SoundRecorder(library: library) {}
+        let start = mach_absolute_time()
+        recorder.start()
+        let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
+        // A microphone at 48 kHz for a second, then at 44.1 kHz for a second, in 100 ms buffers,
+        // with a level that rises and falls like speech.
+        for step in 0..<20 {
+            let rate = step < 10 ? 48_000.0 : 44_100.0
+            let count = Int(rate / 10)
+            let level = Self.syllables(at: Double(step) / 10)
+            let samples = (0..<count).map { Float(sin(Double($0) * 2 * .pi * 440 / rate)) * level }
+            recorder.submit(samples, from: .microphone("test-microphone"), sampleRate: rate, hostTime: start + UInt64(Double(step) / 10 * ticksPerSecond))
+        }
+        await recorder.stop()
+
+        let sound = try #require(try await library.soundsAwaitingText(limit: 10).first)
+        let microphone = try await SoundFileReader.samples(of: .microphone, in: library.location.soundURL(relativePath: sound.relativePath))
+        let rate = SoundTrack.sampleRate
+        func loudest(from first: Double, to last: Double) -> Float {
+            microphone[Int(first * Double(rate))..<min(microphone.count, Int(last * Double(rate)))].map(abs).max() ?? 0
+        }
+        #expect(loudest(from: 0.05, to: 0.95) > 0.2)
+        #expect(loudest(from: 1.05, to: 1.95) > 0.2)
     }
 
     @Test func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {

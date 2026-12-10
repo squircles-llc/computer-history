@@ -126,7 +126,10 @@ actor SoundRecorder {
         case .samples(let source, let samples, let sampleRate, let hostTime):
             place(samples, from: source, sampleRate: sampleRate, hostTime: hostTime)
         case .remove(let source):
-            inputs[source]?.isRemoved = true
+            guard var input = inputs[source] else { return }
+            endStream(of: &input)
+            input.isRemoved = true
+            inputs[source] = input
         case .leaveOut(let track, let hostTime):
             guard origin != nil, leftOut[track]?.last?.upperBound != Int.max else { return }
             let position = max(position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime)), nextSecond * SoundTrack.sampleRate)
@@ -140,6 +143,7 @@ actor SoundRecorder {
         case .stop(let continuation):
             ticker?.cancel()
             ticker = nil
+            for source in inputs.keys { endStream(of: &inputs[source]!) }
             let heard = inputs.values.map(\.timeline.end).max() ?? 0
             await closeSeconds(before: (heard + SoundTrack.sampleRate - 1) / SoundTrack.sampleRate)
             await finishFile()
@@ -159,23 +163,40 @@ actor SoundRecorder {
 
     private func place(_ samples: [Float], from source: SoundSource, sampleRate: Double, hostTime: UInt64) {
         guard origin != nil else { return }
-        var input = inputs[source]
-        if input?.resampler.inputRate != sampleRate {
+        let byClock = position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime))
+        if var input = inputs[source] {
+            // A device that changed its rate, or samples that do not follow on, begin a new
+            // stream; the one before ends where it was.
+            let followsOn = input.next.map { abs($0 - byClock) <= Self.driftTolerance } ?? false
+            if input.resampler.inputRate != sampleRate || !followsOn {
+                endStream(of: &input)
+            }
+            if input.resampler.inputRate != sampleRate {
+                guard let resampler = SoundResampler(inputRate: sampleRate) else { return }
+                input.resampler = resampler
+            }
+            inputs[source] = input
+        } else {
             guard let resampler = SoundResampler(inputRate: sampleRate) else { return }
-            input = Input(resampler: resampler, timeline: SoundTimeline(start: nextSecond * SoundTrack.sampleRate), next: nil)
+            inputs[source] = Input(resampler: resampler, timeline: SoundTimeline(start: nextSecond * SoundTrack.sampleRate), next: nil)
         }
-        guard var input else { return }
+        guard var input = inputs[source] else { return }
         input.isRemoved = false
         let resampled = input.resampler.resample(samples)
-        let byClock = position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime))
-        if let next = input.next, abs(next - byClock) <= Self.driftTolerance {
-            input.timeline.place(resampled, at: next)
-        } else {
-            input.timeline.place(resampled, at: byClock)
-            input.next = byClock
-        }
-        input.next = (input.next ?? byClock) + resampled.count
+        let next = input.next ?? byClock
+        input.timeline.place(resampled, at: next)
+        input.next = next + resampled.count
         inputs[source] = input
+    }
+
+    /// Places the samples the source's resampler held back, and starts its next samples by
+    /// the clock.
+    private func endStream(of input: inout Input) {
+        if let next = input.next {
+            let tail = input.resampler.finish()
+            input.timeline.place(tail, at: next)
+        }
+        input.next = nil
     }
 
     /// Closes every second that ended at least `latency` ago.
