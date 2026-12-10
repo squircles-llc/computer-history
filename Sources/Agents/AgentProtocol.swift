@@ -1,22 +1,13 @@
 import Foundation
 import Synchronization
 
-/// One JSON-RPC message from an agent.
+/// One JSON-RPC request or notification from an agent.
 nonisolated struct AgentMessage: Sendable {
-    /// `nil` for a notification.
+    /// `nil` for a notification. Otherwise a string or a number, as the protocol allows.
     let id: JSONValue?
-    /// `nil` for a response, which an agent does not send to a server.
-    let method: String?
+    let method: String
+    /// An object, or `nil` when the message has none.
     let params: JSONValue?
-
-    struct Malformed: Error {}
-
-    init(_ line: Data) throws {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: line), value["jsonrpc"] == "2.0" else { throw Malformed() }
-        id = value["id"]
-        method = value["method"]?.string
-        params = value["params"]
-    }
 
     init(id: JSONValue?, method: String, params: JSONValue? = nil) {
         self.id = id
@@ -42,6 +33,11 @@ nonisolated struct AgentProtocol: Sendable {
     static let statelessVersions = ["2026-07-28"]
     /// The versions that open with a handshake, newest first.
     static let handshakeVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    /// The only version whose messages may come in batches: 2025-06-18 took batches out of the protocol.
+    static let batchVersion = "2025-03-26"
+    /// The first version whose schema lets an error leave out an `id` it could not read;
+    /// before it, JSON-RPC's `"id": null` is written.
+    static let optionalErrorIDVersion = "2025-11-25"
     static let cancelledMethod = "notifications/cancelled"
 
     private static let versionKey = "io.modelcontextprotocol/protocolVersion"
@@ -57,6 +53,22 @@ nonisolated struct AgentProtocol: Sendable {
         case unsupportedVersion = -32022
     }
 
+    /// One element of what a line from an agent holds.
+    enum Incoming: Sendable {
+        /// A request or a notification, to be handled.
+        case message(AgentMessage)
+        /// The answer to an element that is not a message to handle, ready without work.
+        case answer(Data)
+    }
+
+    /// What one line from an agent holds. The elements of a batch are answered together, in
+    /// one array; any other element is answered on a line of its own. A response from the
+    /// agent is no element: this server asks the agent nothing, so it has nothing to match.
+    struct Line: Sendable {
+        let elements: [Incoming]
+        let isBatch: Bool
+    }
+
     let tools: AgentTools
     /// The server's name and version, as the agent may show them.
     let serverInfo: JSONValue
@@ -68,12 +80,63 @@ nonisolated struct AgentProtocol: Sendable {
         serverInfo = ["name": .string(name), "version": .string(version)]
     }
 
+    // MARK: Reading
+
+    /// Reads one line from an agent as JSON-RPC 2.0 and the connection's protocol version
+    /// require: text that is not JSON is a parse error; JSON that is not a message is an
+    /// invalid request; an array is a batch only for the version that has batches.
+    func read(_ line: Data, in session: AgentSession) -> Line {
+        let version = session.handshakeVersion.withLock { $0 }
+        guard let value = try? JSONDecoder().decode(JSONValue.self, from: line) else {
+            return Line(elements: [.answer(Self.error(id: nil, .parse, "Each line is one JSON-RPC 2.0 message.", version: version))], isBatch: false)
+        }
+        guard case .array(let elements) = value else {
+            let element = Self.element(value, version: version)
+            // The handshake settles the version as its line is read, not when it is answered,
+            // so that the lines after it are read under that version.
+            if case .message(let message)? = element, message.id != nil, message.method == "initialize", !Self.isStateless(message) {
+                Self.settle(message, in: session)
+            }
+            return Line(elements: element.map { [$0] } ?? [], isBatch: false)
+        }
+        guard version == Self.batchVersion, !elements.isEmpty else {
+            let reason = version == Self.batchVersion ? "A batch holds at least one message." : "Send each message on a line of its own; this protocol version has no batches."
+            return Line(elements: [.answer(Self.error(id: nil, .invalidRequest, reason, version: version))], isBatch: false)
+        }
+        return Line(elements: elements.compactMap { Self.element($0, version: version) }, isBatch: true)
+    }
+
+    /// One JSON value read as a message; `nil` for a response.
+    private static func element(_ value: JSONValue, version: String?) -> Incoming? {
+        func invalid(_ reason: String, id: JSONValue? = nil) -> Incoming {
+            .answer(error(id: id, .invalidRequest, reason, version: version))
+        }
+        guard let object = value.object, object["jsonrpc"] == "2.0" else {
+            return invalid("A message is a JSON object with \"jsonrpc\": \"2.0\".")
+        }
+        // An answer from the agent, with a result or an error, goes to no request of this
+        // server, and an answer is never answered.
+        if object["method"] == nil, (object["result"] != nil) != (object["error"] != nil) { return nil }
+        // An identifier the answer can carry: the protocol allows strings and numbers, never null.
+        let id: JSONValue?
+        switch object["id"] {
+        case nil: id = nil
+        case .string?, .integer?, .number?: id = object["id"]
+        default: return invalid("A request's id is a string or a number.")
+        }
+        guard let method = object["method"]?.string else { return invalid("A message names its method as a string.", id: id) }
+        let params = object["params"]
+        guard params == nil || params?.object != nil else { return invalid("A message's params are an object.", id: id) }
+        return .message(AgentMessage(id: id, method: method, params: params))
+    }
+
+    // MARK: Answering
+
     /// The answer to a message, as one line of JSON; `nil` when it needs none.
     func reply(to message: AgentMessage, in session: AgentSession) async -> Data? {
-        guard let method = message.method else { return nil }
         guard let id = message.id else { return nil }
         let meta = message.params?["_meta"]
-        if let version = meta?[Self.versionKey] {
+        if Self.isStateless(message), let version = meta?[Self.versionKey] {
             guard let version = version.string, Self.statelessVersions.contains(version) else {
                 return Self.error(id: id, .unsupportedVersion, "Unsupported protocol version", data: [
                     "supported": .array(Self.statelessVersions.map(JSONValue.string)), "requested": version,
@@ -82,12 +145,10 @@ nonisolated struct AgentProtocol: Sendable {
             guard meta?[Self.capabilitiesKey]?.object != nil else {
                 return Self.error(id: id, .invalidParameters, "Every request names the client's capabilities in _meta.\(Self.capabilitiesKey).")
             }
-            return await answer(method, message.params, id: id, stateless: true)
+            return await answer(message.method, message.params, id: id, stateless: true)
         }
-        if method == "initialize" {
-            let asked = message.params?["protocolVersion"]?.string ?? ""
-            let version = Self.handshakeVersions.contains(asked) ? asked : Self.handshakeVersions[0]
-            session.handshakeVersion.withLock { $0 = version }
+        if message.method == "initialize" {
+            let version = Self.settle(message, in: session)
             return Self.result(id: id, [
                 "protocolVersion": .string(version),
                 "capabilities": ["tools": [:]],
@@ -101,7 +162,22 @@ nonisolated struct AgentProtocol: Sendable {
                 "Name the protocol version in _meta.\(Self.versionKey) (supported: \(Self.statelessVersions.joined(separator: ", "))), or open with initialize."
             )
         }
-        return await answer(method, message.params, id: id, stateless: false)
+        return await answer(message.method, message.params, id: id, stateless: false)
+    }
+
+    /// Whether a request is of 2026-07-28's era: it names a version in `_meta`.
+    private static func isStateless(_ message: AgentMessage) -> Bool {
+        message.params?["_meta"]?[versionKey] != nil
+    }
+
+    /// Settles a connection's version from its `initialize` request: the version asked for
+    /// when this server has it, and otherwise the newest, as the versions with a handshake require.
+    @discardableResult
+    private static func settle(_ initialize: AgentMessage, in session: AgentSession) -> String {
+        let asked = initialize.params?["protocolVersion"]?.string ?? ""
+        let version = handshakeVersions.contains(asked) ? asked : handshakeVersions[0]
+        session.handshakeVersion.withLock { $0 = version }
+        return version
     }
 
     private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool) async -> Data {
@@ -135,17 +211,22 @@ nonisolated struct AgentProtocol: Sendable {
         return Self.result(id: id, .object(result))
     }
 
-    static func parseError() -> Data {
-        error(id: .null, .parse, "Each line is one JSON-RPC 2.0 message.")
-    }
-
     private static func result(id: JSONValue, _ result: JSONValue) -> Data {
         JSONValue.object(["jsonrpc": "2.0", "id": id, "result": result]).encoded()
     }
 
-    private static func error(id: JSONValue, _ code: ErrorCode, _ message: String, data: JSONValue? = nil) -> Data {
+    /// An error answer. Without an `id` (one that could not be read), the answer carries
+    /// `"id": null`, as JSON-RPC 2.0 has it, for a connection settled on a version before
+    /// 2025-11-25; from that version on, the schema leaves the `id` out and allows no null.
+    private static func error(id: JSONValue?, _ code: ErrorCode, _ message: String, data: JSONValue? = nil, version: String? = nil) -> Data {
         var error: [String: JSONValue] = ["code": .integer(code.rawValue), "message": .string(message)]
         error["data"] = data
-        return JSONValue.object(["jsonrpc": "2.0", "id": id, "error": .object(error)]).encoded()
+        var answer: [String: JSONValue] = ["jsonrpc": "2.0", "error": .object(error)]
+        if let id {
+            answer["id"] = id
+        } else if let version, version < optionalErrorIDVersion {
+            answer["id"] = .null
+        }
+        return JSONValue.object(answer).encoded()
     }
 }

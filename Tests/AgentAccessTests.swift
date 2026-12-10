@@ -226,6 +226,107 @@ struct AgentAccessTests {
         #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession()) == nil)
     }
 
+    /// What a line holds for a connection, as JSON: each answer ready without work, and for
+    /// each message, its method.
+    private func parse(_ line: String, _ handler: AgentProtocol, settledOn version: String? = nil) throws -> (answers: [JSONValue], methods: [String], isBatch: Bool) {
+        let session = AgentSession()
+        session.handshakeVersion.withLock { $0 = version }
+        let received = handler.read(Data(line.utf8), in: session)
+        var answers: [JSONValue] = []
+        var methods: [String] = []
+        for element in received.elements {
+            switch element {
+            case .answer(let data): answers.append(try JSONDecoder().decode(JSONValue.self, from: data))
+            case .message(let message): methods.append(message.method)
+            }
+        }
+        return (answers, methods, received.isBatch)
+    }
+
+    /// Text that is not JSON is a parse error; JSON that is not a message is an invalid
+    /// request, answered with the request's id when it can be read; an agent's answer is
+    /// not answered.
+    @Test(.timeLimit(.minutes(1))) func linesAreReadAsJSONRPCMessages() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+
+        // A parse error has no id to give: 2025-11-25 and later leave it out, earlier
+        // versions write JSON-RPC's null.
+        let unparsed = try parse("not json", handler)
+        #expect(unparsed.answers.first?["error"]?["code"] == -32700)
+        #expect(unparsed.answers.first?.object?.keys.contains("id") == false)
+        #expect(try parse("not json", handler, settledOn: "2025-11-25").answers.first?.object?.keys.contains("id") == false)
+        let earlier = try parse("{\"jsonrpc\":", handler, settledOn: "2025-06-18").answers.first
+        #expect(earlier?["error"]?["code"] == -32700)
+        #expect(earlier?["id"] == .null)
+
+        let invalid: [(line: String, id: JSONValue?)] = [
+            ("42", nil),
+            (#""tools/list""#, nil),
+            (#"{"id":1,"method":"tools/list"}"#, nil),
+            (#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#, nil),
+            (#"{"jsonrpc":"2.0","id":null,"method":"tools/list"}"#, nil),
+            (#"{"jsonrpc":"2.0","id":true,"method":"tools/list"}"#, nil),
+            (#"{"jsonrpc":"2.0","id":{"a":1},"method":"tools/list"}"#, nil),
+            (#"{"jsonrpc":"2.0","id":7,"method":5}"#, 7),
+            (#"{"jsonrpc":"2.0","id":"a","method":null}"#, "a"),
+            (#"{"jsonrpc":"2.0","id":8}"#, 8),
+            (#"{"jsonrpc":"2.0","id":9,"method":"tools/list","params":"all"}"#, 9),
+            (#"{"jsonrpc":"2.0","id":10,"method":"tools/list","params":[1]}"#, 10),
+        ]
+        for (line, id) in invalid {
+            let read = try parse(line, handler)
+            #expect(read.methods.isEmpty, "\(line)")
+            #expect(read.answers.count == 1, "\(line)")
+            #expect(read.answers.first?["error"]?["code"] == -32600, "\(line)")
+            #expect(read.answers.first?["id"] == id, "\(line)")
+        }
+        // A request with id null is not answered with id null either, on a connection whose
+        // version leaves an unknown id out.
+        #expect(try parse(#"{"jsonrpc":"2.0","id":null,"method":"tools/list"}"#, handler).answers.first?.object?.keys.contains("id") == false)
+
+        // Answers from the agent go to no request of this server and are not answered.
+        for line in [#"{"jsonrpc":"2.0","id":1,"result":{}}"#, #"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#] {
+            let read = try parse(line, handler)
+            #expect(read.answers.isEmpty && read.methods.isEmpty, "\(line)")
+        }
+
+        let request = try parse(#"{"jsonrpc":"2.0","id":"x","method":"tools/list","params":{}}"#, handler)
+        #expect(request.methods == ["tools/list"])
+        #expect(try parse(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, handler).methods == ["notifications/initialized"])
+    }
+
+    /// 2025-03-26 has batches; the versions after it took them out, and an array is an
+    /// invalid request for them.
+    @Test(.timeLimit(.minutes(1))) func onlyTheVersionWithBatchesReadsAnArrayAsOne() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+        let batch = #"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":4}]"#
+
+        for version in [nil, "2025-11-25", "2025-06-18"] {
+            let read = try parse(batch, handler, settledOn: version)
+            #expect(!read.isBatch)
+            #expect(read.methods.isEmpty)
+            #expect(read.answers.count == 1)
+            #expect(read.answers.first?["error"]?["code"] == -32600)
+        }
+        let read = try parse(batch, handler, settledOn: "2025-03-26")
+        #expect(read.isBatch)
+        #expect(read.methods == ["tools/list", "notifications/initialized"])
+        #expect(read.answers.first?["error"]?["code"] == -32600)
+        #expect(read.answers.first?["id"] == 2)
+        // The handshake settles the version as its line is read, before it is answered, so
+        // the line after it is read under that version.
+        let session = AgentSession()
+        _ = handler.read(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#.utf8), in: session)
+        #expect(handler.read(Data(batch.utf8), in: session).isBatch)
+        // An empty batch is one invalid request, not a batch.
+        let empty = try parse("[]", handler, settledOn: "2025-03-26")
+        #expect(!empty.isBatch)
+        #expect(empty.answers.first?["error"]?["code"] == -32600)
+        #expect(empty.answers.first?["id"] == .null)
+    }
+
     @Test(.timeLimit(.minutes(1))) func clientsOfEarlierVersionsOpenWithAHandshake() async throws {
         let (library, location) = try await makeLibrary()
         let handler = AgentProtocol(tools: tools(library, location))
@@ -345,7 +446,24 @@ struct AgentAccessTests {
         #expect(answers.count == 3)
         #expect(answers.first { $0["id"] == 1 }?["result"]?["protocolVersion"] == "2025-11-25")
         #expect(answers.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
-        #expect(answers.first { $0["id"] == .null }?["error"]?["code"] == -32700)
+        #expect(answers.first { $0["id"] == nil }?["error"]?["code"] == -32700)
+    }
+
+    /// On a connection of 2025-03-26, a batch is answered as one array that holds the
+    /// answers to its requests, and a batch of notifications alone is not answered.
+    @Test(.timeLimit(.minutes(1))) func theSocketAnswersABatchAsOneArray() async throws {
+        let (library, location) = try await makeLibrary()
+        let lines = try await exchange([
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+            #"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#,
+            #"[{"jsonrpc":"2.0","id":2,"method":"tools/list"},{"jsonrpc":"2.0","method":"notifications/x"},{"jsonrpc":"2.0","id":3,"method":7},{"jsonrpc":"2.0","id":4,"method":"ping"}]"#,
+        ], library: library, location: location)
+        #expect(lines.count == 2)
+        let batch = try #require(try lines.map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }.first { $0.array != nil }?.array)
+        #expect(batch.count == 3)
+        #expect(batch.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
+        #expect(batch.first { $0["id"] == 3 }?["error"]?["code"] == -32600)
+        #expect(batch.first { $0["id"] == 4 }?["result"] == [:])
     }
 
     /// A request's id is written back as it was written, whatever its size, so that the

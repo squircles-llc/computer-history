@@ -8,7 +8,8 @@ import Synchronization
 /// An agent starts the app's executable as its server (`AgentRelay`), which passes the
 /// agent's messages to this socket and the answers back. Each connection is one agent's
 /// server process. Messages are lines of JSON-RPC, as on standard input and output, and
-/// each is answered by `AgentProtocol` as soon as its answer is ready.
+/// each is answered by `AgentProtocol` as soon as its answer is ready; the messages of a
+/// batch are answered together, when the last is ready.
 nonisolated final class AgentServer: Sendable {
     private let path: String
     private let protocolHandler: AgentProtocol
@@ -117,7 +118,14 @@ nonisolated final class AgentConnection: Sendable {
         var inputEnded = false
         var isClosed = false
         var requests: [String: Task<Void, Never>] = [:]
+        var batches: [UUID: Batch] = [:]
         var onClose: (@Sendable () -> Void)?
+    }
+
+    /// A batch whose answers are being gathered.
+    private struct Batch {
+        var left: Int
+        var answers: [Data] = []
     }
 
     init(descriptor: Int32, protocolHandler: AgentProtocol) {
@@ -178,33 +186,61 @@ nonisolated final class AgentConnection: Sendable {
     }
 
     private func receive(_ line: Data) {
-        let message: AgentMessage
-        do {
-            message = try AgentMessage(line)
-        } catch {
-            UnixSocket.write(AgentProtocol.parseError() + Data("\n".utf8), to: descriptor)
-            return
+        let received = protocolHandler.read(line, in: session)
+        let batch = received.isBatch ? UUID() : nil
+        if let batch {
+            guard !received.elements.isEmpty else { return }
+            state.withLock { $0.batches[batch] = Batch(left: received.elements.count) }
         }
-        // A cancelled request is not answered (the protocol's rule for cancellation).
-        if message.method == AgentProtocol.cancelledMethod {
-            if let identifier = message.params?["requestId"] {
-                _ = state.withLock { $0.requests[Self.key(of: identifier)] }?.cancel()
-            }
-            return
-        }
-        let key = message.id.map(Self.key) ?? UUID().uuidString
-        let task = Task { [self] in
-            let reply = await protocolHandler.reply(to: message, in: session)
-            let isCancelled = Task.isCancelled
-            queue.async { [self] in
-                if let reply, !isCancelled, !state.withLock({ $0.isClosed }) {
-                    UnixSocket.write(reply + Data("\n".utf8), to: descriptor)
+        for element in received.elements {
+            switch element {
+            case .answer(let answer):
+                deliver(answer, batch: batch)
+            case .message(let message) where message.method == AgentProtocol.cancelledMethod:
+                // A cancelled request is not answered (the protocol's rule for cancellation).
+                if let identifier = message.params?["requestId"] {
+                    _ = state.withLock { $0.requests[Self.key(of: identifier)] }?.cancel()
                 }
-                _ = state.withLock { $0.requests.removeValue(forKey: key) }
-                closeWhenAnswered()
+                deliver(nil, batch: batch)
+            case .message(let message):
+                let key = message.id.map(Self.key) ?? UUID().uuidString
+                let task = Task { [self] in
+                    let reply = await protocolHandler.reply(to: message, in: session)
+                    let isCancelled = Task.isCancelled
+                    queue.async { [self] in
+                        deliver(isCancelled ? nil : reply, batch: batch)
+                        _ = state.withLock { $0.requests.removeValue(forKey: key) }
+                        closeWhenAnswered()
+                    }
+                }
+                state.withLock { $0.requests[key] = task }
             }
         }
-        state.withLock { $0.requests[key] = task }
+    }
+
+    /// Writes an answer on a line of its own, or keeps it for its batch until the batch's
+    /// last element is done, when the batch's answers are written as one array. `nil` is
+    /// an element done without an answer.
+    private func deliver(_ answer: Data?, batch: UUID?) {
+        guard let batch else {
+            if let answer { write(answer) }
+            return
+        }
+        let answers = state.withLock { state -> [Data]? in
+            guard var done = state.batches[batch] else { return nil }
+            if let answer { done.answers.append(answer) }
+            done.left -= 1
+            state.batches[batch] = done.left > 0 ? done : nil
+            return done.left > 0 ? nil : done.answers
+        }
+        // A batch of notifications alone is not answered.
+        guard let answers, !answers.isEmpty else { return }
+        write(Data("[".utf8) + Data(answers.joined(separator: Data(",".utf8))) + Data("]".utf8))
+    }
+
+    private func write(_ answer: Data) {
+        guard !state.withLock({ $0.isClosed }) else { return }
+        UnixSocket.write(answer + Data("\n".utf8), to: descriptor)
     }
 
     private static func key(of identifier: JSONValue) -> String {
