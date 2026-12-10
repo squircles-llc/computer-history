@@ -709,16 +709,20 @@ private final class TextPage: NSView {
         textView = scroll.documentView as! NSTextView
         title = fullText.title
         super.init(frame: .zero)
-        // The way back is the system's back button, as in System Settings' header: a glass
-        // button with the backward chevron, ⌘[ as its shortcut, the title beside it.
+        // The way back is drawn as a window's toolbar draws its back item on macOS 27: the
+        // backward chevron at 20 points, regular, with no bezel, and the title beside it at
+        // the toolbar title's 15 points, semibold. The bezel shows only under the pointer.
+        // ⌘[ is its shortcut.
         let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!, target: target, action: back)
-        backButton.bezelStyle = .glass
+        backButton.bezelStyle = .accessoryBarAction
+        backButton.showsBorderOnlyWhileMouseInside = true
+        backButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular, scale: .medium)
         backButton.imagePosition = .imageOnly
         backButton.keyEquivalent = "["
         backButton.keyEquivalentModifierMask = .command
         backButton.toolTip = "Back"
         let title = NSTextField(labelWithString: fullText.title)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let header = NSStackView(views: [backButton, title])
