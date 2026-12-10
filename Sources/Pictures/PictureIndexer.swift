@@ -3,16 +3,17 @@ import OSLog
 
 /// Finds the pictures of captured frames in the background and stores a vector for each.
 ///
-/// It works like the text indexer, on a `FrameWorkQueue`: one frame at a time at low
-/// priority; when frames arrive faster than they can be done, new ones are skipped and stay
-/// not looked at, and those are done later from their chunks, a chunk at a time.
+/// It works like the text indexer, on a `FrameWorkQueue`: one frame at a time, the newest
+/// first, at background priority; when frames arrive faster than they can be done, the older
+/// ones are let go and stay not looked at, and those are done later from their chunks, a
+/// chunk at a time.
 actor PictureIndexer {
     private struct Job: Sendable {
         let frameID: Int64
         let pixelBuffer: CVReadOnlyPixelBuffer
     }
 
-    /// Frames waiting beyond this are skipped rather than queued without bound.
+    /// Only this many captured frames are held in memory to be looked at; older ones are let go.
     private static let maximumPendingJobCount = 2
 
     private let library: Library
@@ -25,7 +26,9 @@ actor PictureIndexer {
         self.encoder = encoder
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
-            waiting: { [weak self] limit, shouldStop in await self?.lookAtWaitingFrames(limit: limit, shouldStop: shouldStop) ?? .finished }
+            waiting: { [weak self] limit, since, shouldStop in
+                await self?.lookAtWaitingFrames(limit: limit, since: since, shouldStop: shouldStop) ?? .finished
+            }
         )
     }
 
@@ -39,6 +42,19 @@ actor PictureIndexer {
     /// given up.
     nonisolated func lookAtWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool = { false }) async -> Bool {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
+    }
+
+    /// Has the frames captured since `date` done at utility priority until `lower()`, those
+    /// that wait in the library too, for someone who looks for what was just recorded.
+    /// Returns `true` once none of them waits in the library, `false` when that cannot be
+    /// said: the models or the library failed, the frames were given up, or the raise ended before.
+    nonisolated func raise(since date: Date) async -> Bool {
+        await queue.raise(since: date)
+    }
+
+    /// Ends the raise: frames are done at background priority again.
+    nonisolated func lower() {
+        queue.lower()
     }
 
     /// Gives up the frames that wait, and stops the frame in work before its next step. They
@@ -62,10 +78,10 @@ actor PictureIndexer {
         await store(picturesOf: screen, forFrame: job.frameID)
     }
 
-    private func lookAtWaitingFrames(limit: Int, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+    private func lookAtWaitingFrames(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         let waiting: [FrameReference]
         do {
-            waiting = try await library.framesAwaitingPictures(limit: limit)
+            waiting = try await library.framesAwaitingPictures(limit: limit, since: since)
         } catch {
             logger.error("Could not look up the frames whose pictures are to be found: \(error.localizedDescription)")
             return .failed

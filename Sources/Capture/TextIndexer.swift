@@ -3,12 +3,12 @@ import OSLog
 
 /// Recognizes the text of captured frames in the background and stores it in the library.
 ///
-/// Recognition is the most expensive step of capture, so it runs at low priority, one frame
-/// at a time (`FrameWorkQueue`). When frames arrive faster than they can be read, new ones
-/// are skipped and stay without text for the time being: the library keeps them as not
-/// read, and they are read later from their chunks. A frame whose reading failed or took
-/// too long is unfinished, and is read again after those. Frames read later are read a chunk
-/// at a time (`ChunkFrames`), the chunk of the newest first.
+/// Recognition is the most expensive step of capture, so it runs at background priority, one
+/// frame at a time, the newest first (`FrameWorkQueue`). When frames arrive faster than they
+/// can be read, the older ones are let go and stay without text for the time being: the
+/// library keeps them as not read, and they are read later from their chunks. A frame whose
+/// reading failed or took too long is unfinished, and is read again after those. Frames read
+/// later are read a chunk at a time (`ChunkFrames`), the chunk of the newest first.
 actor TextIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -17,7 +17,7 @@ actor TextIndexer {
         let frontWindow: CGRect?
     }
 
-    /// Frames waiting beyond this are skipped rather than queued without bound.
+    /// Only this many captured frames are held in memory for reading; older ones are let go.
     private static let maximumPendingJobCount = 3
     /// A frame whose text takes longer than this to read is left unfinished, to be read
     /// again later, so that one pathological image or a busy Neural Engine cannot hold up
@@ -49,7 +49,9 @@ actor TextIndexer {
         self.clock = clock
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
-            waiting: { [weak self] limit, shouldStop in await self?.readWaitingFrames(limit: limit, shouldStop: shouldStop) ?? .finished }
+            waiting: { [weak self] limit, since, shouldStop in
+                await self?.readWaitingFrames(limit: limit, since: since, shouldStop: shouldStop) ?? .finished
+            }
         )
     }
 
@@ -69,6 +71,19 @@ actor TextIndexer {
     /// or the frames were given up.
     nonisolated func readWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool = { false }) async -> Bool {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
+    }
+
+    /// Has the frames captured since `date` read at utility priority until `lower()`, those
+    /// that wait in the library too, for someone who looks for what was just recorded.
+    /// Returns `true` once none of them waits in the library, `false` when that cannot be
+    /// said: reading failed, the frames were given up, or the raise ended before.
+    nonisolated func raise(since date: Date) async -> Bool {
+        await queue.raise(since: date)
+    }
+
+    /// Ends the raise: frames are read at background priority again.
+    nonisolated func lower() {
+        queue.lower()
     }
 
     /// Gives up the frames that wait to be read, and stops reading the frame in work. They
@@ -112,10 +127,10 @@ actor TextIndexer {
         }
     }
 
-    private func readWaitingFrames(limit: Int, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+    private func readWaitingFrames(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         let waiting: [FrameAwaitingText]
         do {
-            waiting = try await library.framesAwaitingText(limit: limit)
+            waiting = try await library.framesAwaitingText(limit: limit, since: since)
         } catch {
             logger.error("Could not look up the frames whose text is to be read: \(error.localizedDescription)")
             return .failed

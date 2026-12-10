@@ -334,6 +334,36 @@ import Testing
         #expect(try await library.framesAwaitingText(limit: 10).contains { $0.frame.id == 3 } == false)
     }
 
+    /// A raise reaches the frames captured since its time and no others: those are read
+    /// without being asked for, and the older ones stay waiting.
+    @Test(.timeLimit(.minutes(1))) func aRaiseReadsTheFramesSinceItsTime() async throws {
+        let (library, _) = try makeLibrary()
+        for chunk in [Int64(1), 2] {
+            try await library.insert(ChunkRecord(id: chunk, relativePath: "\(chunk).mov", displayID: 1, width: 10, height: 10, startDate: date(Double(chunk) * 10)))
+            for index in [Int64(1), 2] {
+                let id = (chunk - 1) * 2 + index
+                try await library.insert(FrameRecord(id: id, date: date(Double(id) * 10), chunkID: chunk, chunkIndex: Int(index) - 1, windowSpanID: nil))
+            }
+            try await library.sealChunk(id: chunk, frameCount: 2, byteCount: 1)
+        }
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [3, 4])
+        #expect(try await library.framesAwaitingText(limit: 10, since: date(25)).map(\.frame.id) == [3, 4])
+        #expect(try await library.framesAwaitingText(limit: 10, since: date(40)).map(\.frame.id) == [4])
+        #expect(try await library.framesAwaitingText(limit: 10, since: date(15)).map(\.frame.id) == [3, 4])
+        #expect(try await library.framesAwaitingText(limit: 10, since: date(41)).isEmpty)
+        #expect(try await library.framesAwaitingPictures(limit: 10, since: date(40)).map(\.id) == [4])
+        #expect(try await library.framesAwaitingPictures(limit: 10, since: date(41)).isEmpty)
+        #expect(try await library.framesAwaiting(since: date(15)) == (text: 3, pictures: 3))
+        #expect(try await library.framesAwaiting(since: date(41)) == (text: 0, pictures: 0))
+
+        // The chunks have no files here, so a frame that is tried is found unreadable and waits no more.
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        #expect(await indexer.raise(since: date(25)))
+        indexer.lower()
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [1, 2])
+        #expect(try await library.framesAwaiting(since: date(0)) == (text: 2, pictures: 4))
+    }
+
     /// The frame being read when the frames are given up is stopped at once, not let finish,
     /// so that quitting is not held up; it stays not read, not taken for one whose reading
     /// did not finish. Reading here would otherwise take an hour.

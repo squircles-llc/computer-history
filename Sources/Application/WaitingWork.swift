@@ -1,15 +1,15 @@
 import Foundation
 
-/// Has the catch-up work done, at times the system chooses: the frames whose text or pictures
-/// wait, the passages that wait for a vector, and the windows of sound that wait to be
-/// transcribed.
+/// Has the work that waits in the library done, at times the system chooses: the frames
+/// whose text or pictures wait, the passages that wait for a vector, and the windows of
+/// sound that wait to be transcribed.
 ///
-/// Work waits when it was skipped because capture outran the indexers, when it failed while
-/// the Mac was busy, and when new models or new code make what is stored again: then all of
-/// the library waits, hours of work. It is apart from the live work on what was just
-/// recorded, which search needs soon and which runs at utility priority as it comes.
+/// Work waits when capture outran the indexers, when it failed while the Mac was busy, and
+/// when new models or new code make what is stored again: then all of the library waits,
+/// hours of work. What was just recorded is indexed as it comes, at the same priority, and
+/// comes first.
 ///
-/// Catch-up gives way to everything else in two ways, both the system's. The system's
+/// The work gives way to everything else in two ways, both the system's. The system's
 /// scheduler of background activities (`NSBackgroundActivityScheduler`) picks when to start,
 /// and asks the work to stop when conditions change (the Mac goes on battery, enters Low
 /// Power Mode or gets hot); the work asks between two items and then waits for the system to
@@ -24,7 +24,7 @@ final class WaitingWork {
 
     /// About how often the system is asked to start the work. Most times nothing waits, or
     /// the few frames that capture passed over.
-    private static let interval: TimeInterval = 600
+    static let interval: TimeInterval = 600
 
     private let scheduler: NSBackgroundActivityScheduler
 

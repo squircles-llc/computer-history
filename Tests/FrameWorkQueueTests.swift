@@ -1,10 +1,20 @@
+import Foundation
 import Synchronization
 import Testing
 @testable import App
 
-/// The order in which frames are worked on: frames just captured first, and the frames that
-/// wait in the library in between, until none is left.
+/// The order in which frames are worked on and the priority: the newest first, frames just
+/// captured before the frames that wait in the library, at background priority; the frames
+/// since a time at utility priority while they are raised.
 struct FrameWorkQueueTests {
+    private static func name(of priority: TaskPriority) -> String {
+        switch priority {
+        case .background: "background"
+        case .utility: "utility"
+        default: "another"
+        }
+    }
+
     /// Stands for the library's waiting frames and writes down what was done, in order.
     private final class Work: Sendable {
         let waitingCount: Mutex<Int>
@@ -33,7 +43,7 @@ struct FrameWorkQueueTests {
     @Test(.timeLimit(.minutes(1))) func waitingFramesAreDoneUntilNoneIsLeft() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
-        queue.start(captured: { _ in }, waiting: { limit, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
+        queue.start(captured: { _ in }, waiting: { limit, _, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
         #expect(await queue.doWaitingFrames(shouldDefer: { false }))
         #expect(work.waitingCount.withLock { $0 } == 0)
         #expect(work.done.withLock { $0.count } == 150)
@@ -45,7 +55,7 @@ struct FrameWorkQueueTests {
         let isCaptureDone = Mutex(false)
         queue.start(
             captured: { name in work.done.withLock { $0.append(name) } },
-            waiting: { limit, shouldStop in
+            waiting: { limit, _, shouldStop in
                 work.doBatch(limit: limit, shouldStop: shouldStop) {
                     // A frame is captured while the first waiting frame is done.
                     if !isCaptureDone.withLock({ $0 }) {
@@ -59,50 +69,144 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0 } == ["waiting", "captured", "waiting", "waiting", "waiting", "waiting"])
     }
 
-    /// Frames that wait are catch-up, which gives way to everything else; frames just captured are live work.
-    @Test(.timeLimit(.minutes(1))) func waitingFramesAreDoneAtBackgroundPriority() async {
+    /// Indexing gives way to everything else: a frame just captured as much as one that waits.
+    @Test(.timeLimit(.minutes(1))) func everyFrameIsDoneAtBackgroundPriority() async {
         let priorities = Mutex<[String: TaskPriority]>([:])
         let isWaitingDone = Mutex(false)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(
             captured: { _ in priorities.withLock { $0["captured"] = Task.currentPriority } },
-            waiting: { _, _ in
+            waiting: { _, since, _ in
                 guard !isWaitingDone.withLock({ $0 }) else { return .finished }
                 isWaitingDone.withLock { $0 = true }
                 priorities.withLock { $0["waiting"] = Task.currentPriority }
+                #expect(since == nil)
                 return .continuing
             }
         )
-        queue.enqueue("captured")
-        await queue.drain()
-        #expect(await queue.doWaitingFrames(shouldDefer: { false }))
-        #expect(priorities.withLock { $0 } == ["captured": .utility, "waiting": .background])
+        // Asked from a higher priority, as capture does.
+        await Task(priority: .utility) {
+            queue.enqueue("captured")
+            await queue.drain()
+            #expect(await queue.doWaitingFrames(shouldDefer: { false }))
+        }.value
+        #expect(priorities.withLock { $0 } == ["captured": .background, "waiting": .background])
     }
 
-    /// A frame just captured waits only for the one waiting frame in work, which is raised to its priority meanwhile.
-    @Test(.timeLimit(.minutes(1))) func aCapturedFrameRaisesTheWaitingFrameInWork() async {
+    /// Of the frames just captured the newest is done first, and when more come than are
+    /// held, the oldest is let go: it stays waiting in the library.
+    @Test(.timeLimit(.minutes(1))) func theNewestCapturedFramesAreHeldAndDoneFirst() async {
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
         let done = Mutex<[String]>([])
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 2)
+        queue.start(captured: { name in
+            if name == "first" {
+                start.yield()
+                for await _ in releases { break }
+            }
+            done.withLock { $0.append(name) }
+        }, waiting: { _, _, _ in .finished })
+        queue.enqueue("first")
+        for await _ in starts { break }
+        for name in ["second", "third", "fourth"] { queue.enqueue(name) }
+        release.yield()
+        await queue.drain()
+        #expect(done.withLock { $0 } == ["first", "fourth", "third"])
+    }
+
+    /// While raised, the frames captured since the raise's time are done at utility priority:
+    /// those that wait in the library, without being asked for, and those just captured.
+    @Test(.timeLimit(.minutes(1))) func aRaiseDoesTheFramesSinceItsTimeAtUtilityPriority() async {
+        let date = Date(timeIntervalSinceReferenceDate: 1000)
+        let done = Mutex<[String]>([])
+        let waitingCount = Mutex(2)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(
-            captured: { name in done.withLock { $0.append(name) } },
-            waiting: { _, shouldStop in
-                guard done.withLock({ $0.isEmpty }) else { return .finished }
-                let before = Task.currentPriority
-                queue.enqueue("captured")
-                // The frame in work goes on until it is raised; the test's time limit ends it if it never is.
-                while Task.currentPriority == before { try? await Task.sleep(for: .milliseconds(1)) }
-                done.withLock { $0.append("waiting from \(before == .background ? "background" : "another") to \(Task.currentPriority == .utility ? "utility" : "another"), asked to stop: \(shouldStop())") }
+            captured: { name in done.withLock { $0.append("\(name) at \(Self.name(of: Task.currentPriority))") } },
+            waiting: { _, since, _ in
+                #expect(since == date)
+                let left = waitingCount.withLock { count -> Int in
+                    count -= 1
+                    return count
+                }
+                guard left >= 0 else { return .finished }
+                done.withLock { $0.append("waiting at \(Self.name(of: Task.currentPriority))") }
                 return .continuing
             }
         )
+        #expect(await queue.raise(since: date))
+        queue.enqueue("captured")
+        await queue.drain()
+        queue.lower()
+        queue.enqueue("later")
+        await queue.drain()
+        #expect(done.withLock { $0 } == ["waiting at utility", "waiting at utility", "captured at utility", "later at background"])
+    }
+
+    /// The frame in work when the raise begins is in the way of the raised frames, or one of them.
+    @Test(.timeLimit(.minutes(1))) func aRaiseRaisesTheFrameInWork() async {
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let done = Mutex<[String]>([])
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(captured: { _ in
+            let before = Task.currentPriority
+            start.yield()
+            // The frame in work goes on until it is raised; the test's time limit ends it if it never is.
+            while Task.currentPriority == before { try? await Task.sleep(for: .milliseconds(1)) }
+            done.withLock { $0.append("from \(Self.name(of: before)) to \(Self.name(of: Task.currentPriority))") }
+        }, waiting: { _, _, _ in .finished })
+        queue.enqueue("captured")
+        for await _ in starts { break }
+        #expect(await queue.raise(since: .now))
+        #expect(done.withLock { $0 } == ["from background to utility"])
+    }
+
+    /// The raised frames go before the others that wait: a batch of those stops for them.
+    @Test(.timeLimit(.minutes(1))) func raisedFramesComeBeforeTheOthersThatWait() async {
+        let done = Mutex<[String]>([])
+        let counts = Mutex((raised: 2, other: 3))
+        let raise = Mutex<Task<Bool, Never>?>(nil)
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(captured: { _ in }, waiting: { _, since, shouldStop in
+            let left = counts.withLock { counts -> Int in
+                if since == nil { counts.other -= 1 } else { counts.raised -= 1 }
+                return since == nil ? counts.other : counts.raised
+            }
+            guard left >= 0 else { return .finished }
+            done.withLock { $0.append(since == nil ? "waiting" : "raised") }
+            // The raise begins while the first of the others is done.
+            if since == nil, left == 2 {
+                raise.withLock { $0 = Task { await queue.raise(since: .now) } }
+                while !shouldStop() { await Task.yield() }
+            }
+            return .continuing
+        })
         #expect(await queue.doWaitingFrames(shouldDefer: { false }))
-        #expect(done.withLock { $0 } == ["waiting from background to utility, asked to stop: true", "captured"])
+        #expect(await raise.withLock { $0 }?.value == true)
+        #expect(done.withLock { $0 } == ["waiting", "raised", "raised", "waiting", "waiting"])
+    }
+
+    /// A raise that ends before its frames are done says so, and the frames stay waiting.
+    @Test(.timeLimit(.minutes(1))) func aRaiseEndsWhenLowered() async {
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(captured: { _ in }, waiting: { _, _, shouldStop in
+            start.yield()
+            while !shouldStop() { await Task.yield() }
+            return .continuing
+        })
+        let raise = Task { await queue.raise(since: .now) }
+        for await _ in starts { break }
+        queue.lower()
+        #expect(await raise.value == false)
+        await queue.drain()
     }
 
     @Test(.timeLimit(.minutes(1))) func workStopsWhenTheSystemAsks() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
-        queue.start(captured: { _ in }, waiting: { limit, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
+        queue.start(captured: { _ in }, waiting: { limit, _, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
         #expect(await queue.doWaitingFrames(shouldDefer: { work.done.withLock { $0.count } >= 70 }) == false)
         #expect(work.done.withLock { $0.count } == 70)
     }
@@ -110,7 +214,7 @@ struct FrameWorkQueueTests {
     @Test(.timeLimit(.minutes(1))) func workStopsWhenItFails() async {
         let calls = Mutex(0)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
-        queue.start(captured: { _ in }, waiting: { _, _ in
+        queue.start(captured: { _ in }, waiting: { _, _, _ in
             calls.withLock { $0 += 1 }
             return .failed
         })
@@ -121,7 +225,7 @@ struct FrameWorkQueueTests {
     @Test(.timeLimit(.minutes(1))) func waitingWorkCanBeGivenUp() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
-        queue.start(captured: { _ in }, waiting: { limit, shouldStop in
+        queue.start(captured: { _ in }, waiting: { limit, _, shouldStop in
             work.doBatch(limit: limit, shouldStop: shouldStop) {
                 if work.done.withLock({ $0.count }) == 10 { queue.giveUp() }
             }
@@ -139,7 +243,7 @@ struct FrameWorkQueueTests {
             start.yield()
             do { try await Task.sleep(for: .seconds(3600)) } catch { done.withLock { $0.append("\(name) cancelled") }; return }
             done.withLock { $0.append(name) }
-        }, waiting: { _, _ in .finished })
+        }, waiting: { _, _, _ in .finished })
         queue.enqueue("first")
         for await _ in starts { break }
         queue.giveUp()

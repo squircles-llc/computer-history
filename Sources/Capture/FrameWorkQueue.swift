@@ -1,19 +1,28 @@
+import Foundation
 import Synchronization
 
-/// The order in which a background indexer works on frames: one at a time, frames just
-/// captured first, and the frames that wait in the library in between.
+/// The order in which a background indexer works on frames, and the priority it works at.
 ///
-/// A frame just captured is live work: search needs it soon, and it is done at utility
-/// priority. While `maximumCapturedCount` captured frames wait, a newly captured one is
-/// skipped: it stays waiting in the library. The frames that wait in the library are
-/// catch-up: frames that were skipped or failed, and every frame when new models or new code
-/// make what is stored again. When asked, they are done a batch at a time, newest first,
-/// until none is left, at background priority, where the system runs work only when nothing
-/// else wants the processor and on its efficiency cores. Each batch goes behind the frames
-/// just captured, and stops as soon as one of those waits; that frame waits for the one frame
-/// the batch has in work, which is raised to its priority meanwhile. When to ask is the
-/// system's to decide (`WaitingWork`), so this has no timer of its own. Work that is given up
-/// is stopped, also the frame in work: frames that are not done stay waiting in the library.
+/// One rule holds for every frame: one frame at a time, the newest first, at background
+/// priority, where the system runs work only when nothing else wants the processor and on its
+/// efficiency cores.
+///
+/// A frame just captured is the newest there is, and its image is still in memory, so it is
+/// done from there, before any frame that must be decoded from its chunk. The newest
+/// `maximumCapturedCount` captured frames are held; an older one is let go and stays waiting
+/// in the library, as every frame does until it is done. The frames that wait in the library
+/// (let go, failed, or all of them when new models or new code make what is stored again) are
+/// done when asked (`doWaitingFrames`, which the system's scheduler calls through
+/// `WaitingWork`), a batch at a time until none is left; a batch stops before its next frame
+/// as soon as a captured frame waits.
+///
+/// The rule has one exception, the raise, for the time someone looks for what was recorded
+/// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
+/// time are done at utility priority, those that wait in the library too, without being
+/// asked for. The frame in work is raised with them.
+///
+/// Work that is given up is stopped, also the frame in work: frames that are not done stay
+/// waiting in the library.
 nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// What became of a batch of the frames that wait in the library.
     enum BatchOutcome: Sendable {
@@ -28,100 +37,70 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// Does a frame just captured.
     typealias CapturedWork = @Sendable (Job) async -> Void
-    /// Does up to `limit` of the frames that wait in the library, newest first, and stops
-    /// before the next frame once `shouldStop` returns `true`.
-    typealias WaitingWork = @Sendable (_ limit: Int, _ shouldStop: @escaping @Sendable () -> Bool) async -> BatchOutcome
+    /// Does up to `limit` of the frames that wait in the library, newest first, only those
+    /// captured since `since` when it is given, and stops before the next frame once
+    /// `shouldStop` returns `true`.
+    typealias WaitingWork = @Sendable (_ limit: Int, _ since: Date?, _ shouldStop: @escaping @Sendable () -> Bool) async -> BatchOutcome
 
     /// A request to do the frames that wait in the library.
     private struct Request: Sendable {
-        let round: Int
+        let identifier: Int
         let shouldDefer: @Sendable () -> Bool
         let continuation: CheckedContinuation<Bool, Never>
     }
 
-    private enum Command: Sendable {
-        case captured(Job, round: Int)
-        case waiting(Request)
-        case batchEnded(Request, BatchOutcome)
-        case drain(CheckedContinuation<Void, Never>)
+    /// The raise in force.
+    private struct Raise: Sendable {
+        let identifier: Int
+        let since: Date
+        /// Waits to hear that no frame captured since `since` waits in the library. `nil`
+        /// once it has heard: from then on only frames just captured are raised.
+        var continuation: CheckedContinuation<Bool, Never>?
+    }
+
+    private struct State: Sendable {
+        var captured: CapturedWork?
+        var waiting: WaitingWork?
+        /// The frames just captured, the newest last.
+        var jobs: [Job] = []
+        var requests: [Request] = []
+        var raise: Raise?
+        /// The one piece of work begun and not ended.
+        var inWork: Task<Void, Never>?
+        var drains: [CheckedContinuation<Void, Never>] = []
+        var identifierCount = 0
+
+        mutating func makeIdentifier() -> Int {
+            identifierCount += 1
+            return identifierCount
+        }
     }
 
     /// How many of the frames that wait in the library are looked up at a time.
     private static var batchSize: Int { 60 }
 
     private let maximumCapturedCount: Int
-    private let stream: AsyncStream<Command>
-    private let commands: AsyncStream<Command>.Continuation
-    private let capturedCount = Atomic<Int>(0)
-    /// Raised when the work is given up: work asked for in an earlier round is not begun.
-    /// Changed only together with `inWork`.
-    private let round = Atomic<Int>(0)
-    /// Cancels the work being done; called when the work is given up.
-    private let inWork = Mutex<(@Sendable () -> Void)?>(nil)
+    private let state = Mutex(State())
 
     init(maximumCapturedCount: Int) {
         self.maximumCapturedCount = maximumCapturedCount
-        (stream, commands) = AsyncStream.makeStream(of: Command.self)
     }
 
-    /// Starts the work. Called once, by the indexer that owns the queue.
+    /// Gives the work. Called once, by the indexer that owns the queue, before anything else.
     func start(captured: @escaping CapturedWork, waiting: @escaping WaitingWork) {
-        Task(priority: .utility) { [weak self, stream] in
-            // The batch in work, and the requests that came while it was. Only this task touches them.
-            var batch: Task<Void, Never>?
-            var held: [Request] = []
-            for await command in stream {
-                guard let self else { continue }
-                switch command {
-                case .captured(let job, let round):
-                    // The batch stops before its next frame. Waiting for it raises the frame it has in work to this priority.
-                    await batch?.value
-                    await self.work(of: round, priority: .utility) { await captured(job) }?.value
-                    self.capturedCount.subtract(1, ordering: .relaxed)
-                case .waiting(let request):
-                    guard batch == nil else {
-                        held.append(request)
-                        continue
-                    }
-                    guard request.round == self.round.load(ordering: .relaxed), !request.shouldDefer() else {
-                        request.continuation.resume(returning: false)
-                        continue
-                    }
-                    // Frames just captured come first: the batch goes behind them.
-                    guard self.capturedCount.load(ordering: .relaxed) == 0 else {
-                        self.commands.yield(command)
-                        continue
-                    }
-                    batch = self.work(of: request.round, priority: .background) { [self] in
-                        let outcome = await waiting(Self.batchSize) { [self] in
-                            capturedCount.load(ordering: .relaxed) > 0 || request.round != round.load(ordering: .relaxed) || request.shouldDefer()
-                        }
-                        commands.yield(.batchEnded(request, outcome))
-                    }
-                    // Given up since the round was looked at.
-                    if batch == nil { request.continuation.resume(returning: false) }
-                case .batchEnded(let request, let outcome):
-                    batch = nil
-                    switch outcome {
-                    case .continuing: self.commands.yield(.waiting(request))
-                    case .finished: request.continuation.resume(returning: true)
-                    case .failed: request.continuation.resume(returning: false)
-                    }
-                    for request in held { self.commands.yield(.waiting(request)) }
-                    held = []
-                case .drain(let continuation):
-                    await batch?.value
-                    continuation.resume()
-                }
-            }
+        state.withLock {
+            $0.captured = captured
+            $0.waiting = waiting
         }
     }
 
-    /// Adds a frame just captured, unless too many wait already.
+    /// Adds a frame just captured. When too many are held, the oldest is let go.
     func enqueue(_ job: Job) {
-        guard capturedCount.load(ordering: .relaxed) < maximumCapturedCount else { return }
-        capturedCount.add(1, ordering: .relaxed)
-        commands.yield(.captured(job, round: round.load(ordering: .relaxed)))
+        state.withLock { state in
+            state.jobs.append(job)
+            if state.jobs.count > maximumCapturedCount { state.jobs.removeFirst() }
+            beginNext(&state)
+        }
     }
 
     /// Does the frames that wait in the library, between frames just captured, until none
@@ -129,35 +108,132 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// returned `true`, or the work was given up.
     func doWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
         await withCheckedContinuation { continuation in
-            commands.yield(.waiting(Request(round: round.load(ordering: .relaxed), shouldDefer: shouldDefer, continuation: continuation)))
+            state.withLock { state in
+                state.requests.append(Request(identifier: state.makeIdentifier(), shouldDefer: shouldDefer, continuation: continuation))
+                beginNext(&state)
+            }
         }
+    }
+
+    /// Raises the frames captured since `date`, until `lower()`. Returns `true` once none of
+    /// them waits in the library, and `false` when that cannot be said: the work failed or
+    /// was given up, or the raise ended or was replaced by another before.
+    func raise(since date: Date) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let replaced = state.withLock { state in
+                let replaced = state.raise?.continuation
+                state.raise = Raise(identifier: state.makeIdentifier(), since: date, continuation: continuation)
+                // Whatever frame is in work is in the way of the raised ones, or one of them.
+                state.inWork?.escalatePriority(to: .utility)
+                beginNext(&state)
+                return replaced
+            }
+            replaced?.resume(returning: false)
+        }
+    }
+
+    /// Ends the raise. The frame in work keeps the priority it has.
+    func lower() {
+        let waiting = state.withLock { state in
+            defer { state.raise = nil }
+            return state.raise?.continuation
+        }
+        waiting?.resume(returning: false)
     }
 
     /// Gives up the work that waits, and cancels the frame in work. The frames stay waiting
     /// in the library. Frames enqueued from here on are done as before.
     func giveUp() {
-        inWork.withLock { cancel in
-            round.add(1, ordering: .relaxed)
-            cancel?()
-        }
-    }
-
-    /// Returns once every command given so far has been carried out, or given up.
-    func drain() async {
-        await withCheckedContinuation { commands.yield(.drain($0)) }
-    }
-
-    /// Begins `body` unless the work of `round` was given up, in a task that giving up cancels.
-    /// Returns `nil` when it was not begun. One piece of work is begun at a time.
-    private func work(of round: Int, priority: TaskPriority, _ body: @escaping @Sendable () async -> Void) -> Task<Void, Never>? {
-        inWork.withLock { cancel in
-            guard round == self.round.load(ordering: .relaxed) else { return nil }
-            let task = Task(priority: priority) { [self] in
-                await body()
-                inWork.withLock { $0 = nil }
+        let (requests, raised) = state.withLock { state in
+            defer {
+                state.requests = []
+                state.raise?.continuation = nil
             }
-            cancel = { task.cancel() }
-            return task
+            state.jobs = []
+            state.inWork?.cancel()
+            return (state.requests, state.raise?.continuation)
         }
+        for request in requests { request.continuation.resume(returning: false) }
+        raised?.resume(returning: false)
+    }
+
+    /// Returns once no frame just captured waits or is in work, done or given up.
+    func drain() async {
+        await withCheckedContinuation { continuation in
+            let isIdle = state.withLock { state in
+                if state.inWork == nil, state.jobs.isEmpty { return true }
+                state.drains.append(continuation)
+                return false
+            }
+            if isIdle { continuation.resume() }
+        }
+    }
+
+    /// What a piece of work was begun for.
+    private enum Purpose: Sendable {
+        case captured
+        case raise(Int)
+        case request(Int)
+    }
+
+    /// Begins the next piece of work by the rule, unless one is in work or nothing is to do.
+    private func beginNext(_ state: inout State) {
+        guard state.inWork == nil, let captured = state.captured, let waiting = state.waiting else { return }
+        if let job = state.jobs.popLast() {
+            state.inWork = Task(priority: state.raise == nil ? .background : .utility) { [self] in
+                await captured(job)
+                ended(.captured, outcome: .continuing)
+            }
+        } else if let raise = state.raise, raise.continuation != nil {
+            state.inWork = Task(priority: .utility) { [self] in
+                let outcome = await waiting(Self.batchSize, raise.since) { [self] in
+                    self.state.withLock { !$0.jobs.isEmpty || $0.raise?.identifier != raise.identifier || $0.raise?.continuation == nil }
+                }
+                ended(.raise(raise.identifier), outcome: outcome)
+            }
+        } else if let request = state.requests.first {
+            state.inWork = Task(priority: .background) { [self] in
+                // What the system asks to stop is not begun again, and has failed for now.
+                var outcome = BatchOutcome.failed
+                if !request.shouldDefer() {
+                    outcome = await waiting(Self.batchSize, nil) { [self] in
+                        // A batch gives way to a frame just captured and to the raised frames.
+                        self.state.withLock { state in
+                            !state.jobs.isEmpty || state.raise?.continuation != nil || !state.requests.contains { $0.identifier == request.identifier }
+                        } || request.shouldDefer()
+                    }
+                    if outcome == .continuing, request.shouldDefer() { outcome = .failed }
+                }
+                ended(.request(request.identifier), outcome: outcome)
+            }
+        }
+    }
+
+    /// Notes that the piece of work begun last has ended, tells who waited for it, and begins the next.
+    private func ended(_ purpose: Purpose, outcome: BatchOutcome) {
+        let (asker, drains) = state.withLock { state in
+            state.inWork = nil
+            // Who asked may have gone meanwhile (the work given up, the raise ended): then nobody is told.
+            var asker: CheckedContinuation<Bool, Never>?
+            switch purpose {
+            case .captured:
+                break
+            case .raise(let identifier):
+                if outcome != .continuing, state.raise?.identifier == identifier {
+                    asker = state.raise?.continuation
+                    state.raise?.continuation = nil
+                }
+            case .request(let identifier):
+                if outcome != .continuing, let index = state.requests.firstIndex(where: { $0.identifier == identifier }) {
+                    asker = state.requests.remove(at: index).continuation
+                }
+            }
+            var drains: [CheckedContinuation<Void, Never>] = []
+            if state.jobs.isEmpty { swap(&drains, &state.drains) }
+            beginNext(&state)
+            return (asker, drains)
+        }
+        asker?.resume(returning: outcome == .finished)
+        for drain in drains { drain.resume() }
     }
 }

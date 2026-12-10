@@ -936,25 +936,48 @@ actor Library {
     /// holds them, so that the chunk is decoded once for all of them. The chunk is the one
     /// that holds the newest frame nobody has tried, or, when every frame has been tried, the
     /// newest frame whose reading did not finish; of that chunk come the frames in the same
-    /// state as that frame.
-    func framesAwaitingText(limit: Int) throws -> [FrameAwaitingText] {
-        try database.query(
+    /// state as that frame. With `since`, only frames captured from then on count.
+    func framesAwaitingText(limit: Int, since: Date? = nil) throws -> [FrameAwaitingText] {
+        let bound = Self.frameBound(since)
+        return try database.query(
             """
             WITH newest AS (
                 SELECT frame.chunkID, frame.textState FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-                WHERE frame.textState IN (0, 3) ORDER BY frame.textState, frame.id DESC LIMIT 1
+                WHERE frame.textState IN (0, 3) \(bound.condition) ORDER BY frame.textState, frame.id DESC LIMIT 1
             )
             SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
-            WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest)
+            WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest) \(bound.condition)
             ORDER BY frame.chunkIndex LIMIT ?
             """,
-            [limit]
+            bound.values + bound.values + [limit as (any SQLiteBindable)?]
         ) { row in
             let window = row.isNull(Self.frameColumnCount + 1) ? nil
                 : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount + 1).utf8))
             let frame = window?.frame.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
             return FrameAwaitingText(frame: Self.frameReference(row), displayID: UInt32(row.integer(Self.frameColumnCount)), windowFrame: frame)
         }
+    }
+
+    /// The condition that a frame was captured at `since` or later, for a query's `WHERE`, and
+    /// the values it takes; nothing without a time. Frames are numbered in the order they are
+    /// captured, so the condition is on the number, which the indexes of the frames that wait
+    /// are in the order of: the first frame of that time is found once, by the index of dates.
+    private static func frameBound(_ since: Date?) -> (condition: String, values: [(any SQLiteBindable)?]) {
+        guard let since else { return ("", []) }
+        return ("AND frame.id >= (SELECT id FROM frame WHERE date >= ? ORDER BY date LIMIT 1)", [since])
+    }
+
+    /// How many frames captured since `date` wait for their text to be read, and how many
+    /// for their pictures to be found, the frames of chunks not sealed yet among them.
+    func framesAwaiting(since date: Date) throws -> (text: Int, pictures: Int) {
+        let bound = Self.frameBound(date)
+        return try database.query(
+            """
+            SELECT (SELECT COUNT(*) FROM frame WHERE frame.textState IN (0, 3) \(bound.condition)),
+                (SELECT COUNT(*) FROM frame WHERE frame.pictureState = 0 \(bound.condition))
+            """,
+            bound.values + bound.values
+        ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
     }
 
     /// How many frames need no more reading for text (read, or unreadable), out of how many there are.
@@ -1857,18 +1880,19 @@ actor Library {
 
     /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
     /// order the chunk holds them, so that the chunk is decoded once for all of them: the
-    /// chunk that holds the newest of them.
-    func framesAwaitingPictures(limit: Int) throws -> [FrameReference] {
-        try database.query(
+    /// chunk that holds the newest of them. With `since`, only frames captured from then on count.
+    func framesAwaitingPictures(limit: Int, since: Date? = nil) throws -> [FrameReference] {
+        let bound = Self.frameBound(since)
+        return try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.pictureState = 0 AND frame.chunkID = (
+            WHERE frame.pictureState = 0 \(bound.condition) AND frame.chunkID = (
                 SELECT frame.chunkID FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-                WHERE frame.pictureState = 0 ORDER BY frame.id DESC LIMIT 1
+                WHERE frame.pictureState = 0 \(bound.condition) ORDER BY frame.id DESC LIMIT 1
             )
             ORDER BY frame.chunkIndex LIMIT ?
             """,
-            [limit],
+            bound.values + bound.values + [limit as (any SQLiteBindable)?],
             map: Self.frameReference
         )
     }
