@@ -25,10 +25,12 @@ import Testing
             surfaces.append(try #require(CVPixelBufferGetIOSurface(pixelBuffer)).takeUnretainedValue())
             _ = try await writer.append(CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer))
         }
-        // The encoder works in the background; give it time to finish what it can.
-        try await Task.sleep(for: .seconds(2))
-        let heldCount = surfaces.count(where: { IOSurfaceIsInUse($0) })
+        // The encoder works in the background and takes as long as the Mac is busy. A writer
+        // that waited for later frames would hold the earlier ones however long this waits,
+        // and the test's time limit would end it.
+        while surfaces.count(where: { IOSurfaceIsInUse($0) }) > 1 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         _ = await writer.finish()
-        #expect(heldCount <= 1)
     }
 }
