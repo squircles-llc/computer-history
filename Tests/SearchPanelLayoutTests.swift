@@ -238,7 +238,7 @@ import Testing
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
         await panel.settled()
         let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
-        let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first)
+        let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first { $0.style == .bar })
         #expect(bar.isHiddenOrHasHiddenAncestor)
 
         panel.showAtRest()
@@ -272,6 +272,70 @@ import Testing
         #expect(bar.isHiddenOrHasHiddenAncestor)
         let restored = scrollView.convert(scrollView.bounds, to: panel)
         #expect(restored.minY == panel.bounds.minY || restored.maxY == panel.bounds.maxY)
+    }
+
+    /// The indicator spins from the moment the query changes, through the pause for typing,
+    /// until the results are shown; "No results" is not said while it spins. Results of the
+    /// same query found again stay in the list, moved to their new places.
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theIndicatorSpinsUntilTheResultsAreFinal() async throws {
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        func record(_ id: Int64, _ text: String, width: CGFloat) async throws {
+            let date = start.addingTimeInterval(Double(id) * 600)
+            try await library.insert(frontWindow(
+                id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            let content = FrameContent(lines: [FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1, width: width, height: 0.02))])
+            try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
+        }
+        try await record(1, "budget for the trip and other plans", width: 0.5)
+        try await record(2, "budget", width: 0.1)
+        let (panel, window) = try makePanel(library: library, pictureEncoder: nil)
+        defer { close(window) }
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        _ = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first { $0.style == .spinning })
+        let empty = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.stringValue == "No results" })
+        #expect(!panel.isSearching)
+
+        field.stringValue = "zebra"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        #expect(panel.isSearching && empty.isHidden)
+        await panel.settled()
+        #expect(!panel.isSearching && !empty.isHidden)
+
+        field.stringValue = "budget"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        #expect(panel.isSearching && empty.isHidden)
+        await panel.settled()
+        #expect(!panel.isSearching)
+        let collectionView = try #require(descendants(of: panel).compactMap { $0 as? NSCollectionView }.first)
+        #expect(collectionView.numberOfItems(inSection: 0) == 2)
+
+        // Found again with one more result, which comes first: the list changes in place.
+        try await record(3, "budget budget", width: 0.2)
+        panel.refresh()
+        #expect(panel.isSearching)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try PreviewImage.write(panel, appearance: appearance, name: "search-searching-\(name)")
+        }
+        await panel.settled()
+        #expect(!panel.isSearching && empty.isHidden)
+        #expect(collectionView.numberOfItems(inSection: 0) == 3)
+    }
+
+    /// How one list of results becomes another: what goes, what comes, and where each of the
+    /// rest moves, named even when its place number stays.
+    @Test func theChangesBetweenTwoListsNameEveryResultThatStays() {
+        let changes = SearchPanelView.changes(from: [1, 2, 3, 4], to: [3, 1, 5, 2])
+        #expect(changes.deleted == [3])
+        #expect(changes.inserted == [2])
+        #expect(changes.moved.map { [$0.from, $0.to] } == [[0, 1], [1, 3], [2, 0]])
+        #expect(SearchPanelView.changes(from: [7, 8], to: [7, 8]).moved.map { [$0.from, $0.to] } == [[0, 0], [1, 1]])
     }
 
     /// A picture that matched is shown whole with some of what is around it and an outline

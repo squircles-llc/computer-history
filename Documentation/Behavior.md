@@ -51,6 +51,9 @@ What the app is required to do, where the code alone would not tell a requiremen
 - The panel stays visually stable while it resizes: glass and content step together.
 - Results are ranked by relevance, and a result that would look the same as one of the 20 before it is dropped. Look-alike removal is not applied to the Starred filter.
 - The last word of a query matches as a prefix, so results appear while typing.
+- While what the panel shows may still change, a small spinning indicator at the end of the search field says so: from the moment the query changes, through the pause for typing, until the last results are shown. The results of the query before stay in place meanwhile. "No results" is said only once the search has ended.
+- When the results of the query already shown change (a later pass that orders them again, or the same search run again), the results that stay move to their new places in one animation, new ones come in and gone ones go out; nothing jumps. With Reduce Motion the list is replaced at once.
+- The first search after the search field gets the keyboard does not wait for the search's models to load: they are loaded then. A query never waits for the app's own indexing or for the pictures of a screen being looked at.
 - Search finds text that a window held but did not show, such as the part of a page that was not scrolled to, in the same way as text on screen: by words, by meaning and among starred moments. Such a result shows the last moment the window held the text; lines are marked where the frame shows the words.
 - Search finds a window by its title, by the address of the page in it and by the file it shows. The result is the last moment that window was in front.
 - With apps or a period chosen, search finds the best matches inside them, however many better matches lie outside them. Each result is the last moment inside them.
@@ -170,6 +173,7 @@ The precedent found for each user-visible string, as `AGENTS.md` asks.
 
 - "Close Timeline" (⎋). Apple's bundles use "Close" plus the thing's name for something that goes away ("Close Quick Look", "Close Window"), "Exit" for leaving a mode the window stays in, "Hide" for parts of a window, "Quit" for apps. No ellipsis: it acts at once.
 - "Some search results may not be available while Computer History is indexing." Mail says "Some search results may not be available while Mail is indexing."
+- "Searching…" is the indicator's accessibility label. Mail titles its spinner in search suggestions "Searching…".
 - "Search isn’t available right now." for a search that failed. No first-party string for this case was found in the bundles looked at; the wording is a plain statement with a contraction, as the Apple Style Guide asks of messages. To be replaced when a precedent is found.
 - "Unable to Load Recording" and "Unable to Load Timeline": Apple's bundles title a failure to show something "Unable to Load" plus the thing in title case ("Unable to Load Playlist" in Music, "Unable to Load Window" in AppKit).
 - "Computer History can’t open its library." follows Mail's "Mail can’t open because its index can’t be read.". "The library is from a newer version of Computer History. Install the latest version of Computer History to open it." follows Photos' "The library … is from a newer version of Photos." and Music's "Update your macOS to install the latest version of Music."

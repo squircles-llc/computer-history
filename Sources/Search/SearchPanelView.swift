@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import QuartzCore
 
 /// The floating search panel of the timeline: a field, filters, and a grid of results.
@@ -56,6 +57,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "No results")
+    /// Spins from the moment the query changes until the results shown are final.
+    private let searchIndicator = NSProgressIndicator()
     /// Shown along the panel's bottom edge while the index of words lacks passages.
     private let indexingRow = NSStackView()
     private let indexingProgress = NSProgressIndicator()
@@ -68,7 +71,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// The line between the search field and the results, where results scroll under.
     private let resultsDivider = NSBox()
     private var results: [SearchResult] = []
+    /// The query the results shown were found for.
+    private var resultsQuery: SearchQuery?
     private var searchTask: Task<Void, Never>?
+    /// Whether the results shown may still change: a search is waiting for typing to pause,
+    /// running, or has passes still to come.
+    private(set) var isSearching = false
+    private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
     private var dragOffset: CGPoint?
     /// The guide lines, in the superview under the panel while it is being dragged.
     private var guideView: SearchPanelGuideView?
@@ -149,7 +158,15 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
         starredButton.setButtonType(.pushOnPushOff)
 
+        searchIndicator.style = .spinning
+        searchIndicator.controlSize = .small
+        searchIndicator.isIndeterminate = true
+        searchIndicator.isDisplayedWhenStopped = false
+        searchIndicator.setAccessibilityLabel("Searching…")
+        searchIndicator.setContentHuggingPriority(.required, for: .horizontal)
+
         fieldRow.setViews([searchIcon, field], in: .leading)
+        fieldRow.setViews([searchIndicator], in: .trailing)
         fieldRow.spacing = 8
         filterRow.setViews([appsButton, starredButton, modelButton], in: .leading)
         filterRow.spacing = 8
@@ -443,6 +460,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     func focus() {
         window?.makeFirstResponder(field)
+        // The models for queries are loaded before a query is typed, so that the first search
+        // does not wait for them.
+        Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.prepareForQueries() }
+        Task(priority: .userInitiated) { [pictureSearch] in await pictureSearch.prepare() }
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
         Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexPending() }
         Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
@@ -556,9 +577,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func queryDidChange(debounced: Bool) {
         searchTask?.cancel()
         let query = query
+        setSearching(!query.isEmpty)
         searchTask = Task {
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
+            let signpost = Self.signposter.beginInterval("Search")
+            defer { Self.signposter.endInterval("Search", signpost) }
             // A search that failed is not a search that found nothing, and must not read as one.
             let found = try? await library.search(
                 query,
@@ -568,16 +592,68 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 pictures: { [pictureSearch] limit, scope in try await pictureSearch.matches(for: query.text, in: scope, limit: limit) }
             )
             guard !Task.isCancelled else { return }
-            let results = found ?? []
+            show(found ?? [], of: query)
+            setSearching(false)
             emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"
-            self.results = results
-            scrollView.isHidden = results.isEmpty
-            resultsDivider.isHidden = results.isEmpty
             emptyLabel.isHidden = !results.isEmpty || query.isEmpty
-            updateFrame(animated: true)
-            collectionView.reloadData()
             followIndexing()
         }
+    }
+
+    /// Starts or stops the indicator. "No results" is an answer, so it stands only once the
+    /// search has given its last.
+    private func setSearching(_ searching: Bool) {
+        isSearching = searching
+        if searching {
+            searchIndicator.startAnimation(nil)
+            emptyLabel.isHidden = true
+        } else {
+            searchIndicator.stopAnimation(nil)
+        }
+    }
+
+    /// Shows results in place of those shown. Results of another query replace the list.
+    /// Results of the query already shown, from a later pass or a search run again, move the
+    /// results that stay to their new places in one animation, so that a change of order is
+    /// seen as one rather than as a jump.
+    private func show(_ newResults: [SearchResult], of query: SearchQuery) {
+        let oldResults = results
+        let isSameQuery = resultsQuery == query && !oldResults.isEmpty && !newResults.isEmpty
+        resultsQuery = query
+        scrollView.isHidden = newResults.isEmpty
+        resultsDivider.isHidden = newResults.isEmpty
+        guard isSameQuery, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            results = newResults
+            updateFrame(animated: true)
+            collectionView.reloadData()
+            return
+        }
+        let changes = Self.changes(from: oldResults.map(\.id), to: newResults.map(\.id))
+        animate(duration: 0.3) {
+            // The list the view counts from is the old one until the changes are made, so
+            // the new one takes its place inside them.
+            collectionView.animator().performBatchUpdates {
+                self.results = newResults
+                self.collectionView.deleteItems(at: Set(changes.deleted.map { IndexPath(item: $0, section: 0) }))
+                self.collectionView.insertItems(at: Set(changes.inserted.map { IndexPath(item: $0, section: 0) }))
+                for move in changes.moved {
+                    self.collectionView.moveItem(at: IndexPath(item: move.from, section: 0), to: IndexPath(item: move.to, section: 0))
+                }
+            }
+        }
+    }
+
+    /// How one list of results becomes another: the places of the old list that go, the
+    /// places of the new list that come, and for each result in both, its old place and its
+    /// new one. Every result in both is named, also one whose place number stays: a batch
+    /// update would otherwise take it to have shifted with the items removed and added before it.
+    nonisolated static func changes(from old: [Int64], to new: [Int64]) -> (deleted: [Int], inserted: [Int], moved: [(from: Int, to: Int)]) {
+        let newPlaces = Dictionary(new.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let oldPlaces = Dictionary(old.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let deleted = old.indices.filter { newPlaces[old[$0]] == nil }
+        let inserted = new.indices.filter { oldPlaces[new[$0]] == nil }
+        let moved = old.indices.compactMap { place in newPlaces[old[place]].map { (from: place, to: $0) } }
+        return (deleted, inserted, moved)
     }
 
     /// Returns once the panel is at rest: the search in progress has shown its results, the
