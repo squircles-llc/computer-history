@@ -215,7 +215,7 @@ import os
             SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
         }
         indexer.setModel((location.directory, testSpeechProvenance))
-        await indexer.drain()
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
 
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
@@ -308,6 +308,7 @@ import os
         // behind the Mac's, which must be known past where the microphone could hear it.
         try await write(seconds: 0..<100)
         let indexer = makeIndexer()
+        indexer.readRecordedSound(sound.id)
         await indexer.drain()
         let whileOpen = try await library.transcribedEnds(ofSound: sound.id)
         let systemEnd = try #require(whileOpen[.system])
@@ -326,7 +327,7 @@ import os
         try await write(seconds: 100..<130)
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(130), byteCount: await writer.finish())
         let restarted = makeIndexer()
-        await restarted.drain()
+        #expect(await restarted.readWaitingSounds(shouldDefer: { false }))
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
         let ends = try await library.transcribedEnds(ofSound: sound.id)
         #expect(ends[.system] == 130 * rate && ends[.microphone] == 130 * rate)
@@ -340,6 +341,54 @@ import os
             let starts = spans.filter { $0.identifier == track.rawValue }.map(\.startDate)
             #expect(starts.count >= 4 && Set(starts).count == starts.count)
         }
+    }
+
+    /// A transcriber that notes the length of each window it is given, and at its first window
+    /// does `atFirst` and gives the indexer time to hear of it.
+    private final class NotingTranscriber: Transcriber, Sendable {
+        let counts = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        let atFirst = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+            let isFirst = counts.withLock { counts in
+                counts.append(samples.count)
+                return counts.count == 1
+            }
+            if isFirst {
+                atFirst.withLock { $0 }?()
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            return Transcript(text: "A window.", words: [.init(text: "A", start: 0.5, end: 0.6)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theSoundsThatWaitGiveWayToASoundJustWritten() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        // Sounds that wait: two of 4 s each. And a sound of 6 s the recorder has just ended.
+        func record(seconds: Int, at date: Date) async throws -> SoundRecord {
+            let sound = try await library.beginSound(at: date)
+            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let samples = (0..<(seconds * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
+            try await writer.append([.system: samples])
+            try await library.endSound(id: sound.id, at: date.addingTimeInterval(Double(seconds)), byteCount: await writer.finish())
+            return sound
+        }
+        _ = try await record(seconds: 4, at: start)
+        _ = try await record(seconds: 4, at: start.addingTimeInterval(100))
+        let written = try await record(seconds: 6, at: start.addingTimeInterval(200))
+        let transcriber = NotingTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        // The recorder's notice comes while the first of the sounds that wait is in work.
+        transcriber.atFirst.withLock { $0 = { indexer.readRecordedSound(written.id) } }
+        #expect(await indexer.readWaitingSounds(shouldDefer: { false }))
+        // The window in work is finished, the sound just written comes next, and the reading
+        // of the sounds that wait goes on after it.
+        #expect(transcriber.counts.withLock { $0 } == [4 * rate, 6 * rate, 4 * rate])
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
     }
 
     /// A transcriber that writes what the Mac played for loud samples and what the user said
@@ -369,7 +418,7 @@ import os
             SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
         }
         indexer.setModel((location.directory, testSpeechProvenance))
-        await indexer.drain()
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
         // One window a track, each transcribed once; the microphone's text is as heard.
         #expect(spans.count == 2 && transcriber.count.withLock { $0 } == 2)
@@ -400,7 +449,7 @@ import os
             SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
         }
         indexer.setModel((location.directory, testSpeechProvenance))
-        await indexer.drain()
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
         // Nothing was given up: the sound waits, and the waiting work is not done.
         #expect(try await library.transcribedEnds(ofSound: sound.id).isEmpty)
         #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
@@ -460,14 +509,14 @@ import os
                 }
                 try await writer.append([.microphone: piece(microphone), .system: piece(system)])
                 if (second / rate + 1) % (SoundFileWriter.fragmentLength / rate) == 0 {
-                    indexer.readWaitingSounds()
+                    indexer.readRecordedSound(sound.id)
                     await indexer.drain()
                 }
             }
             let whileOpen = try await library.transcribedEnds(ofSound: sound.id)
             let duration = Double(count) / Double(rate)
             try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(duration), byteCount: await writer.finish())
-            indexer.readWaitingSounds()
+            indexer.readRecordedSound(sound.id)
             await indexer.drain()
             let taken = ContinuousClock.now - clock
             #expect(try await library.soundsAwaitingText(limit: .max).allSatisfy { $0.id != sound.id })

@@ -44,11 +44,11 @@ final class AudioCaptureController {
     /// - Parameters:
     ///   - permissions: Asked whether sound may be recorded, and to ask the user for the microphone.
     ///   - sources: The Mac's sound and its microphones.
-    ///   - onSoundWritten: Called each time more of a sound file is on disk: a fragment of it, or its end.
+    ///   - onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
     ///   - onStatusChange: Called when what is recorded, or what cannot be, changed.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, status: SoundCaptureStatusBox,
-        onSoundWritten: @escaping @Sendable () -> Void, onStatusChange: @escaping () -> Void
+        onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.permissions = permissions

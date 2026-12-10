@@ -3,12 +3,17 @@ import OSLog
 import Synchronization
 
 /// Transcribes what was said in recorded sounds, in the background, one window at a time,
-/// oldest sound first, and stores it in the library.
+/// and stores it in the library.
 ///
 /// It runs apart from capture: sound is recorded whether or not this keeps up. A sound is read
 /// while it is still being recorded: each time more of its file is on disk, the windows that
 /// it settles are transcribed (`SoundReading`), so that what was said is found about a minute
-/// later, however long the recording goes on. A microphone window whose transcript repeats what
+/// later, however long the recording goes on. The other sounds that wait are those whose
+/// recording ended with a window not transcribed, and every sound when new models or new code
+/// make the speech again. They are read oldest first when the system has the work that waits
+/// done (`WaitingWork`), and that reading stops before its next window when asked to or when
+/// a sound was just written, which is read first. All of it runs at background priority.
+/// A microphone window whose transcript repeats what
 /// the Mac played over its time (`EchoInTranscript`) is transcribed again cleaned of what it
 /// heard of the Mac's own sound (`EchoCancellation`); elsewhere it is kept exactly as heard.
 /// The model transcribes each window within a time limit, and again at a temperature while
@@ -19,9 +24,8 @@ import Synchronization
 /// fails on, or does not finish in time, is not given up: that happens while other work keeps
 /// the Neural Engine busy, and says more about the Mac at the time than about the sound. Its
 /// sound waits, the other sounds are read meanwhile, and the window is tried again at the
-/// next reading: when more sound is on disk, or when the system has the work that waits done
-/// (`WaitingWork`). The models are loaded when a window is ready, and let go of a while after
-/// the last one.
+/// next reading: when more sound is on disk, or with the sounds that wait. The models are
+/// loaded when a window is ready, and let go of a while after the last one.
 actor SpeechIndexer {
     /// What transcribes the speech of a sound, loaded from the models' folder.
     struct Engines: Sendable {
@@ -52,10 +56,26 @@ actor SpeechIndexer {
         case deferred
     }
 
+    /// A request to read the sounds that wait.
+    private struct Request: Sendable {
+        let shouldDefer: @Sendable () -> Bool
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
+    /// How a reading of the sounds that wait ended.
+    private enum WaitingOutcome: Sendable {
+        /// No window is left to transcribe.
+        case finished
+        /// It stopped before its next window for a sound just written, and goes on after it.
+        case gaveWay
+        /// It was asked to stop, or a window failed.
+        case stopped
+    }
+
     private enum Command: Sendable {
         case setModel((directory: URL, provenance: Provenance)?)
-        case readWaitingSounds
-        case readWaitingSoundsUntil(shouldDefer: @Sendable () -> Bool, CheckedContinuation<Bool, Never>)
+        case readRecordedSounds
+        case readWaitingSounds(Request)
         case letGoOfModel(generation: Int)
         case drain(CheckedContinuation<Void, Never>)
     }
@@ -87,9 +107,13 @@ actor SpeechIndexer {
     /// Measures the time limit of a window and how long the model stays loaded.
     private let clock: any Clock<Duration>
     private let commands: AsyncStream<Command>.Continuation
-    /// Whether a reading of the sounds that wait is asked for and not begun: more asks are the
-    /// same ask, so a reading slower than the recorder's notices does not fall behind them.
-    private let isReadingAsked = Mutex(false)
+    /// The sounds the recorder wrote more of since they were last read. A sound written twice
+    /// meanwhile is read once, so a reading slower than the recorder's notices does not fall
+    /// behind them.
+    private let written = Mutex<Set<Int64>>([])
+    /// The sounds the recorder writes in this run. While one is still being recorded, the
+    /// reading of the sounds that wait leaves it to the reading the recorder asks for.
+    private var recorded: Set<Int64> = []
     private var installed: (directory: URL, provenance: Provenance)?
     private var engines: Engines?
     /// The readings of sounds not finished, kept between the times more of them is on disk or a
@@ -109,7 +133,7 @@ actor SpeechIndexer {
         self.loadEngines = loadEngines
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
-        Task(priority: .utility) { [weak self] in
+        Task(priority: .background) { [weak self] in
             for await command in stream {
                 await self?.perform(command)
             }
@@ -117,25 +141,27 @@ actor SpeechIndexer {
     }
 
     /// Uses the models installed in `directory`, whose files and this code make
-    /// `provenance`, from now on, or none when it is `nil`, and reads the sounds that wait.
+    /// `provenance`, from now on, or none when it is `nil`. The sounds that then wait are
+    /// read with the work that waits.
     nonisolated func setModel(_ installed: (directory: URL, provenance: Provenance)?) {
         commands.yield(.setModel(installed))
-        readWaitingSounds()
     }
 
-    /// Transcribes the windows of the sounds that wait that their files on disk settle.
-    nonisolated func readWaitingSounds() {
-        let isNew = isReadingAsked.withLock { isAsked in
-            defer { isAsked = true }
-            return !isAsked
+    /// Transcribes the windows that the file on disk settles of a sound the recorder has just
+    /// written more of.
+    nonisolated func readRecordedSound(_ id: Int64) {
+        let isNew = written.withLock { written in
+            defer { written.insert(id) }
+            return written.isEmpty
         }
-        if isNew { commands.yield(.readWaitingSounds) }
+        if isNew { commands.yield(.readRecordedSounds) }
     }
 
-    /// Transcribes the windows of the sounds that wait, as `readWaitingSounds()`, until none
-    /// is left or `shouldDefer` says to stop. Returns whether no window is left to try again.
+    /// Transcribes the windows of the sounds that wait that their files on disk settle, oldest
+    /// sound first, until none is left or `shouldDefer` says to stop.
+    /// Returns whether no window is left to try again.
     nonisolated func readWaitingSounds(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
-        await withCheckedContinuation { commands.yield(.readWaitingSoundsUntil(shouldDefer: shouldDefer, $0)) }
+        await withCheckedContinuation { commands.yield(.readWaitingSounds(Request(shouldDefer: shouldDefer, continuation: $0))) }
     }
 
     /// Returns once everything asked for so far is done.
@@ -156,12 +182,15 @@ actor SpeechIndexer {
             self.installed = installed
             engines = nil
             readings = [:]
-        case .readWaitingSounds:
-            isReadingAsked.withLock { $0 = false }
-            _ = await readSounds(shouldDefer: { false })
-        case .readWaitingSoundsUntil(let shouldDefer, let continuation):
-            let isDone = await readSounds(shouldDefer: shouldDefer)
-            continuation.resume(returning: isDone && !readings.values.contains { $0.failed != nil })
+        case .readRecordedSounds:
+            await readRecordedSounds()
+        case .readWaitingSounds(let request):
+            switch await readSoundsThatWait(shouldDefer: request.shouldDefer) {
+            case .finished: request.continuation.resume(returning: true)
+            case .stopped: request.continuation.resume(returning: false)
+            // The recorder's notice is among the commands already; this goes behind it.
+            case .gaveWay: commands.yield(.readWaitingSounds(request))
+            }
         case .letGoOfModel(let generation):
             if generation == self.generation { engines = nil }
         case .drain(let continuation):
@@ -169,32 +198,58 @@ actor SpeechIndexer {
         }
     }
 
-    /// Reads the sounds that wait, oldest first. Returns whether it went through all of them
-    /// without being asked to stop.
-    private func readSounds(shouldDefer: @Sendable () -> Bool) async -> Bool {
-        guard let installed else { return true }
+    /// Reads the sounds the recorder wrote more of, as far as their files on disk go.
+    private func readRecordedSounds() async {
+        let written = written.withLock { written in
+            defer { written = [] }
+            return written
+        }
+        recorded.formUnion(written)
+        guard let installed else { return }
         defer { if engines != nil { scheduleLettingGo() } }
+        for id in written.sorted() {
+            guard let sound = try? await library.soundAwaitingText(id: id) else {
+                // Transcribed to its end, or deleted while it was being recorded.
+                recorded.remove(id)
+                readings[id] = nil
+                continue
+            }
+            let outcome = await read(sound, provenance: installed.provenance, shouldDefer: { false })
+            // Once its recording has ended, a sound with a window still to try waits with the others.
+            if sound.endDate != nil { recorded.remove(id) }
+            // Speech that the library no longer keeps (its models changed meanwhile) is not stored.
+            if case .notKept = outcome { return }
+        }
+    }
+
+    /// Reads the sounds that wait, oldest first, but for those the recorder is writing.
+    private func readSoundsThatWait(shouldDefer: @escaping @Sendable () -> Bool) async -> WaitingOutcome {
+        guard let installed else { return .finished }
+        defer { if engines != nil { scheduleLettingGo() } }
+        let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } }
         var after: Int64 = 0
         var waiting: Set<Int64> = []
         while let sounds = try? await library.soundsAwaitingText(after: after, limit: Self.batchSize), let last = sounds.last {
             for sound in sounds {
                 waiting.insert(sound.id)
-                switch await read(sound, provenance: installed.provenance, shouldDefer: shouldDefer) {
+                if sound.endDate == nil, recorded.contains(sound.id) { continue }
+                switch await read(sound, provenance: installed.provenance, shouldDefer: shouldStop) {
                 case .done, .failed:
                     continue
                 case .notKept:
                     // Speech that the library no longer keeps (its models changed meanwhile)
-                    // is not stored; the next model reads the sounds that wait.
-                    return true
+                    // is not stored; the next model's sounds are read at the next request.
+                    return .finished
                 case .deferred:
-                    return false
+                    return shouldDefer() ? .stopped : .gaveWay
                 }
             }
             after = last.id
         }
         // A sound deleted while it was being recorded waits no more.
         readings = readings.filter { waiting.contains($0.key) }
-        return true
+        recorded.formIntersection(waiting)
+        return readings.values.contains { $0.failed != nil } ? .stopped : .finished
     }
 
     /// The engines, loaded if they are not. Each call counts as work that keeps them loaded.

@@ -61,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.capture.restart(after: .zero)
         services.scheduleWaitingWork()
         services.audio.synchronize()
-        services.speechIndexer.readWaitingSounds()
 
         // Old recordings are removed at launch and then a few times a day.
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in

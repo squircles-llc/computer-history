@@ -54,7 +54,7 @@ actor SoundRecorder {
     }
 
     private let library: Library
-    private let onSoundWritten: @Sendable () -> Void
+    private let onSoundWritten: @Sendable (Int64) -> Void
     private let commands: AsyncStream<Command>.Continuation
     private var origin: (hostSeconds: Double, date: Date)?
     private var inputs: [SoundSource: Input] = [:]
@@ -71,8 +71,8 @@ actor SoundRecorder {
     private var ticker: Task<Void, Never>?
     private let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
 
-    /// - Parameter onSoundWritten: Called each time more of a sound file is on disk: a fragment of it, or its end.
-    init(library: Library, onSoundWritten: @escaping @Sendable () -> Void) {
+    /// - Parameter onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
+    init(library: Library, onSoundWritten: @escaping @Sendable (Int64) -> Void) {
         self.library = library
         self.onSoundWritten = onSoundWritten
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
@@ -300,7 +300,7 @@ actor SoundRecorder {
         do {
             let before = file.writer.sampleCount / SoundFileWriter.fragmentLength
             try await file.writer.append(tracks)
-            if file.writer.sampleCount / SoundFileWriter.fragmentLength > before { onSoundWritten() }
+            if file.writer.sampleCount / SoundFileWriter.fragmentLength > before { onSoundWritten(file.record.id) }
         } catch {
             logger.error("Could not write sound: \(error.localizedDescription)")
             await finishFile()
@@ -315,7 +315,7 @@ actor SoundRecorder {
         let duration = TimeInterval(file.writer.sampleCount) / TimeInterval(SoundTrack.sampleRate)
         do {
             try await library.endSound(id: file.record.id, at: file.record.startDate.addingTimeInterval(duration), byteCount: byteCount)
-            onSoundWritten()
+            onSoundWritten(file.record.id)
         } catch {
             logger.error("Could not store the end of a sound: \(error.localizedDescription)")
         }

@@ -54,7 +54,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aRecordingKeepsTheSecondBeforeItsSound() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) {}
+        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
         recorder.start()
         // Three seconds of a quiet room, then sound.
@@ -215,7 +215,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let ended = EndCount()
-        let recorder = SoundRecorder(library: library) { ended.count.withLock { $0 += 1 } }
+        let recorder = SoundRecorder(library: library) { _ in ended.count.withLock { $0 += 1 } }
         let start = mach_absolute_time()
         recorder.start()
         // Sound on both tracks for three seconds, and the recorder stops as soon as it ends:
@@ -242,7 +242,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aDeviceThatChangesItsRateKeepsWhatItSent() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) {}
+        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
         recorder.start()
         let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
@@ -270,7 +270,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) {}
+        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
         recorder.start()
         let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
@@ -333,7 +333,7 @@ import Testing
         }
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = mode == "feed" ? nil : SoundRecorder(library: library) {}
+        let recorder = mode == "feed" ? nil : SoundRecorder(library: library) { _ in }
         recorder?.start()
         _ = try await Self.feed(recorder, seconds: seconds, from: mach_absolute_time(), inRealTime: true) { _, time in
             mode == "quiet" ? 0 : Self.syllables(at: time)

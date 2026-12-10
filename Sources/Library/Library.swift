@@ -1996,6 +1996,13 @@ actor Library {
         ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
     }
 
+    /// The sound `id`, when it waits to be transcribed.
+    func soundAwaitingText(id: Int64) throws -> SoundRecord? {
+        try database.query("SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id = ?", [id]) {
+            SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3))
+        }.first
+    }
+
     /// Where each track of a sound has been transcribed to, in samples from its start: the
     /// end of its last window.
     func transcribedEnds(ofSound soundID: Int64) throws -> [SoundTrack: Int] {

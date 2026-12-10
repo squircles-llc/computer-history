@@ -46,7 +46,7 @@ final class AppServices {
         self.speechIndexer = speechIndexer
         audio = AudioCaptureController(
             library: library, preferences: preferences, permissions: permissions, sources: system.sound, status: soundStatus,
-            onSoundWritten: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
+            onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange() }
         )
         playback = SoundPlayer(
             source: LibrarySound(library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }),
