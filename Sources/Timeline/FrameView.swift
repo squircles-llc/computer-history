@@ -7,7 +7,11 @@ final class FrameView: NSView {
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
     private let textOverlay = ImageAnalysisOverlayView()
-    private let analyzer = ImageAnalyzer()
+    /// Reads the text of a picture for selecting; `nil` when it could not. The system's
+    /// analyzer, asked only for text, unless a test gives another.
+    var readText: @MainActor (CGImage) async -> ImageAnalysis? = { [analyzer = ImageAnalyzer()] image in
+        try? await analyzer.analyze(image, orientation: .up, configuration: .init(.text))
+    }
     private var analysisTask: Task<Void, Never>?
     /// The image whose analysis was finished, whether or not it found text.
     private var analyzedImage: CGImage?
@@ -81,16 +85,18 @@ final class FrameView: NSView {
     private func analyzeShownImage() {
         analysisTask?.cancel()
         guard let image, analyzedImage !== image else { return }
-        analysisTask = Task { [analyzer, weak self] in
+        analysisTask = Task { [readText, weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled,
-                  let analysis = try? await analyzer.analyze(image, orientation: .up, configuration: .init(.text)),
-                  !Task.isCancelled, let self, self.image === image else { return }
+            guard !Task.isCancelled else { return }
+            let analysis = await readText(image)
+            guard !Task.isCancelled, let self, self.image === image else { return }
+            // Read once, whether or not it worked: a picture the system could not read is not
+            // asked about again while it is shown.
             analyzedImage = image
             // The overlay is given only an analysis with text in it: one without has nothing
             // to select, and the overlay's own checks of it (whether it can be translated,
             // what it holds) fail on it and say so in the log.
-            guard analysis.hasResults(for: .text) else { return }
+            guard let analysis, analysis.hasResults(for: .text) else { return }
             textOverlay.analysis = analysis
             // A new analysis starts without the highlight; put it back if it is switched on.
             textOverlay.selectableItemsHighlighted = isSelectableTextHighlighted
