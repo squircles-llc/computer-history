@@ -1,9 +1,10 @@
 import AVFoundation
 import Foundation
 import Testing
+import os
 @testable import App
 
-/// What was heard, in the library: sounds, the speech written down from them, and how both
+/// What was heard, in the library: sounds, the speech transcribed from them, and how both
 /// are found, kept and deleted.
 @Suite(.temporaryFolder) struct SpeechTests {
     private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
@@ -24,41 +25,90 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func heardSpeechIsFoundAndReplaced() async throws {
+    @Test(.timeLimit(.minutes(1))) func heardSpeechIsFoundAndReplacedWindowByWindow() async throws {
         let (library, _) = try makeLibrary()
         try await insertFrame(in: library)
+        try await library.prepareSpeech(for: testSpeechProvenance)
         let sound = try await library.beginSound(at: start.addingTimeInterval(10))
         #expect(try await library.unendedSounds().map(\.id) == [sound.id])
-        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
-        try await library.endSound(id: sound.id, at: start.addingTimeInterval(70), byteCount: 1000)
+        // A sound waits to be transcribed while it is still being recorded.
         #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
 
+        let rate = SoundTrack.sampleRate
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        let heard = [
-            HeardSpeech(
-                track: .microphone, startDate: start.addingTimeInterval(12), endDate: start.addingTimeInterval(20),
-                text: "The quarterly budget review moves to Thursday."
-            ),
-            HeardSpeech(
-                track: .system, startDate: start.addingTimeInterval(30), endDate: start.addingTimeInterval(40),
-                text: "会议改到星期四下午三点。"
-            ),
-        ]
-        try await library.setSpeech(heard, forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read)
-        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+        func store(_ speech: [HeardSpeech], track: SoundTrack, seconds: Range<Int>, provenance: Provenance = testSpeechProvenance) async throws -> Bool {
+            try await library.setSpeech(
+                speech, in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate), state: .read),
+                of: sound, deviceID: deviceID, provenance: provenance, source: "test"
+            )
+        }
+        #expect(try await store(
+            [HeardSpeech(track: .microphone, startDate: start.addingTimeInterval(12), endDate: start.addingTimeInterval(20), text: "The quarterly budget review moves to Thursday.")],
+            track: .microphone, seconds: 0..<30
+        ))
+        #expect(try await store(
+            [HeardSpeech(track: .microphone, startDate: start.addingTimeInterval(45), endDate: start.addingTimeInterval(50), text: "Budget slides attached.")],
+            track: .microphone, seconds: 30..<60
+        ))
+        #expect(try await store(
+            [HeardSpeech(track: .system, startDate: start.addingTimeInterval(30), endDate: start.addingTimeInterval(40), text: "会议改到星期四下午三点。")],
+            track: .system, seconds: 0..<60
+        ))
+        #expect(try await library.transcribedEnds(ofSound: sound.id) == [.microphone: 60 * rate, .system: 60 * rate])
         let spans = try await library.spans(from: start, to: start.addingTimeInterval(100), kinds: [SpanRecord.speechKind])
-        #expect(spans.map(\.identifier) == ["microphone", "system"])
+        #expect(spans.map(\.identifier) == ["microphone", "system", "microphone"])
+        #expect(try await library.search(SearchQuery(text: "budget thursday")).map(\.frame.id) == [1])
 
-        let found = try await library.search(SearchQuery(text: "budget thursday"))
-        #expect(found.map(\.frame.id) == [1])
-
-        // Reading the sound again replaces what it said; the old text is gone from search.
-        try await library.setSpeech(
+        // Transcribing a window again replaces what was said in it on its track, and nothing
+        // else; the old text is gone from search.
+        #expect(try await store(
             [HeardSpeech(track: .microphone, startDate: start.addingTimeInterval(12), endDate: start.addingTimeInterval(20), text: "Lunch at noon.")],
-            forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read
-        )
-        #expect(try await library.search(SearchQuery(text: "budget")).isEmpty)
+            track: .microphone, seconds: 0..<30
+        ))
+        #expect(try await library.search(SearchQuery(text: "thursday")).isEmpty)
         #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "slides")).map(\.frame.id) == [1])
+
+        // Speech from other models than the library's is not stored.
+        let other = Provenance(identifier: "other", digest: testSpeechProvenance.digest, processingVersion: 1)
+        #expect(try await !store([], track: .microphone, seconds: 0..<30, provenance: other))
+        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
+
+        // Once complete and transcribed to its end, it waits no more.
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(70), byteCount: 1000)
+        #expect(try await library.finishSpeech(forSound: sound.id, provenance: testSpeechProvenance))
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+
+        // New models transcribe every sound again from its start; what was said stays until
+        // its window is transcribed again.
+        try await library.prepareSpeech(for: other)
+        #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
+        #expect(try await library.transcribedEnds(ofSound: sound.id).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMomentSaysWhetherItsSoundWasTranscribed() async throws {
+        let (library, _) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let sound = try await library.beginSound(at: start)
+        let rate = SoundTrack.sampleRate
+        let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        for (track, seconds, state) in [
+            (SoundTrack.system, 0..<30, TextState.read), (.microphone, 0..<30, .read), (.system, 30..<60, .read), (.microphone, 30..<60, .unreadable),
+        ] {
+            try await library.setSpeech(
+                [], in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate), state: state),
+                of: sound, deviceID: deviceID, provenance: testSpeechProvenance, source: "test"
+            )
+        }
+        func state(at seconds: TimeInterval) async throws -> TextState? {
+            try await library.moment(at: start.addingTimeInterval(seconds)).sounds.first?.textState
+        }
+        // Transcribed where both tracks' windows are; given up where one was; not yet past
+        // them, while the sound is still being recorded.
+        #expect(try await state(at: 10) == .read)
+        #expect(try await state(at: 40) == .unreadable)
+        #expect(try await state(at: 70) == .notRead)
     }
 
     @Test(.timeLimit(.minutes(1))) func soundsGoWithTheRecordingsTheyBelongTo() async throws {
@@ -69,9 +119,9 @@ import Testing
         try Data([1]).write(to: oldURL)
         try await library.endSound(id: old.id, at: start.addingTimeInterval(60), byteCount: 1)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        try await library.setSpeech(
+        try await library.storeTestSpeech(
             [HeardSpeech(track: .system, startDate: start, endDate: start.addingTimeInterval(5), text: "an old sentence")],
-            forSound: old.id, deviceID: deviceID, model: "test", source: "test", state: .read
+            forSound: old.id, deviceID: deviceID
         )
         let recent = try await library.beginSound(at: start.addingTimeInterval(86_400))
         try await library.endSound(id: recent.id, at: start.addingTimeInterval(86_460), byteCount: 1)
@@ -83,10 +133,11 @@ import Testing
         #expect(try await library.statistics().earliestDate == start.addingTimeInterval(86_400))
 
         // Speech stored for a sound deleted meanwhile is not stored.
-        try await library.setSpeech(
+        #expect(try await !library.setSpeech(
             [HeardSpeech(track: .system, startDate: start, endDate: start.addingTimeInterval(5), text: "late")],
-            forSound: old.id, deviceID: deviceID, model: "test", source: "test", state: .read
-        )
+            in: TranscribedWindow(track: .system, range: 0..<SoundTrack.sampleRate, state: .read), of: old, deviceID: deviceID,
+            provenance: testSpeechProvenance, source: "test"
+        ))
         #expect(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind]).isEmpty)
 
         try await library.deleteAll()
@@ -142,7 +193,8 @@ import Testing
             try await library.endSound(id: sound.id, at: start.addingTimeInterval(Double(seconds.count)), byteCount: await writer.finish())
         }
         // Two loud seconds, a pause and one more: one window, since all of it fits one. The
-        // other track holds only zeros, after the file's encoding too, and is not read.
+        // other track holds only zeros, after the file's encoding too, and is not read: with
+        // the Mac silent, the microphone is not cleaned either.
         try await record([true, true, false, true], track: .microphone)
         // A sound on the other track. Its text is kept as the model writes it, repeats too, and
         // with no word timed it is placed over its whole window.
@@ -157,8 +209,11 @@ import Testing
         )
         let system = Transcript(text: String(repeating: "la la la ", count: 30), words: [])
         let transcriber = ScriptedTranscriber { count in count > rate * 2 ? microphone : system }
-        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in transcriber }
-        indexer.setModel(location.directory)
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
         await indexer.drain()
 
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
@@ -176,60 +231,163 @@ import Testing
         }
     }
 
-    /// Runs the real models over a manifest of test recordings, through the app's own path:
-    /// each recording is encoded as the recorder stores it, read back, cut into the model's
-    /// windows and written down. Each line of the manifest names a WAV file (`path`) and an
-    /// `id`; each line of the output gives the `id`, the `text`, the `words` with their times
-    /// in seconds from the recording's start, and the seconds `taken`.
+    /// A transcriber that counts the windows it is given and says which each was, by its length.
+    private final class CountingTranscriber: Transcriber, Sendable {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        func transcribe(_ samples: [Float]) async throws -> Transcript {
+            count.withLock { $0 += 1 }
+            return Transcript(text: "A window of \(samples.count) samples.", words: [.init(text: "A", start: 0.5, end: 0.6)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2))) func aSoundIsTranscribedWhileItIsRecordedAndAfterARestart() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        // Speech on both tracks, its level rising and falling, so that windows end in pauses.
+        func write(seconds: Range<Int>) async throws {
+            for second in seconds {
+                let samples = (0..<rate).map { index in
+                    let time = Double(second * rate + index) / Double(rate)
+                    return Float(sin(time * 2 * .pi * 220) * abs(sin(time * .pi / 3))) * 0.3
+                }
+                try await writer.append([.system: samples, .microphone: samples.map { $0 / 2 }])
+            }
+        }
+        let transcriber = CountingTranscriber()
+        func makeIndexer() -> SpeechIndexer {
+            let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+                SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+            }
+            indexer.setModel((location.directory, testSpeechProvenance))
+            return indexer
+        }
+
+        // A hundred seconds recorded and the file still open: the windows its fragments on
+        // disk settle are transcribed, on both tracks, while it goes on.
+        try await write(seconds: 0..<100)
+        let indexer = makeIndexer()
+        await indexer.drain()
+        let whileOpen = try await library.transcribedEnds(ofSound: sound.id)
+        for track in SoundTrack.allCases {
+            let end = try #require(whileOpen[track])
+            #expect(end >= 50 * rate && end < 100 * rate)
+        }
+        let spansWhileOpen = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spansWhileOpen.count >= 4)
+        #expect(spansWhileOpen.contains { (try? JSONDecoder().decode(SpeechValue.self, from: Data($0.value.utf8)))?.echoCanceller == "marking" })
+        #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
+        let countWhileOpen = transcriber.count.withLock { $0 }
+
+        // The app stops; the recording goes on to its end; after a restart the reading goes on
+        // from where it was, without transcribing a window again.
+        try await write(seconds: 100..<130)
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(130), byteCount: await writer.finish())
+        let restarted = makeIndexer()
+        await restarted.drain()
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+        let ends = try await library.transcribedEnds(ofSound: sound.id)
+        #expect(ends[.system] == 130 * rate && ends[.microphone] == 130 * rate)
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spans.count == transcriber.count.withLock { $0 })
+        #expect(spans.count > countWhileOpen)
+        // Each window was transcribed once: 130 s in windows of at most 35 s, each its own.
+        for track in SoundTrack.allCases {
+            let starts = spans.filter { $0.identifier == track.rawValue }.map(\.startDate)
+            #expect(starts.count >= 4 && Set(starts).count == starts.count)
+        }
+    }
+
+    /// Runs the real models through the app's own path over a manifest of recordings. Each is
+    /// stored as the recorder stores a sound, both tracks a second at a time, and the indexer
+    /// transcribes it while it is written, each time a fragment is on disk, and at its end.
+    /// Each line of the manifest gives an `id`, a mono WAV file for the `microphone` and one for
+    /// the `system` track, which may be left out. Each line of the output gives the `id`, the
+    /// `sentences` of each track with their times in seconds from the recording's start and
+    /// the canceller that cleaned them, the seconds of each track transcribed before the
+    /// recording ended (`whileOpen`), and the seconds `taken`.
     /// Set `TEST_RUNNER_TRANSCRIPTION_MODEL_DIRECTORY` to the folder that holds the models,
     /// `TEST_RUNNER_TRANSCRIPTION_MANIFEST` and `TEST_RUNNER_TRANSCRIPTION_OUTPUT`; the
     /// models and recordings are too large to keep with the tests.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["TRANSCRIPTION_MODEL_DIRECTORY"] != nil))
-    func theModelWritesDownRecordings() async throws {
+    func theModelsTranscribeRecordingsAsTheyAreRecorded() async throws {
         let environment = ProcessInfo.processInfo.environment
         let directory = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MODEL_DIRECTORY"]))
         let manifest = try String(contentsOf: URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MANIFEST"])), encoding: .utf8)
         let output = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_OUTPUT"]))
-        let folder = TemporaryFolder.current.appending(path: "SpeechTests-\(UUID().uuidString)")
-        let transcriber = try await SpeechIndexer.loadStandardTranscriber(directory)
+        let (library, location) = try makeLibrary()
+        let provenance = try await TranscriptionModel.provenance(in: directory)
+        try await library.prepareSpeech(for: provenance)
+        // A clock that does not move: no window is left for later however busy the Neural
+        // Engine is, and the result is the models' whatever else runs on the Mac.
+        let indexer = SpeechIndexer(library: library, clock: TestClock())
+        indexer.setModel((directory, provenance))
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let results = try FileHandle(forWritingTo: output)
         defer { try? results.close() }
-        for line in manifest.split(separator: "\n") {
+        let rate = SoundTrack.sampleRate
+        for (index, line) in manifest.split(separator: "\n").enumerated() {
             let item = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
             let id = try #require(item["id"] as? String)
-            let recording = try Self.samples(of: URL(fileURLWithPath: try #require(item["path"] as? String)))
-            let url = folder.appending(path: "\(id).m4a")
-            let writer = try SoundFileWriter(url: url)
-            for second in stride(from: 0, to: recording.count, by: SoundTrack.sampleRate) {
-                try await writer.append([.microphone: Array(recording[second..<min(second + SoundTrack.sampleRate, recording.count)])])
-            }
-            _ = await writer.finish()
-            let samples = try await SoundFileReader.samples(of: .microphone, in: url)
+            let microphone = try Self.samples(of: URL(fileURLWithPath: try #require(item["microphone"] as? String)))
+            let system = try (item["system"] as? String).map { try Self.samples(of: URL(fileURLWithPath: $0)) } ?? []
+            let count = max(microphone.count, system.count)
+            let soundStart = start.addingTimeInterval(Double(index) * 100_000)
+            let sound = try await library.beginSound(at: soundStart)
+            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
             let clock = ContinuousClock.now
-            let (windows, isComplete) = await SpeechIndexer.transcribe(samples, with: transcriber)
+            for second in stride(from: 0, to: count, by: rate) {
+                func piece(_ samples: [Float]) -> [Float] {
+                    second < samples.count ? Array(samples[second..<min(second + rate, samples.count)]) : []
+                }
+                try await writer.append([.microphone: piece(microphone), .system: piece(system)])
+                if (second / rate + 1) % (SoundFileWriter.fragmentLength / rate) == 0 {
+                    indexer.readWaitingSounds()
+                    await indexer.drain()
+                }
+            }
+            let whileOpen = try await library.transcribedEnds(ofSound: sound.id)
+            let duration = Double(count) / Double(rate)
+            try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(duration), byteCount: await writer.finish())
+            indexer.readWaitingSounds()
+            await indexer.drain()
             let taken = ContinuousClock.now - clock
+            #expect(try await library.soundsAwaitingText(limit: .max).allSatisfy { $0.id != sound.id })
+            let moment = try await library.moment(at: soundStart.addingTimeInterval(duration / 2), reach: duration)
+            let sentences = moment.speech.map { speech -> [String: Any] in
+                let value = try? JSONDecoder().decode(SpeechValue.self, from: Data(speech.span.value.utf8))
+                return [
+                    "track": speech.track?.rawValue ?? "", "text": speech.text.passages.map(\.text).joined(separator: " "),
+                    "start": speech.span.startDate.timeIntervalSince(soundStart),
+                    "end": (speech.span.endDate ?? speech.span.startDate).timeIntervalSince(soundStart),
+                    "echoCanceller": value?.echoCanceller ?? "",
+                ]
+            }
             let result: [String: Any] = [
-                "id": id, "set": item["set"] ?? "", "seconds": item["seconds"] ?? 0, "complete": isComplete,
+                "id": id, "seconds": duration, "sentences": sentences,
+                "whileOpen": Dictionary(uniqueKeysWithValues: whileOpen.map { ($0.key.rawValue, Double($0.value) / Double(rate)) }),
                 "taken": Double(taken.components.seconds) + Double(taken.components.attoseconds) / 1e18,
-                "text": windows.map(\.transcript.text).joined(separator: " "),
-                "words": windows.flatMap { window, transcript in
-                    let start = Double(window.lowerBound) / Double(SoundTrack.sampleRate)
-                    return transcript.words.map { ["word": $0.text, "start": start + $0.start, "end": start + $0.end] as [String: Any] }
-                },
             ]
             // Each result is written as it comes, so that a long run can be read while it goes.
             try results.write(contentsOf: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) + Data("\n".utf8))
         }
     }
 
-    /// The samples of a mono WAV file at the rate the recorder stores.
+    /// The samples of a mono WAV file at the rate the recorder stores. A read can give fewer
+    /// frames than asked, so it is read until its end.
     private static func samples(of url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         #expect(file.processingFormat.sampleRate == Double(SoundTrack.sampleRate))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-        try file.read(into: buffer)
-        guard let channel = buffer.floatChannelData?[0] else { return [] }
-        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1 << 16))
+        var samples: [Float] = []
+        while file.framePosition < file.length {
+            try file.read(into: buffer)
+            guard buffer.frameLength > 0, let channel = buffer.floatChannelData?[0] else { break }
+            samples += UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+        }
+        #expect(Int64(samples.count) == file.length)
+        return samples
     }
 }

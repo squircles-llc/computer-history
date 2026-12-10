@@ -10,12 +10,22 @@ nonisolated struct SoundRecord: Sendable, Equatable {
     var endDate: Date?
 }
 
+/// A window of a track of a sound that was transcribed, in samples from the sound's start:
+/// `read`, or `unreadable` when it was given up.
+nonisolated struct TranscribedWindow: Sendable, Equatable {
+    let track: SoundTrack
+    let range: Range<Int>
+    let state: TextState
+}
+
 /// One stretch of speech heard on one track of a sound, with what was said.
 nonisolated struct HeardSpeech: Sendable, Equatable {
     let track: SoundTrack
     let startDate: Date
     let endDate: Date
     let text: String
+    /// The echo canceller that the sound it was transcribed from went through, if it did.
+    var echoCanceller: String?
 }
 
 /// The value of a span of kind `speech`.
@@ -24,6 +34,10 @@ nonisolated struct SpeechValue: Codable, Sendable, Equatable {
     var reading: Int64
     /// The row of the sound it was heard in.
     var sound: Int64
-    /// The identifier of the model that wrote it.
-    var model: String
+    /// What wrote it: the models' files and the app's code (`Provenance`). Speech stored
+    /// before provenances were recorded has only the models' identifier.
+    var provenance: String
+    /// The echo canceller that took the Mac's own sound out of the microphone's before this
+    /// was transcribed; absent where the sound was transcribed as it was recorded.
+    var echoCanceller: String?
 }

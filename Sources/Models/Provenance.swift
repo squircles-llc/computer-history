@@ -18,7 +18,7 @@ nonisolated struct Provenance: Sendable, Equatable, CustomStringConvertible {
     let digest: String
     /// The version of the code between the model's files and what is stored, which is raised
     /// whenever that code changes what is stored (`TextEmbedder.processingVersion`,
-    /// `PictureEncoder.processingVersion`).
+    /// `PictureEncoder.processingVersion`, `SpeechIndexer.processingVersion`).
     let processingVersion: Int
 
     var description: String { "\(identifier)-\(digest)-processing\(processingVersion)" }

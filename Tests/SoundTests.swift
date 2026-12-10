@@ -316,24 +316,32 @@ import Testing
     }
 
     @Test func aTrackIsCutInItsPauses() {
-        // A track that fits one window is one window.
-        #expect(TranscriptionWindows.cut([Float](repeating: 0.5, count: 10), length: 10, search: 4, step: 1) == [0..<10])
-        #expect(TranscriptionWindows.cut([], length: 10, search: 4, step: 1).isEmpty)
+        func next(_ samples: [Float], from start: Int, isComplete: Bool) -> Int? {
+            TranscriptionWindows.next(in: samples[start...], isComplete: isComplete, length: 10, search: 4, step: 1)
+        }
+        // A complete track that fits one window is one window; an empty one has none.
+        #expect(next([Float](repeating: 0.5, count: 10), from: 0, isComplete: true) == 10)
+        #expect(next([], from: 0, isComplete: true) == nil)
         // A longer one ends each window at the quietest step of the last `search` before its
         // longest end, and the windows follow each other without a gap.
         var samples = [Float](repeating: 0.5, count: 25)
         samples[7] = 0.01
         samples[15] = 0.02
-        #expect(TranscriptionWindows.cut(samples, length: 10, search: 4, step: 1) == [0..<7, 7..<15, 15..<25])
+        #expect(next(samples, from: 0, isComplete: true) == 7)
+        #expect(next(samples, from: 7, isComplete: true) == 8)
+        #expect(next(samples, from: 15, isComplete: true) == 10)
+        // A track that goes on settles a window once it holds a sample past the longest end:
+        // the same window as once it is complete.
+        #expect(next(Array(samples[0..<10]), from: 0, isComplete: false) == nil)
+        #expect(next(Array(samples[0..<11]), from: 0, isComplete: false) == 7)
+        #expect(next(Array(samples[0..<24]), from: 15, isComplete: false) == nil)
     }
 
     @Test func onlyDigitalSilenceIsLeftUnread() {
-        var samples = [Float](repeating: 0, count: TranscriptionWindows.length * 2)
-        #expect(TranscriptionWindows.windows(of: samples).isEmpty)
+        var samples = [Float](repeating: 0, count: TranscriptionWindows.length)
+        #expect(TranscriptionWindows.isDigitalSilence(samples[...]))
         // A single quiet sample is not digital silence: the window that holds it is read.
-        samples[TranscriptionWindows.length + 100] = 0.000_01
-        let windows = TranscriptionWindows.windows(of: samples)
-        #expect(windows.count == 1)
-        #expect(windows.first?.contains(TranscriptionWindows.length + 100) == true)
+        samples[100] = 0.000_01
+        #expect(!TranscriptionWindows.isDigitalSilence(samples[...]))
     }
 }

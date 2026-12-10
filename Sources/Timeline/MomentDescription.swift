@@ -168,7 +168,7 @@ struct MomentDescription: Equatable {
     /// The states of the Mac that change what the moment was, but the one in the headline.
     let marks: [Mark]
     let quotes: [Quote]
-    /// Whether the sound recorded then was written down, when it was not.
+    /// Whether the sound recorded then was transcribed, when it was not.
     let speechNote: String?
     /// Every action, one by one; the group's summary counts these.
     let actions: [Action]
@@ -271,12 +271,13 @@ struct MomentDescription: Equatable {
             )
         }
 
-        // Whether the sound recorded then was written down.
+        // Whether the sound recorded then was transcribed: while a sound is recorded, its
+        // last minute or so is not yet.
         let states = Set(moment.sounds.map(\.textState))
         speechNote = if states.contains(.notRead) {
-            "Not written down yet"
+            "Not transcribed yet"
         } else if states.contains(.unreadable) {
-            "Could not be written down"
+            "Could not be transcribed"
         } else {
             nil
         }

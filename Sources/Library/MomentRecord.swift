@@ -32,7 +32,7 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     struct Sound: Sendable, Equatable {
         let id: Int64
         let interval: DateInterval
-        /// Whether what was said in it was written down, waits to be, or could not be.
+        /// Whether what it holds at the moment was transcribed, waits to be, or could not be.
         let textState: TextState
     }
 

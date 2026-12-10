@@ -452,6 +452,23 @@ actor Library {
         ALTER TABLE span ADD COLUMN uuid BLOB;
         CREATE UNIQUE INDEX span_uuid ON span(uuid);
         """,
+        // Speech is kept under its provenance, the files and the code that wrote it down.
+        // Nothing records which files wrote the speech here, so its value keeps the model's
+        // identifier, and its sounds are transcribed again (`prepareSpeech`). A sound is
+        // transcribed one window at a time, while it is still being recorded, and each window
+        // of a track transcribed or given up is a row: where a sound has been transcribed to.
+        """
+        UPDATE span SET value = json_remove(json_set(value, '$.provenance', json_extract(value, '$.model')), '$.model')
+        WHERE kind = 'speech';
+        CREATE TABLE soundWindow (
+            soundID INTEGER NOT NULL REFERENCES sound(id) ON DELETE CASCADE,
+            track TEXT NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            textState INTEGER NOT NULL,
+            PRIMARY KEY (soundID, track, start)
+        ) WITHOUT ROWID;
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -725,7 +742,7 @@ actor Library {
         }.first ?? (0, 0)
     }
 
-    /// How many complete sounds there are, and how many of them were written down or found
+    /// How many complete sounds there are, and how many of them were transcribed or found
     /// to hold nothing that could be.
     func speechProgress() throws -> (read: Int, total: Int) {
         try database.query(
@@ -1535,35 +1552,79 @@ actor Library {
         }
     }
 
-    /// The oldest complete sounds in which nobody has looked for speech yet.
-    func soundsAwaitingText(limit: Int) throws -> [SoundRecord] {
+    /// The oldest sounds not yet transcribed to their end, whether complete or still being
+    /// recorded, from the one after `after` on.
+    func soundsAwaitingText(after: Int64 = 0, limit: Int) throws -> [SoundRecord] {
         try database.query(
-            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND endDate IS NOT NULL ORDER BY id LIMIT ?",
-            [limit]
-        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.date(3)) }
+            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id > ? ORDER BY id LIMIT ?", [after, limit]
+        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
     }
 
-    /// Notes that a sound was read, or that reading it was given up.
+    /// Where each track of a sound has been transcribed to, in samples from its start: the
+    /// end of its last window.
+    func transcribedEnds(ofSound soundID: Int64) throws -> [SoundTrack: Int] {
+        var ends: [SoundTrack: Int] = [:]
+        try database.query("SELECT track, MAX(end) FROM soundWindow WHERE soundID = ? GROUP BY track", [soundID]) {
+            (SoundTrack(rawValue: $0.text(0)), Int($0.integer(1)))
+        }.forEach { track, end in
+            if let track { ends[track] = end }
+        }
+        return ends
+    }
+
+    /// Notes that a sound was transcribed to its end, or that its file cannot be read.
     func setTextState(_ state: TextState, forSound soundID: Int64) throws {
         try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
     }
 
-    /// Stores what was said in a sound, each stretch as a span of the activity log that
-    /// names its reading, and notes how the sound was read. Speech stored for the sound
-    /// before is replaced. Nothing is stored for a sound that was deleted meanwhile.
-    /// Statements write the kind `speech` out, so that the index of speech by sound applies.
-    func setSpeech(
-        _ speech: [HeardSpeech], forSound soundID: Int64, deviceID: Int64, model: String, source: String, state: TextState
-    ) throws {
+    /// Makes the stored speech that which `provenance` writes: every sound waits to be
+    /// transcribed again from its start. What was transcribed before stays until the window
+    /// it was said in is transcribed again.
+    func prepareSpeech(for provenance: Provenance) throws {
+        let name = provenance.description
+        let current = try database.query("SELECT value FROM property WHERE name = 'speechProvenance'") { $0.text(0) }.first
+        guard current != name else { return }
         try database.transaction {
-            guard try !database.query("SELECT 1 FROM sound WHERE id = ?", [soundID], map: { _ in true }).isEmpty else { return }
+            try database.run("DELETE FROM soundWindow")
+            try database.run("UPDATE sound SET textState = ? WHERE textState != ?", TextState.notRead.rawValue, TextState.notRead.rawValue)
+            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('speechProvenance', ?)", name)
+        }
+    }
+
+    /// Stores what was said in one window of a track of a sound, each stretch as a span of the
+    /// activity log that names its reading, and notes that the window was transcribed, or
+    /// given up when `state` is `unreadable`. Speech stored before for the track and said within
+    /// the window is replaced. Nothing is stored for a sound that was deleted meanwhile, nor
+    /// speech that other files or code wrote than the library's speech is now from
+    /// (`prepareSpeech`). Returns whether the speech was stored.
+    /// Statements write the kind `speech` out, so that the index of speech by sound applies.
+    @discardableResult
+    func setSpeech(
+        _ speech: [HeardSpeech], in window: TranscribedWindow, of sound: SoundRecord, deviceID: Int64, provenance: Provenance,
+        source: String
+    ) throws -> Bool {
+        try database.transaction {
+            guard try isCurrent(provenance, forSound: sound.id) else { return false }
+            let rate = Double(SoundTrack.sampleRate)
+            let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound) / rate)
+            let end = sound.startDate.addingTimeInterval(Double(window.range.upperBound) / rate)
             let replaced = try database.query(
-                "SELECT COUNT(*) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", [soundID]
+                """
+                SELECT COUNT(*) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ?
+                    AND startDate >= ? AND startDate < ?
+                """,
+                [sound.id, window.track.rawValue, start, end]
             ) { $0.integer(0) }.first ?? 0
-            try database.run("DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", soundID)
+            try database.run(
+                """
+                DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ?
+                    AND startDate >= ? AND startDate < ?
+                """,
+                sound.id, window.track.rawValue, start, end
+            )
             for heard in speech {
                 let readingID = try Self.store(TextReading(speech: heard.text), in: database)
-                let value = SpeechValue(reading: readingID, sound: soundID, model: model)
+                let value = SpeechValue(reading: readingID, sound: sound.id, provenance: provenance.description, echoCanceller: heard.echoCanceller)
                 try database.run(
                     """
                     INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
@@ -1573,9 +1634,31 @@ actor Library {
                     StateReading.encoded(value), source, UUID()
                 )
             }
-            try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
+            try database.run(
+                "INSERT OR REPLACE INTO soundWindow (soundID, track, start, end, textState) VALUES (?, ?, ?, ?, ?)",
+                sound.id, window.track.rawValue, window.range.lowerBound, window.range.upperBound, window.state.rawValue
+            )
             if replaced > 0 { try deleteOrphanedRows() }
+            return true
         }
+    }
+
+    /// Notes that every window of a complete sound was transcribed, unless the library's
+    /// speech is now from other files or code than `provenance`. Returns whether it was noted.
+    @discardableResult
+    func finishSpeech(forSound soundID: Int64, provenance: Provenance) throws -> Bool {
+        try database.transaction {
+            guard try isCurrent(provenance, forSound: soundID) else { return false }
+            try database.run("UPDATE sound SET textState = ? WHERE id = ?", TextState.read.rawValue, soundID)
+            return true
+        }
+    }
+
+    /// Whether the sound is still there and the library's speech is from `provenance`.
+    private func isCurrent(_ provenance: Provenance, forSound soundID: Int64) throws -> Bool {
+        try !database.query("SELECT 1 FROM sound WHERE id = ?", [soundID], map: { _ in true }).isEmpty
+            && database.query("SELECT value FROM property WHERE name = 'speechProvenance'", map: { $0.text(0) }).first
+                == provenance.description
     }
 
     // MARK: Activity log
@@ -1833,10 +1916,12 @@ actor Library {
             "SELECT id, startDate, endDate, textState FROM sound WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?) ORDER BY startDate",
             [date, date]
         ) { row in
-            let start = row.date(1)
-            return MomentRecord.Sound(
-                id: row.integer(0), interval: DateInterval(start: start, end: max(start, row.isNull(2) ? date : row.date(2))),
-                textState: TextState(rawValue: row.integer(3)) ?? .notRead
+            (id: row.integer(0), start: row.date(1), end: row.isNull(2) ? nil : row.date(2) as Date?,
+             state: TextState(rawValue: row.integer(3)) ?? .notRead)
+        }.map { sound in
+            MomentRecord.Sound(
+                id: sound.id, interval: DateInterval(start: sound.start, end: max(sound.start, sound.end ?? date)),
+                textState: try speechState(ofSound: sound.id, state: sound.state, at: Int(date.timeIntervalSince(sound.start) * Double(SoundTrack.sampleRate)))
             )
         }
         let speech = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.speechKind]).compactMap { span in
@@ -1857,6 +1942,18 @@ actor Library {
             events: try events(from: surroundings.start, to: surroundings.end),
             stars: try starDates(from: surroundings.start, to: surroundings.end)
         )
+    }
+
+    /// Whether what a sound holds at `position`, in samples from its start, was transcribed:
+    /// by the windows of both tracks there, or by the sound's own state where a track has no
+    /// window there.
+    private func speechState(ofSound soundID: Int64, state: TextState, at position: Int) throws -> TextState {
+        guard state != .unreadable else { return .unreadable }
+        let windows = try database.query(
+            "SELECT track, textState FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
+        ) { ($0.text(0), TextState(rawValue: $0.integer(1)) ?? .notRead) }
+        if windows.contains(where: { $0.1 == .unreadable }) { return .unreadable }
+        return Set(windows.map(\.0)).count == SoundTrack.allCases.count ? .read : state
     }
 
     // MARK: Deleting

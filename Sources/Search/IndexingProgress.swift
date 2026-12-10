@@ -23,7 +23,7 @@ nonisolated struct IndexingProgress: Sendable, Equatable {
 
     /// Frames read for their text.
     var text: Count
-    /// Complete recordings of sound written down.
+    /// Complete recordings of sound transcribed.
     var speech: Stage
     /// Passages of text in the index of words.
     var words: Count

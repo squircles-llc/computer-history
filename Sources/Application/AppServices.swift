@@ -94,7 +94,16 @@ final class AppServices {
         )))
         transcriptionModel = ModelStore(
             package: TranscriptionModel.package, location: library.location,
-            onInstalled: { speechIndexer.setModel($0) }, onDeleted: { speechIndexer.setModel(nil) }
+            onInstalled: { directory in
+                do {
+                    let provenance = try await TranscriptionModel.provenance(in: directory)
+                    try await library.prepareSpeech(for: provenance)
+                    speechIndexer.setModel((directory, provenance))
+                } catch {
+                    logger.error("Could not prepare the speech for the installed transcription model: \(error.localizedDescription)")
+                }
+            },
+            onDeleted: { speechIndexer.setModel(nil) }
         )
     }
 }

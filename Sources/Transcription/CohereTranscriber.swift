@@ -2,7 +2,7 @@ import CoreML
 import FluidAudio
 import Foundation
 
-/// Writes down speech with Cohere Transcribe 2 Nano, run on the Neural Engine through
+/// Transcribes speech with Cohere Transcribe 2 Nano, run on the Neural Engine through
 /// FluidAudio. The model finds the language by itself, among the fourteen it knows. It
 /// decodes as the model is published: greedy, with no penalty on repeated words, and each
 /// window stops at the model's own token budget. The model's word time heads then time each

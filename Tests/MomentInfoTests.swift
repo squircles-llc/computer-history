@@ -84,9 +84,9 @@ import Testing
         let sound = try await library.beginSound(at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        try await library.setSpeech(
+        try await library.storeTestSpeech(
             [HeardSpeech(track: .microphone, startDate: date(96), endDate: date(103), text: "Let's ship the timeline fix today.")],
-            forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read
+            forSound: sound.id, deviceID: deviceID
         )
         try await library.insert(span(
             SoundStateSource.recordedMicrophoneKind, from: 80, to: nil, identifier: "BuiltInMicrophoneDevice",
@@ -602,12 +602,12 @@ import Testing
         let sound = try await library.beginSound(at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        try await library.setSpeech(
+        try await library.storeTestSpeech(
             [
                 HeardSpeech(track: .microphone, startDate: date(99), endDate: date(101), text: "Now."),
                 HeardSpeech(track: .microphone, startDate: date(90), endDate: date(95), text: long),
             ],
-            forSound: sound.id, deviceID: deviceID, model: "test", source: "test", state: .read
+            forSound: sound.id, deviceID: deviceID
         )
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
