@@ -96,13 +96,40 @@ import Testing
 
     /// A transcriber that answers from a script, to test the order of the work without models.
     private struct ScriptedTranscriber: Transcriber {
-        let texts: @Sendable (Int) -> String
-        func transcribe(_ samples: [Float]) async throws -> String {
-            texts(samples.count)
+        let transcripts: @Sendable (Int) -> Transcript
+        func transcribe(_ samples: [Float]) async throws -> Transcript {
+            transcripts(samples.count)
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func theIndexerWritesDownEachTrackInItsWindows() async throws {
+    @Test func eachSentenceIsPlacedAtItsWords() {
+        let english = Transcript(
+            text: "Words from the microphone. And more, said slowly.",
+            words: [
+                .init(text: "Words", start: 0.2, end: 0.5), .init(text: "from", start: 0.5, end: 0.7),
+                .init(text: "the", start: 0.7, end: 0.8), .init(text: "microphone.", start: 0.8, end: 1.8),
+                .init(text: "And", start: 3.1, end: 3.2), .init(text: "more,", start: 3.2, end: 3.5),
+                .init(text: "said", start: 3.5, end: 3.6), .init(text: "slowly.", start: 3.6, end: 3.9),
+            ]
+        )
+        #expect(english.sentences == [
+            .init(text: "Words from the microphone.", time: 0.2...1.8), .init(text: "And more, said slowly.", time: 3.1...3.9),
+        ])
+        // Without spaces, each word is a piece of the text; a sentence with no timed word has no time.
+        let chinese = Transcript(
+            text: "会议改到星期四。好的。我们再谈。",
+            words: [
+                .init(text: "会议", start: 1, end: 1.4), .init(text: "改到", start: 1.4, end: 1.8), .init(text: "星期四", start: 1.8, end: 2.5),
+                .init(text: "我们", start: 6, end: 6.3), .init(text: "再谈", start: 6.3, end: 6.9),
+            ]
+        )
+        #expect(chinese.sentences == [
+            .init(text: "会议改到星期四。", time: 1...2.5), .init(text: "好的。", time: nil), .init(text: "我们再谈。", time: 6...6.9),
+        ])
+        #expect(Transcript(text: "", words: []).sentences.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theIndexerWritesDownEachSentenceAtItsWords() async throws {
         let (library, location) = try makeLibrary()
         let rate = SoundTrack.sampleRate
         func record(_ seconds: [Bool], track: SoundTrack) async throws {
@@ -117,30 +144,43 @@ import Testing
         // Two loud seconds, a pause and one more: one window, since all of it fits one. The
         // other track holds only zeros, after the file's encoding too, and is not read.
         try await record([true, true, false, true], track: .microphone)
-        // A sound on the other track, whose text is kept as the model writes it, repeats too.
+        // A sound on the other track. Its text is kept as the model writes it, repeats too, and
+        // with no word timed it is placed over its whole window.
         try await record([false, true], track: .system)
-        let loop = String(repeating: "la la la ", count: 30)
-        let transcriber = ScriptedTranscriber { count in
-            count > rate * 2 ? "Words from the microphone." : loop
-        }
+        let microphone = Transcript(
+            text: "Words from the microphone. And more.",
+            words: [
+                .init(text: "Words", start: 0.2, end: 0.5), .init(text: "from", start: 0.5, end: 0.7),
+                .init(text: "the", start: 0.7, end: 0.8), .init(text: "microphone.", start: 0.8, end: 1.8),
+                .init(text: "And", start: 3.1, end: 3.4), .init(text: "more.", start: 3.4, end: 3.9),
+            ]
+        )
+        let system = Transcript(text: String(repeating: "la la la ", count: 30), words: [])
+        let transcriber = ScriptedTranscriber { count in count > rate * 2 ? microphone : system }
         let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in transcriber }
         indexer.setModel(location.directory)
         await indexer.drain()
 
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
-        #expect(spans.count == 2)
-        for (track, seconds) in [(SoundTrack.microphone, 4.0), (.system, 2.0)] {
-            let span = try #require(spans.first { $0.identifier == track.rawValue })
-            #expect(abs(span.startDate.timeIntervalSince(start)) < 0.1)
-            #expect(abs((span.endDate ?? start).timeIntervalSince(start) - seconds) < 0.1)
+        let placed = spans.map {
+            ($0.identifier ?? "", $0.startDate.timeIntervalSince(start), ($0.endDate ?? start).timeIntervalSince(start))
+        }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+        let expected = [
+            (SoundTrack.microphone.rawValue, 0.2, 1.8), (SoundTrack.microphone.rawValue, 3.1, 3.9), (SoundTrack.system.rawValue, 0, 2),
+        ].sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+        #expect(placed.count == expected.count)
+        for (span, wanted) in zip(placed, expected) {
+            #expect(span.0 == wanted.0)
+            #expect(abs(span.1 - wanted.1) < 0.01 && abs(span.2 - wanted.2) < 0.01)
         }
     }
 
     /// Runs the real models over a manifest of test recordings, through the app's own path:
     /// each recording is encoded as the recorder stores it, read back, cut into the model's
     /// windows and written down. Each line of the manifest names a WAV file (`path`) and an
-    /// `id`; each line of the output gives the `id`, the `text` and the seconds `taken`.
+    /// `id`; each line of the output gives the `id`, the `text`, the `words` with their times
+    /// in seconds from the recording's start, and the seconds `taken`.
     /// Set `TEST_RUNNER_TRANSCRIPTION_MODEL_DIRECTORY` to the folder that holds the models,
     /// `TEST_RUNNER_TRANSCRIPTION_MANIFEST` and `TEST_RUNNER_TRANSCRIPTION_OUTPUT`; the
     /// models and recordings are too large to keep with the tests.
@@ -172,7 +212,11 @@ import Testing
             let result: [String: Any] = [
                 "id": id, "set": item["set"] ?? "", "seconds": item["seconds"] ?? 0, "complete": isComplete,
                 "taken": Double(taken.components.seconds) + Double(taken.components.attoseconds) / 1e18,
-                "text": windows.map(\.text).joined(separator: " "),
+                "text": windows.map(\.transcript.text).joined(separator: " "),
+                "words": windows.flatMap { window, transcript in
+                    let start = Double(window.lowerBound) / Double(SoundTrack.sampleRate)
+                    return transcript.words.map { ["word": $0.text, "start": start + $0.start, "end": start + $0.end] as [String: Any] }
+                },
             ]
             // Each result is written as it comes, so that a long run can be read while it goes.
             try results.write(contentsOf: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) + Data("\n".utf8))

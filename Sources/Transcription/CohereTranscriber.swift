@@ -5,7 +5,9 @@ import Foundation
 /// Writes down speech with Cohere Transcribe 2 Nano, run on the Neural Engine through
 /// FluidAudio. The model finds the language by itself, among the fourteen it knows. It
 /// decodes as the model is published: greedy, with no penalty on repeated words, and each
-/// window stops at the model's own token budget.
+/// window stops at the model's own token budget. The model's word time heads then time each
+/// word: a CTC head aligns the text on the encoder's frames, and a boundary head moves each
+/// word's start and end to the 10 ms frame it prefers, as Cohere's processor does.
 nonisolated final class CohereTranscriber: Transcriber {
     /// Where the encoder and the decoder run. On the Neural Engine the 8-bit encoder takes
     /// about 30 MB and a small part of the energy that the 16-bit encoder takes on the
@@ -13,6 +15,10 @@ nonisolated final class CohereTranscriber: Transcriber {
     /// of a point of error rate. Set here, not left to FluidAudio's default, which can change
     /// between its versions.
     private static let computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+    /// Where the word time heads run. They are 32-bit: on the processor they take about 25 ms
+    /// a window and 90 MB; on the graphics processor as long and about 560 MB; set for the
+    /// Neural Engine, Core ML runs most of them on the processor in pieces, about 4 s a window.
+    private static let alignmentComputeUnits: MLComputeUnits = .cpuOnly
 
     private let pipeline = CoherePipeline()
     private let models: CoherePipeline.LoadedModels
@@ -22,14 +28,17 @@ nonisolated final class CohereTranscriber: Transcriber {
         models = try await CoherePipeline.loadModels(
             encoderDir: directory, decoderDir: directory, vocabDir: directory, model: .transcribe2Nano,
             decoderVariant: .v4, encoderComputeUnits: Self.computeUnits, decoderComputeUnits: Self.computeUnits,
-            wordTimestamps: false
+            wordTimestamps: true, alignmentComputeUnits: Self.alignmentComputeUnits
         )
     }
 
-    func transcribe(_ samples: [Float]) async throws -> String {
+    func transcribe(_ samples: [Float]) async throws -> Transcript {
         let result = try await pipeline.transcribe(
             audio: samples, models: models, language: nil, transcriptMode: .verbatim
         )
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Transcript(
+            text: result.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            words: (result.wordTimings ?? []).map { Transcript.Word(text: $0.word, start: $0.startTime, end: $0.endTime) }
+        )
     }
 }

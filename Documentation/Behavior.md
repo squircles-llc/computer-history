@@ -88,7 +88,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Excluded apps are not in the Mac's sound.
 - Silence is not stored, nor a steady background such as a fan or a hum. A recording begins when either track rises above its background and ends after 30 seconds without; a pause in speech does not cut it.
 - A missing permission leaves the other track recorded, and the menu offers to allow it.
-- What was said is written down in the background, not while recording, and is found by search like any other text. It shows at the moment it was said. It is kept as the model writes it.
+- What was said is written down in the background, not while recording, and is found by search like any other text. Each sentence shows at the moment it was said, from its first word to its last. It is kept as the model writes it.
 - Without the transcription model, sound is recorded and waits to be written down.
 - Deleting recordings deletes the sound of the same time and what was said in it.
 

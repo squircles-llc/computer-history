@@ -11,9 +11,16 @@ nonisolated enum TranscriptionModel {
     static let encoderName = "cohere_encoder_v3.mlmodelc"
     static let decoderName = "cohere_decoder_cache_external_v4.mlmodelc"
     static let vocabularyName = "vocab.json"
+    /// The heads that time the words, and the tokenizer that spells the text for them.
+    static let alignmentHeadName = "cohere_alignment_head.mlmodelc"
+    static let alignmentTokenizerName = "alignment_tokenizer.json"
 
     /// The models as files on disk. No source publishes them in the form the app takes.
     static var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: [encoderName, decoderName, vocabularyName], download: nil)
+        ModelPackage(
+            identifier: identifier,
+            productNames: [encoderName, decoderName, vocabularyName, alignmentHeadName, alignmentTokenizerName],
+            download: nil
+        )
     }
 }

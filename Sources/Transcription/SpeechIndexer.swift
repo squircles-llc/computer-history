@@ -7,8 +7,8 @@ import OSLog
 /// It runs apart from capture: sound is recorded whether or not this keeps up, and a sound
 /// waits until it is read. Each track of a sound is cut into the windows the model reads
 /// (`TranscriptionWindows`), and the model writes each one down, within a time limit. The
-/// text is kept as the model writes it. The model is loaded while there is work, and let go
-/// of a while after it is done.
+/// text is kept as the model writes it, one sentence at a time, each placed at its words. The
+/// model is loaded while there is work, and let go of a while after it is done.
 actor SpeechIndexer {
     typealias TranscriberLoader = @Sendable (URL) async throws -> any Transcriber
 
@@ -148,11 +148,18 @@ actor SpeechIndexer {
     ) async -> ([HeardSpeech], Bool) {
         let rate = Double(SoundTrack.sampleRate)
         let (windows, isComplete) = await Self.transcribe(samples, with: transcriber, on: clock)
-        let heard = windows.map { window, text in
-            HeardSpeech(
-                track: track, startDate: startDate.addingTimeInterval(Double(window.lowerBound) / rate),
-                endDate: startDate.addingTimeInterval(Double(window.upperBound) / rate), text: text
-            )
+        let heard = windows.flatMap { window, transcript in
+            let windowStart = Double(window.lowerBound) / rate
+            // A sentence none of whose words was timed is placed over its whole window, the
+            // most that is known of when it was said.
+            let windowTime = 0...(Double(window.count) / rate)
+            return transcript.sentences.map { sentence in
+                let time = sentence.time ?? windowTime
+                return HeardSpeech(
+                    track: track, startDate: startDate.addingTimeInterval(windowStart + time.lowerBound),
+                    endDate: startDate.addingTimeInterval(windowStart + time.upperBound), text: sentence.text
+                )
+            }
         }
         return (heard, isComplete)
     }
@@ -161,16 +168,16 @@ actor SpeechIndexer {
     /// every window was read. `clock` measures the time limit of a window.
     nonisolated static func transcribe(
         _ samples: [Float], with transcriber: any Transcriber, on clock: any Clock<Duration> = ContinuousClock()
-    ) async -> (windows: [(range: Range<Int>, text: String)], isComplete: Bool) {
-        var written: [(range: Range<Int>, text: String)] = []
+    ) async -> (windows: [(range: Range<Int>, transcript: Transcript)], isComplete: Bool) {
+        var written: [(range: Range<Int>, transcript: Transcript)] = []
         var isComplete = true
         for window in TranscriptionWindows.windows(of: samples) {
             let audio = Array(samples[window])
             do {
-                let text = try await TimeLimit.run(windowTimeLimit, on: clock) {
+                let transcript = try await TimeLimit.run(windowTimeLimit, on: clock) {
                     try await transcriber.transcribe(audio)
                 }
-                if !text.isEmpty { written.append((window, text)) }
+                if !transcript.text.isEmpty { written.append((window, transcript)) }
             } catch {
                 Self.logger.notice("A window of sound was not written down: \(String(describing: error))")
                 isComplete = false
