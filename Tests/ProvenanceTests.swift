@@ -72,4 +72,27 @@ struct ProvenanceTests {
             #expect(folders == [new.description])
         }
     }
+
+    /// The passages found without a vector when all are compared are catch-up: they wait for the system to have them
+    /// done, and are not made with the live work.
+    @Test(.timeLimit(.minutes(1))) func passagesFoundWithoutAVectorWaitForCatchUp() async throws {
+        let model = try makeModel()
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        for id in 1...2 {
+            try await library.insert(FrameRecord(id: Int64(id), date: start.addingTimeInterval(Double(id)), chunkID: 1, chunkIndex: id - 1, windowSpanID: nil))
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "Frame \(id)")]), forFrame: Int64(id))
+        }
+        let index = SemanticIndex(library: library)
+        await index.setModel(.standard, installed: (model, try await EmbeddingModel.standard.provenance(in: model)))
+        #expect(try await index.stage() == .checking)
+        // The live pass compares, finds both without a vector, and leaves them: the model of this test cannot be
+        // loaded, so making a vector would have ended the pass before the count.
+        await index.indexRecent()
+        #expect(try await index.stage() == .counted(.init(done: 0, total: 2)))
+        // Catch-up stops before a passage when the system asks, and says that passages still wait.
+        #expect(await index.indexWaiting(shouldDefer: { true }) == false)
+        #expect(try await index.stage() == .counted(.init(done: 0, total: 2)))
+    }
 }

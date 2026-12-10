@@ -1,7 +1,8 @@
 import Foundation
 
 /// Has the catch-up work done, at times the system chooses: the frames whose text or pictures
-/// wait, and the windows of sound that wait to be transcribed.
+/// wait, the passages that wait for a vector, and the windows of sound that wait to be
+/// transcribed.
 ///
 /// Work waits when it was skipped because capture outran the indexers, when it failed while
 /// the Mac was busy, and when new models or new code make what is stored again: then all of

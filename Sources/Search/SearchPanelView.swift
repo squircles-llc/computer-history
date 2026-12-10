@@ -465,7 +465,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.prepareForQueries() }
         Task(priority: .userInitiated) { [pictureSearch] in await pictureSearch.prepare() }
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
-        Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexPending() }
+        Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexRecent() }
         Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
     }
 

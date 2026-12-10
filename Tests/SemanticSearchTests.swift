@@ -97,4 +97,31 @@ struct SemanticSearchTests {
         let plane = store.nearest(to: try await queryEmbedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
         #expect(plane.first?.passageID == 9)
     }
+
+    /// With the real model (see above): the passages found without a vector are made as catch-up, at the priority
+    /// it is asked at, and a passage recorded afterwards by the live pass.
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
+    func vectorsAreMadeAsCatchUpAndAsLiveWork() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
+        let (library, _) = try await makeLibrary()
+        let index = SemanticIndex(library: library)
+        await index.setModel(.standard, installed: (directory, try await EmbeddingModel.standard.provenance(in: directory)))
+        await index.indexRecent()
+        let total = try await library.passageCount(after: 0)
+        #expect(try await index.stage() == .counted(.init(done: 0, total: total)))
+        let isDone = await Task(priority: .background) { await index.indexWaiting(shouldDefer: { false }) }.value
+        #expect(isDone)
+        #expect(try await index.stage() == .counted(.init(done: total, total: total)))
+        #expect(try await index.related(to: "money to spend", limit: 3).isEmpty == false)
+
+        let date = start.addingTimeInterval(4 * 3600)
+        try await library.insert(FrameRecord(id: 4, date: date, chunkID: 1, chunkIndex: 4, windowSpanID: nil))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "A recipe for sourdough bread")]), forFrame: 4)
+        await index.indexRecent()
+        let grown = try await library.passageCount(after: 0)
+        #expect(grown > total)
+        #expect(try await index.stage() == .counted(.init(done: grown, total: grown)))
+        // Nothing waits any more.
+        #expect(await index.indexWaiting(shouldDefer: { false }))
+    }
 }

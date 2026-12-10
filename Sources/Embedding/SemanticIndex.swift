@@ -12,6 +12,13 @@ import OSLog
 /// The store is their only record; the library says which passages there are. A passage
 /// without a vector gets one, and a vector without a passage goes. A passage longer than
 /// the model reads at once has a vector for each window of it.
+///
+/// Passages get their vectors in two ways. Those recorded since the vectors were last
+/// compared with the library are live work: `indexRecent` makes their vectors as it is asked,
+/// every few minutes and when search opens. Those found without a vector when every passage
+/// is compared (at launch, after a deletion, and all of them after a change of model or code)
+/// are catch-up: `indexWaiting` makes theirs when the system has the catch-up done
+/// (`WaitingWork`), at background priority, and stops when the system asks.
 actor SemanticIndex {
     private static let batchSize = 32
     private static let identifierPageSize = 100_000
@@ -26,14 +33,19 @@ actor SemanticIndex {
     /// any load. A query has an embedder of its own, so it never waits for a passage.
     private var queryEmbedder: TextEmbedder?
     private var store: VectorStore?
-    /// The passages that have no vector yet, the newest first.
+    /// The passages found without a vector when every passage was compared, the newest first.
     private var waiting: [Int64] = []
+    /// The passages recorded since the passages were last compared, the newest first.
+    private var recent: [Int64] = []
+    /// The passages whose vectors are being made now, so that the two ways never take the same.
+    private var inWork: Set<Int64> = []
     /// What the store was last compared with: the newest passage seen, and how many times
     /// passages had been deleted. `nil` until every passage was compared.
     private var compared: WordIndex.Marks?
     /// Whether every row was checked against its checksum since the store was opened.
     private var isVerified = false
-    private var isIndexing = false
+    private var isIndexingRecent = false
+    private var isIndexingWaiting = false
     private let logger = Logger(subsystem: "Embedding", category: "SemanticIndex")
     private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
@@ -82,6 +94,7 @@ actor SemanticIndex {
 
     private func forget() {
         waiting = []
+        recent = []
         compared = nil
         isVerified = false
     }
@@ -118,53 +131,87 @@ actor SemanticIndex {
     }
 
     /// How many of the library's passages have a vector. Unknown until the passages were
-    /// compared with the vectors, which the first pass of `indexPending` does; passages
+    /// compared with the vectors, which the first pass of `indexRecent` does; passages
     /// that came after that comparison have none yet.
     func stage() async throws -> IndexingProgress.Stage {
         guard passageEmbedder != nil, store != nil else { return .needsModel }
         guard let compared else { return .checking }
         let total = try await library.passageCount(after: 0)
         let newer = try await library.passageCount(after: compared.lastIdentifier)
-        return .counted(.init(done: max(total - waiting.count - newer, 0), total: total))
+        return .counted(.init(done: max(total - waiting.count - recent.count - newer, 0), total: total))
     }
 
-    /// Makes a vector for each passage that has none, newest first, until none are left,
-    /// and removes the vectors of passages that are gone.
-    func indexPending() async {
-        guard let passageEmbedder, let store, !isIndexing else { return }
-        isIndexing = true
-        defer { isIndexing = false }
+    /// Makes a vector for each passage recorded since the vectors were last compared with the
+    /// library, newest first, and removes the vectors of passages that are gone. The first
+    /// pass, and the first after passages were deleted, compares every passage: those it finds
+    /// without a vector wait for `indexWaiting`.
+    func indexRecent() async {
+        guard let passageEmbedder, let store, !isIndexingRecent else { return }
+        isIndexingRecent = true
+        defer { isIndexingRecent = false }
         do {
-            if !isVerified || store.hasDamage {
-                let removed = try store.verify()
-                if removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
-                isVerified = true
-                compared = nil
-            }
             try await compare(store)
-            while self.passageEmbedder === passageEmbedder, self.store === store, !waiting.isEmpty {
-                let batch = Array(waiting.prefix(Self.batchSize))
-                // A passage deleted since it was listed is not among those returned.
-                let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
-                var rows: [(passageID: Int64, vector: Data)] = []
-                for passage in passages {
-                    for vector in try await passageEmbedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
-                }
-                guard self.store === store else { return }
-                try store.append(rows)
-                let done = Set(batch)
-                waiting.removeAll(where: done.contains)
-            }
+            try await makeVectors(for: .recent, with: passageEmbedder, in: store) { false }
         } catch {
             logger.error("Indexing stopped: \(String(describing: error))")
         }
     }
 
+    /// Makes a vector for each passage that waits for one, newest first, until none is left
+    /// or `shouldDefer` says to stop. Returns whether none is left.
+    func indexWaiting(shouldDefer: @Sendable () -> Bool) async -> Bool {
+        // Without a model nothing waits for it.
+        guard let passageEmbedder, let store else { return true }
+        guard !isIndexingWaiting else { return false }
+        isIndexingWaiting = true
+        defer { isIndexingWaiting = false }
+        do {
+            try await compare(store)
+            try await makeVectors(for: .waiting, with: passageEmbedder, in: store, shouldStop: shouldDefer)
+            return waiting.isEmpty
+        } catch {
+            logger.error("Indexing stopped: \(String(describing: error))")
+            return false
+        }
+    }
+
+    private enum List {
+        case recent, waiting
+    }
+
+    private func makeVectors(for list: List, with passageEmbedder: TextEmbedder, in store: VectorStore, shouldStop: @Sendable () -> Bool) async throws {
+        while self.passageEmbedder === passageEmbedder, self.store === store, !shouldStop() {
+            let batch = Array((list == .recent ? recent : waiting).lazy.filter { !self.inWork.contains($0) }.prefix(Self.batchSize))
+            guard !batch.isEmpty else { return }
+            inWork.formUnion(batch)
+            defer { inWork.subtract(batch) }
+            // A passage deleted since it was listed is not among those returned.
+            let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
+            var rows: [(passageID: Int64, vector: Data)] = []
+            for passage in passages {
+                for vector in try await passageEmbedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
+            }
+            guard self.store === store else { return }
+            try store.append(rows)
+            let done = Set(batch)
+            recent.removeAll(where: done.contains)
+            waiting.removeAll(where: done.contains)
+        }
+    }
+
     /// Finds the passages that have no vector, and removes the vectors whose passage is gone.
     ///
-    /// Every passage is compared at first use and after passages were deleted. Otherwise
-    /// only the passages that came since the last time are new.
+    /// Every passage is compared at first use and after passages were deleted: those without a
+    /// vector wait. Otherwise only the passages that came since the last time are new: those
+    /// are recent. Both ways of indexing compare, and their comparisons may overlap, so each
+    /// keeps only what the other has not kept yet.
     private func compare(_ store: VectorStore) async throws {
+        if !isVerified || store.hasDamage {
+            let removed = try store.verify()
+            if removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
+            isVerified = true
+            compared = nil
+        }
         let marks = try await library.passageMarks()
         let isComplete = compared?.removalCount != marks.removalCount
         var existing: [Int64] = []
@@ -181,10 +228,13 @@ actor SemanticIndex {
             let (missing, extra) = Self.differences(between: existing, and: held)
             try store.remove(passageIDs: Set(extra))
             waiting = missing.reversed()
+            recent = []
         } else {
-            waiting = existing.reversed() + waiting
+            // Another comparison may have finished while this one read the library.
+            let seen = compared?.lastIdentifier ?? 0
+            recent = existing.filter { $0 > seen }.reversed() + recent
         }
-        compared = WordIndex.Marks(lastIdentifier: max(last, marks.lastIdentifier), removalCount: marks.removalCount)
+        compared = WordIndex.Marks(lastIdentifier: max(last, marks.lastIdentifier, compared?.lastIdentifier ?? 0), removalCount: marks.removalCount)
     }
 
     /// What each of two ascending lists holds that the other does not.
