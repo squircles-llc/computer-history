@@ -68,13 +68,23 @@ struct SemanticSearchTests {
         let folder = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
         let index = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
         for (offset, passage) in passages.enumerated() {
-            let vector = try await embedder.embed(passage, as: .passage)
-            #expect(vector.count == EmbeddingModel.dimension)
-            try index.append([(Int64(offset + 1), VectorStore.quantized(vector))])
+            let vectors = try await embedder.embed(passage: passage)
+            #expect(vectors.count == 1 && vectors[0].count == EmbeddingModel.dimension)
+            try index.append([(Int64(offset + 1), VectorStore.quantized(vectors[0]))])
         }
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
-            let hits = index.nearest(to: try await embedder.embed(query, as: .query), minimumScore: 0, margin: 2, limit: 3)
+            let hits = index.nearest(to: try await embedder.embed(query: query), minimumScore: 0, margin: 2, limit: 3)
             #expect(hits.first?.passageID == Int64(expected), "\(query): \(hits)")
         }
+        // A passage longer than the model reads at once is read in windows, and what stands
+        // at its end is found as well as what stands at its start.
+        let filler = String(repeating: "天气预报说明天会下雨，请记得带伞。", count: 60)
+        let long = "关于酸面包的做法：每天喂两次酵种。" + filler + "从里斯本出发的航班在中午起飞，座位是十四C。"
+        let windows = try await embedder.embed(passage: long)
+        #expect(windows.count > 1)
+        let store = try VectorStore(directory: folder.appending(path: "long"), dimension: EmbeddingModel.dimension)
+        try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler)[0]))])
+        let plane = store.nearest(to: try await embedder.embed(query: "when does my plane leave Lisbon"), minimumScore: 0, margin: 2, limit: 2)
+        #expect(plane.first?.passageID == 9)
     }
 }

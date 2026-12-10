@@ -106,6 +106,39 @@ struct VectorStoreTests {
         #expect(store.nearest(to: vector(axis: 2), minimumScore: 0.5, margin: 1, limit: 10).isEmpty)
     }
 
+    @Test func aPassageWithSeveralRowsCountsOnceAtItsBestRow() throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func vector(axis: Int) -> [Float] {
+            var values = [Float](repeating: 0, count: 8)
+            values[axis] = 1
+            return values
+        }
+        let store = try VectorStore(directory: folder, dimension: 8)
+        // Passage 1 is long: its windows are about different things.
+        try store.append([(1, VectorStore.quantized(vector(axis: 0))), (1, VectorStore.quantized(vector(axis: 3))), (2, VectorStore.quantized(vector(axis: 3)))])
+        #expect(store.passageIDs == [1, 2])
+        let hits = store.nearest(to: vector(axis: 0), minimumScore: -1, margin: 2, limit: 10)
+        #expect(hits.map(\.passageID) == [1, 2])
+        #expect(abs(hits[0].score - 1) < 0.01)
+        #expect(store.nearest(to: vector(axis: 3), minimumScore: -1, margin: 2, limit: 10).map(\.passageID) == [2, 1])
+        // The first pass keeps enough rows for the nearest passages however many rows one has.
+        func tilted(_ tilt: Float) -> Data {
+            var values = [Float](repeating: 0, count: 8)
+            values[5] = (1 - tilt * tilt).squareRoot()
+            values[6] = tilt
+            return VectorStore.quantized(values)
+        }
+        let narrow = try VectorStore(directory: folder.appending(path: "narrow"), dimension: 8, scanCandidateCount: 2)
+        try narrow.append([(7, tilted(0)), (7, tilted(0.05)), (7, tilted(0.1)), (8, tilted(0.2)), (9, tilted(0.5))])
+        #expect(narrow.nearest(to: vector(axis: 5), minimumScore: -1, margin: 2, limit: 2).map(\.passageID) == [7, 8])
+        // The windows of one passage are not taken for a removal that stopped halfway.
+        #expect(try store.verify() == 0)
+        #expect(store.count == 3)
+        try store.remove(passageIDs: [1])
+        #expect(store.count == 1)
+    }
+
     @Test func vectorsStayAcrossAdditionsRemovalsAndReopening() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
@@ -178,10 +211,12 @@ struct VectorStoreTests {
         try write(try Data(contentsOf: folder.appending(path: "vectors")).suffix(64), to: "vectors", at: 64 * 2)
         try write(try Data(contentsOf: folder.appending(path: "passages")).suffix(16), to: "passages", at: 16 * 2)
         try interrupted.write(to: state, atomically: true, encoding: .utf8)
-        let moved = store.passageIDs.last!
+        // The passage of the last row, which stands in two places now.
+        let moved = try Data(contentsOf: folder.appending(path: "passages")).suffix(16).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
         store = try VectorStore(directory: folder, dimension: 64)
         #expect(store.count == 28)
-        #expect(store.passageIDs.filter { $0 == moved }.count == 1)
+        // Each passage here has one row, so the rows and the passages are as many.
+        #expect(store.passageIDs.contains(moved) && store.passageIDs.count == store.count)
         #expect(missing(from: store) == [3, 12])
         // What is left is whole, and a later opening finds nothing to repair.
         #expect(try VectorStore(directory: folder, dimension: 64).verify() == 0)

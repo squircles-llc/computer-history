@@ -10,7 +10,8 @@ import OSLog
 /// The vectors are in a `VectorStore`, in a folder named by their provenance: the files
 /// and the code that made them.
 /// The store is their only record; the library says which passages there are. A passage
-/// without a vector gets one, and a vector without a passage goes.
+/// without a vector gets one, and a vector without a passage goes. A passage longer than
+/// the model reads at once has a vector for each window of it.
 actor SemanticIndex {
     /// Similarities below this are unrelated text. Queries about nothing in a library still
     /// score up to about 0.7 against it; right answers average 0.76.
@@ -87,7 +88,7 @@ actor SemanticIndex {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let embedder, !text.isEmpty else { return [] }
         do {
-            let query = try await embedder.embed(text, as: .query)
+            let query = try await embedder.embed(query: text)
             return store?.nearest(
                 to: query, minimumScore: Self.minimumScore, margin: Self.scoreMargin, limit: Self.maximumResultCount
             ) ?? []
@@ -128,7 +129,7 @@ actor SemanticIndex {
                 let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
                 var rows: [(passageID: Int64, vector: Data)] = []
                 for passage in passages {
-                    rows.append((passage.id, VectorStore.quantized(try await embedder.embed(passage.text, as: .passage))))
+                    for vector in try await embedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
                 }
                 guard self.store === store else { return }
                 try store.append(rows)

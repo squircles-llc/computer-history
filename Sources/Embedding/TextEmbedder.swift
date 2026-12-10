@@ -7,10 +7,6 @@ import OSLog
 /// The model and its tokenizer take a few hundred megabytes while loaded, so they are
 /// loaded on first use and released after a minute without any.
 actor TextEmbedder {
-    enum Purpose: Sendable {
-        case query, passage
-    }
-
     private struct Loaded {
         let model: MLModel
         let tokenizer: TextTokenizer
@@ -22,10 +18,10 @@ actor TextEmbedder {
 
     /// The version of the code that makes a stored vector from a passage with the model's
     /// files: the prefix (`EmbeddingModel.passagePrefix`), the tokenizer (`TextTokenizer`),
-    /// the tokens around and the length cut here, the normalization here, and the rounding to
-    /// bytes in `VectorStore`. Raise it with any change there that changes a stored vector:
+    /// the tokens around and the windows of a long passage here, the normalization here, and
+    /// the rounding to bytes in `VectorStore`. Raise it with any change there that changes a stored vector:
     /// the vectors are kept under it (`Provenance`), and a new version makes them all again.
-    static let processingVersion = 1
+    static let processingVersion = 2
 
     private static let idleInterval: Duration = .seconds(60)
 
@@ -41,15 +37,46 @@ actor TextEmbedder {
         self.functionName = functionName
     }
 
-    func embed(_ text: String, as purpose: Purpose) throws -> [Float] {
+    /// The vector of a query. A query longer than the model reads at once is read as far as
+    /// it reads.
+    func embed(query text: String) throws -> [Float] {
+        let loaded = try use()
+        return try vector(of: Array(loaded.tokenizer.encode(EmbeddingModel.queryPrefix + text).prefix(loaded.sequenceLength - 2)), in: loaded)
+    }
+
+    /// The vectors of a passage: one when the model reads it at once, and otherwise one for
+    /// each window of the model's length, each window starting half a window after the one
+    /// before (the passage split into overlapping windows and scored by its best, as in
+    /// Dai and Callan, "Deeper Text Understanding for IR with Contextual Neural Language
+    /// Modeling", SIGIR 2019). No part of a passage goes unread.
+    func embed(passage text: String) throws -> [[Float]] {
+        let loaded = try use()
+        let whole = loaded.tokenizer.encode(EmbeddingModel.passagePrefix + text)
+        if whole.count <= loaded.sequenceLength - 2 { return [try vector(of: whole, in: loaded)] }
+        let prefix = loaded.tokenizer.encode(EmbeddingModel.passagePrefix)
+        let tokens = loaded.tokenizer.encode(text)
+        let width = loaded.sequenceLength - 2 - prefix.count
+        var vectors: [[Float]] = []
+        var start = 0
+        while true {
+            vectors.append(try vector(of: prefix + tokens[start..<min(start + width, tokens.count)], in: loaded))
+            if start + width >= tokens.count { return vectors }
+            start += max(1, width / 2)
+        }
+    }
+
+    private func use() throws -> Loaded {
         let loaded = try load()
         useCount += 1
         scheduleRelease(after: useCount)
+        return loaded
+    }
 
-        let prefix = purpose == .query ? EmbeddingModel.queryPrefix : EmbeddingModel.passagePrefix
+    /// The vector of tokens that fit the model, without the tokens that mark the sequence's
+    /// beginning and end.
+    private func vector(of content: [Int32], in loaded: Loaded) throws -> [Float] {
         let length = loaded.sequenceLength
-        let tokens = [TextTokenizer.beginningToken]
-            + loaded.tokenizer.encode(prefix + text).prefix(length - 2) + [TextTokenizer.endToken]
+        let tokens = [TextTokenizer.beginningToken] + content + [TextTokenizer.endToken]
         let shape = [1, NSNumber(value: length)]
         let identifiers = try MLMultiArray(shape: shape, dataType: .int32)
         let mask = try MLMultiArray(shape: shape, dataType: .int32)

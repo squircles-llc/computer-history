@@ -5,8 +5,9 @@ import zlib
 
 /// The vectors of the passages: kept in files of their own and searched where they lie.
 ///
-/// The files are the only record of the vectors. A row is one passage's vector: a unit
-/// vector as signed bytes, each component times 127. Three files hold the rows side by
+/// The files are the only record of the vectors. A row is the vector of one passage, or of
+/// one window of a passage too long for the model to read at once, so a passage may have
+/// several rows: a unit vector as signed bytes, each component times 127. Three files hold the rows side by
 /// side: `vectors` (the bytes), `passages` (whose vector it is, and a checksum of both)
 /// and `bits` (one bit for each component, made from the bytes). A fourth, `state`, says
 /// how many rows count. Rows are written and reach the disk before `state` counts them, and
@@ -111,9 +112,9 @@ nonisolated final class VectorStore {
     /// The most bytes of vectors that a search reads through. A larger store is searched
     /// by its bits first, which are an eighth of the size.
     private let scanBudget: Int
-    /// With the scan of bytes, how many of the nearest rows get the exact score.
+    /// With the scan of bytes, how many of the nearest passages get the exact score.
     private let scanCandidateCount: Int
-    /// With the scan of bits, how many of the nearest rows get the exact score.
+    /// With the scan of bits, how many of the nearest passages get the exact score.
     private let bitCandidateCount: Int
     /// How many rows a thread should have before another thread is worth starting.
     private let rowsPerThread: Int
@@ -121,6 +122,8 @@ nonisolated final class VectorStore {
     private let passages: RowFile
     private let bits: RowFile
     private var state: State
+    /// The most rows that one passage has, once worked out; forgotten at each change.
+    private var mostRowsOfAPassage: Int?
     /// Rows whose checksum did not hold when a search read them.
     private(set) var hasDamage = false
 
@@ -129,8 +132,8 @@ nonisolated final class VectorStore {
     /// Opens the store in `directory`, or begins an empty one there.
     /// - Parameters:
     ///   - scanBudget: The most bytes of vectors that a search reads through.
-    ///   - scanCandidateCount: How many rows the scan of bytes passes on for the exact score.
-    ///   - bitCandidateCount: How many rows the scan of bits passes on for the exact score.
+    ///   - scanCandidateCount: How many passages the scan of bytes passes on for the exact score.
+    ///   - bitCandidateCount: How many passages the scan of bits passes on for the exact score.
     ///   - rowsPerThread: How many rows a thread should have before another is started.
     init(
         directory: URL, dimension: Int, scanBudget: Int = 1 << 30, scanCandidateCount: Int = 200, bitCandidateCount: Int = 20_000,
@@ -172,9 +175,21 @@ nonisolated final class VectorStore {
 
     // MARK: Reading
 
-    /// The passage of each row.
-    var passageIDs: [Int64] {
-        (0..<count).map(passageID(ofRow:))
+    /// The passages that have rows, each once.
+    var passageIDs: Set<Int64> {
+        Set((0..<count).map(passageID(ofRow:)))
+    }
+
+    /// How many rows a first pass passes on so that the rows of the nearest `passageCount`
+    /// passages are among them: a passage's best row has above it only rows of passages
+    /// nearer than it, and each of those has at most the most rows that one passage has.
+    private func rowCount(holdingNearest passageCount: Int) -> Int {
+        if mostRowsOfAPassage == nil {
+            var rows: [Int64: Int] = [:]
+            for row in 0..<count { rows[passageID(ofRow: row), default: 0] += 1 }
+            mostRowsOfAPassage = rows.values.max() ?? 1
+        }
+        return min(count, passageCount * (mostRowsOfAPassage ?? 1))
     }
 
     private func passageID(ofRow row: Int) -> Int64 {
@@ -199,7 +214,8 @@ nonisolated final class VectorStore {
         return Self.checksum(passageID: passageID(ofRow: row), vector: vector) == storedChecksum(ofRow: row)
     }
 
-    /// The passages closest to `query`, best first, each with its similarity.
+    /// The passages closest to `query`, best first, each with its similarity: that of its
+    /// closest row.
     ///
     /// A first pass picks the nearest rows by a cheap measure, and those get the exact
     /// score. While the vectors fit the scan budget the first pass is the dot product of
@@ -242,7 +258,7 @@ nonisolated final class VectorStore {
     private func nearestByDot(to query: [Float]) -> [Int] {
         let rounded = query.map { Int8(max(-127, min(127, ($0 * 127).rounded()))) }
         let threads = threadCount
-        let limit = scanCandidateCount
+        let limit = rowCount(holdingNearest: scanCandidateCount)
         let indices = UnsafeMutablePointer<UInt32>.allocate(capacity: threads * limit)
         let scores = UnsafeMutablePointer<Int32>.allocate(capacity: threads * limit)
         let found = UnsafeMutablePointer<Int>.allocate(capacity: threads)
@@ -276,7 +292,7 @@ nonisolated final class VectorStore {
         for (index, value) in query.enumerated() where value > 0 { queryBits[index / 64] |= 1 << UInt64(index % 64) }
         let threads = threadCount
         let distances = UnsafeMutablePointer<UInt16>.allocate(capacity: count)
-        let limit = min(bitCandidateCount, count)
+        let limit = rowCount(holdingNearest: bitCandidateCount)
         let indices = UnsafeMutablePointer<UInt32>.allocate(capacity: limit)
         defer {
             distances.deallocate()
@@ -318,6 +334,7 @@ nonisolated final class VectorStore {
         try passageBytes.withUnsafeBytes { try passages.write($0, atRow: count) }
         try bitWords.withUnsafeBytes { try bits.write($0, atRow: count) }
         try synchronize()
+        mostRowsOfAPassage = nil
         state.count += rows.count
         try map()
         try writeState()
@@ -339,12 +356,20 @@ nonisolated final class VectorStore {
     }
 
     /// Checks every row against its checksum and removes the rows that are not what was
-    /// written, and all but the first row of a passage that has several.
+    /// written, and all but the first of rows that are the same (a passage and a vector that
+    /// stand twice, as an interrupted removal leaves them). The rows of a long passage's
+    /// windows differ in their vectors, and stay.
     /// - Returns: How many rows were removed.
     @discardableResult
     func verify() throws -> Int {
-        var seen = Set<Int64>(minimumCapacity: count)
-        let unsound = (0..<count).filter { !isIntact(row: $0) || !seen.insert(passageID(ofRow: $0)).inserted }
+        struct Row: Hashable {
+            let passageID: Int64
+            let checksum: UInt32
+        }
+        var seen = Set<Row>(minimumCapacity: count)
+        let unsound = (0..<count).filter {
+            !isIntact(row: $0) || !seen.insert(Row(passageID: passageID(ofRow: $0), checksum: storedChecksum(ofRow: $0))).inserted
+        }
         try remove(rows: unsound)
         hasDamage = false
         return unsound.count
@@ -383,6 +408,7 @@ nonisolated final class VectorStore {
             }
         }
         try synchronize()
+        mostRowsOfAPassage = nil
         state.count = remaining
         state.isChanging = false
         try writeState()
