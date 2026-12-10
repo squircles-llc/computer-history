@@ -53,6 +53,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - The last word of a query matches as a prefix, so results appear while typing.
 - Search finds text that a window held but did not show, such as the part of a page that was not scrolled to, in the same way as text on screen: by words, by meaning and among starred moments. Such a result shows the last moment the window held the text; lines are marked where the frame shows the words.
 - Search finds a window by its title, by the address of the page in it and by the file it shows. The result is the last moment that window was in front.
+- With apps or a period chosen, search finds the best matches inside them, however many better matches lie outside them. Each result is the last moment inside them.
 - Results end at the panel's edges, under a hairline at the top.
 - While the search model is missing, search works by words alone and the panel says so with a "Search Model" button.
 - Settings, Search, has a row for the search model and a row for the picture model. Each says what the model adds and whether it is on this Mac. A model that a source publishes can be downloaded there, the download cancelled and continued later from where it stopped, and the model deleted. A model that no source publishes is said to be not available to download, with no button; when such a model is installed it is not offered for deletion, since it could not be brought back.

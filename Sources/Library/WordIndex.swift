@@ -76,12 +76,17 @@ actor WordIndex {
     /// and a short passage for more than a long one; among equal scores the newer passage
     /// comes first. The last word stands for every word that begins with it, so results
     /// appear while it is typed.
-    func passages(rankedBy terms: [String], limit: Int, in library: Library) async throws -> [Int64] {
+    /// - Parameter among: When given, only these passages are ranked.
+    func passages(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, in library: Library) async throws -> [Int64] {
         try await prepareToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
+        guard among?.isEmpty != true else { return [] }
+        let allowed = among?.words
         return try await guarding { index in
             var found = [UInt64](repeating: 0, count: limit)
-            let count = word_index_search(index, words, words.count, true, &found, limit)
+            let count = allowed.map { allowed in
+                word_index_search(index, words, words.count, true, allowed, allowed.count, &found, limit)
+            } ?? word_index_search(index, words, words.count, true, nil, 0, &found, limit)
             guard count >= 0 else { throw Failure() }
             return found.prefix(Int(count)).map(Int64.init)
         }

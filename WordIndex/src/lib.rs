@@ -16,10 +16,10 @@ use std::collections::BTreeSet;
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
-use tantivy::collector::{DocSetCollector, TopDocs};
+use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
 use tantivy::directory::MmapDirectory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
@@ -357,7 +357,10 @@ impl WordIndex {
     /// The passages that hold any of the words, best first. Among equal scores the newer
     /// passage (the higher identifier) comes first. The collector orders by both, so that
     /// the passages kept at the limit are the same whatever order the segments are read in.
-    fn search(&self, words: &str, prefix: bool, limit: usize) -> tantivy::Result<Vec<u64>> {
+    /// With `among`, a set of identifiers as bits (identifier `i` is bit `i % 64` of word
+    /// `i / 64`), only those passages are ranked; the test of a bit costs the same however
+    /// many passages the set holds.
+    fn search(&self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>) -> tantivy::Result<Vec<u64>> {
         let (whole, typed) = query_words(words, prefix);
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for word in &typed {
@@ -370,8 +373,19 @@ impl WordIndex {
             return Ok(Vec::new());
         }
         let order = (SortBySimilarityScore, (SortByStaticFastValue::<u64>::for_field("identifier"), Order::Desc));
-        let best = self.reader.searcher().search(&BooleanQuery::new(clauses), &TopDocs::with_limit(limit).order_by(order))?;
-        Ok(best.into_iter().filter_map(|((_, identifier), _)| identifier).collect())
+        let best = TopDocs::with_limit(limit).order_by(order);
+        let query = BooleanQuery::new(clauses);
+        let searcher = self.reader.searcher();
+        let found = match among {
+            None => searcher.search(&query, &best)?,
+            Some(among) => {
+                let allowed = move |identifier: u64| {
+                    among.get((identifier / 64) as usize).is_some_and(|word| word & (1 << (identifier % 64)) != 0)
+                };
+                searcher.search(&query, &FilterCollector::new("identifier".to_string(), allowed, best))?
+            }
+        };
+        Ok(found.into_iter().filter_map(|((_, identifier), _)| identifier).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
@@ -512,14 +526,18 @@ pub unsafe extern "C" fn word_index_identifiers(index: *mut WordIndex, identifie
 }
 
 /// # Safety
-/// `index` is open; `words` points to `length` bytes; `identifiers` has room for `capacity` identifiers.
+/// `index` is open; `words` points to `length` bytes; `among` is null or points to
+/// `among_count` words; `identifiers` has room for `capacity` identifiers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_search(
-    index: *mut WordIndex, words: *const u8, length: usize, prefix: bool, identifiers: *mut u64, capacity: usize,
+    index: *mut WordIndex, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
+    identifiers: *mut u64, capacity: usize,
 ) -> i64 {
     let index = &*index;
     let words = text(words, length);
-    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity)?, identifiers, capacity)))
+    // Copied once, so the filter, which may run on the engine's threads, owns what it reads.
+    let among = (!among.is_null()).then(|| Arc::new(std::slice::from_raw_parts(among, among_count).to_vec()));
+    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among)?, identifiers, capacity)))
 }
 
 /// # Safety

@@ -137,6 +137,28 @@ struct VectorStoreTests {
         #expect(store.count == 1)
     }
 
+    @Test func onlyThePassagesAllowedAreRankedHoweverFarTheyAre() throws {
+        let folder = makeFolder()
+        /// A unit vector along the first axis, tilted toward the second by `tilt`.
+        func tilted(_ tilt: Float) -> [Float] {
+            var values = [Float](repeating: 0, count: 64)
+            values[0] = (1 - tilt * tilt).squareRoot()
+            values[1] = tilt
+            return values
+        }
+        let rows = (1...20).map { (Int64($0), VectorStore.quantized(tilted(Float($0) / 21))) }
+        let query = tilted(0)
+        // The first passes keep two rows; the allowed passages are the farthest.
+        let byBytes = try VectorStore(directory: folder.appending(path: "bytes"), dimension: 64, scanCandidateCount: 2)
+        let byBits = try VectorStore(directory: folder.appending(path: "bits"), dimension: 64, scanBudget: 0, bitCandidateCount: 2)
+        for store in [byBytes, byBits] {
+            try store.append(rows)
+            #expect(store.nearest(to: query, limit: 2).map(\.passageID) == [1, 2])
+            #expect(store.nearest(to: query, limit: 5, among: IdentifierSet([20, 18])).map(\.passageID) == [18, 20])
+            #expect(store.nearest(to: query, limit: 5, among: IdentifierSet()).isEmpty)
+        }
+    }
+
     @Test func vectorsStayAcrossAdditionsRemovalsAndReopening() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)

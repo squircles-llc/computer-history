@@ -78,12 +78,13 @@ actor SemanticIndex {
 
     /// The passages closest in meaning to `text`, best first. Nothing is left out by how
     /// close it is: the nearest `limit` are given, and the order says how related each is.
-    func related(to text: String, limit: Int) async -> [RelatedPassage] {
+    /// - Parameter among: When given, only these passages are ranked.
+    func related(to text: String, limit: Int, among: IdentifierSet? = nil) async -> [RelatedPassage] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let embedder, !text.isEmpty else { return [] }
         do {
             let query = try await embedder.embed(query: text)
-            return store?.nearest(to: query, limit: limit) ?? []
+            return store?.nearest(to: query, limit: limit, among: among) ?? []
         } catch {
             logger.error("Semantic search failed: \(error.localizedDescription)")
             return []

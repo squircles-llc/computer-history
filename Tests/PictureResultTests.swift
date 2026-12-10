@@ -98,7 +98,7 @@ struct PictureResultTests {
         ]
         let query = SearchQuery(text: "harbor")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
-        let results = try await library.search(query, pictures: { _ in matches })
+        let results = try await library.search(query, pictures: { _, _ in matches })
         // The screen that words and a sure picture both found is first; the sure picture
         // without the word is among the results; the uncertain picture comes last, and the
         // uncertain one of a screen already found is not repeated.
@@ -110,8 +110,12 @@ struct PictureResultTests {
         #expect(results.first { $0.frame.id == 2 }?.matches.isEmpty == false)
         #expect(results.first { $0.frame.id == 1 }?.pictureBox == nil)
 
-        // With apps chosen, a picture is shown only where one of them showed it.
-        let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: { _ in matches })
+        // With apps chosen, the picture search is asked for the pictures inside them, and
+        // the words for the passages inside them.
+        let inside: @Sendable (Int, SearchScope?) async -> [PictureMatch] = { _, scope in
+            matches.filter { scope?.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
+        }
+        let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: inside)
         #expect(filtered.map(\.frame.id) == [3, 4])
         // The place a picture was last seen in an app is found however many later frames of
         // other apps show it.
@@ -125,7 +129,16 @@ struct PictureResultTests {
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a"], limit: 1)[pictureID]?.map(\.frame.id) == [1])
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a", "b"], limit: 1)[pictureID]?.map(\.frame.id) == [2])
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["z"], limit: 1)[pictureID]?.isEmpty == true)
+        let beforeTheLast = DateInterval(start: start, end: start.addingTimeInterval(2.5 * 3600))
+        #expect(try await library.appearances(ofPictures: [pictureID], period: beforeTheLast, limit: 1)[pictureID]?.map(\.frame.id) == [3])
+        // The scope holds the pictures that the frames inside it show.
+        let inApp = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), withPictures: true)
+        #expect(inApp?.pictures?.contains(pictureID) == true)
+        let elsewhere = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["z"]), withPictures: true)
+        #expect(elsewhere?.pictures?.contains(pictureID) == false)
+        let later = DateInterval(start: start.addingTimeInterval(4 * 3600), end: start.addingTimeInterval(5 * 3600))
+        #expect(try await library.scope(of: SearchQuery(text: "harbor", period: later), withPictures: true)?.pictures?.isEmpty == true)
         // Pictures do not join a search among the starred moments or by app alone.
-        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _ in matches }).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _, _ in matches }).map(\.frame.id) == [1])
     }
 }

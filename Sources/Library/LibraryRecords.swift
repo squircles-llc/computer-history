@@ -153,6 +153,22 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     }
 }
 
+/// What a search with apps or a period is kept to, worked out once for the search
+/// (`Library.scope(of:withPictures:)`), so that every order ranks only what falls inside it.
+nonisolated struct SearchScope: Sendable {
+    /// The apps, by bundle identifier; empty for every app.
+    let bundleIDs: Set<String>
+    /// The stretch of time; `nil` for all time.
+    let period: DateInterval?
+    /// The readings of the frames of those apps in the period, and those that spans held in
+    /// it: their windows' descriptions and text, or, with no apps, any span's.
+    let readings: IdentifierSet
+    /// The passages that those readings hold.
+    let passages: IdentifierSet
+    /// The pictures that frames of those apps showed in the period; `nil` when not asked for.
+    let pictures: IdentifierSet?
+}
+
 /// A passage that the semantic index found close in meaning to a query.
 nonisolated struct RelatedPassage: Sendable, Equatable {
     let passageID: Int64
@@ -201,16 +217,19 @@ nonisolated struct SearchResult: Sendable, Identifiable {
 
     var id: Int64 { frame.id }
 
-    /// Whether two results would look like the same thing in the list. Two
-    /// rules: the matched lines have the same size, or the same window was showing within
-    /// five minutes.
-    func isLookAlike(of other: SearchResult) -> Bool {
-        if let match = matches.first, let otherMatch = other.matches.first,
-           abs(match.width - otherMatch.width) + abs(match.height - otherMatch.height) < 0.01 {
-            return true
-        }
-        return frame.bundleID == other.frame.bundleID && frame.windowTitle == other.frame.windowTitle
-            && abs(frame.date.timeIntervalSince(other.frame.date)) <= 300
+    // Two results would look like the same thing in the list when the matched lines have
+    // the same size, or when the same window was showing within five minutes.
+
+    /// Whether the first matched lines of the two results have the same size.
+    func hasMatchOfSameSize(as other: SearchResult) -> Bool {
+        guard let match = matches.first, let otherMatch = other.matches.first else { return false }
+        return abs(match.width - otherMatch.width) + abs(match.height - otherMatch.height) < 0.01
+    }
+
+    /// Whether the frame shows the same window as this result within five minutes of it.
+    func showsSameWindow(shortlyBeside other: FrameReference) -> Bool {
+        frame.bundleID == other.bundleID && frame.windowTitle == other.windowTitle
+            && abs(frame.date.timeIntervalSince(other.date)) <= 300
     }
 }
 

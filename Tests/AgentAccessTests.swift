@@ -179,6 +179,44 @@ struct AgentAccessTests {
         #expect(try await library.search(SearchQuery(period: late)).map(\.id) == [3, 2])
     }
 
+    @Test(.timeLimit(.minutes(1))) func appsAndAPeriodAreSearchedWhateverTheRestOfTheLibraryHolds() async throws {
+        let (library, _) = try await makeLibrary()
+        // More passages with the word, all of one score, than a search ranks; the oldest are
+        // the ones asked for, and the newest outrank them.
+        for id in Int64(1)...150 {
+            try await record(id, in: library, minutes: Double(id) * 10, app: id <= 5 ? "a" : "editor", text: String(format: "harbor note %03d", id))
+        }
+        #expect(try await library.search(SearchQuery(text: "harbor")).count == 100)
+        let early = DateInterval(start: start, end: start.addingTimeInterval(105 * 60))
+        #expect(try await library.search(SearchQuery(text: "harbor", period: early)).map(\.id) == Array((1...10).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"])).map(\.id) == Array((1...5).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"], period: early)).map(\.id) == Array((1...5).reversed()))
+        // A period that holds most of the library is read by passing over whole tables, not by
+        // looking up each row, and finds the same.
+        let most = DateInterval(start: start, end: start.addingTimeInterval(1495 * 60))
+        #expect(try await library.search(SearchQuery(text: "harbor", period: most)).map(\.id) == Array((50...149).reversed()))
+        // With neither apps nor a period, or with a period that holds everything, nothing is worked out.
+        #expect(try await library.scope(of: SearchQuery(text: "harbor"), withPictures: true) == nil)
+        let all = DateInterval(start: start.addingTimeInterval(-60), end: start.addingTimeInterval(2000 * 60))
+        #expect(try await library.scope(of: SearchQuery(text: "harbor", period: all), withPictures: true) == nil)
+        let scope = try #require(try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), withPictures: false))
+        #expect(scope.pictures == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aResultIsTheLastMomentInsideTheAppsAndThePeriod() async throws {
+        let (library, _) = try await makeLibrary()
+        // The same text, so the same reading, in two apps and at three times.
+        try await record(1, in: library, minutes: 0, app: "a", title: "One", text: "lighthouse keeper")
+        try await record(2, in: library, minutes: 60, app: "b", title: "Two", text: "lighthouse keeper")
+        try await record(3, in: library, minutes: 120, app: "a", title: "Three", text: "lighthouse keeper")
+        #expect(try await library.search(SearchQuery(text: "lighthouse")).map(\.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["b"])).map(\.id) == [2])
+        let first = DateInterval(start: start, end: start.addingTimeInterval(90 * 60))
+        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["a"], period: first)).map(\.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", period: first)).map(\.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["c"])).isEmpty)
+    }
+
     // MARK: Protocol
 
     private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {

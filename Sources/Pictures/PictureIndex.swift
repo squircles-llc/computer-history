@@ -35,11 +35,11 @@ nonisolated struct PictureIndex: Sendable {
     }
 
     /// The pictures most like `query`, best first, each with the cosine of the two vectors.
-    func nearest(to query: [Float], limit: Int) -> [(pictureID: Int64, cosine: Float)] {
+    func nearest(to query: [Float], limit: Int, among allowed: IdentifierSet? = nil) -> [(pictureID: Int64, cosine: Float)] {
         guard query.count == dimension, !pictureIDs.isEmpty else { return [] }
         var scores = [Float](repeating: 0, count: pictureIDs.count)
         vDSP_mmul(storage, 1, query, 1, &scores, 1, vDSP_Length(pictureIDs.count), 1, vDSP_Length(dimension))
-        return scores.indices.sorted { scores[$0] != scores[$1] ? scores[$0] > scores[$1] : pictureIDs[$0] > pictureIDs[$1] }
+        return scores.indices.filter { allowed?.contains(pictureIDs[$0]) != false }.sorted { scores[$0] != scores[$1] ? scores[$0] > scores[$1] : pictureIDs[$0] > pictureIDs[$1] }
             .prefix(limit).map { (pictureIDs[$0], scores[$0]) }
     }
 }

@@ -10,16 +10,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// `allowed`, when not NULL, has one byte for each row of the whole store, by index: a row
+// whose byte is zero is passed over. NULL allows every row.
+
 // Finds the rows with the highest integer dot product with `query` among the `count` rows
 // of `dimension` signed bytes at `rows`. Writes at most `limit` of them to `indices`, each
 // as `first` plus its place among the rows, and their dot products to `scores`, in no
 // order. Returns how many were written.
 size_t vector_scan_nearest_by_dot(const int8_t *rows, size_t first, size_t count, size_t dimension, const int8_t *query,
-                                  size_t limit, uint32_t *indices, int32_t *scores);
+                                  const uint8_t *allowed, size_t limit, uint32_t *indices, int32_t *scores);
 
 // Writes to `distances` the number of bits in which each of the `count` rows of `words`
-// 64-bit words at `bits` differs from `query`.
-void vector_scan_distances(const uint64_t *bits, size_t count, size_t words, const uint64_t *query, uint16_t *distances);
+// 64-bit words at `bits` differs from `query`; a row that is not allowed gets the largest
+// distance. The rows are those at `first` and after.
+void vector_scan_distances(const uint64_t *bits, size_t first, size_t count, size_t words, const uint64_t *query,
+                           const uint8_t *allowed, uint16_t *distances);
 
 // Writes to `indices` the places of the `limit` smallest of `count` distances, in no order.
 // Among equal distances at the edge the earlier places are taken. Returns how many were written.

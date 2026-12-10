@@ -35,10 +35,11 @@ int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull ide
 // Writes the passages that hold any of the words, best first by BM25 and, among equal
 // scores, the higher identifier first, at most `capacity`. `words` is UTF-8 text; the
 // words are what its tokens are. With `prefix`, the last word stands for every word that
-// begins with it.
+// begins with it. When `among` is not null, only the passages it holds are ranked: it is
+// `among_count` words of 64 bits, and identifier `i` is bit `i % 64` of word `i / 64`.
 int64_t word_index_search(
     WordIndex *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
-    uint64_t *_Nonnull identifiers, size_t capacity);
+    const uint64_t *_Nullable among, size_t among_count, uint64_t *_Nonnull identifiers, size_t capacity);
 // Writes which of the passages `among` hold a word (every token of it), in no order.
 // `found` has room for `count` identifiers.
 int64_t word_index_holding(

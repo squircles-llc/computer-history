@@ -561,8 +561,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             guard !Task.isCancelled else { return }
             // A search that failed is not a search that found nothing, and must not read as one.
             let found = try? await library.search(
-                query, related: { [semanticIndex] in await semanticIndex.related(to: query.text, limit: $0) },
-                pictures: { [pictureSearch] in await pictureSearch.matches(for: query.text, in: query.bundleIDs, limit: $0) }
+                query, related: { [semanticIndex] in await semanticIndex.related(to: query.text, limit: $0, among: $1?.passages) },
+                pictures: { [pictureSearch] in await pictureSearch.matches(for: query.text, in: $1, limit: $0) }
             )
             guard !Task.isCancelled else { return }
             let results = found ?? []

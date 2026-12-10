@@ -37,10 +37,11 @@ static inline void sink(uint32_t *indices, int32_t *scores, size_t size, size_t 
 }
 
 size_t vector_scan_nearest_by_dot(const int8_t *rows, size_t first, size_t count, size_t dimension, const int8_t *query,
-                                  size_t limit, uint32_t *indices, int32_t *scores) {
+                                  const uint8_t *allowed, size_t limit, uint32_t *indices, int32_t *scores) {
     if (limit == 0) return 0;
     size_t size = 0;
     for (size_t row = 0; row < count; row++) {
+        if (allowed != NULL && !allowed[first + row]) continue;
         int32_t score = dot(rows + row * dimension, query, dimension);
         if (size < limit) {
             indices[size] = (uint32_t)(first + row);
@@ -57,8 +58,13 @@ size_t vector_scan_nearest_by_dot(const int8_t *rows, size_t first, size_t count
     return size;
 }
 
-void vector_scan_distances(const uint64_t *bits, size_t count, size_t words, const uint64_t *query, uint16_t *distances) {
+void vector_scan_distances(const uint64_t *bits, size_t first, size_t count, size_t words, const uint64_t *query,
+                           const uint8_t *allowed, uint16_t *distances) {
     for (size_t row = 0; row < count; row++) {
+        if (allowed != NULL && !allowed[first + row]) {
+            distances[row] = UINT16_MAX;
+            continue;
+        }
         const uint64_t *candidate = bits + row * words;
         unsigned distance = 0;
         for (size_t word = 0; word < words; word++) distance += (unsigned)__builtin_popcountll(candidate[word] ^ query[word]);

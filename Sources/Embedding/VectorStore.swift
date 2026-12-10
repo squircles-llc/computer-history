@@ -216,14 +216,19 @@ nonisolated final class VectorStore {
 
     /// The passages closest to `query`, best first, each with its similarity: that of its
     /// closest row. Nothing is left out by its similarity; the order says how related each is.
+    /// With `among`, only those passages are ranked: the rows of others are passed over in
+    /// the first pass, so the nearest of them are found however few they are.
     ///
     /// A first pass picks the nearest rows by a cheap measure, and those get the exact
     /// score. While the vectors fit the scan budget the first pass is the dot product of
     /// the bytes with the query rounded to bytes; beyond it, the number of bits that
     /// differ (binary quantization with rescoring).
-    func nearest(to query: [Float], limit: Int) -> [RelatedPassage] {
+    func nearest(to query: [Float], limit: Int, among passageIDs: IdentifierSet? = nil) -> [RelatedPassage] {
         guard query.count == dimension, count > 0 else { return [] }
-        let candidates = count * dimension <= scanBudget ? nearestByDot(to: query) : nearestByBits(to: query)
+        let allowed = passageIDs.map { passageIDs in (0..<count).map { passageIDs.contains(passageID(ofRow: $0)) ? UInt8(1) : 0 } }
+        let candidates = allowed.withOptionalBuffer { allowed in
+            count * dimension <= scanBudget ? nearestByDot(to: query, allowed: allowed) : nearestByBits(to: query, allowed: allowed)
+        }
         var best: [Int64: (score: Float, row: Int)] = [:]
         var floats = [Float](repeating: 0, count: dimension)
         for row in candidates {
@@ -232,6 +237,8 @@ nonisolated final class VectorStore {
             vDSP_dotpr(floats, 1, query, 1, &product, vDSP_Length(dimension))
             let score = product / 127
             let passageID = passageID(ofRow: row)
+            // Rows that are not allowed come last by their bits when too few are, and are not wanted.
+            if let passageIDs, !passageIDs.contains(passageID) { continue }
             if score > best[passageID]?.score ?? -2 { best[passageID] = (score, row) }
         }
         return best
@@ -250,7 +257,7 @@ nonisolated final class VectorStore {
         max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8, count / rowsPerThread))
     }
 
-    private func nearestByDot(to query: [Float]) -> [Int] {
+    private func nearestByDot(to query: [Float], allowed: UnsafePointer<UInt8>?) -> [Int] {
         let rounded = query.map { Int8(max(-127, min(127, ($0 * 127).rounded()))) }
         let threads = threadCount
         let limit = rowCount(holdingNearest: scanCandidateCount)
@@ -266,12 +273,12 @@ nonisolated final class VectorStore {
         let (count, dimension) = (count, dimension)
         rounded.withUnsafeBufferPointer { rounded in
             // Each thread writes only its own part of the buffers.
-            nonisolated(unsafe) let (indices, scores, found, rows, rounded) = (indices, scores, found, rows, rounded.baseAddress!)
+            nonisolated(unsafe) let (indices, scores, found, rows, rounded, allowed) = (indices, scores, found, rows, rounded.baseAddress!, allowed)
             DispatchQueue.concurrentPerform(iterations: threads) { thread in
                 let first = count * thread / threads
                 let last = count * (thread + 1) / threads
                 found[thread] = vector_scan_nearest_by_dot(
-                    rows + first * dimension, first, last - first, dimension, rounded, limit, indices + thread * limit, scores + thread * limit
+                    rows + first * dimension, first, last - first, dimension, rounded, allowed, limit, indices + thread * limit, scores + thread * limit
                 )
             }
         }
@@ -282,7 +289,7 @@ nonisolated final class VectorStore {
         return nearest.sorted { $0.score != $1.score ? $0.score > $1.score : $0.row < $1.row }.prefix(limit).map(\.row)
     }
 
-    private func nearestByBits(to query: [Float]) -> [Int] {
+    private func nearestByBits(to query: [Float], allowed: UnsafePointer<UInt8>?) -> [Int] {
         var queryBits = [UInt64](repeating: 0, count: wordCount)
         for (index, value) in query.enumerated() where value > 0 { queryBits[index / 64] |= 1 << UInt64(index % 64) }
         let threads = threadCount
@@ -296,11 +303,11 @@ nonisolated final class VectorStore {
         let rows = bits.row(0).assumingMemoryBound(to: UInt64.self)
         let (count, wordCount) = (count, wordCount)
         queryBits.withUnsafeBufferPointer { queryBits in
-            nonisolated(unsafe) let (distances, rows, queryBits) = (distances, rows, queryBits.baseAddress!)
+            nonisolated(unsafe) let (distances, rows, queryBits, allowed) = (distances, rows, queryBits.baseAddress!, allowed)
             DispatchQueue.concurrentPerform(iterations: threads) { thread in
                 let first = count * thread / threads
                 let last = count * (thread + 1) / threads
-                vector_scan_distances(rows + first * wordCount, last - first, wordCount, queryBits, distances + first)
+                vector_scan_distances(rows + first * wordCount, first, last - first, wordCount, queryBits, allowed, distances + first)
             }
         }
         let found = vector_scan_nearest_by_distance(distances, count, limit, indices)
@@ -449,6 +456,16 @@ nonisolated final class VectorStore {
         if folder >= 0 {
             _ = fcntl(folder, F_FULLFSYNC)
             close(folder)
+        }
+    }
+}
+
+private nonisolated extension Optional where Wrapped == [UInt8] {
+    /// Calls `body` with a pointer to the bytes, or with `nil` when there are none.
+    func withOptionalBuffer<Result>(_ body: (UnsafePointer<UInt8>?) -> Result) -> Result {
+        switch self {
+        case .some(let bytes): bytes.withUnsafeBufferPointer { body($0.baseAddress) }
+        case .none: body(nil)
         }
     }
 }

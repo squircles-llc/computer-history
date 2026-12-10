@@ -41,14 +41,15 @@ struct SemanticSearchTests {
         // The index finds the screen without the word, and prefers the second of the two with it.
         // Each window stored its title, then each screen its text: the texts are passages 2, 4 and 6.
         let related = [RelatedPassage(passageID: 6, score: 0.8), RelatedPassage(passageID: 4, score: 0.75)]
-        let merged = try await library.search(query) { _ in related }
+        let merged = try await library.search(query) { _, _ in related }
         #expect(merged.count == 3)
         #expect(merged.first?.frame.id == 2)
         #expect(Set(merged.map(\.frame.id)) == [1, 2, 3])
         #expect(merged.first { $0.frame.id == 3 }?.matches.isEmpty == true)
 
-        // Filters apply to related passages too, and one that is gone is passed over.
-        let filtered = try await library.search(SearchQuery(text: "budget", bundleIDs: ["a"])) { _ in
+        // Apps apply to related passages too, even those that the semantic index gave from
+        // outside them, and one that is gone is passed over.
+        let filtered = try await library.search(SearchQuery(text: "budget", bundleIDs: ["a"])) { _, _ in
             related + [RelatedPassage(passageID: 99, score: 0.7)]
         }
         #expect(filtered.map(\.frame.id) == [1])
