@@ -171,6 +171,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 - A search that failed says so; it does not show "No results".
 - While the index of words is being made, as after an update that changes its design or after the index was lost, a search is answered from the text indexed so far. A line along the bottom of the search panel says that some results may not be available, with a bar that shows how far the index has come. When the index is complete the line goes and the query runs again.
+- While the search panel is open, the frames captured in the last ten minutes that were not indexed yet are indexed at once, the newest first, ahead of everything else that waits. A search made before they are done shows the same line, with a bar that shows the share of those frames done, and runs again when they are indexed.
 - Starring, unstarring and copying are confirmed only once they have happened. One that failed gives the system's alert sound instead.
 - At "Now" there is no frame to copy, and ⇧⌘C copies nothing.
 - A starred result shows the star's time.
