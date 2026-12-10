@@ -3,8 +3,9 @@ import simd
 
 /// Two ways to resize, each the same arithmetic as the published processor of the model it feeds.
 ///
-/// Both work on a pixel's four bytes at once, as four 32-bit floats. The sums of a value are made in one order, tap
-/// after tap, so a result does not depend on how the work is laid out. Each runs on the thread that calls it: the work is short, and spreading it over
+/// Both work on a pixel's four bytes at once, as four 32-bit floats, in the order of the source's bytes, and put the
+/// result red first as they store it. The sums of a value are made in one order, tap after tap, so a result does not
+/// depend on how the work is laid out. Each runs on the thread that calls it: the work is short, and spreading it over
 /// the cores cost several times its processor time in starting and stopping threads.
 nonisolated enum Resampling {
     // MARK: For the finder: OpenCV's INTER_CUBIC, as the model's published processor calls it
@@ -33,6 +34,7 @@ nonisolated enum Resampling {
             return (index, weight)
         }
         let columns = taps(width, source.width), rows = taps(height, source.height)
+        let swapsEnds = source.order == .blueFirst
         var result = [UInt8](repeating: 0, count: width * height * 4)
         // A row of the result reads four source rows resized across. They are four rows in a row, so each has its own
         // place among four kept, and a row that the next row of the result reads again is not made again.
@@ -51,7 +53,7 @@ nonisolated enum Resampling {
                                     let sourceRow = Int(i[tap])
                                     guard keptRow[sourceRow & 3] != sourceRow else { continue }
                                     keptRow[sourceRow & 3] = sourceRow
-                                    let line = (pixels + sourceRow * source.width * 4).assumingMemoryBound(to: SIMD4<UInt8>.self), target = kept + (sourceRow & 3) * width
+                                    let line = (pixels + sourceRow * source.bytesPerRow).assumingMemoryBound(to: SIMD4<UInt8>.self), target = kept + (sourceRow & 3) * width
                                     for column in 0..<width {
                                         let i = columnIndex[column], w = columnWeight[column]
                                         var sum = float(line[Int(i[0])]) * w[0]
@@ -69,7 +71,7 @@ nonisolated enum Resampling {
                                     sum += l1[column] * w[1]
                                     sum += l2[column] * w[2]
                                     sum += l3[column] * w[3]
-                                    target[column] = bytes(sum.rounded(.toNearestOrEven))
+                                    target[column] = bytes(sum.rounded(.toNearestOrEven), swapsEnds: swapsEnds)
                                 }
                             }
                         }
@@ -116,6 +118,7 @@ nonisolated enum Resampling {
         }
         let columns = taps(partWidth)
         let rows = taps(partHeight)
+        let swapsEnds = source.order == .blueFirst
         // Across: only the rows that the second pass reads.
         let firstRow = rows.start.first!, lastRow = rows.start.last! + rows.count.last!
         var across = [SIMD4<UInt8>](repeating: .zero, count: (lastRow - firstRow) * size)
@@ -129,14 +132,14 @@ nonisolated enum Resampling {
                         across.withUnsafeMutableBufferPointer { across in
                             let across = across.baseAddress!
                             for row in firstRow..<lastRow {
-                                let line = (pixels + (y + row) * source.width * 4).assumingMemoryBound(to: SIMD4<UInt8>.self) + x
+                                let line = (pixels + (y + row) * source.bytesPerRow).assumingMemoryBound(to: SIMD4<UInt8>.self) + x
                                 let target = across + (row - firstRow) * size
                                 for position in 0..<size {
                                     let weight = columnWeights.baseAddress! + position * columns.most
                                     let pixel = line + columnStart[position]
                                     var sum = SIMD4<Float>.zero
                                     for tap in 0..<columnCount[position] { sum += float(pixel[tap]) * weight[tap] }
-                                    target[position] = bytes((sum + 0.5).rounded(.down))
+                                    target[position] = bytes((sum + 0.5).rounded(.down), swapsEnds: false)
                                 }
                             }
                         }
@@ -158,7 +161,7 @@ nonisolated enum Resampling {
                             for column in 0..<size { sums[column] += float(line[column]) * weight }
                         }
                         let target = result + position * size
-                        for column in 0..<size { target[column] = bytes((sums[column] + 0.5).rounded(.down)) }
+                        for column in 0..<size { target[column] = bytes((sums[column] + 0.5).rounded(.down), swapsEnds: swapsEnds) }
                     }
                 }
             }
@@ -172,9 +175,11 @@ nonisolated enum Resampling {
         simd_float(simd_int(pixel))
     }
 
-    /// A pixel of whole values as bytes, each kept within 0...255, its fourth byte 255.
-    @inline(__always) private static func bytes(_ values: SIMD4<Float>) -> SIMD4<UInt8> {
+    /// A pixel of whole values as bytes, each kept within 0...255, its fourth byte 255, and its first and third
+    /// changed over when the values are blue first.
+    @inline(__always) private static func bytes(_ values: SIMD4<Float>, swapsEnds: Bool) -> SIMD4<UInt8> {
         var pixel = simd_uchar_sat(simd_int(values))
+        if swapsEnds { pixel = SIMD4(pixel.z, pixel.y, pixel.x, pixel.w) }
         pixel.w = 255
         return pixel
     }

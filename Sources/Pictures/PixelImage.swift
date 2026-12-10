@@ -1,22 +1,42 @@
-import Accelerate
 import CoreGraphics
 import CoreVideo
 import Foundation
 import VideoToolbox
 
-/// A picture held as 8-bit RGBA rows, top row first. The fourth byte is not used.
+/// A picture held as rows of pixels of four bytes, top row first: three colors and a byte that is not used.
 nonisolated struct PixelImage: Sendable {
-    let width: Int
-    let height: Int
-    var bytes: [UInt8]
-
-    init(width: Int, height: Int, bytes: [UInt8]) {
-        self.width = width
-        self.height = height
-        self.bytes = bytes
+    /// The place of the colors in a pixel's bytes.
+    enum ChannelOrder: Sendable {
+        /// Red, green, blue: what the models take, and what a resized picture has.
+        case redFirst
+        /// Blue, green, red: how the system holds the pixels of a frame.
+        case blueFirst
     }
 
-    /// The pixels of a captured frame, whatever its pixel format.
+    /// The pixels cannot be read where they are: the image is not 8 bits a color in 32 bits a pixel, red or blue first.
+    struct UnknownLayout: Error {}
+
+    let width: Int
+    let height: Int
+    /// The bytes from the start of one row to the start of the next: four for each pixel, and whatever the system
+    /// keeps after them.
+    let bytesPerRow: Int
+    let order: ChannelOrder
+    let bytes: Data
+
+    /// A picture of rows without anything between them, red first.
+    init(width: Int, height: Int, bytes: [UInt8]) {
+        precondition(bytes.count == width * height * 4)
+        self.width = width
+        self.height = height
+        bytesPerRow = width * 4
+        order = .redFirst
+        self.bytes = Data(bytes)
+    }
+
+    /// The pixels of a captured frame, whatever its pixel format, as the system makes them 32 bits a pixel: the frame
+    /// is converted once, and the bytes it gives are read where they are. A frame is 59 MB on a 5K display; putting
+    /// its bytes in another order or in another place would be a second pass over them.
     init(_ pixelBuffer: CVReadOnlyPixelBuffer) throws {
         var image: CGImage?
         // The buffer is only read, and nothing mutates it once it has been captured.
@@ -25,24 +45,26 @@ nonisolated struct PixelImage: Sendable {
         try self.init(image)
     }
 
-    /// The pixels of an image, converted straight from its own bytes. The image is not
-    /// drawn: drawing a full-size image makes Core Graphics keep a decoded copy of it, and
-    /// it holds on to the address space of the last 32 of them.
+    /// The pixels of an image, its own bytes with no value changed. The image is not drawn: drawing a full-size image
+    /// makes Core Graphics keep a decoded copy of it, and it holds on to the address space of the last 32 of them.
     init(_ image: CGImage) throws {
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.colorSpace?.model == .rgb, image.bytesPerRow.isMultiple(of: 4) else {
+            throw UnknownLayout()
+        }
+        let colorsComeLast = [CGImageAlphaInfo.premultipliedFirst, .first, .noneSkipFirst].contains(image.alphaInfo)
+        let colorsComeFirst = [CGImageAlphaInfo.premultipliedLast, .last, .noneSkipLast].contains(image.alphaInfo)
+        switch image.byteOrderInfo {
+        // The 32 bits of a pixel are stored lowest byte first, so colors that come last in them come first in memory, blue first.
+        case .order32Little where colorsComeLast: order = .blueFirst
+        case .orderDefault where colorsComeFirst, .order32Big where colorsComeFirst: order = .redFirst
+        default: throw UnknownLayout()
+        }
+        guard let data = image.dataProvider?.data as Data?, data.count >= image.bytesPerRow * (image.height - 1) + image.width * 4 else {
+            throw CocoaError(.coderInvalidValue)
+        }
         width = image.width
         height = image.height
-        bytes = [UInt8](repeating: 0, count: width * height * 4)
-        // The image's own color space when it can be, so that converting changes no value.
-        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
-        var format = vImage_CGImageFormat(
-            bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: Unmanaged.passUnretained(space),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), version: 0, decode: nil, renderingIntent: .defaultIntent
-        )
-        let (width, height) = (width, height)
-        let status = bytes.withUnsafeMutableBytes { buffer in
-            var destination = vImage_Buffer(data: buffer.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
-            return vImageBuffer_InitWithCGImage(&destination, &format, nil, image, vImage_Flags(kvImageNoAllocate))
-        }
-        guard status == kvImageNoError else { throw CocoaError(.coderInvalidValue) }
+        bytesPerRow = image.bytesPerRow
+        bytes = data
     }
 }

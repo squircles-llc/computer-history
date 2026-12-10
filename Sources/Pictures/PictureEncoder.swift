@@ -64,7 +64,7 @@ actor PictureEncoder {
             let input = Resampling.triangle(screen, x: part.x, y: part.y, width: part.width, height: part.height, to: model.side)
             return Cut(
                 box: CGRect(x: CGFloat(region.x) / width, y: CGFloat(region.y) / height, width: CGFloat(region.width) / width, height: CGFloat(region.height) / height),
-                input: input, hash: Data(SHA256.hash(data: Data(input.bytes)).prefix(16))
+                input: input, hash: Data(SHA256.hash(data: input.bytes).prefix(16))
             )
         }
     }
@@ -91,8 +91,8 @@ actor PictureEncoder {
         let planeSize = image.width * image.height
         let array = try MLMultiArray(shape: [1, 3, NSNumber(value: image.height), NSNumber(value: image.width)], dataType: .float16)
         array.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, strides in
-            precondition(strides == [3 * planeSize, planeSize, image.width, 1])
-            image.bytes.withUnsafeBufferPointer { bytes in
+            precondition(strides == [3 * planeSize, planeSize, image.width, 1] && image.order == .redFirst && image.bytesPerRow == image.width * 4)
+            image.bytes.withUnsafeBytes { bytes in
                 for pixel in 0..<planeSize {
                     for channel in 0..<3 {
                         values[channel * planeSize + pixel] = Float16(Float(bytes[pixel * 4 + channel]) * (1 / 127.5) - 1)

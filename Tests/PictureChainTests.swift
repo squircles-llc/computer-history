@@ -47,6 +47,37 @@ struct PictureChainTests {
         #expect(square.width == 800 && square.height == 800 && Array(square.bytes[0..<3]) == [10, 20, 30])
     }
 
+    /// A frame is read where the system holds it: blue first, and with bytes after each row when the system keeps
+    /// some. Resized, it gives the picture that the same pixels give red first with nothing between the rows.
+    @Test func aFrameHeldBlueFirstResizesToTheSamePicture() throws {
+        let width = 301, height = 173, bytesPerRow = 301 * 4 + 28
+        func color(_ column: Int, _ row: Int) -> (UInt8, UInt8, UInt8) {
+            (UInt8(truncatingIfNeeded: column &* 7 &+ row), UInt8(truncatingIfNeeded: row &* 13 ^ column), UInt8(truncatingIfNeeded: column &* row))
+        }
+        let redFirst = image(width: width, height: height, color)
+        var held = [UInt8](repeating: 99, count: bytesPerRow * height)
+        for row in 0..<height {
+            for column in 0..<width {
+                let (red, green, blue) = color(column, row)
+                held.replaceSubrange((row * bytesPerRow + column * 4)..<(row * bytesPerRow + column * 4 + 4), with: [blue, green, red, 255])
+            }
+        }
+        let provider = try #require(CGDataProvider(data: Data(held) as CFData))
+        let frame = try PixelImage(try #require(CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )))
+        #expect(frame.order == .blueFirst && frame.bytesPerRow == bytesPerRow)
+        #expect(Resampling.cubic(frame, width: 80, height: 80).bytes == Resampling.cubic(redFirst, width: 80, height: 80).bytes)
+        #expect(Resampling.cubic(frame, width: 400, height: 200).bytes == Resampling.cubic(redFirst, width: 400, height: 200).bytes)
+        #expect(Resampling.triangle(frame, x: 0, y: 0, width: width, height: height, to: 64).bytes == Resampling.triangle(redFirst, x: 0, y: 0, width: width, height: height, to: 64).bytes)
+        #expect(Resampling.triangle(frame, x: 40, y: 30, width: 50, height: 120, to: 64).bytes == Resampling.triangle(redFirst, x: 40, y: 30, width: 50, height: 120, to: 64).bytes)
+        // An image whose pixels are not 8 bits a color in 32 bits is refused: there is no second way to read one.
+        let gray = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage())
+        #expect(throws: PixelImage.UnknownLayout.self) { try PixelImage(gray) }
+    }
+
     @Test func theFinderKeepsQueriesThatArePicturesAsTheBoxAroundTheirCorners() {
         func scores(_ index: Int, _ logit: Float) -> [Float] {
             var row = [Float](repeating: -10, count: LayoutFinder.classNames.count)
@@ -107,7 +138,7 @@ struct PictureChainTests {
         #expect(abs(unpacked.minX - 0.25) < 0.0001 && abs(unpacked.height - 0.0625) < 0.0001)
     }
 
-    /// A picture's pixels are the image's own values, top row first, from an image and from a captured frame alike.
+    /// A picture's pixels are the image's own values, top row first, in the order the image holds them, from an image and from a captured frame alike.
     @Test func pixelsAreReadFromAnImageUnchanged() throws {
         let draw: (CGContext) -> Void = { context in
             context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
@@ -119,7 +150,10 @@ struct PictureChainTests {
         let fromFrame = try PixelImage(TestImages.pixelBuffer(width: 40, height: 30, draw: draw))
         for picture in [fromImage, fromFrame] {
             #expect(picture.width == 40 && picture.height == 30)
-            func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.bytes[(y * 40 + x) * 4..<(y * 40 + x) * 4 + 3]) }
+            func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+                let colors = Array(picture.bytes[(y * picture.bytesPerRow + x * 4)..<(y * picture.bytesPerRow + x * 4 + 3)])
+                return picture.order == .redFirst ? colors : colors.reversed()
+            }
             #expect(pixel(5, 5) == [255, 0, 0])
             #expect(pixel(35, 25) == [0, 0, 255])
             #expect(pixel(20, 15) == [255, 255, 255])

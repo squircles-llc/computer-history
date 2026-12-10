@@ -58,8 +58,8 @@ nonisolated struct LayoutFinder {
         let planeSize = image.width * image.height
         let array = try MLMultiArray(shape: [1, 3, NSNumber(value: image.height), NSNumber(value: image.width)], dataType: .float16)
         array.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, strides in
-            precondition(strides == [3 * planeSize, planeSize, image.width, 1])
-            image.bytes.withUnsafeBufferPointer { bytes in
+            precondition(strides == [3 * planeSize, planeSize, image.width, 1] && image.order == .redFirst && image.bytesPerRow == image.width * 4)
+            image.bytes.withUnsafeBytes { bytes in
                 for pixel in 0..<planeSize {
                     for channel in 0..<3 {
                         values[channel * planeSize + pixel] = Float16(Float(bytes[pixel * 4 + channel]) / 255)
