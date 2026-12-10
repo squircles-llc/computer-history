@@ -7,8 +7,8 @@ struct SystemSources {
     var announcements: SystemAnnouncements
     var screen: ScreenSource
     var sound: SoundSources
-    /// What the activity log reads, for a log kept in a library.
-    var activity: (Library) -> ActivitySources
+    /// What the activity log reads, made for each log.
+    var activity: () -> ActivitySources
     /// The icons of web sites, kept in a library.
     var siteIcons: (Library) -> SiteIcons
     /// Where the socket that agents reach the app through is made.
@@ -17,7 +17,7 @@ struct SystemSources {
     static var real: SystemSources {
         SystemSources(
             permissions: .real, announcements: .real, screen: .real, sound: .real,
-            activity: ActivitySources.real(storingTextIn:), siteIcons: { SiteIcons(library: $0, isOnline: nil, fetch: SiteIcons.askSite) },
+            activity: { .real }, siteIcons: { SiteIcons(library: $0, isOnline: nil, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath()
         )
     }

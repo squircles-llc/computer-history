@@ -163,17 +163,45 @@ nonisolated struct SearchScope: Sendable {
     /// The readings of the frames of those apps in the period, and those that spans held in
     /// it: their windows' descriptions and text, or, with no apps, any span's.
     let readings: IdentifierSet
-    /// The passages that those readings hold.
-    let passages: IdentifierSet
+    /// The entries that those readings show.
+    let entries: IdentifierSet
     /// The pictures that frames of those apps showed in the period; `nil` when not asked for.
     let pictures: IdentifierSet?
 }
 
-/// A passage that the semantic index found close in meaning to a query.
-nonisolated struct RelatedPassage: Sendable, Equatable {
-    let passageID: Int64
-    /// Cosine similarity between the query and the passage.
+/// An entry that the semantic index found close in meaning to a query.
+nonisolated struct RelatedEntry: Sendable, Equatable {
+    let entryID: Int64
+    /// Cosine similarity between the query and the entry.
     let score: Float
+}
+
+/// The text of an entry, which is what search ranks: a passage in the document it was read
+/// in, or a document's description by itself.
+nonisolated struct EntryText: Sendable, Equatable {
+    let id: Int64
+    /// The title of the document's window, when the entry has a document and it has a title.
+    var title: String?
+    /// The address of the page the document's window shows.
+    var address: String?
+    /// The file the document's window shows, as its app names it.
+    var document: String?
+    /// The passage's text; `nil` for a description by itself.
+    var passage: String?
+
+    /// What the index of words holds: the title, the address and the file, each on a line
+    /// of its own, then the passage.
+    var words: String {
+        [title, address, document, passage].compactMap(\.self).joined(separator: "\n")
+    }
+
+    /// What the embedding model reads beside the title: the passage; for a description by
+    /// itself the address and the file, or the title when it has neither.
+    var content: String {
+        if let passage { return passage }
+        let lines = [address, document].compactMap(\.self)
+        return lines.isEmpty ? title ?? "" : lines.joined(separator: "\n")
+    }
 }
 
 /// How an app looks: what stands for it when it is no longer installed.
@@ -212,7 +240,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// Where the frame shows the picture that matches the query, in the same terms, when
     /// a picture led to the result.
     var pictureBox: CGRect?
-    /// The passage that led to the result, when text did.
+    /// The passage of the entry that led to the result, when text did and the entry has
+    /// one: a window found by its description alone has none.
     var passageID: Int64?
 
     var id: Int64 { frame.id }
@@ -239,7 +268,7 @@ nonisolated struct SearchMoment: Sendable {
     let date: Date
     /// Where the frame shows the picture that led here, when a picture did.
     var pictureBox: CGRect?
-    /// The passage that led here, when text did.
+    /// The passage of the entry that led here, when text did and the entry has one.
     var passageID: Int64?
 }
 

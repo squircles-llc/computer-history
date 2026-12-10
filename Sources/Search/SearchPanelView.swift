@@ -61,7 +61,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Spins from the moment the query changes until the results shown are final.
     private let searchIndicator = NSProgressIndicator()
     /// Shown along the panel's bottom edge while a search is answered without part of what
-    /// was recorded: the index of words lacks passages, or frames of the last minutes wait.
+    /// was recorded: the index of words lacks entries, or frames of the last minutes wait.
     private let indexingRow = NSStackView()
     private let indexingProgress = NSProgressIndicator()
     private var indexingTask: Task<Void, Never>?
@@ -600,7 +600,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             let found = try? await library.search(
                 query,
                 related: { [semanticIndex] limit, scope in
-                    try await semanticIndex.related(to: query.text, limit: limit, among: { try await scope()?.passages })
+                    try await semanticIndex.related(to: query.text, limit: limit, among: { try await scope()?.entries })
                 },
                 pictures: { [pictureSearch] limit, scope in try await pictureSearch.matches(for: query.text, in: scope, limit: limit) }
             )
@@ -706,7 +706,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     /// How far the indexing has come that searches are answered without: the index of words
-    /// while it lacks passages, or else the frames of the last minutes while they wait.
+    /// while it lacks entries, or else the frames of the last minutes while they wait.
     /// `nil` when searches lack nothing of the two.
     private func indexingFraction() async -> Double? {
         if let words = await library.wordIndexProgress() {

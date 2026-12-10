@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import App
 
-/// The index of the passages' words: what it finds, and how it follows the library.
+/// The index of the entries' words: what it finds, and how it follows the library.
 @Suite(.temporaryFolder)
 struct WordIndexTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -62,12 +62,12 @@ struct WordIndexTests {
         #expect(some.first?.matches.isEmpty == true)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theCutAmongEqualScoresKeepsTheNewestPassagesWhateverTheSegments() async throws {
+    @Test(.timeLimit(.minutes(1))) func theCutAmongEqualScoresKeepsTheNewestEntriesWhateverTheSegments() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let count = 150
         do {
             let library = try await makeLibrary(in: directory)
-            // More passages than a search takes, all with the same score, in three segments. Each
+            // More entries than a search takes, all with the same score, in three segments. Each
             // line is of its own size, so that no result is taken for a look-alike of another.
             for id in 1...Int64(count) {
                 try await record(id, in: library, minutes: Double(id) * 10, lines: [String(format: "harbor q%03d", id)], width: 0.01 + 0.011 * CGFloat(id % 40))
@@ -145,7 +145,7 @@ struct WordIndexTests {
             #expect(try await found("estuary", in: library) == [3])
             #expect(try await found("amphora", in: library) == [1])
         }
-        // A lost index, and one that cannot be read, are made again from the passages.
+        // A lost index, and one that cannot be read, are made again from the entries.
         try FileManager.default.removeItem(at: location.wordIndexDirectory)
         do {
             let library = try await makeLibrary(in: directory)
@@ -183,10 +183,10 @@ struct WordIndexTests {
                 try await record(id, in: library, minutes: Double(id), lines: ["passage number \(id)", id == 2_500 ? "last gazebo" : "filler"])
             }
         }
-        // No search was made, so the index holds none of the passages yet.
+        // No search was made, so the index holds none of the entries yet.
         let library = try await makeLibrary(in: directory)
         let build = Task { try await library.indexWords() }
-        // Searches asked while the index is made are answered, with or without all passages.
+        // Searches asked while the index is made are answered, with or without all entries.
         var sawProgress = false
         while await library.wordIndexProgress() != nil || !sawProgress {
             if let progress = await library.wordIndexProgress() {

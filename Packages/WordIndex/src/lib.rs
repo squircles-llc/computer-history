@@ -1,14 +1,14 @@
-//! An index of the words of text passages, over Tantivy, behind a C interface.
+//! An index of the words of the entries that search ranks, over Tantivy, behind a C interface.
 //!
-//! A passage is an identifier and a text. The index answers which passages best match
+//! An entry is an identifier and a text. The index answers which entries best match
 //! a query's words by BM25. It stores no text: it can always be made again from the
-//! passages, so a folder that cannot be read is removed and built anew by the caller.
+//! entries, so a folder that cannot be read is removed and built anew by the caller.
 //!
-//! Two fields hold a passage's words. `text` holds each word. `prefix` holds every prefix
+//! Two fields hold an entry's words. `text` holds each word. `prefix` holds every prefix
 //! of every word, so that the last word of a query, still being typed, is one term like
-//! any other and the engine can skip passages that cannot reach the best results.
+//! any other and the engine can skip entries that cannot reach the best results.
 //!
-//! Words are not stemmed. A passage's language is not known, and one language's rules
+//! Words are not stemmed. An entry's language is not known, and one language's rules
 //! applied to every language join words that are not related; this is Lucene's standard
 //! analysis for text of unknown language. Other forms of a word are found by meaning.
 
@@ -26,9 +26,11 @@ use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextO
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
 
-/// The design of the index: its fields and how text becomes terms. A folder written
-/// with another number is not opened.
-const DESIGN: &str = "2";
+/// The design of the index: what its documents are, its fields and how text becomes
+/// terms. A folder written with another number is not opened. What the documents are is
+/// part of the design because nothing else in a folder tells it: a folder that holds other
+/// texts under their own identifiers would be read as entries.
+const DESIGN: &str = "3";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
@@ -270,14 +272,53 @@ fn prefix_analyzer() -> TextAnalyzer {
 /// The words of a query, each with whether it is still being typed: when the last word
 /// is, so is every word that reaches the end of the text (the whole of a name and its
 /// last part, for example), and the others are written in full.
-fn query_terms(text: &str, prefix: bool) -> Vec<(String, bool)> {
+struct QueryWords {
+    /// The words that a text holds when it holds every word of the query.
+    every: BTreeSet<(String, bool)>,
+    /// The other forms of those words, which only some of those texts hold.
+    other: BTreeSet<(String, bool)>,
+}
+
+/// Splits a query's words into those a text must hold and their other forms.
+///
+/// A name gives several words: the whole of it and each of its parts (`bom_sniffing`,
+/// `bom`, `sniffing`). Text that holds the whole holds the parts, since text is split by
+/// the same rules, but the parts may stand joined in another way (`bom-sniffing`). So the
+/// words that every match holds are the smallest ones, those that have no other word of
+/// the query inside them, and the larger forms only say which match is closer.
+fn query_words(text: &str, prefix: bool) -> QueryWords {
     let mut analyzer = word_analyzer();
     let mut stream = analyzer.token_stream(text);
-    let mut found = Vec::new();
+    let mut tokens: Vec<(usize, usize, String)> = Vec::new();
     while let Some(token) = stream.next() {
-        found.push((token.text.clone(), prefix && token.offset_to == text.len()));
+        tokens.push((token.offset_from, token.offset_to, token.text.clone()));
     }
-    found
+    let mut every = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for (from, to, word) in &tokens {
+        let has_parts = tokens.iter().any(|(start, end, _)| start >= from && end <= to && (start, end) != (from, to));
+        let term = (word.clone(), prefix && *to == text.len());
+        if has_parts {
+            other.insert(term);
+        } else {
+            every.insert(term);
+        }
+    }
+    // A word being typed covers the same word written in full.
+    let typed: BTreeSet<String> = every.iter().filter(|(_, typed)| *typed).map(|(word, _)| word.clone()).collect();
+    every.retain(|(word, is_typed)| *is_typed || !typed.contains(word));
+    other.retain(|(word, _)| !every.iter().any(|(held, _)| held == word));
+    QueryWords { every, other }
+}
+
+impl QueryWords {
+    fn is_empty(&self) -> bool {
+        self.every.is_empty()
+    }
+
+    fn all(&self) -> impl Iterator<Item = &(String, bool)> {
+        self.every.iter().chain(self.other.iter())
+    }
 }
 
 impl WordIndex {
@@ -354,23 +395,38 @@ impl WordIndex {
         Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
     }
 
-    /// The passages that hold any of the words, best first. Among equal scores the newer
-    /// passage (the higher identifier) comes first. The collector orders by both, so that
-    /// the passages kept at the limit are the same whatever order the segments are read in.
+    /// The entries that hold every one of the words, best first; when none does, the
+    /// entries that hold any of them (a conjunctive query with a disjunctive fallback).
+    /// Among equal scores the newer entry (the higher identifier) comes first. The
+    /// collector orders by both, so that the entries kept at the limit are the same
+    /// whatever order the segments are read in.
     /// With `among`, a set of identifiers as bits (identifier `i` is bit `i % 64` of word
-    /// `i / 64`), only those passages are ranked; the test of a bit costs the same however
-    /// many passages the set holds.
+    /// `i / 64`), only those entries are ranked, and the fallback is taken when none of
+    /// them holds every word; the test of a bit costs the same however many entries the
+    /// set holds.
     fn search(&self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>) -> tantivy::Result<Vec<u64>> {
-        let (whole, typed) = query_words(words, prefix);
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-        for word in &typed {
-            clauses.push((Occur::Should, self.term_query(word, true)));
-        }
-        for word in &whole {
-            clauses.push((Occur::Should, self.term_query(word, false)));
-        }
-        if clauses.is_empty() || limit == 0 {
+        let words = query_words(words, prefix);
+        if words.is_empty() || limit == 0 {
             return Ok(Vec::new());
+        }
+        let found = self.ranked(&words, Occur::Must, limit, among.clone())?;
+        // With one word, every and any are the same entries.
+        if !found.is_empty() || words.every.len() == 1 {
+            return Ok(found);
+        }
+        self.ranked(&words, Occur::Should, limit, among)
+    }
+
+    /// The entries that hold the words, every one (`Occur::Must`) or any (`Occur::Should`),
+    /// best first by BM25 and then the higher identifier. The other forms of the words
+    /// count in the score of an entry that holds them, and are asked of none.
+    fn ranked(&self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>) -> tantivy::Result<Vec<u64>> {
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        for (word, typed) in &words.every {
+            clauses.push((occur, self.term_query(word, *typed)));
+        }
+        for (word, typed) in &words.other {
+            clauses.push((Occur::Should, self.term_query(word, *typed)));
         }
         let order = (SortBySimilarityScore, (SortByStaticFastValue::<u64>::for_field("identifier"), Order::Desc));
         let best = TopDocs::with_limit(limit).order_by(order);
@@ -389,12 +445,12 @@ impl WordIndex {
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
-        let terms = query_terms(word, prefix);
-        if terms.is_empty() || among.is_empty() {
+        let words = query_words(word, prefix);
+        if words.is_empty() || among.is_empty() {
             return Ok(Vec::new());
         }
         let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-            terms.iter().map(|(term, typed)| (Occur::Must, self.term_query(term, *typed))).collect();
+            words.every.iter().map(|(term, typed)| (Occur::Must, self.term_query(term, *typed))).collect();
         let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
         clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
         let searcher = self.reader.searcher();
@@ -403,25 +459,15 @@ impl WordIndex {
     }
 }
 
-/// A query's words as they are looked up: the words written in full, and the words still
-/// being typed.
-fn query_words(words: &str, prefix: bool) -> (BTreeSet<String>, BTreeSet<String>) {
-    let (typed, whole): (Vec<_>, Vec<_>) = query_terms(words, prefix).into_iter().partition(|(_, typed)| *typed);
-    let typed: BTreeSet<String> = typed.into_iter().map(|(term, _)| term).collect();
-    // A word being typed covers the same word written in full.
-    let whole = whole.into_iter().map(|(term, _)| term).filter(|term| !typed.contains(term)).collect();
-    (whole, typed)
-}
-
 /// Which lines of a text hold any of a query's words, by the same rules as the index.
 fn lines_holding(words: &str, prefix: bool, text: &str) -> Vec<u32> {
-    let (whole, typed) = query_words(words, prefix);
+    let words = query_words(words, prefix);
     let mut analyzer = word_analyzer();
     let mut found = Vec::new();
     for (number, line) in text.split('\n').enumerate() {
         let mut stream = analyzer.token_stream(line);
         while let Some(token) = stream.next() {
-            if whole.contains(&token.text) || typed.iter().any(|typed| token.text.starts_with(typed.as_str())) {
+            if words.all().any(|(word, typed)| if *typed { token.text.starts_with(word.as_str()) } else { token.text == *word }) {
                 found.push(number as u32);
                 break;
             }
@@ -479,9 +525,9 @@ pub unsafe extern "C" fn word_index_close(index: *mut WordIndex) {
 #[no_mangle]
 pub unsafe extern "C" fn word_index_add(index: *mut WordIndex, identifier: u64, bytes: *const u8, length: usize) -> i32 {
     let index = &*index;
-    let passage = text(bytes, length).into_owned();
+    let entry = text(bytes, length).into_owned();
     guarded(-1, || {
-        index.writer().add_document(doc!(index.identifier => identifier, index.text => passage.clone(), index.prefix => passage))?;
+        index.writer().add_document(doc!(index.identifier => identifier, index.text => entry.clone(), index.prefix => entry))?;
         Ok(0)
     })
 }
@@ -559,9 +605,9 @@ pub unsafe extern "C" fn word_index_lines(
     words: *const u8, words_length: usize, prefix: bool, bytes: *const u8, text_length: usize, lines: *mut u32, capacity: usize,
 ) -> i64 {
     let words = text(words, words_length);
-    let passage = text(bytes, text_length);
+    let lines_text = text(bytes, text_length);
     guarded(-1, || {
-        let found = lines_holding(&words, prefix, &passage);
+        let found = lines_holding(&words, prefix, &lines_text);
         if found.len() <= capacity {
             std::ptr::copy_nonoverlapping(found.as_ptr(), lines, found.len());
         }

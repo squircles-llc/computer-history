@@ -3,11 +3,11 @@ import CVectorScan
 import Foundation
 import zlib
 
-/// Vectors of one kind of thing, the passages or the pictures: kept in files of their own
+/// Vectors of one kind of thing, the entries that search ranks or the pictures: kept in files of their own
 /// and searched where they lie.
 ///
 /// The files are the only record of the vectors. A row is a unit vector with the identifier
-/// of what it is the vector of. One thing may have several rows: a passage too long for the
+/// of what it is the vector of. One thing may have several rows: an entry too long for the
 /// model to read at once has one for each window of it. The files hold the rows side by
 /// side: `vectors` (the numbers, in the store's `Format`), `identifiers` (whose vector it
 /// is, and a checksum of both) and, for vectors of signed bytes, `bits` (one bit for each

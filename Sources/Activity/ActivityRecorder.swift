@@ -234,7 +234,7 @@ actor ActivityRecorder {
                     kind: reading.kind, deviceID: deviceID, startDate: min(reading.began ?? date, date), endDate: nil,
                     resolution: knowsStart ? 0 : resolution(of: reading.kind, announcedKinds),
                     identifier: reading.identifier, value: reading.value, source: Self.sourceName
-                ))
+                ), text: reading.text)
             }
         }
     }

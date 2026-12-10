@@ -10,7 +10,7 @@ import OSLog
 ///
 /// Each embedder runs one prediction at a time, on the compute units it was made with. Work
 /// that must not wait behind other work has an embedder of its own: a search's query does not
-/// queue behind the passages being indexed.
+/// queue behind the entries being indexed.
 actor TextEmbedder {
     private struct Loaded {
         let model: MLModel
@@ -21,12 +21,14 @@ actor TextEmbedder {
         let fillers: [String: MLMultiArray]
     }
 
-    /// The version of the code that makes a stored vector from a passage with the model's
-    /// files: the prefix (`EmbeddingModel.passagePrefix`), the tokenizer (`TextTokenizer`),
-    /// the tokens around and the windows of a long passage here, the normalization here, and
-    /// the rounding to bytes in `VectorStore`. Raise it with any change there that changes a stored vector:
-    /// the vectors are kept under it (`Provenance`), and a new version makes them all again.
-    static let processingVersion = 2
+    /// The version of the code that makes a stored vector from an entry with the model's
+    /// files: what of an entry is the title and what the text (`EntryText`), the prefix
+    /// with the title (`EmbeddingModel.passagePrefix(title:)`) and the cut of a long title,
+    /// the tokenizer (`TextTokenizer`), the tokens around and the windows of a long text
+    /// here, the normalization here, and the rounding to bytes in `VectorStore`. Raise it
+    /// with any change there that changes a stored vector: the vectors are kept under it
+    /// (`Provenance`), and a new version makes them all again.
+    static let processingVersion = 3
 
     private static let idleInterval: Duration = .seconds(60)
 
@@ -58,16 +60,20 @@ actor TextEmbedder {
         return try vector(of: Array(loaded.tokenizer.encode(EmbeddingModel.queryPrefix + text).prefix(loaded.sequenceLength - 2)), in: loaded)
     }
 
-    /// The vectors of a passage: one when the model reads it at once, and otherwise one for
-    /// each window of the model's length, each window starting half a window after the one
-    /// before (the passage split into overlapping windows and scored by its best, as in
-    /// Dai and Callan, "Deeper Text Understanding for IR with Contextual Neural Language
-    /// Modeling", SIGIR 2019). No part of a passage goes unread.
-    func embed(passage text: String) throws -> [[Float]] {
+    /// The vectors of a text to be found, under its title: one when the model reads it at
+    /// once, and otherwise one for each window of the model's length, each window starting
+    /// half a window after the one before (the text split into overlapping windows and
+    /// scored by its best, as in Dai and Callan, "Deeper Text Understanding for IR with
+    /// Contextual Neural Language Modeling", SIGIR 2019). No part of the text goes unread.
+    /// Every window begins with the same prefix, which holds the title, and is as wide as
+    /// what the prefix leaves of the model's length.
+    /// - Parameter title: The title of the document the text was read in; `nil` for none.
+    func embed(passage text: String, title: String?) throws -> [[Float]] {
         let loaded = try use()
-        let whole = loaded.tokenizer.encode(EmbeddingModel.passagePrefix + text)
+        let prefixText = EmbeddingModel.passagePrefix(title: title.map { Self.cut($0, toTokens: EmbeddingModel.titleTokenLimit, by: loaded.tokenizer) })
+        let whole = loaded.tokenizer.encode(prefixText + text)
         if whole.count <= loaded.sequenceLength - 2 { return [try vector(of: whole, in: loaded)] }
-        let prefix = loaded.tokenizer.encode(EmbeddingModel.passagePrefix)
+        let prefix = loaded.tokenizer.encode(prefixText)
         let tokens = loaded.tokenizer.encode(text)
         let width = loaded.sequenceLength - 2 - prefix.count
         var vectors: [[Float]] = []
@@ -77,6 +83,19 @@ actor TextEmbedder {
             if start + width >= tokens.count { return vectors }
             start += max(1, width / 2)
         }
+    }
+
+    /// A beginning of `text`, in whole characters, that has at most `limit` tokens. It is
+    /// found by halving, which gives the longest such beginning when a longer beginning
+    /// never has fewer tokens, and one that fits in any case.
+    static func cut(_ text: String, toTokens limit: Int, by tokenizer: TextTokenizer) -> String {
+        guard tokenizer.encode(text).count > limit else { return text }
+        var (fits, tooLong) = (0, text.count)
+        while tooLong - fits > 1 {
+            let middle = (fits + tooLong) / 2
+            if tokenizer.encode(String(text.prefix(middle))).count <= limit { fits = middle } else { tooLong = middle }
+        }
+        return String(text.prefix(fits))
     }
 
     private func use() throws -> Loaded {

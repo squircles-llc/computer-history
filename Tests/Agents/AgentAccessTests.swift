@@ -205,10 +205,10 @@ struct AgentAccessTests {
 
     @Test(.timeLimit(.minutes(1))) func aResultIsTheLastMomentInsideTheAppsAndThePeriod() async throws {
         let (library, _) = try await makeLibrary()
-        // The same text, so the same reading, in two apps and at three times.
-        try await record(1, in: library, minutes: 0, app: "a", title: "One", text: "lighthouse keeper")
-        try await record(2, in: library, minutes: 60, app: "b", title: "Two", text: "lighthouse keeper")
-        try await record(3, in: library, minutes: 120, app: "a", title: "Three", text: "lighthouse keeper")
+        // The same text in windows that the system describes in no way, so the same reading, in two apps and at three times.
+        try await record(1, in: library, minutes: 0, app: "a", text: "lighthouse keeper")
+        try await record(2, in: library, minutes: 60, app: "b", text: "lighthouse keeper")
+        try await record(3, in: library, minutes: 120, app: "a", text: "lighthouse keeper")
         #expect(try await library.search(SearchQuery(text: "lighthouse")).map(\.id) == [3])
         #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["b"])).map(\.id) == [2])
         let first = DateInterval(start: start, end: start.addingTimeInterval(90 * 60))

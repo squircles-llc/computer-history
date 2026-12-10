@@ -12,9 +12,21 @@ nonisolated struct EmbeddingModel: Sendable {
     /// Where the model's files come from, when a source publishes them.
     let download: ModelPackage.Download?
 
-    /// What the model expects in front of a search query and in front of a passage.
+    /// What the model expects in front of a search query.
     static let queryPrefix = "task: search result | query: "
-    static let passagePrefix = "title: none | text: "
+
+    /// What the model expects in front of a text to be found, as the model's card gives
+    /// its prompt for a document: `title: {title} | text: {content}`, with `none` where the
+    /// text has no title. The model was trained with a document's title there.
+    static func passagePrefix(title: String?) -> String {
+        "title: \(title.flatMap { $0.isEmpty ? nil : $0 } ?? "none") | text: "
+    }
+
+    /// The most tokens of a title that are given to the model; a longer title is cut. A
+    /// title is a line of text, and every window of a long text carries it again: 64 tokens
+    /// are an eighth of the 512 that the model reads at once, so seven eighths of every
+    /// window stay for the text.
+    static let titleTokenLimit = 64
 
     /// The length of the vectors the model returns.
     static let dimension = 768
@@ -31,7 +43,7 @@ nonisolated struct EmbeddingModel: Sendable {
         ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], download: download)
     }
 
-    /// What makes the vectors of passages with the files installed in `directory`: the
+    /// What makes the vectors of entries with the files installed in `directory`: the
     /// compiled model and the tokenizer, run by the code of `TextEmbedder.processingVersion`.
     func provenance(in directory: URL) async throws -> Provenance {
         try await Provenance.make(

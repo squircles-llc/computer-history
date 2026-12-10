@@ -91,22 +91,22 @@ struct LibraryCommitTests {
         #expect(try committedFrameCount(at: location) == 5)
     }
 
-    /// A store made from the passages is given only passages that are committed.
-    @Test(.timeLimit(.minutes(1))) func thePassageMarksCommit() async throws {
+    /// A store made from the entries is given only entries that are committed.
+    @Test(.timeLimit(.minutes(1))) func theEntryMarksCommit() async throws {
         let location = makeLocation()
         let library = try Library(location: location, commitInterval: nil)
         try await insertChunk(in: library)
         try await insertFrames(1...1, in: library)
         try await library.setReading(TextReading(windowLines: ["harbor"]), forFrame: 1)
         let database = try SQLiteDatabase(url: location.databaseURL)
-        #expect(try database.query("SELECT COUNT(*) FROM passage") { $0.integer(0) } == [0])
-        let marks = try await library.passageMarks()
-        #expect(try database.query("SELECT COUNT(*) FROM passage") { $0.integer(0) } == [marks.lastIdentifier])
-        // A passage that came after the marks is not among those given up to them.
+        #expect(try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) } == [0])
+        let marks = try await library.entryMarks()
+        #expect(try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) } == [marks.lastIdentifier])
+        // An entry that came after the marks is not among those given up to them.
         try await insertFrames(2...2, in: library)
         try await library.setReading(TextReading(windowLines: ["lighthouse"]), forFrame: 2)
-        #expect(try await library.passageIdentifiers(after: 0, upTo: marks.lastIdentifier, limit: 100).count == Int(marks.lastIdentifier))
-        #expect(try await library.passages(after: 0, upTo: marks.lastIdentifier, limit: 100).map(\.text).contains("lighthouse") == false)
+        #expect(try await library.entryIdentifiers(after: 0, upTo: marks.lastIdentifier, limit: 100).count == Int(marks.lastIdentifier))
+        #expect(try await library.entryTexts(after: 0, upTo: marks.lastIdentifier, limit: 100).map(\.words).contains("lighthouse") == false)
     }
 
     /// The log of writes goes into the database file once it holds the pages of a checkpoint.

@@ -34,24 +34,24 @@ struct SemanticSearchTests {
         return (library, directory)
     }
 
-    @Test(.timeLimit(.minutes(1))) func relatedPassagesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
+    @Test(.timeLimit(.minutes(1))) func relatedEntriesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
         let (library, _) = try await makeLibrary()
         let query = SearchQuery(text: "budget")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
 
         // The index finds the screen without the word, and prefers the second of the two with it.
-        // Each window stored its title, then each screen its text: the texts are passages 2, 4 and 6.
-        let related = [RelatedPassage(passageID: 6, score: 0.8), RelatedPassage(passageID: 4, score: 0.75)]
+        // Each window made the entry of its title, then each screen that of its text: the texts are entries 2, 4 and 6.
+        let related = [RelatedEntry(entryID: 6, score: 0.8), RelatedEntry(entryID: 4, score: 0.75)]
         let merged = try await library.search(query) { _, _ in related }
         #expect(merged.count == 3)
         #expect(merged.first?.frame.id == 2)
         #expect(Set(merged.map(\.frame.id)) == [1, 2, 3])
         #expect(merged.first { $0.frame.id == 3 }?.matches.isEmpty == true)
 
-        // Apps apply to related passages too, even those that the semantic index gave from
+        // Apps apply to related entries too, even those that the semantic index gave from
         // outside them, and one that is gone is passed over.
         let filtered = try await library.search(SearchQuery(text: "budget", bundleIDs: ["a"])) { _, _ in
-            related + [RelatedPassage(passageID: 99, score: 0.7)]
+            related + [RelatedEntry(entryID: 99, score: 0.7)]
         }
         #expect(filtered.map(\.frame.id) == [1])
     }
@@ -66,14 +66,14 @@ struct SemanticSearchTests {
         let embedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .all)
         let queryEmbedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .cpuOnly)
         let passages = [
-            "Editor — Recipes\nFeed the sourdough starter twice a day and keep it warm",
-            "Terminal — zsh\ngit rebase --interactive origin/main",
-            "Safari — Flights\nDeparture from Lisbon at noon, seat 14C",
+            (title: "Recipes", text: "Feed the sourdough starter twice a day and keep it warm"),
+            (title: "zsh", text: "git rebase --interactive origin/main"),
+            (title: "Flights", text: "Departure from Lisbon at noon, seat 14C"),
         ]
         let folder = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
         let index = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
         for (offset, passage) in passages.enumerated() {
-            let vectors = try await embedder.embed(passage: passage)
+            let vectors = try await embedder.embed(passage: passage.text, title: passage.title)
             #expect(vectors.count == 1 && vectors[0].count == EmbeddingModel.dimension)
             try index.append([(Int64(offset + 1), VectorStore.quantized(vectors[0]))])
         }
@@ -90,16 +90,17 @@ struct SemanticSearchTests {
         // at its end is found as well as what stands at its start.
         let filler = String(repeating: "天气预报说明天会下雨，请记得带伞。", count: 60)
         let long = "关于酸面包的做法：每天喂两次酵种。" + filler + "从里斯本出发的航班在中午起飞，座位是十四C。"
-        let windows = try await embedder.embed(passage: long)
+        // Its title, longer than the model is given, is cut, and every window has room for text.
+        let windows = try await embedder.embed(passage: long, title: String(repeating: "A very long title of a window. ", count: 40))
         #expect(windows.count > 1)
         let store = try VectorStore(directory: folder.appending(path: "long"), format: .signedBytes, dimension: EmbeddingModel.dimension)
-        try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler)[0]))])
+        try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler, title: nil)[0]))])
         let plane = store.nearest(to: try await queryEmbedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
         #expect(plane.first?.identifier == 9)
     }
 
-    /// With the real model (see above): the passages found without a vector are made as catch-up, at the priority
-    /// it is asked at, and a passage recorded afterwards by the live pass.
+    /// With the real model (see above): the entries found without a vector are made as catch-up, at the priority
+    /// it is asked at, and an entry recorded afterwards by the live pass.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
     func vectorsAreMadeAsCatchUpAndAsLiveWork() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
@@ -107,7 +108,7 @@ struct SemanticSearchTests {
         let index = SemanticIndex(library: library)
         await index.setModel(.standard, installed: (directory, try await EmbeddingModel.standard.provenance(in: directory)))
         await index.indexRecent()
-        let total = try await library.passageCount(after: 0)
+        let total = try await library.entryCount(after: 0)
         #expect(try await index.stage() == .counted(.init(done: 0, total: total)))
         let isDone = await Task(priority: .background) { await index.indexWaiting(shouldDefer: { false }) }.value
         #expect(isDone)
@@ -118,7 +119,7 @@ struct SemanticSearchTests {
         try await library.insert(FrameRecord(id: 4, date: date, chunkID: 1, chunkIndex: 4, windowSpanID: nil))
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "A recipe for sourdough bread")]), forFrame: 4)
         await index.indexRecent()
-        let grown = try await library.passageCount(after: 0)
+        let grown = try await library.entryCount(after: 0)
         #expect(grown > total)
         #expect(try await index.stage() == .counted(.init(done: grown, total: grown)))
         // Nothing waits any more.

@@ -27,17 +27,17 @@ nonisolated struct LibraryLocation: Sendable {
 
     var databaseURL: URL { directory.appending(path: "Library.sqlite") }
     var chunksDirectory: URL { directory.appending(path: "Chunks", directoryHint: .isDirectory) }
-    /// The index of the passages' words: made from the database, never the only copy of anything.
+    /// The index of the entries' words: made from the database, never the only copy of anything.
     var wordIndexDirectory: URL { directory.appending(path: "WordIndex", directoryHint: .isDirectory) }
 
     /// The vectors, by what they are the vectors of. Each kind has one folder, named by the
     /// provenance of its vectors.
     var vectorsDirectory: URL { directory.appending(path: "Vectors", directoryHint: .isDirectory) }
-    var passageVectorsDirectory: URL { vectorsDirectory.appending(path: "Passages", directoryHint: .isDirectory) }
+    var entryVectorsDirectory: URL { vectorsDirectory.appending(path: "Entries", directoryHint: .isDirectory) }
     var pictureVectorsDirectory: URL { vectorsDirectory.appending(path: "Pictures", directoryHint: .isDirectory) }
 
-    func passageVectorsDirectory(for provenance: Provenance) -> URL {
-        passageVectorsDirectory.appending(path: provenance.description, directoryHint: .isDirectory)
+    func entryVectorsDirectory(for provenance: Provenance) -> URL {
+        entryVectorsDirectory.appending(path: provenance.description, directoryHint: .isDirectory)
     }
 
     /// The sound files, grouped like the chunks.

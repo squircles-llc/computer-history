@@ -1,7 +1,7 @@
 import Foundation
 
 /// Has the work that waits in the library done, at times the system chooses: the frames
-/// whose text or pictures wait, the passages that wait for a vector, and the windows of
+/// whose text or pictures wait, the entries that wait for a vector, and the windows of
 /// sound that wait to be transcribed.
 ///
 /// Work waits when capture outran the indexers, when it failed while the Mac was busy, and

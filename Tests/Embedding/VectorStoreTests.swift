@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import App
 
-/// The store of the passages' vectors: what a search finds in it, and what it keeps.
+/// A store of vectors: what a search finds in it, and what it keeps.
 @Suite(.temporaryFolder)
 struct VectorStoreTests {
     /// Vectors of half floats are compared with the query one by one: the order and the

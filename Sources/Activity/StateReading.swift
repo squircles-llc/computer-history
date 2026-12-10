@@ -1,8 +1,8 @@
 import Foundation
 
 /// One state that holds at the moment a source is read: its kind, what it is about, and
-/// its values. Two readings are the same state when all three agree; a change in any of
-/// them ends one span and begins another.
+/// its values. Two readings are the same state when all three agree, and the text they
+/// hold; a change in any of them ends one span and begins another.
 nonisolated struct StateReading: Sendable, Hashable {
     var kind: String
     /// The system's identifier of what the state is about, when it has one.
@@ -13,13 +13,19 @@ nonisolated struct StateReading: Sendable, Hashable {
     var began: Date?
     /// The app the state is about, for leaving out apps the user has excluded.
     var bundleID: String?
+    /// The text the state holds, for the state of a window's text. The library stores it
+    /// with the span and names it in the span's value.
+    var text: TextReading?
 
-    init<Value: Encodable>(kind: String, identifier: String? = nil, value: Value, began: Date? = nil, bundleID: String? = nil) {
+    init<Value: Encodable>(
+        kind: String, identifier: String? = nil, value: Value, began: Date? = nil, bundleID: String? = nil, text: TextReading? = nil
+    ) {
         self.kind = kind
         self.identifier = identifier
         self.value = Self.encoded(value)
         self.began = began
         self.bundleID = bundleID
+        self.text = text
     }
 
     init(kind: String, identifier: String? = nil, began: Date? = nil) {
@@ -27,7 +33,7 @@ nonisolated struct StateReading: Sendable, Hashable {
     }
 
     static func == (first: StateReading, second: StateReading) -> Bool {
-        first.kind == second.kind && first.identifier == second.identifier && first.value == second.value
+        first.kind == second.kind && first.identifier == second.identifier && first.value == second.value && first.text == second.text
     }
 
     func hash(into hasher: inout Hasher) {

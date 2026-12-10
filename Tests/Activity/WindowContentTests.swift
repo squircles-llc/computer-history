@@ -51,29 +51,34 @@ import Testing
         func reading(_ texts: [String]) -> TextReading {
             TextReading(source: .accessibility, passages: texts.map { TextReading.Passage(part: .frontWindow, text: $0) })
         }
-        let first = try await library.store(reading(["alpha", "beta"]))
-        let second = try await library.store(reading(["beta", "gamma", "alpha"]))
-        #expect(try await library.store(reading(["alpha", "beta"])) == first)
-        #expect(second != first)
-        #expect(try await library.reading(id: second) == reading(["beta", "gamma", "alpha"]))
-        // Five passages were named and three are kept.
-        #expect(try await library.passageCount(after: 0) == 3)
-
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let value = WindowContentValue(bundleID: "com.example.editor", reading: first, elementCount: 3, isTruncated: nil)
-        _ = try await library.insert(SpanRecord(
-            kind: WindowContentSource.kind, deviceID: device, startDate: date, endDate: date.addingTimeInterval(10), resolution: 5,
-            identifier: nil, value: StateReading.encoded(value), source: "test"
-        ))
+        /// Stores a span of the window's text and returns the reading the library named in it.
+        func store(_ text: TextReading, from start: TimeInterval, to end: TimeInterval) async throws -> Int64 {
+            let value = WindowContentValue(bundleID: "com.example.editor", reading: nil, elementCount: 3, isTruncated: nil)
+            let id = try await library.insert(SpanRecord(
+                kind: WindowContentSource.kind, deviceID: device, startDate: date.addingTimeInterval(start), endDate: date.addingTimeInterval(end),
+                resolution: 5, identifier: nil, value: StateReading.encoded(value), source: "test"
+            ), text: text)
+            let span = try #require(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [WindowContentSource.kind]).first { $0.id == id })
+            return try #require(try JSONDecoder().decode(WindowContentValue.self, from: Data(span.value.utf8)).reading)
+        }
+        let first = try await store(reading(["alpha", "beta"]), from: 0, to: 10)
+        let second = try await store(reading(["beta", "gamma", "alpha"]), from: -30, to: -20)
+        #expect(try await store(reading(["alpha", "beta"]), from: -50, to: -40) == first)
+        #expect(second != first)
+        #expect(try await library.reading(id: second) == reading(["beta", "gamma", "alpha"]))
+        // Seven passages were named and three are kept, each an entry.
+        #expect(try await library.entryCount(after: 0) == 3)
+
         // Deleting old recordings keeps the reading a remaining span names and drops the rest.
         try await library.purge(before: date)
         #expect(try await library.reading(id: first) != nil)
         #expect(try await library.reading(id: second) == nil)
-        #expect(try await library.passageCount(after: 0) == 2)
+        #expect(try await library.entryCount(after: 0) == 2)
         try await library.purge(before: date.addingTimeInterval(60))
         #expect(try await library.reading(id: first) == nil)
-        #expect(try await library.passageCount(after: 0) == 0)
+        #expect(try await library.entryCount(after: 0) == 0)
     }
 
     @Test func aWindowIsReadAgainOnlyWhenItMayHaveChanged() {
@@ -148,13 +153,13 @@ import Testing
         try await library.setReading(content.reading, forFrame: 1)
         // Later a window held the word out of view, from before frame 2 until after frame 3.
         let far = (0..<60).map { "StaticText: filler line number \($0) of a long page" }
-        let reading = try await library.store(TextReading(windowLines: ["StaticText: A paragraph far down about the zeppelin"] + far + ["StaticText: and its mooring mast"]))
+        let text = TextReading(windowLines: ["StaticText: A paragraph far down about the zeppelin"] + far + ["StaticText: and its mooring mast"])
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        let value = WindowContentValue(bundleID: "com.example.browser", reading: reading, elementCount: 62, isTruncated: nil)
+        let value = WindowContentValue(bundleID: "com.example.browser", reading: nil, elementCount: 62, isTruncated: nil)
         _ = try await library.insert(SpanRecord(
             kind: WindowContentSource.kind, deviceID: device, startDate: date(500), endDate: date(1210), resolution: 5,
             identifier: nil, value: StateReading.encoded(value), source: "test"
-        ))
+        ), text: text)
         try await library.addStar(at: date(1205))
 
         let both = try await library.search(SearchQuery(text: "zeppelin"))

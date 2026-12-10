@@ -48,10 +48,10 @@ struct SearchRankingTests {
         #expect(recognized.partitioned(byFrontWindow: nil).frontText.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aWindowIsFoundByItsTitleAndTextInFrontComesBeforeTextBehind() async throws {
+    @Test(.timeLimit(.minutes(1))) func aWindowIsFoundByItsTitleBeforeLongerTextThatHoldsTheWord() async throws {
         let (library, _) = try await makeLibrary()
         let filler = "lorem ipsum dolor sit amet"
-        // Oldest first, so recency would give the opposite order. Sizes differ so that no
+        // Oldest first, so recency would give another order. Sizes differ so that no
         // result is taken for a look-alike of another.
         try await record(1, in: library, minutes: 0, app: "a", title: "Budget", content: FrameContent(lines: [
             line(filler, y: 0.1, width: 0.5),
@@ -64,10 +64,12 @@ struct SearchRankingTests {
         ]).partitioned(byFrontWindow: nil))
 
         let results = try await library.search(SearchQuery(text: "budget"))
-        #expect(results.map(\.id) == [1, 2, 3])
+        // The title by itself is the shortest text that holds the word. Text behind the window
+        // in front stands in no document, so its entry is shorter than the same text under a title.
+        #expect(results.map(\.id) == [1, 3, 2])
         // A match in the title alone has no line to point at.
         #expect(results[0].matches.isEmpty)
-        #expect(results[1].matches.count == 1)
+        #expect(results[2].matches.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func lookAlikesAreDroppedFromTextResultsOnly() async throws {

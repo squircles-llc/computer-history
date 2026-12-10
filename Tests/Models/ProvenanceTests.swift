@@ -66,16 +66,16 @@ struct ProvenanceTests {
         let otherCode = Provenance(identifier: new.identifier, digest: new.digest, processingVersion: new.processingVersion - 1)
         for old in [otherFiles, otherCode] {
             await index.setModel(.standard, installed: (model, old))
-            #expect(FileManager.default.fileExists(atPath: library.location.passageVectorsDirectory(for: old).path))
+            #expect(FileManager.default.fileExists(atPath: library.location.entryVectorsDirectory(for: old).path))
             await index.setModel(.standard, installed: (model, new))
-            let folders = try FileManager.default.contentsOfDirectory(atPath: library.location.passageVectorsDirectory.path)
+            let folders = try FileManager.default.contentsOfDirectory(atPath: library.location.entryVectorsDirectory.path)
             #expect(folders == [new.description])
         }
     }
 
-    /// The passages found without a vector when all are compared are catch-up: they wait for the system to have them
+    /// The entries found without a vector when all are compared are catch-up: they wait for the system to have them
     /// done, and are not made with the live work.
-    @Test(.timeLimit(.minutes(1))) func passagesFoundWithoutAVectorWaitForCatchUp() async throws {
+    @Test(.timeLimit(.minutes(1))) func entriesFoundWithoutAVectorWaitForCatchUp() async throws {
         let model = try makeModel()
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -91,7 +91,7 @@ struct ProvenanceTests {
         // loaded, so making a vector would have ended the pass before the count.
         await index.indexRecent()
         #expect(try await index.stage() == .counted(.init(done: 0, total: 2)))
-        // Catch-up stops before a passage when the system asks, and says that passages still wait.
+        // Catch-up stops before an entry when the system asks, and says that entries still wait.
         #expect(await index.indexWaiting(shouldDefer: { true }) == false)
         #expect(try await index.stage() == .counted(.init(done: 0, total: 2)))
     }

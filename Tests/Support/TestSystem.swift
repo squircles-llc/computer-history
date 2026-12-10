@@ -25,7 +25,7 @@ extension SystemSources {
                 makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
                 makeSoundOutput: { NoSoundOutput() }
             ),
-            activity: { _ in
+            activity: {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
                     windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], input: NoInput(),

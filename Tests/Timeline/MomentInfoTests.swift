@@ -51,11 +51,10 @@ import Testing
         )
         let frontID = try await library.insert(span(SpanRecord.windowKind, from: 60, to: nil, identifier: "11", value: json(front)))
         try await library.insert(span(SpanRecord.windowKind, from: 20, to: nil, identifier: "12", value: json(other)))
-        let windowReading = try await library.store(TextReading(windowLines: ["Version 2", "Fixed the timeline", "Faster search"]))
         try await library.insert(span(
             WindowContentSource.kind, from: 90, to: 110,
-            value: json(WindowContentValue(bundleID: "com.apple.Safari", reading: windowReading, elementCount: 40, isTruncated: true))
-        ))
+            value: json(WindowContentValue(bundleID: "com.apple.Safari", reading: nil, elementCount: 40, isTruncated: true))
+        ), text: TextReading(windowLines: ["Version 2", "Fixed the timeline", "Faster search"]))
         try await library.insert(span(SelectionStateSource.kind, from: 95, to: 120, value: #"{"text":"Fixed the timeline"}"#))
         try await library.insert(span(AudioStateSource.inputUseKind, from: 30, to: nil, identifier: "us.zoom.xos", value: #"{"processName":"zoom.us"}"#))
         try await library.insert(span(SystemStateSource.powerKind, from: 0, to: nil, value: #"{"isLowPowerModeEnabled":false,"source":"Battery Power"}"#, resolution: 10))
@@ -586,11 +585,10 @@ import Testing
             frame: [0, 0, 1200, 800], isFront: true
         )
         let frontID = try await library.insert(span(SpanRecord.windowKind, from: 60, to: nil, identifier: "11", value: json(front)))
-        let windowReading = try await library.store(TextReading(windowLines: long.components(separatedBy: "\n")))
         try await library.insert(span(
             WindowContentSource.kind, from: 90, to: 110,
-            value: json(WindowContentValue(bundleID: "com.apple.Safari", reading: windowReading, elementCount: 40, isTruncated: false))
-        ))
+            value: json(WindowContentValue(bundleID: "com.apple.Safari", reading: nil, elementCount: 40, isTruncated: false))
+        ), text: TextReading(windowLines: long.components(separatedBy: "\n")))
         try await library.insert(span(SelectionStateSource.kind, from: 95, to: 120, value: json(["text": long])))
         try await library.insert(event(InputEventRecorder.typedTextKind, at: 98, value: json(["text": long])))
         try await library.insert(event(InputEventRecorder.clipboardKind, at: 105, value: json(["text": long])))

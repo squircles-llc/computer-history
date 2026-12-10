@@ -37,7 +37,7 @@ final class AppServices {
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
         let activity = ActivityController(
-            library: library, preferences: preferences, permissions: permissions, sources: system.activity(library),
+            library: library, preferences: preferences, permissions: permissions, sources: system.activity(),
             displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements,
             soundStatus: soundStatus, captureState: captureState
         )

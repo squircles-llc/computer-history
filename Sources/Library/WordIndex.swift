@@ -2,16 +2,18 @@ import CWordIndex
 import Foundation
 import OSLog
 
-/// The words of the library's passages, indexed so that the passages that best match a
-/// query's words are found without reading every passage that holds one of them.
+/// The words of the library's entries, indexed so that the entries that best match a
+/// query's words are found without reading every entry that holds one of them. The words
+/// of an entry are those of its document's title, address and file and of its passage
+/// (`EntryText.words`).
 ///
 /// The index is a folder beside the database, written by a search engine library
-/// (`Packages/WordIndex/` in the repository). It holds no text and is made from the passages: the
+/// (`Packages/WordIndex/` in the repository). It holds no text and is made from the entries: the
 /// database stays the only record. Before each answer the index is brought up to date with
-/// the passages, and a folder that cannot be read, or an engine that reports a failure, is
-/// answered by removing the folder and making the index again. While many passages are
+/// the entries, and a folder that cannot be read, or an engine that reports a failure, is
+/// answered by removing the folder and making the index again. While many entries are
 /// being added, as when the index is made again, answers do not wait: they come from the
-/// passages added so far, and `progress` says how far that is.
+/// entries added so far, and `progress` says how far that is.
 ///
 /// Every call into the engine runs on `engineThread`. The engine waits on threads of its
 /// own, which run at the default quality of service; calls made from a task would be raised
@@ -35,21 +37,21 @@ actor WordIndex {
 
     /// What an index holds of the library, to tell when the library has moved on.
     nonisolated struct Marks: Sendable, Equatable {
-        /// The highest identifier a passage has had.
+        /// The highest identifier an entry has had.
         var lastIdentifier: Int64
-        /// How many times passages were deleted.
+        /// How many times entries were deleted.
         var removalCount: Int
     }
 
-    /// How far a long addition of passages has come.
+    /// How far a long addition of entries has come.
     nonisolated struct Progress: Sendable, Equatable {
         var addedCount: Int
         var totalCount: Int
     }
 
-    /// How many passages are read from the library at a time.
+    /// How many entries are read from the library at a time.
     private static let batchSize = 1_000
-    /// How many passages are added between commits while many are added, so that an
+    /// How many entries are added between commits while many are added, so that an
     /// interrupted build does not start over.
     private static let commitInterval = 20_000
 
@@ -59,7 +61,7 @@ actor WordIndex {
     /// `nil` until the index was compared with the library once.
     private var marks: Marks?
     private var update: Task<Void, any Error>?
-    /// Set while more passages are being added than an answer should wait for.
+    /// Set while more entries are being added than an answer should wait for.
     private(set) var progress: Progress?
     private let logger = Logger(subsystem: "Library", category: "WordIndex")
 
@@ -71,13 +73,15 @@ actor WordIndex {
         if let engine { Self.engineThread.submit { word_index_close(engine.pointer) } }
     }
 
-    /// The passages that hold any of the words, best first by BM25: a rare word counts for
-    /// more than a common one, a word counts for more the more often a passage holds it,
-    /// and a short passage for more than a long one; among equal scores the newer passage
-    /// comes first. The last word stands for every word that begins with it, so results
-    /// appear while it is typed.
-    /// - Parameter among: When given, only these passages are ranked.
-    func passages(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, in library: Library) async throws -> [Int64] {
+    /// The entries that hold every one of the words, best first by BM25: a rare word counts
+    /// for more than a common one, a word counts for more the more often an entry holds it,
+    /// and a short entry for more than a long one; among equal scores the newer entry
+    /// comes first. When no entry holds every word, the entries that hold any of them, in
+    /// the same order (a conjunctive query with a disjunctive fallback). The last word
+    /// stands for every word that begins with it, so results appear while it is typed.
+    /// - Parameter among: When given, only these entries are ranked, and the entries that
+    ///   hold any word are given only when none of these holds every word.
+    func entries(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, in library: Library) async throws -> [Int64] {
         try await prepareToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
@@ -92,12 +96,12 @@ actor WordIndex {
         }
     }
 
-    /// Which of the passages hold a word.
-    func passages(holding term: String, asPrefix: Bool, among passageIDs: [Int64], in library: Library) async throws -> Set<Int64> {
-        guard !passageIDs.isEmpty else { return [] }
+    /// Which of the entries hold a word.
+    func entries(holding term: String, asPrefix: Bool, among entryIDs: [Int64], in library: Library) async throws -> Set<Int64> {
+        guard !entryIDs.isEmpty else { return [] }
         try await prepareToAnswer(from: library)
         let word = Array(term.utf8)
-        let among = passageIDs.map(UInt64.init)
+        let among = entryIDs.map(UInt64.init)
         return try await guarding { index in
             var found = [UInt64](repeating: 0, count: among.count)
             let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
@@ -115,8 +119,8 @@ actor WordIndex {
         return count > 0 ? found.prefix(Int(count)).map(Int.init) : []
     }
 
-    /// Makes the index hold the library's passages as they are now. Calls are served one
-    /// after another, so that no passage is added twice.
+    /// Makes the index hold the library's entries as they are now. Calls are served one
+    /// after another, so that no entry is added twice.
     func bringUpToDate(with library: Library) async throws {
         let previous = update
         let task = Task {
@@ -133,7 +137,7 @@ actor WordIndex {
     }
 
     private func catchUp(with library: Library) async throws {
-        let current = try await library.passageMarks()
+        let current = try await library.entryMarks()
         guard current != marks else { return }
         defer { progress = nil }
         do {
@@ -144,11 +148,11 @@ actor WordIndex {
                 var added = 0
                 var last = marks.lastIdentifier
                 while true {
-                    let passages = try await library.passages(after: last, upTo: current.lastIdentifier, limit: Self.batchSize)
-                    if passages.count == Self.batchSize, progress == nil {
-                        progress = Progress(addedCount: added, totalCount: added + (try await library.passageCount(after: last)))
+                    let entries = try await library.entryTexts(after: last, upTo: current.lastIdentifier, limit: Self.batchSize)
+                    if entries.count == Self.batchSize, progress == nil {
+                        progress = Progress(addedCount: added, totalCount: added + (try await library.entryCount(after: last)))
                     }
-                    guard let highest = try await add(passages, to: engine, countingFrom: &added) else { break }
+                    guard let highest = try await add(entries, to: engine, countingFrom: &added) else { break }
                     last = highest
                 }
                 lastIdentifier = max(lastIdentifier, last)
@@ -174,7 +178,7 @@ actor WordIndex {
         var missing: [Int64] = []
         var last: Int64 = 0
         while true {
-            let identifiers = try await library.passageIdentifiers(after: last, upTo: newest, limit: Self.batchSize * 50)
+            let identifiers = try await library.entryIdentifiers(after: last, upTo: newest, limit: Self.batchSize * 50)
             guard let highest = identifiers.last else { break }
             for identifier in identifiers {
                 while place < indexed.count, indexed[place] < identifier {
@@ -198,29 +202,29 @@ actor WordIndex {
         var added = 0
         if missing.count > Self.batchSize { progress = Progress(addedCount: 0, totalCount: missing.count) }
         for start in stride(from: 0, to: missing.count, by: Self.batchSize) {
-            let passages = try await library.passages(identifiers: Array(missing[start..<min(start + Self.batchSize, missing.count)]))
-            _ = try await add(passages, to: engine, countingFrom: &added)
+            let entries = try await library.entryTexts(identifiers: Array(missing[start..<min(start + Self.batchSize, missing.count)]))
+            _ = try await add(entries, to: engine, countingFrom: &added)
         }
         if !extra.isEmpty || !missing.isEmpty {
-            logger.info("Reconciled the word index: \(missing.count) passages added, \(extra.count) removed")
+            logger.info("Reconciled the word index: \(missing.count) entries added, \(extra.count) removed")
         }
         return last
     }
 
-    /// Adds passages and returns the identifier of the last, or `nil` when there are none.
-    private func add(_ passages: [(id: Int64, text: String)], to engine: Engine, countingFrom added: inout Int) async throws -> Int64? {
-        guard let last = passages.last?.id else { return nil }
-        let texts = passages.map { (id: UInt64($0.id), text: Array($0.text.utf8)) }
+    /// Adds entries and returns the identifier of the last, or `nil` when there are none.
+    private func add(_ entries: [EntryText], to engine: Engine, countingFrom added: inout Int) async throws -> Int64? {
+        guard let last = entries.last?.id else { return nil }
+        let texts = entries.map { (id: UInt64($0.id), text: Array($0.words.utf8)) }
         let first = added
         try await run(on: engine) { index in
-            for (offset, passage) in texts.enumerated() {
-                guard word_index_add(index, passage.id, passage.text, passage.text.count) == 0 else { throw Failure() }
+            for (offset, entry) in texts.enumerated() {
+                guard word_index_add(index, entry.id, entry.text, entry.text.count) == 0 else { throw Failure() }
                 if (first + offset + 1).isMultiple(of: Self.commitInterval) {
                     guard word_index_commit(index) == 0 else { throw Failure() }
                 }
             }
         }
-        added += passages.count
+        added += entries.count
         progress?.addedCount = added
         return last
     }
@@ -257,7 +261,7 @@ actor WordIndex {
         if let opened { return opened }
         // The index of a library that another process has open is that process's to keep.
         guard !isInUse else { throw InUse() }
-        // Another design, or damage: the index is made again from the passages.
+        // Another design, or damage: the index is made again from the entries.
         logger.notice("The word index could not be opened and is made again")
         try? FileManager.default.removeItem(at: directory)
         let made = try await engineThread.run {

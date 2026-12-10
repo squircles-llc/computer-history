@@ -1,4 +1,4 @@
-/// What the activity log reads of the Mac. The app runs with `real(storingTextIn:)`; a
+/// What the activity log reads of the Mac. The app runs with `real`; a
 /// test gives its own, so that nothing it makes reads other apps' windows or the user's input.
 struct ActivitySources {
     /// The lock of the screen and the sleep of the displays and of the Mac.
@@ -12,15 +12,15 @@ struct ActivitySources {
     /// What is asked about the Mac when the user does something.
     var inputContext: InputContext
 
-    /// The Mac itself. The text of the window in front is stored in `library`.
-    static func real(storingTextIn library: Library) -> ActivitySources {
+    /// The Mac itself.
+    static var real: ActivitySources {
         ActivitySources(
             session: SessionStateSource(
                 isScreenLocked: { SessionStateSource.isScreenLocked }, areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
             ),
             windows: WindowStateSource(),
             others: [
-                WindowContentSource { try? await library.store($0) }, SelectionStateSource(), InputIdleSource(),
+                WindowContentSource(), SelectionStateSource(), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
             input: InputEventMonitor(), inputContext: .real

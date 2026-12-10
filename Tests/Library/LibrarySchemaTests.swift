@@ -136,17 +136,26 @@ struct LibrarySchemaTests {
             try Data(#"{"version":1,"dimension":8,"count":1,"isChanging":false}"#.utf8).write(to: folder.appending(path: "state"))
         }
 
+        // The entry alone, so that the stores are seen as it leaves them.
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 27, to: 28, device: .current)
+        }
+        // The folder of the passages' vectors, as it is named at that version.
+        let passageVectors = location.vectorsDirectory.appending(path: "Passages").appending(path: passages.description)
+        let moved = try VectorStore(directory: passageVectors, format: .signedBytes, dimension: 8)
+        #expect(moved.storedIdentifiers == [5])
+        #expect(try moved.verify() == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: location.vectorsDirectory.path).sorted() == ["Passages", "Pictures"])
+
         let library = try Library(location: location)
+        // The vectors of passages are not those of entries: the next entry removes them.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: location.vectorsDirectory.path) == ["Pictures"])
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT name FROM pragma_table_info('picture')") { $0.text(0) } == ["id", "hash"])
         #expect(try database.query("SELECT id, hash FROM picture ORDER BY id") { [Data([UInt8($0.integer(0))]), $0.data(1)] } == [[Data([1]), Data([1])], [Data([2]), Data([2])]])
         #expect(try database.query("SELECT pictureID FROM framePicture ORDER BY pictureID") { $0.integer(0) } == [1, 2])
         #expect(try database.query("SELECT pictureState FROM frame") { $0.integer(0) } == [1])
-
-        let moved = try VectorStore(directory: location.passageVectorsDirectory(for: passages), format: .signedBytes, dimension: 8)
-        #expect(moved.storedIdentifiers == [5])
-        #expect(try moved.verify() == 0)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: location.vectorsDirectory.path).sorted() == ["Passages", "Pictures"])
 
         // The same files and code make the pictures: none is made again, and each has its vector.
         try await library.preparePictures(for: pictures, dimension: 2)
