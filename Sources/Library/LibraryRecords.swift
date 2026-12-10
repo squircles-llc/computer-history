@@ -139,9 +139,11 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var text = ""
     var bundleIDs: Set<String> = []
     var isStarredOnly = false
+    /// The stretch of time the moments found must fall in; `nil` for all time.
+    var period: DateInterval?
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && !isStarredOnly
+        text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && !isStarredOnly && period == nil
     }
 
     /// The query's words as typed, between spaces, for the word index, which splits and
@@ -195,6 +197,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// Where the frame shows the picture that matches the query, in the same terms, when
     /// a picture led to the result.
     var pictureBox: CGRect?
+    /// The passage that led to the result, when text did.
+    var passageID: Int64?
 
     var id: Int64 { frame.id }
 
@@ -217,6 +221,8 @@ nonisolated struct SearchMoment: Sendable {
     let date: Date
     /// Where the frame shows the picture that led here, when a picture did.
     var pictureBox: CGRect?
+    /// The passage that led here, when text did.
+    var passageID: Int64?
 }
 
 nonisolated struct LibraryStatistics: Sendable {

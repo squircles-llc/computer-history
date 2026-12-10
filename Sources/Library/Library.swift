@@ -968,7 +968,8 @@ actor Library {
     /// picture model takes to show what the query describes vote as a third order, each
     /// for the latest frame that shows it; pictures it is less sure of follow all of
     /// those, the likeliest first. A search by app alone
-    /// gives the latest frame of each stretch a window was in front. A starred search goes
+    /// or by period alone gives the latest frame of each stretch a window was in front. A
+    /// period keeps every result within it. A starred search goes
     /// through the stars: each with the frame shown at its time, kept when the text of
     /// that moment holds every word.
     /// - Parameter related: Gives the passages close in meaning to the query, best first,
@@ -985,24 +986,29 @@ actor Library {
         let candidates: [Candidate]
         var pictureBoxes: [Int64: CGRect] = [:]
         var uncertain: [Candidate] = []
+        var passages: [Int64: Int64] = [:]
         if query.isStarredOnly {
-            candidates = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, limit: limit)
+            candidates = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, period: query.period, limit: limit)
         } else if terms.isEmpty {
-            candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, limit: limit)
+            candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, period: query.period, limit: limit)
         } else {
             async let byMeaning = related?() ?? []
             async let byPicture = pictures?() ?? []
             let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.rankedPassageCount, in: self)
             let votes = Self.votes(of: [byWords, await byMeaning.map(\.passageID)])
-            let passages = Self.order(of: votes)
-            let readings = try readings(holding: passages, limit: limit * (query.bundleIDs.isEmpty ? 1 : Self.applicationFilterAllowance))
-            let moments = try moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs)
+            let isFiltered = !query.bundleIDs.isEmpty || query.period != nil
+            let readings = try readings(holding: Self.order(of: votes), limit: limit * (isFiltered ? Self.filterAllowance : 1))
+            let moments = try moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs, period: query.period)
             let found = readings.compactMap { reading in
-                moments[reading.readingID].map { (moment: SearchMoment(frame: $0.frame, date: $0.date), votes: votes[reading.passageID] ?? 0) }
+                moments[reading.readingID].map {
+                    (moment: SearchMoment(frame: $0.frame, date: $0.date, passageID: reading.passageID), votes: votes[reading.passageID] ?? 0)
+                }
             }
-            // A picture is shown where it was last seen in one of the apps asked for.
+            // A picture is shown where it was last seen in one of the apps asked for, in the period.
             let shown = await byPicture.compactMap { match -> (moment: SearchMoment, probability: Float)? in
-                match.appearances.first { query.bundleIDs.isEmpty || query.bundleIDs.contains($0.frame.bundleID) }.map {
+                match.appearances.first {
+                    (query.bundleIDs.isEmpty || query.bundleIDs.contains($0.frame.bundleID)) && query.period?.contains($0.frame.date) != false
+                }.map {
                     (SearchMoment(frame: $0.frame, date: $0.frame.date, pictureBox: $0.box), match.probability)
                 }
             }
@@ -1010,6 +1016,7 @@ actor Library {
                 text: found, pictures: shown.filter { $0.probability >= Self.surePictureProbability }.map(\.moment)
             )
             candidates = fused.map { ($0.frame, $0.date) }
+            for moment in fused { passages[moment.frame.id] = moment.passageID }
             let unsure = shown.filter { $0.probability < Self.surePictureProbability }
                 .sorted { $0.probability > $1.probability }.map(\.moment)
             let tail = Self.following(fused, with: unsure, limit: Self.uncertainPictureCount)
@@ -1028,7 +1035,9 @@ actor Library {
             guard results.count < limit else { break }
             let lines = marked[frame.id].flatMap(FrameContent.init)?.lines ?? []
             let matches = WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box }
-            let result = SearchResult(frame: frame, date: date, matches: matches, pictureBox: pictureBoxes[frame.id])
+            let result = SearchResult(
+                frame: frame, date: date, matches: matches, pictureBox: pictureBoxes[frame.id], passageID: passages[frame.id]
+            )
             // Two pictures are two things to find, however alike the windows around them.
             let isLookAlike = !terms.isEmpty && !query.isStarredOnly && result.pictureBox == nil
                 && results.suffix(Self.lookAlikeLookback).contains { $0.isLookAlike(of: result) }
@@ -1174,61 +1183,72 @@ actor Library {
     }
 
     /// The moment each reading stands for: the last frame that showed it, or the last
-    /// moment a window held it or was described by it. A reading whose moment is not
-    /// viewable, or is of another app than those asked for, is left out.
-    private func moments(of readingIDs: [Int64], bundleIDs: Set<String>) throws -> [Int64: Candidate] {
+    /// moment a window held it or was described by it, within the period when one is
+    /// asked for. A reading whose moment is not viewable, or is of another app than those
+    /// asked for, is left out.
+    private func moments(of readingIDs: [Int64], bundleIDs: Set<String>, period: DateInterval? = nil) throws -> [Int64: Candidate] {
         guard !readingIDs.isEmpty else { return [:] }
         let identifiers = Self.jsonArray(readingIDs)
         let applications: [(any SQLiteBindable)?] = bundleIDs.sorted()
         let places = applications.map { _ in "?" }.joined(separator: ", ")
+        let now = Date()
+        let start = period?.start ?? .distantPast
+        let end = period?.end ?? .distantFuture
         var moments: [Int64: Candidate] = [:]
         let frames = try database.query(
             """
-            SELECT \(Self.frameColumns), found.value FROM json_each(?) AS found
-            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE readingID = found.value)
+            SELECT \(Self.frameColumns), found.value FROM json_each(?1) AS found
+            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE readingID = found.value AND date BETWEEN ?2 AND ?3)
             \(Self.frameJoins)
             \(applications.isEmpty ? "" : "WHERE json_extract(window.value, '$.bundleID') IN (\(places))")
             """,
-            [identifiers] + applications
+            [identifiers, start, end] + applications
         ) { (Self.frameReference($0), $0.integer(Self.frameColumnCount)) }
         for (frame, readingID) in frames { moments[readingID] = (frame, frame.date) }
         // Of the spans that name a reading, the latest of a window in front stands for it.
         let spans = try database.query(
             """
-            SELECT found.value, span.id, COALESCE(span.endDate, ?) FROM json_each(?) AS found
+            SELECT found.value, span.id, MIN(COALESCE(span.endDate, ?4), ?3) FROM json_each(?1) AS found
             JOIN span ON span.id = (
                 SELECT id FROM span WHERE json_extract(value, '$.reading') = found.value
+                    AND startDate <= ?3 AND COALESCE(endDate, ?4) >= ?2
                 ORDER BY COALESCE(json_extract(value, '$.isFront'), 0) DESC, id DESC LIMIT 1
             )
             \(applications.isEmpty ? "" : "WHERE json_extract(span.value, '$.bundleID') IN (\(places))")
             """,
-            [Date(), identifiers] + applications
+            [identifiers, start, end, now] + applications
         ) { ($0.integer(0), $0.integer(1), $0.date(2)) }
         for (readingID, spanID, endDate) in spans where moments[readingID] == nil {
             // A window in front has frames of its own; any other was on screen at its end.
             let ownFrame = try database.query(
-                "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.windowSpanID = ? ORDER BY frame.id DESC LIMIT 1",
-                [spanID], map: Self.frameReference
+                """
+                SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+                WHERE frame.windowSpanID = ? AND frame.date BETWEEN ? AND ? ORDER BY frame.id DESC LIMIT 1
+                """,
+                [spanID, start, end], map: Self.frameReference
             ).first
-            guard let frame = try ownFrame ?? frame(at: endDate) else { continue }
+            guard let frame = try ownFrame ?? frame(at: endDate), frame.date >= start else { continue }
             moments[readingID] = (frame, frame.date)
         }
         return moments
     }
 
-    /// The latest frame of each stretch a window of the given apps was in front, newest first.
-    private func latestFrameOfEachWindow(bundleIDs: Set<String>, limit: Int) throws -> [Candidate] {
+    /// The latest frame of each stretch a window of the given apps (of any app, when none
+    /// is given) was in front, within the period when one is given, newest first.
+    private func latestFrameOfEachWindow(bundleIDs: Set<String>, period: DateInterval?, limit: Int) throws -> [Candidate] {
         let applications: [(any SQLiteBindable)?] = bundleIDs.sorted()
+        let start = period?.start ?? .distantPast
+        let end = period?.end ?? .distantFuture
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM span AS latest
-            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id)
+            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id AND date BETWEEN ? AND ?)
             \(Self.frameJoins)
-            WHERE latest.kind = 'window'
-                AND json_extract(latest.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))
+            WHERE latest.kind = 'window' AND latest.startDate <= ? AND COALESCE(latest.endDate, ?) >= ?
+                \(applications.isEmpty ? "" : "AND json_extract(latest.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))")
             ORDER BY frame.date DESC LIMIT ?
             """,
-            applications + [limit]
+            [start, end, end, end, start] + applications + [limit]
         ) {
             let frame = Self.frameReference($0)
             return (frame, frame.date)
@@ -1238,8 +1258,11 @@ actor Library {
     /// The starred moments, newest first, each with the frame shown at its time. With words,
     /// only those whose text holds every word: the text is what was recognized in that
     /// frame, what the window in front held at that time, and that window's description.
-    private func starredMoments(holding terms: [String], bundleIDs: Set<String>, limit: Int) async throws -> [Candidate] {
+    private func starredMoments(
+        holding terms: [String], bundleIDs: Set<String>, period: DateInterval?, limit: Int
+    ) async throws -> [Candidate] {
         let applications: [(any SQLiteBindable)?] = bundleIDs.sorted()
+        let during: [(any SQLiteBindable)?] = [period?.start ?? .distantPast, period?.end ?? .distantFuture]
         let stars = try database.query(
             """
             SELECT \(Self.frameColumns), star.date, frame.readingID, json_extract(window.value, '$.reading'), (
@@ -1255,10 +1278,11 @@ actor Library {
                 ORDER BY shown.date DESC LIMIT 1
             )
             \(Self.frameJoins)
-            \(applications.isEmpty ? "" : "WHERE json_extract(window.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))")
+            WHERE star.date BETWEEN ? AND ?
+            \(applications.isEmpty ? "" : "AND json_extract(window.value, '$.bundleID') IN (\(applications.map { _ in "?" }.joined(separator: ", ")))")
             ORDER BY star.date DESC
             """,
-            applications
+            during + applications
         ) { row -> (Candidate, [Int64]) in
             let first = Self.frameColumnCount
             return ((Self.frameReference(row), row.date(first)), (1...3).compactMap { row.optionalInteger(first + $0) })
@@ -1289,9 +1313,9 @@ actor Library {
     private static let fusionOffset = 60
     /// How many passages the words bring into the merge; the semantic index gives as many at most.
     private static let rankedPassageCount = 100
-    /// How many times more readings are looked up when only some apps are asked for, since
-    /// the readings of other apps drop out afterwards.
-    private static let applicationFilterAllowance = 8
+    /// How many times more readings are looked up when only some apps or a period are asked
+    /// for, since the readings of other apps and times drop out afterwards.
+    private static let filterAllowance = 8
 
     /// A picture match at or above this probability, the picture model's own point between
     /// "belongs to the query" and "does not", joins the merged order; one below it follows.

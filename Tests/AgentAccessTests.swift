@@ -129,4 +129,25 @@ struct AgentAccessTests {
         #expect(try await library.date(of: .span(UUID())) == nil)
     }
 
+    // MARK: Search by period
+
+    @Test(.timeLimit(.minutes(1))) func aPeriodKeepsSearchResultsWithinIt() async throws {
+        let (library, _) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, app: "a", title: "One", text: "budget for the spring")
+        try await record(2, in: library, minutes: 60, app: "b", title: "Two", text: "budget review notes")
+        try await record(3, in: library, minutes: 120, app: "c", title: "Three", text: "unrelated")
+
+        let all = try await library.search(SearchQuery(text: "budget"))
+        #expect(Set(all.map(\.id)) == [1, 2])
+        let early = DateInterval(start: start.addingTimeInterval(-60), end: start.addingTimeInterval(30 * 60))
+        let found = try await library.search(SearchQuery(text: "budget", period: early))
+        #expect(found.map(\.id) == [1])
+        // The passage that led to a result is named.
+        let passageID = try #require(found.first?.passageID)
+        #expect(try await library.passages(identifiers: [passageID]).first?.text == "budget for the spring")
+        // A period alone gives the windows in front within it.
+        let late = DateInterval(start: start.addingTimeInterval(50 * 60), end: start.addingTimeInterval(130 * 60))
+        #expect(try await library.search(SearchQuery(period: late)).map(\.id) == [3, 2])
+    }
+
 }
