@@ -80,7 +80,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Sound
 
-- One switch, Audio Capture, off until the user turns it on. While it is on and capture is not paused, what the Mac plays and what its microphones hear are recorded. While it is off, nothing about sound runs.
+- One switch, Audio Capture, off until the user turns it on. While it is on and capture is not paused, what the Mac plays and what its microphones hear are recorded. While it is off, nothing about sound runs. Sound is recorded only while the screen is: while Screen Capture is off, Audio Capture is dimmed in the menu bar menu, with "Turn on Screen Capture to use Audio Capture." under it, and it keeps its tick, which applies again when Screen Capture is turned on.
 - The microphones recorded are those other apps are using; when no app uses one, the Mac's input; with neither, none, and the menu says "No Microphone". Two apps on two microphones: both are recorded. While an excluded app uses a microphone, no microphone is recorded, whatever other apps use, since every microphone in the room hears its call.
 - Recording sound does not silence notifications, does not change what other apps hear, and does not turn on voice processing.
 - Excluded apps are not in the Mac's sound.

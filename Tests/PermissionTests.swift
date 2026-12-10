@@ -105,4 +105,35 @@ import Testing
         services.permissions.check()
         #expect(titles().filter { $0.hasPrefix("Allow") }.count == 1)
     }
+
+    /// Sound is recorded only while the screen is: while Screen Capture is off, Audio Capture
+    /// is dimmed, says why, and keeps the user's choice.
+    @Test func audioCaptureWaitsForScreenCapture() throws {
+        let directory = TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)")
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)")))
+        let services = AppServices(
+            preferences: preferences,
+            library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
+            permissions: PermissionMonitor { _ in true }
+        )
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let audio = { try #require(controller.menu.items.first { $0.title == "Audio Capture" }) }
+        #expect(try audio().isEnabled)
+        #expect(try audio().state == .off)
+        #expect(try audio().subtitle == nil)
+
+        preferences.isCaptureEnabled = false
+        #expect(try !audio().isEnabled)
+        #expect(try audio().subtitle == "Turn on Screen Capture to use Audio Capture.")
+        #expect(try audio().state == .off)
+        preferences.isAudioCaptureEnabled = true
+        #expect(try !audio().isEnabled)
+        #expect(try audio().state == .on)
+
+        // Sound is left off before the screen is turned on, so that the test records nothing.
+        preferences.isAudioCaptureEnabled = false
+        preferences.isCaptureEnabled = true
+        #expect(try audio().isEnabled)
+        #expect(try audio().subtitle == nil)
+    }
 }

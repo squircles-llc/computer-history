@@ -19,6 +19,9 @@ final class StatusItemController: NSObject {
         self.services = services
         statusItem = statusBar?.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
+        // Each item says itself whether it can be chosen: Audio Capture cannot while Screen
+        // Capture is off, though it has an action.
+        menu.autoenablesItems = false
         statusItem?.menu = menu
         NotificationCenter.default.addObserver(
             forName: .captureStateDidChange, object: services.capture, queue: .main
@@ -93,10 +96,17 @@ final class StatusItemController: NSObject {
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
         menu.addItem(.separator())
         add("Screen Capture", #selector(toggleCapture)).state = preferences.isCaptureEnabled ? .on : .off
-        add("Audio Capture", #selector(toggleAudioCapture)).state = preferences.isAudioCaptureEnabled ? .on : .off
+        // Sound is recorded only while the screen is. While Screen Capture is off, Audio
+        // Capture is dimmed and keeps the user's choice, which applies again when it is on.
+        let audio = add("Audio Capture", #selector(toggleAudioCapture))
+        audio.state = preferences.isAudioCaptureEnabled ? .on : .off
+        if !preferences.isCaptureEnabled {
+            audio.isEnabled = false
+            audio.subtitle = "Turn on Screen Capture to use Audio Capture."
+        }
         let sound = services.audio.status.current
         if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
-            add("No Microphone", nil)
+            add("No Microphone", nil).isEnabled = false
         }
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
