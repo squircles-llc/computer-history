@@ -225,6 +225,7 @@ final class TimelineViewController: NSViewController {
         searchPill.isHidden = isSearchExpanded
         // The keyboard goes to the search field when it is showing, to the timeline otherwise.
         if isSearchExpanded { searchPanel.focus() } else { view.window?.makeFirstResponder(self) }
+        frameView.resumeAnalysis()
         setPlayheadOffset(resumedDate.map { layout.offset(for: $0) } ?? layout.duration, showing: resumedDate == nil ? nil : currentFrame)
     }
 
@@ -810,12 +811,14 @@ final class TimelineViewController: NSViewController {
         onOpenSettings?()
     }
 
-    /// Closes every popover the overlay shows. A popover's window belongs to the popover,
-    /// not to the app: it is closed only through its popover, and it does not go away with
-    /// the window it points into, so the overlay closes its popovers when it closes.
-    /// - Parameter animated: Whether they fade, as when the user closes the overlay; not when
-    ///   the app quits, where nothing may be left of them when the app's windows are closed.
-    func closePopovers(animated: Bool) {
+    /// Stops what the overlay does only for someone looking at it: reading the text of the
+    /// picture, and the popovers. A popover's window belongs to the popover, not to the app:
+    /// it is closed only through its popover, and it does not go away with the window it
+    /// points into, so the overlay closes its popovers when it closes.
+    /// - Parameter animated: Whether the popovers fade, as when the user closes the overlay;
+    ///   not when the app quits, where nothing may be left of them when the app's windows are closed.
+    func willClose(animated: Bool) {
+        frameView.stopAnalysis()
         for popover in [infoPopover, datePopover] + searchPanel.popovers where popover.isShown {
             popover.animates = animated
             popover.close()

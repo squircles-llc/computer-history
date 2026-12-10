@@ -101,7 +101,7 @@ struct MomentDescription: Equatable {
         let actions: [Action]
         /// "Pressed ⌘W 9 times and ⌘⇥ 2 times".
         let text: String
-        /// How many actions over how long: "11 actions in 14 seconds".
+        /// How many actions: "11 actions".
         let extent: String
 
         var time: String { actions[0].time }
@@ -497,9 +497,7 @@ struct MomentDescription: Equatable {
         } else {
             "Clicked" + times(actions.count)
         }
-        let seconds = Int((actions[actions.count - 1].offset - actions[0].offset).rounded())
-        let extent = "\(count(actions.count, "action")) " + (seconds < 1 ? "within a second" : "in \(count(seconds, "second"))")
-        return Run(actions: actions, text: text, extent: extent)
+        return Run(actions: actions, text: text, extent: count(actions.count, "action"))
     }
 
     private static func action(for event: EventRecord) -> (symbolName: String, text: String, detail: String?, fullText: FullText?)? {

@@ -9,6 +9,10 @@ final class FrameView: NSView {
     private let textOverlay = ImageAnalysisOverlayView()
     private let analyzer = ImageAnalyzer()
     private var analysisTask: Task<Void, Never>?
+    /// The image whose analysis was finished, whether or not it found text.
+    private var analyzedImage: CGImage?
+    /// Whether the text of the image shown is read: only while someone can look at it.
+    private var readsText = false
 
     private(set) var image: CGImage?
     /// Pixels per point of the display the image was recorded on, where that is known.
@@ -50,15 +54,43 @@ final class FrameView: NSView {
         self.scale = scale
         imageLayer.contents = image
         textOverlay.analysis = nil
-        analysisTask?.cancel()
+        analyzedImage = nil
         needsLayout = true
-        guard let image else { return }
+        if readsText { analyzeShownImage() }
+    }
+
+    /// Stops reading the text of the images shown, while nobody can look at them.
+    func stopAnalysis() {
+        readsText = false
+        analysisTask?.cancel()
+        analysisTask = nil
+    }
+
+    /// Reads the text of the images shown, each once it has settled; the one shown now
+    /// unless that was done.
+    func resumeAnalysis() {
+        readsText = true
+        analyzeShownImage()
+    }
+
+    /// The image's text, read once, for the overlay; `nil` until it is read or when it holds none.
+    var analysis: ImageAnalysis? { textOverlay.analysis }
+    /// Whether the text of the image shown was read, whether or not it held any.
+    var isTextRead: Bool { image != nil && analyzedImage === image }
+
+    private func analyzeShownImage() {
+        analysisTask?.cancel()
+        guard let image, analyzedImage !== image else { return }
         analysisTask = Task { [analyzer, weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled,
                   let analysis = try? await analyzer.analyze(image, orientation: .up, configuration: .init(.text)),
-                  !Task.isCancelled, self?.image === image else { return }
-            guard let self else { return }
+                  !Task.isCancelled, let self, self.image === image else { return }
+            analyzedImage = image
+            // The overlay is given only an analysis with text in it: one without has nothing
+            // to select, and the overlay's own checks of it (whether it can be translated,
+            // what it holds) fail on it and say so in the log.
+            guard analysis.hasResults(for: .text) else { return }
             textOverlay.analysis = analysis
             // A new analysis starts without the highlight; put it back if it is switched on.
             textOverlay.selectableItemsHighlighted = isSelectableTextHighlighted

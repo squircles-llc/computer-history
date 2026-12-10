@@ -278,10 +278,16 @@ final class MomentInfoViewController: NSViewController {
 
     /// Opens or closes every run of actions, as a click on each does, for tests and previews.
     func setRunsOpen(_ isOpen: Bool) {
-        func runs(in view: NSView) -> [RunDisclosure] {
-            (view as? RunDisclosure).map { [$0] } ?? view.subviews.flatMap { runs(in: $0) }
-        }
-        runs(in: view).forEach { $0.setOpen(isOpen) }
+        runRows(in: view).forEach { $0.isOpen = isOpen }
+    }
+
+    /// Shows the hover highlight on every run of actions, for previews.
+    func setRunsHighlighted(_ isHighlighted: Bool) {
+        runRows(in: view).forEach { $0.isHighlighted = isHighlighted }
+    }
+
+    private func runRows(in view: NSView) -> [RunRow] {
+        (view as? RunRow).map { [$0] } ?? view.subviews.flatMap { runRows(in: $0) }
     }
 
     /// Whether a group is open.
@@ -355,7 +361,7 @@ final class MomentInfoViewController: NSViewController {
             // alignment; the dot and the line are one drawing.
             let place = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .clear)
             let row = MomentRow(
-                time: Self.timeLabel(details.momentTime, color: .secondaryLabelColor), symbol: place, content: content, baseline: label
+                time: Self.timeLabel(details.momentTime), symbol: place, content: content, baseline: label
             )
             let line = MomentLine()
             line.translatesAutoresizingMaskIntoConstraints = false
@@ -380,16 +386,14 @@ final class MomentInfoViewController: NSViewController {
             case .action(let action):
                 rows.append(makeActionRow(action))
             case .run(let run):
-                // The run's row, and under it its actions, shown when it is opened.
+                // The run's row, which opens to its actions under it.
                 let actionRows = run.actions.map(makeActionRow)
                 actionRows.forEach { $0.isHidden = true }
-                let disclosure = RunDisclosure(run.extent) { [weak self] isOpen in
+                let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
+                rows.append(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self] isOpen in
                     actionRows.forEach { $0.isHidden = !isOpen }
                     self?.fitHeight()
-                }
-                rows.append(makeActionRow(
-                    time: run.time, symbolName: run.symbolName, text: run.text, lines: [disclosure]
-                ))
+                })
                 rows += actionRows
             }
         }
@@ -405,10 +409,10 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// A row of What Was Done: the time, the symbol, the text and the lines under it.
-    private func makeActionRow(time: String, symbolName: String, text string: String, lines: [NSView]) -> NSView {
+    private func makeActionRow(time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true) -> NSView {
         let text = NSTextField(wrappingLabelWithString: string)
         text.font = Metrics.body
-        text.isSelectable = true
+        text.isSelectable = isSelectable
         text.preferredMaxLayoutWidth = Metrics.actionTextWidth
         let column = NSStackView(views: [text] + lines)
         column.orientation = .vertical
@@ -559,10 +563,10 @@ final class MomentInfoViewController: NSViewController {
         (button.intrinsicContentSize.width - button.attributedTitle.size().width) / 2
     }
 
-    private static func timeLabel(_ string: String, color: NSColor = .tertiaryLabelColor) -> NSTextField {
+    private static func timeLabel(_ string: String) -> NSTextField {
         let label = NSTextField(labelWithString: string)
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        label.textColor = color
+        label.textColor = .tertiaryLabelColor
         label.alignment = .right
         return label
     }
@@ -830,49 +834,108 @@ final class MomentLine: NSView {
     }
 }
 
-/// The line under a run of actions that says how many there were and over how long, with a
-/// disclosure triangle before it, as Finder's Get Info opens a section: a click on either
-/// shows the actions one by one under the run.
-private final class RunDisclosure: NSStackView {
-    private let disclosure = NSButton()
+/// A run of actions folded into one row, which opens to them on a click, with the system's
+/// highlight for a row under the pointer, as rows of a sidebar have; no mark of its own says
+/// that it opens. With the keyboard it is in the key view loop and opens with Space; to
+/// VoiceOver it is a disclosure triangle, open or closed, named with its text and count.
+private final class RunRow: NSView {
     private let onToggle: (Bool) -> Void
+    private let highlight = CALayer()
+    private var trackingArea: NSTrackingArea?
+    /// How far the highlight reaches beyond the row's content.
+    private static let highlightOutset = NSSize(width: 6, height: 3)
 
-    init(_ extent: String, onToggle: @escaping (Bool) -> Void) {
+    var isOpen = false {
+        didSet {
+            guard isOpen != oldValue else { return }
+            setAccessibilityExpanded(isOpen)
+            setAccessibilityValue(isOpen ? 1 : 0)
+            onToggle(isOpen)
+        }
+    }
+
+    var isHighlighted = false {
+        didSet { needsDisplay = true }
+    }
+
+    init(_ content: NSView, label: String, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
         super.init(frame: .zero)
-        disclosure.setButtonType(.pushOnPushOff)
-        disclosure.bezelStyle = .disclosure
-        disclosure.controlSize = .small
-        disclosure.title = ""
-        disclosure.target = self
-        disclosure.action = #selector(disclosureClicked)
-        disclosure.setAccessibilityLabel(extent)
-        let label = NSTextField(labelWithString: extent)
-        label.font = Metrics.small
-        label.textColor = .tertiaryLabelColor
-        setViews([disclosure, label], in: .leading)
-        spacing = 2
-        alignment = .centerY
-        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.masksToBounds = false
+        highlight.cornerRadius = 5
+        layer?.addSublayer(highlight)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // As wide as the list, as a sidebar's row is, whatever the length of its text.
+            widthAnchor.constraint(equalToConstant: Metrics.groupWidth),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.disclosureTriangle)
+        setAccessibilityLabel(label)
+        setAccessibilityExpanded(false)
+        setAccessibilityValue(0)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    var isOpen: Bool { disclosure.state == .on }
+    override var wantsUpdateLayer: Bool { true }
 
-    /// Opens or closes the run, as a click does, for tests and previews.
-    func setOpen(_ isOpen: Bool) {
-        disclosure.state = isOpen ? .on : .off
-        disclosureClicked()
+    override func updateLayer() {
+        highlight.frame = bounds.insetBy(dx: -Self.highlightOutset.width, dy: -Self.highlightOutset.height)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            highlight.backgroundColor = isHighlighted ? NSColor.quaternarySystemFill.cgColor : nil
+        }
     }
 
-    @objc private func clicked() {
-        setOpen(!isOpen)
+    override func layout() {
+        super.layout()
+        needsDisplay = true
     }
 
-    @objc private func disclosureClicked() {
-        onToggle(isOpen)
+    // The whole row takes the click; its text is not for selecting.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isOpen.toggle()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHighlighted = true }
+    override func mouseExited(with event: NSEvent) { isHighlighted = false }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " { isOpen.toggle() } else { super.keyDown(with: event) }
+    }
+
+    override var focusRingMaskBounds: NSRect {
+        bounds.insetBy(dx: -Self.highlightOutset.width, dy: -Self.highlightOutset.height)
+    }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 5, yRadius: 5).fill()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        isOpen.toggle()
+        return true
     }
 }
 

@@ -135,7 +135,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     func close(animated: Bool = true) {
         guard panel.isVisible else { return }
         closeInstant = .now
-        viewController.closePopovers(animated: animated)
+        viewController.willClose(animated: animated)
         guard animated else { return panel.orderOut(nil) }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12

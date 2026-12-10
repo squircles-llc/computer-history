@@ -252,8 +252,8 @@ import Testing
             }
         }
         #expect(rows == [
-            "Pressed ⌘W 9 times and ⌘⇥ 2 times · 11 actions in 10 seconds · \(details.actions[0].time)",
-            "Clicked 2 times · 2 actions in 1 second · \(details.actions[11].time)",
+            "Pressed ⌘W 9 times and ⌘⇥ 2 times · 11 actions · \(details.actions[0].time)",
+            "Clicked 2 times · 2 actions · \(details.actions[11].time)",
             "Pressed ⌘W",
             "Clicked in Safari",
         ])
@@ -278,6 +278,27 @@ import Testing
         window.layoutIfNeeded()
         #expect(shownRows() == 6 + 13)
         #expect(controller.preferredContentSize.height > closedHeight)
+        controller.setRunsOpen(false)
+
+        // To VoiceOver a run is a disclosure triangle named with its text and count, and it
+        // opens when pressed; with the keyboard it is a key view and opens with Space.
+        func disclosures(in view: NSView) -> [NSView] {
+            (view.accessibilityRole() == .disclosureTriangle && !(view is NSButton) ? [view] : []) + view.subviews.flatMap(disclosures)
+        }
+        let run = try #require(disclosures(in: controller.view).first)
+        #expect(run.accessibilityLabel() == "Pressed ⌘W 9 times and ⌘⇥ 2 times, 11 actions")
+        #expect(run.isAccessibilityExpanded() == false)
+        #expect(run.accessibilityPerformPress())
+        #expect(run.isAccessibilityExpanded() == true)
+        #expect(shownRows() == 6 + 11)
+        #expect(run.canBecomeKeyView && run.acceptsFirstResponder)
+        let space = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        ))
+        run.keyDown(with: space)
+        #expect(run.isAccessibilityExpanded() == false)
+        #expect(shownRows() == 6)
     }
 
     /// This Moment is a dot with a line running on from it to "This Moment" at the trailing
@@ -311,6 +332,10 @@ import Testing
         let labelEnd = label.convert(NSPoint(x: label.bounds.maxX, y: 0), to: nil).x
         let textStart = typed.convert(NSPoint(x: 0, y: 0), to: nil).x
         #expect(labelEnd > textStart + 200)
+        // Its time is drawn as every other time in the list.
+        let times = MomentInfoViewController.rows(in: controller.view).filter(\.hasTime).compactMap { $0.columns.last as? NSTextField }
+        #expect(times.count >= 5)
+        #expect(Set(times.map { $0.textColor ?? .clear }).count == 1 && Set(times.map { $0.font ?? .systemFont(ofSize: 1) }).count == 1)
     }
 
     /// The info follows the moment: another moment is shown in place, with the groups as the
@@ -609,7 +634,8 @@ import Testing
                 pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.setGroup(.notRecorded, isOpen: true) }))
             }
             if details.entries.contains(where: { if case .run = $0 { true } else { false } }) {
-                pages.append(("\(name)-runs-open", { controller.setRunsOpen(true) }))
+                pages.append(("\(name)-runs-hovered", { controller.setRunsHighlighted(true) }))
+                pages.append(("\(name)-runs-open", { controller.setRunsHighlighted(false); controller.setRunsOpen(true) }))
             }
             // Every group open, to measure every list's columns and baselines.
             pages.append(("\(name)-all", {
