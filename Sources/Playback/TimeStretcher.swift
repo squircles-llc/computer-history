@@ -34,11 +34,12 @@ nonisolated struct TimeStretcher {
     /// where it holds nothing.
     typealias Source = (_ start: Int, _ count: Int) -> [Float]
 
-    /// The frame, hop and tolerance of Driedger and Müller's TSM Toolbox for WSOLA (1024,
-    /// 512 and 512 samples at 22,050 Hz: 46 ms, 23 ms and 23 ms), at the rate given.
+    /// The classical values of the method for speech, at the rate given: frames of 20 ms,
+    /// laid 10 ms apart, each taken within 5 ms of its place. A frame holds two periods of
+    /// a low voice and is shorter than most sounds of speech, so speech that passes fast
+    /// keeps them; the longer frames used for music (46 ms) run them together.
     init(sampleRate: Int) {
-        let hop = Int((512.0 / 22_050 * Double(sampleRate)).rounded())
-        self.init(hop: hop, tolerance: hop)
+        self.init(hop: sampleRate / 100, tolerance: sampleRate / 200)
     }
 
     init(hop: Int, tolerance: Int) {

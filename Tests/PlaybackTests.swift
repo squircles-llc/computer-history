@@ -275,7 +275,8 @@ import Testing
         await player.perform(.start(at: Self.start, limit: limit))
         await Self.play(player, into: output, seconds: 0.5)
         let before = try #require(await player.playingDate)
-        #expect(abs(before.timeIntervalSince(Self.start) - 0.5) < 0.1)
+        // The moment heard: what was made less what still waits, which is at most the lead.
+        #expect(abs(before.timeIntervalSince(Self.start) - 0.5) <= SoundPlayer.lead + 0.05)
 
         // The user scrolls four seconds ahead in two seconds: twice the sound's speed.
         let scrubStart = output.samples.count
