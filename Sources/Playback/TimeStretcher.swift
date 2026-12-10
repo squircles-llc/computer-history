@@ -36,8 +36,9 @@ nonisolated struct TimeStretcher {
 
     /// The classical values of the method for speech, at the rate given: frames of 20 ms,
     /// laid 10 ms apart, each taken within 5 ms of its place. A frame holds two periods of
-    /// a low voice and is shorter than most sounds of speech, so speech that passes fast
-    /// keeps them; the longer frames used for music (46 ms) run them together.
+    /// a low voice, and a frame is never taken far from its place, so speech that passes
+    /// fast keeps its sounds in their order. With the values used for music (46 ms frames
+    /// within 23 ms of their place) more of the words of fast speech are lost.
     init(sampleRate: Int) {
         self.init(hop: sampleRate / 100, tolerance: sampleRate / 200)
     }
