@@ -25,9 +25,29 @@ actor Library {
         // shapes this build does not know, and writing in its own shapes would damage it.
         let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
         guard version <= Self.schemaVersion else { throw MigrationError.newerVersion(found: version, known: Self.schemaVersion) }
-        try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
+        // Rows deleted leave their pages free in the file. In incremental mode the file keeps
+        // what it needs to give them back (`giveBackFreePages`); a new file takes the mode here,
+        // before its first table, and a file made without it takes it by one VACUUM below.
+        try database.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        // The log of writes keeps the size it reached until it is cut: a VACUUM or a large
+        // deletion would leave it as large as the pages it wrote. 512 KB is Android's default.
+        try database.execute(
+            "PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 524288; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;"
+        )
         try Self.migrate(database, from: version, device: device)
+        if try database.query("PRAGMA auto_vacuum", map: { $0.integer(0) }) != [2] {
+            try database.execute("VACUUM")
+        }
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
+        // A migration may have deleted much.
+        try Self.giveBackFreePages(of: database)
+    }
+
+    /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
+    /// gets back what the library no longer holds. Done after the work that deletes in bulk;
+    /// the few pages that everyday writes free are used again by the next rows.
+    private static func giveBackFreePages(of database: SQLiteDatabase) throws {
+        try database.execute("PRAGMA incremental_vacuum")
     }
 
     enum MigrationError: LocalizedError {
@@ -1338,6 +1358,7 @@ actor Library {
             try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
         }
+        try Self.giveBackFreePages(of: database)
     }
 
     /// Which of the hashes belong to pictures that are stored.
@@ -1733,6 +1754,7 @@ actor Library {
             )
             try deleteOrphanedRows()
         }
+        try Self.giveBackFreePages(of: database)
         for (_, relativePath) in sounds {
             try? FileManager.default.removeItem(at: location.soundURL(relativePath: relativePath))
         }
@@ -1767,6 +1789,7 @@ actor Library {
     /// Removes rows left without frames after interrupted chunks were trimmed at launch.
     func cleanUpAfterRecovery() throws {
         try database.transaction { try deleteOrphanedRows() }
+        try Self.giveBackFreePages(of: database)
     }
 
     /// Deletes all recordings. Capture of the screen and of sound and the activity log must
@@ -1779,6 +1802,7 @@ actor Library {
             }
         }
         passageRemovalCount += 1
+        // Writes the file anew, so that nothing of what was deleted stays in its free pages.
         try database.execute("VACUUM")
         try? FileManager.default.removeItem(at: location.chunksDirectory)
         try? FileManager.default.removeItem(at: location.soundsDirectory)
