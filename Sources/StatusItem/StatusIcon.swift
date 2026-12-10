@@ -23,13 +23,14 @@ nonisolated struct StatusIcon: Equatable, Sendable {
         return needsAttention ? "\(state), needs attention" : state
     }
 
-    /// The symbol of this state. Sound is recorded only while the screen is.
+    /// The symbol of this state. Sound is recorded only while the screen is. A symbol has one
+    /// badge at most, as the system's symbols do, and the "!" that asks for the user comes
+    /// before the waveform.
     var symbolName: String {
         switch (isRecording, isRecordingAudio && isRecording, needsAttention) {
         case (true, false, false): "backward.fill"
         case (true, true, false): "backward.badge.waveform.fill"
-        case (true, false, true): "backward.badge.exclamationmark.fill"
-        case (true, true, true): "backward.badge.waveform.badge.exclamationmark.fill"
+        case (true, _, true): "backward.badge.exclamationmark.fill"
         case (false, _, false): "backward.slash.fill"
         case (false, _, true): "backward.badge.exclamationmark.slash.fill"
         }

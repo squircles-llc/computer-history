@@ -13,11 +13,10 @@ import AppKit
 // MARK: The symbols
 
 /// The base, and the parts added to it. Each part is taken from a system symbol that has it,
-/// with its cut-out, and kept where it is in that symbol.
+/// with its cut-out. A symbol has one badge at most, as the system's symbols do.
 let symbols: [String: (Part) -> [Layer]] = [
     "backward.badge.waveform.fill": { $0.waveform },
     "backward.badge.exclamationmark.fill": { $0.exclamationMark },
-    "backward.badge.waveform.badge.exclamationmark.fill": { $0.waveform + $0.exclamationMark },
     "backward.slash.fill": { $0.slash },
     "backward.badge.exclamationmark.slash.fill": { $0.slash + $0.exclamationMark },
 ]
@@ -29,16 +28,31 @@ struct Part {
     init(weight: Int) {
         base = Glyph(named: "backward.fill", weight: weight)
         let box = base.layers[0].path.boundingBoxOfPath
-        // The waveform badge of message.badge.waveform.fill, at the same offset from the
-        // base's bottom right corner.
-        let waveform = Glyph(named: "message.badge.waveform.fill", weight: weight).badge
-        self.waveform = waveform.layers.moved(
-            x: box.maxX + waveform.offset.width - waveform.layers.ink.maxX,
-            y: box.maxY + waveform.offset.height - waveform.layers.ink.maxY
+        // The waveform badge of message.badge.waveform.fill, with its cut-out, at
+        // `Self.waveformScale` times its size about the base's bottom right corner, so that
+        // its offset from the corner grows with it.
+        let message = Glyph(named: "message.badge.waveform.fill", weight: weight)
+        let corner = message.layers[0].path.boundingBoxOfPath
+        var transform = CGAffineTransform(translationX: box.maxX, y: box.maxY)
+            .scaledBy(x: Self.waveformScale, y: Self.waveformScale)
+            .translatedBy(x: -corner.maxX, y: -corner.maxY)
+        let scaled = message.badge.layers.map { Layer(path: $0.path.copy(using: &transform)!, isCutOut: $0.isCutOut, level: $0.level) }
+        // Where the badge stands over the second triangle, the cut-out's outline would leave
+        // the triangle's top edge as a sliver over the bars. As a system symbol keeps whole the
+        // part of a shape a badge leaves, the triangle is cut once, along the left edge of the
+        // badge's cut-out, and its tip is kept: the badge moves right until it leaves the tip
+        // half of the triangle, overhanging the margin as badges do.
+        let triangle = base.layers[0].path.subpaths.map(\.boundingBoxOfPath).max { $0.minX < $1.minX }!
+        let shift = max(0, triangle.midX - scaled.filter(\.isCutOut).map(\.path.boundingBoxOfPath.minX).min()!)
+        let badge = scaled.moved(x: shift, y: 0)
+        let gapLeft = badge.filter(\.isCutOut).map(\.path.boundingBoxOfPath.minX).min()!
+        let cut = Layer(
+            path: CGPath(rect: CGRect(x: gapLeft, y: box.minY - 1, width: box.maxX + 1 - gapLeft, height: box.height + 2), transform: nil),
+            isCutOut: true, level: "primary"
         )
+        waveform = [cut] + badge
         // The "!" badge of iphone.badge.exclamationmark. It stands at the top right, where a
-        // slash and the waveform leave room, as far past the top as it is past the bottom
-        // there.
+        // slash leaves room, as far past the top as it is past the bottom there.
         let mark = Glyph(named: "iphone.badge.exclamationmark", weight: weight).badge
         exclamationMark = mark.layers.moved(
             x: box.maxX + mark.offset.width - mark.layers.ink.maxX,
@@ -52,6 +66,10 @@ struct Part {
     let waveform: [Layer]
     let exclamationMark: [Layer]
     let slash: [Layer]
+
+    /// The system draws its badges for symbols larger than the menu bar's; at 1.35 times
+    /// their size the waveform's bars stand apart at 13 points.
+    static let waveformScale: CGFloat = 1.35
 }
 
 // MARK: Reading the system's symbols
@@ -124,6 +142,25 @@ extension NSObject {
         typealias Getter = @convention(c) (AnyObject, Selector) -> CGFloat
         let selector = NSSelectorFromString(key)
         return unsafeBitCast(method(for: selector), to: Getter.self)(self, selector)
+    }
+}
+
+extension CGPath {
+    /// Each closed figure of the path on its own.
+    var subpaths: [CGPath] {
+        var result: [CGMutablePath] = []
+        applyWithBlock { element in
+            let points = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint: result.append(CGMutablePath()); result[result.count - 1].move(to: points[0])
+            case .addLineToPoint: result[result.count - 1].addLine(to: points[0])
+            case .addQuadCurveToPoint: result[result.count - 1].addQuadCurve(to: points[1], control: points[0])
+            case .addCurveToPoint: result[result.count - 1].addCurve(to: points[2], control1: points[0], control2: points[1])
+            case .closeSubpath: result[result.count - 1].closeSubpath()
+            @unknown default: break
+            }
+        }
+        return result
     }
 }
 
