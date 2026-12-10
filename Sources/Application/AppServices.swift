@@ -15,6 +15,8 @@ final class AppServices {
     let audio: AudioCaptureController
     let speechIndexer: SpeechIndexer
     let transcriptionModel: ModelStore
+    /// Plays the recorded sound under the timeline's playhead.
+    let playback: SoundPlayer
     let permissions: PermissionMonitor
     let siteIcons: SiteIcons
     /// Answers agents while they are allowed; nothing listens otherwise.
@@ -44,6 +46,19 @@ final class AppServices {
             library: library, preferences: preferences, permissions: permissions, sources: system.sound, status: soundStatus,
             onSoundWritten: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
         )
+        playback = SoundPlayer(
+            source: LibrarySound(library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }),
+            output: system.sound.makeSoundOutput()
+        )
+        // Sound read for playback before an app was excluded is read again without it.
+        var excludedBundleIDs = preferences.excludedBundleIDs
+        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
+            MainActor.assumeIsolated {
+                guard preferences.excludedBundleIDs != excludedBundleIDs else { return }
+                excludedBundleIDs = preferences.excludedBundleIDs
+                playback.send(.sourceDidChange)
+            }
+        }
         imageProvider = FrameImageProvider(location: library.location)
         let pictureSearch = PictureSearch(library: library)
         self.pictureSearch = pictureSearch

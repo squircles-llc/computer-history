@@ -22,7 +22,8 @@ extension SystemSources {
             screen: ScreenSource(displays: { _ in [] }, areDisplaysAsleep: { false }),
             sound: SoundSources(
                 makeSystemSoundInput: { NoSystemSound() }, microphoneChoice: { _ in .record([]) },
-                makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil }
+                makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
+                makeSoundOutput: { NoSoundOutput() }
             ),
             activity: { _ in
                 ActivitySources(
@@ -69,4 +70,12 @@ struct NoStates: StateSource {
 
     func start(sink: @escaping AudioDeviceInput.Sink, onInterruption: @escaping @MainActor () -> Void) throws {}
     func stop() {}
+}
+
+/// An output that hears nothing: it never has room for sound, so a player makes none for it.
+nonisolated final class NoSoundOutput: SoundOutput {
+    func start() throws {}
+    func stop() {}
+    func enqueue(_ samples: [Float]) {}
+    var waitingSampleCount: Int { .max }
 }

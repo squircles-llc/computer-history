@@ -1668,6 +1668,15 @@ actor Library {
         try? FileManager.default.removeItem(at: location.soundURL(relativePath: path))
     }
 
+    /// The sounds that hold any moment from `start` to `end`, oldest first. A sound still
+    /// being recorded has no end yet and holds every moment after its start.
+    func sounds(from start: Date, to end: Date) throws -> [SoundRecord] {
+        try database.query(
+            "SELECT id, relativePath, startDate, endDate FROM sound WHERE startDate < ? AND (endDate IS NULL OR endDate > ?) ORDER BY startDate, id",
+            [end, start]
+        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
+    }
+
     /// The sounds whose files were being written when the app last stopped.
     func unendedSounds() throws -> [SoundRecord] {
         try database.query("SELECT id, relativePath, startDate FROM sound WHERE endDate IS NULL ORDER BY id") {
