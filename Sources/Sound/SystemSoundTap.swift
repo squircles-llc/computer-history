@@ -64,6 +64,9 @@ final class SystemSoundTap: SystemSoundInput {
 
     /// The process objects of this app and of the excluded apps.
     static func processes(excluding excludedBundleIDs: Set<String>) -> Set<AudioObjectID> {
-        Set(AudioProcess.all.filter { AudioProcess.isOwn($0) || AudioProcess.belongs($0, toAnyOf: excludedBundleIDs) })
+        let ownProcessID = ProcessInfo.processInfo.processIdentifier
+        return Set(AudioProcess.all.filter {
+            AudioProcess.isLeftOut(AudioProcess.owner(of: $0), ownProcessID: ownProcessID, excluding: excludedBundleIDs)
+        })
     }
 }
