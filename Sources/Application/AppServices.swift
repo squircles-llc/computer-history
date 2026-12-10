@@ -99,7 +99,7 @@ final class AppServices {
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
             library: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, imageProvider: imageProvider,
             exclusions: agentExclusions
-        )))
+        )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(
             package: TranscriptionModel.package, location: library.location,
             onInstalled: { directory in

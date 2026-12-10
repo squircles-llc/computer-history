@@ -22,7 +22,7 @@ nonisolated final class AgentServer: Sendable {
         var connections: [ObjectIdentifier: AgentConnection] = [:]
     }
 
-    init(protocolHandler: AgentProtocol, path: String = AgentServer.socketPath()) {
+    init(protocolHandler: AgentProtocol, path: String) {
         self.path = path
         self.protocolHandler = protocolHandler
     }

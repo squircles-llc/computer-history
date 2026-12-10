@@ -7,8 +7,8 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
     /// How long recording stays paused before the reminder.
     static let delay: TimeInterval = 3600
     nonisolated static let identifier = "pauseReminder"
-    private nonisolated static let category = "pauseReminder"
-    private nonisolated static let resumeAction = "resume"
+    fileprivate nonisolated static let category = "pauseReminder"
+    fileprivate nonisolated static let resumeAction = "resume"
 
     /// What a reminder is set as and taken back with: the system's notification centre,
     /// or a test's own.
@@ -17,6 +17,8 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
         /// already set.
         var set: (_ delay: TimeInterval, _ replacing: Bool) -> Void
         var remove: () -> Void
+        /// Has the reminder's button answered by `delegate`.
+        var prepare: (any UNUserNotificationCenterDelegate) -> Void = { _ in }
     }
 
     private let preferences: Preferences
@@ -25,19 +27,11 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
     private var wasPaused: Bool?
     var onResume: (() -> Void)?
 
-    init(preferences: Preferences, scheduler: Scheduler? = nil) {
+    init(preferences: Preferences, scheduler: Scheduler) {
         self.preferences = preferences
-        self.scheduler = scheduler ?? Self.systemScheduler()
+        self.scheduler = scheduler
         super.init()
-        if scheduler == nil {
-            let center = UNUserNotificationCenter.current()
-            center.delegate = self
-            center.setNotificationCategories([UNNotificationCategory(
-                identifier: Self.category,
-                actions: [UNNotificationAction(identifier: Self.resumeAction, title: "Resume Recording")],
-                intentIdentifiers: []
-            )])
-        }
+        scheduler.prepare(self)
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
@@ -58,8 +52,28 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
         scheduler.set(Self.delay, wasPaused != nil)
     }
 
-    private static func systemScheduler() -> Scheduler {
-        Scheduler(
+    // MARK: UNUserNotificationCenterDelegate
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == Self.resumeAction else { return }
+        await MainActor.run { onResume?() }
+    }
+
+    /// The reminder shows as a banner also while the app is in front.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+
+extension PauseReminder.Scheduler {
+    /// The system's notification centre.
+    static var system: Self {
+        let identifier = PauseReminder.identifier, category = PauseReminder.category
+        return Self(
             set: { delay, replacing in
                 Task {
                     let center = UNUserNotificationCenter.current()
@@ -79,23 +93,16 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
                 let center = UNUserNotificationCenter.current()
                 center.removePendingNotificationRequests(withIdentifiers: [identifier])
                 center.removeDeliveredNotifications(withIdentifiers: [identifier])
+            },
+            prepare: { delegate in
+                let center = UNUserNotificationCenter.current()
+                center.delegate = delegate
+                center.setNotificationCategories([UNNotificationCategory(
+                    identifier: category,
+                    actions: [UNNotificationAction(identifier: PauseReminder.resumeAction, title: "Resume Recording")],
+                    intentIdentifiers: []
+                )])
             }
         )
-    }
-
-    // MARK: UNUserNotificationCenterDelegate
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
-        guard response.actionIdentifier == Self.resumeAction else { return }
-        await MainActor.run { onResume?() }
-    }
-
-    /// The reminder shows as a banner also while the app is in front.
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
     }
 }
