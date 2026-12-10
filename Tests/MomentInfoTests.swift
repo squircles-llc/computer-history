@@ -129,7 +129,7 @@ import Testing
         #expect(details.header.subtitle == "example.com" && details.header.host == "example.com")
         #expect(details.header.isStarred)
         // What was happening, on one line: the words being said at the moment.
-        #expect(details.headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment"))
+        #expect(details.headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment", group: .said))
         // The states that stand out; the rest in the details.
         #expect(details.marks.map(\.text) == ["Microphone in use by zoom.us"])
         #expect(detail("Display") == "Built-in Display")
@@ -150,15 +150,15 @@ import Testing
         #expect(details.otherWindows.map(\.title) == ["Inbox"])
         #expect(details.missing.map(\.source) == ["Input and Window Text"])
         #expect(details.missing.first?.reason == "Not allowed in Privacy & Security")
-        // Each group in a row of its own, with what is in it in a few words.
-        #expect(details.groups.map(\.kind) == [.said, .done, .text, .windows, .states, .details])
-        #expect(details.groups.map(\.summary).prefix(5) == [
-            "1 quote within 30 seconds", "4 actions within 30 seconds", "From Safari, the picture, and a selection", "Mail",
-            "Microphone in use by zoom.us",
+        // Each group in a row of its own, with what is in it in a few words. What Was Said held
+        // only the quote the headline shows, so it is left out.
+        #expect(details.groups.map(\.kind) == [.done, .text, .windows, .states, .details])
+        #expect(details.groups.map(\.summary).prefix(4) == [
+            "4 actions within 30 seconds", "From Safari, the picture, and a selection", "Mail", "Microphone in use by zoom.us",
         ])
         #expect(details.groups.last?.summary.hasPrefix("Picture, Display, App, and ") == true)
         // A group whose summary says all there is does not open.
-        #expect(details.groups.map(\.canOpen) == [true, true, true, true, false, true])
+        #expect(details.groups.map(\.canOpen) == [true, true, true, false, true])
         // Every symbol named is one the system has.
         let symbols = details.marks.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
         for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
@@ -179,14 +179,22 @@ import Testing
         try await library.insert(span(AudioStateSource.inputUseKind, from: 0, to: nil, identifier: "us.zoom.xos", value: #"{"processName":"zoom.us"}"#))
         try await library.insert(event(InputEventRecorder.keyPressKind, at: 99, value: #"{"keys":"⌘L"}"#))
         let locked = MomentDescription(try await library.moment(at: date(100)))
-        #expect(locked.headline == .init(symbolName: "lock", text: "Screen locked", note: nil))
+        #expect(locked.headline == .init(symbolName: "lock", text: "Screen locked", note: nil, group: .states))
         #expect(locked.marks.map(\.text) == ["Microphone in use by zoom.us"])
+        // The single action is not in the headline here, so its group stays whole.
+        #expect(locked.groups.first { $0.kind == .done }?.summary == "1 action within 30 seconds")
 
         let quiet = try makeLibrary()
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 97, value: #"{"keys":"⌘L"}"#))
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
         let description = MomentDescription(try await quiet.moment(at: date(100)))
-        #expect(description.headline == .init(symbolName: "command", text: "Pressed ⌘C", note: "1 second after"))
+        #expect(description.headline == .init(symbolName: "command", text: "Pressed ⌘C", note: "1 second after", group: .done))
+        // The group the headline is taken from counts only the rest; with nothing more, it is left out.
+        #expect(description.groups.first { $0.kind == .done }?.summary == "1 more action within 30 seconds")
+        let single = try makeLibrary()
+        try await single.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
+        let one = MomentDescription(try await single.moment(at: date(100)))
+        #expect(one.headline?.text == "Pressed ⌘C" && !one.groups.contains { $0.kind == .done })
         #expect(MomentDescription.distance(-12) == "12 seconds before")
     }
 

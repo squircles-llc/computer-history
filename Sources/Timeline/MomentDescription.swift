@@ -35,6 +35,8 @@ struct MomentDescription: Equatable {
         let text: String
         /// How far from the moment it was, such as "2 seconds before".
         let note: String?
+        /// The group it is taken from, which then counts only the rest.
+        var group: Group.Kind? = nil
     }
 
     /// A group of the info after the first lines, shown closed as one row with a summary.
@@ -310,31 +312,38 @@ struct MomentDescription: Equatable {
         self.quotes = quotes
         self.actions = actions
         if let state {
-            headline = Headline(symbolName: state.symbolName, text: state.text, note: nil)
+            headline = Headline(symbolName: state.symbolName, text: state.text, note: nil, group: .states)
         } else {
             let quote = quotes.min { abs($0.offset) < abs($1.offset) }
             let action = actions.min { abs($0.offset) < abs($1.offset) }
             if let quote, action.map({ abs(quote.offset) <= abs($0.offset) }) ?? true {
-                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(quote.offset))
+                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(quote.offset), group: .said)
             } else if let action {
-                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(action.offset))
+                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(action.offset), group: .done)
             } else {
                 headline = nil
             }
         }
     }
 
-    /// The groups after the first lines, in order, each only when it holds something.
+    /// The groups after the first lines, in order, each only when it holds something more
+    /// than the headline shows. A group the headline is taken from counts only the rest.
     var groups: [Group] {
         var groups: [Group] = []
         let within = "within \(reachSeconds) seconds"
-        if !quotes.isEmpty {
-            groups.append(Group(kind: .said, summary: "\(Self.count(quotes.count, "quote")) \(within)", canOpen: true))
+        /// How many of a group's items to count, and whether to call them more.
+        func rest(_ count: Int, of kind: Group.Kind) -> (count: Int, more: String) {
+            headline?.group == kind ? (count - 1, "more ") : (count, "")
+        }
+        let said = rest(quotes.count, of: .said)
+        if said.count > 0 {
+            groups.append(Group(kind: .said, summary: "\(Self.count(said.count, said.more + "quote")) \(within)", canOpen: true))
         } else if let speechNote {
             groups.append(Group(kind: .said, summary: speechNote, canOpen: false))
         }
-        if !actions.isEmpty {
-            groups.append(Group(kind: .done, summary: "\(Self.count(actions.count, "action")) \(within)", canOpen: true))
+        let done = rest(actions.count, of: .done)
+        if done.count > 0 {
+            groups.append(Group(kind: .done, summary: "\(Self.count(done.count, done.more + "action")) \(within)", canOpen: true))
         }
         let names = texts.compactMap(\.name)
         if !names.isEmpty {
@@ -354,7 +363,7 @@ struct MomentDescription: Equatable {
         return groups
     }
 
-    /// "1 quote", "4 actions".
+    /// "1 quote", "4 more actions".
     private static func count(_ count: Int, _ noun: String) -> String {
         count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
     }
