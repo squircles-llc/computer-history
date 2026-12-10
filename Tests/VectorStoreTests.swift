@@ -5,6 +5,82 @@ import Testing
 /// The store of the passages' vectors: what a search finds in it, and what it keeps.
 @Suite(.temporaryFolder)
 struct VectorStoreTests {
+    /// Vectors of half floats are compared with the query one by one: the order and the
+    /// cosines are exact to the precision of the stored numbers.
+    @Test func halfFloatsAreSearchedExactly() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x2545_F491_4F6C_DD1D)
+        let dimension = 96
+        let vectors = (1...2_000).map { _ in unitVector(dimension: dimension, using: &generator) }
+        let store = try VectorStore(directory: folder, format: .halfFloats, dimension: dimension, rowsPerThread: 300)
+        try store.append(vectors.enumerated().map { (identifier: Int64($0.offset + 1), vector: VectorStore.halfFloats($0.element)) })
+        // A vector of another size is left out.
+        try store.append([(identifier: 9_999, vector: Data([1, 2, 3]))])
+        #expect(store.count == 2_000)
+        func cosine(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }
+        for _ in 0..<5 {
+            let query = unitVector(dimension: dimension, using: &generator)
+            let expected = vectors.enumerated().map { (identifier: Int64($0.offset + 1), score: cosine($0.element, query)) }
+                .sorted { $0.score > $1.score }
+            let found = store.nearest(to: query, limit: 10)
+            #expect(found.map(\.identifier) == expected.prefix(10).map(\.identifier))
+            #expect(zip(found, expected).allSatisfy { abs($0.score - $1.score) < 1e-3 })
+            let allowed = IdentifierSet(expected.suffix(3).map(\.identifier))
+            #expect(store.nearest(to: query, limit: 10, among: allowed).map(\.identifier) == expected.suffix(3).map(\.identifier))
+        }
+        try store.remove(identifiers: [1, 2_000])
+        #expect(store.count == 1_998 && !store.storedIdentifiers.contains(1))
+        #expect(try store.verify() == 0)
+        // A store of half floats has no rows of bits.
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "bits").path))
+    }
+
+    /// Rows are counted in `state` when they are brought to the disk; rows written before the
+    /// app stopped count too, while each is what its checksum says.
+    @Test func rowsWrittenAreKeptWhetherOrNotTheyWereCounted() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
+        let vectors = (1...12).map { (identifier: Int64($0), vector: VectorStore.halfFloats(unitVector(dimension: 16, using: &generator))) }
+        do {
+            let store = try VectorStore(directory: folder, format: .halfFloats, dimension: 16)
+            try store.append(Array(vectors.prefix(8)))
+            try store.synchronize()
+            try store.append(Array(vectors.suffix(4)))
+        }
+        // The last of the rows that were not counted was half written.
+        let file = try FileHandle(forWritingTo: folder.appending(path: "vectors"))
+        try file.seek(toOffset: 32 * 11 + 4)
+        try file.write(contentsOf: Data(repeating: 7, count: 8))
+        try file.close()
+        let store = try VectorStore(directory: folder, format: .halfFloats, dimension: 16)
+        #expect(store.storedIdentifiers == Set(1...11))
+        #expect(try store.verify() == 0)
+        // A store of another format or size in the folder is not these vectors: it begins empty.
+        #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 16).count == 0)
+    }
+
+    /// Opening a store writes nothing to its files of rows: a file whose time of change moves
+    /// is taken for one that was written, by backups and by whoever measures the writes.
+    @Test func openingAStoreLeavesItsFilesAsTheyAre() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0xBF58_476D_1CE4_E5B9)
+        let vectors = (1...20).map { (identifier: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
+        do {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+            try store.append(vectors)
+            try store.synchronize()
+        }
+        func changeDates() throws -> [Date?] {
+            try ["vectors", "identifiers", "bits", "state"].map {
+                try folder.appending(path: $0).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+        }
+        let before = try changeDates()
+        Thread.sleep(forTimeInterval: 0.05)
+        #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).count == 20)
+        #expect(try changeDates() == before)
+    }
+
     /// Numbers that are the same at every run.
     private struct Generator: RandomNumberGenerator {
         var state: UInt64
@@ -37,11 +113,11 @@ struct VectorStoreTests {
 
     /// The score of every stored vector, as a scan of all of them gives it: the bytes as
     /// floating-point numbers times the query, over 127.
-    private func scores(of stored: [(passageID: Int64, vector: Data)], against query: [Float]) -> [Int64: Float] {
+    private func scores(of stored: [(identifier: Int64, vector: Data)], against query: [Float]) -> [Int64: Float] {
         var scores: [Int64: Float] = [:]
         for row in stored {
             let product = zip(row.vector, query).reduce(Float(0)) { $0 + Float(Int8(bitPattern: $1.0)) * $1.1 }
-            scores[row.passageID] = product / 127
+            scores[row.identifier] = product / 127
         }
         return scores
     }
@@ -56,13 +132,13 @@ struct VectorStoreTests {
         var generator = Generator(state: 0x2545_F491_4F6C_DD1D)
         let dimension = 768
         let centers = (0..<12).map { _ in unitVector(dimension: dimension, using: &generator) }
-        var stored: [(passageID: Int64, vector: Data)] = []
+        var stored: [(identifier: Int64, vector: Data)] = []
         for index in 0..<1800 {
             let near = vector(near: centers[index % centers.count], share: Float(index % 7 + 1) * 0.12, using: &generator)
             stored.append((Int64(index + 1), VectorStore.quantized(near)))
         }
         // Few rows to a thread here, so that the rows are scanned in several parts.
-        let store = try VectorStore(directory: folder, dimension: dimension, rowsPerThread: 300)
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: dimension, rowsPerThread: 300)
         try store.append(Array(stored.prefix(1000)))
         try store.append(Array(stored.dropFirst(1000)))
         #expect(store.count == 1800)
@@ -73,9 +149,9 @@ struct VectorStoreTests {
                 let found = store.nearest(to: query, limit: limit)
                 // Sums of the same products in another order differ in the last digit, so
                 // two vectors a digit apart may change places.
-                #expect(Set(found.map(\.passageID)) == Set(nearest(expected, limit: limit)))
+                #expect(Set(found.map(\.identifier)) == Set(nearest(expected, limit: limit)))
                 #expect(zip(found, found.dropFirst()).allSatisfy { $0.score >= $1.score })
-                #expect(found.allSatisfy { abs($0.score - (expected[$0.passageID] ?? 2)) < 1e-4 })
+                #expect(found.allSatisfy { abs($0.score - (expected[$0.identifier] ?? 2)) < 1e-4 })
             }
         }
     }
@@ -89,19 +165,19 @@ struct VectorStoreTests {
             values[(axis + 1) % 8] = tilt
             return values
         }
-        let store = try VectorStore(directory: folder, dimension: 8)
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 8)
         try store.append([
             (40, VectorStore.quantized(vector(axis: 0, tilt: 0.6))), (10, VectorStore.quantized(vector(axis: 0, tilt: 0.1))),
             (20, VectorStore.quantized(vector(axis: 0, tilt: 0.3))), (30, VectorStore.quantized(vector(axis: 4))),
             (50, Data([1, 2, 3])),
         ])
         // A vector of another length is not kept.
-        #expect(store.passageIDs == [40, 10, 20, 30])
+        #expect(store.storedIdentifiers == [40, 10, 20, 30])
         // Nothing is left out by its similarity: the nearest come first, as many as asked for.
         let hits = store.nearest(to: vector(axis: 0), limit: 10)
-        #expect(hits.map(\.passageID) == [10, 20, 40, 30])
+        #expect(hits.map(\.identifier) == [10, 20, 40, 30])
         #expect(abs(hits[0].score - 0.995) < 0.01)
-        #expect(store.nearest(to: vector(axis: 0), limit: 2).map(\.passageID) == [10, 20])
+        #expect(store.nearest(to: vector(axis: 0), limit: 2).map(\.identifier) == [10, 20])
     }
 
     @Test func aPassageWithSeveralRowsCountsOnceAtItsBestRow() throws {
@@ -112,14 +188,14 @@ struct VectorStoreTests {
             values[axis] = 1
             return values
         }
-        let store = try VectorStore(directory: folder, dimension: 8)
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 8)
         // Passage 1 is long: its windows are about different things.
         try store.append([(1, VectorStore.quantized(vector(axis: 0))), (1, VectorStore.quantized(vector(axis: 3))), (2, VectorStore.quantized(vector(axis: 3)))])
-        #expect(store.passageIDs == [1, 2])
+        #expect(store.storedIdentifiers == [1, 2])
         let hits = store.nearest(to: vector(axis: 0), limit: 10)
-        #expect(hits.map(\.passageID) == [1, 2])
+        #expect(hits.map(\.identifier) == [1, 2])
         #expect(abs(hits[0].score - 1) < 0.01)
-        #expect(store.nearest(to: vector(axis: 3), limit: 10).map(\.passageID) == [2, 1])
+        #expect(store.nearest(to: vector(axis: 3), limit: 10).map(\.identifier) == [2, 1])
         // The first pass keeps enough rows for the nearest passages however many rows one has.
         func tilted(_ tilt: Float) -> Data {
             var values = [Float](repeating: 0, count: 8)
@@ -127,13 +203,13 @@ struct VectorStoreTests {
             values[6] = tilt
             return VectorStore.quantized(values)
         }
-        let narrow = try VectorStore(directory: folder.appending(path: "narrow"), dimension: 8, scanCandidateCount: 2)
+        let narrow = try VectorStore(directory: folder.appending(path: "narrow"), format: .signedBytes, dimension: 8, scanCandidateCount: 2)
         try narrow.append([(7, tilted(0)), (7, tilted(0.05)), (7, tilted(0.1)), (8, tilted(0.2)), (9, tilted(0.5))])
-        #expect(narrow.nearest(to: vector(axis: 5), limit: 2).map(\.passageID) == [7, 8])
+        #expect(narrow.nearest(to: vector(axis: 5), limit: 2).map(\.identifier) == [7, 8])
         // The windows of one passage are not taken for a removal that stopped halfway.
         #expect(try store.verify() == 0)
         #expect(store.count == 3)
-        try store.remove(passageIDs: [1])
+        try store.remove(identifiers: [1])
         #expect(store.count == 1)
     }
 
@@ -149,12 +225,12 @@ struct VectorStoreTests {
         let rows = (1...20).map { (Int64($0), VectorStore.quantized(tilted(Float($0) / 21))) }
         let query = tilted(0)
         // The first passes keep two rows; the allowed passages are the farthest.
-        let byBytes = try VectorStore(directory: folder.appending(path: "bytes"), dimension: 64, scanCandidateCount: 2)
-        let byBits = try VectorStore(directory: folder.appending(path: "bits"), dimension: 64, scanBudget: 0, bitCandidateCount: 2)
+        let byBytes = try VectorStore(directory: folder.appending(path: "bytes"), format: .signedBytes, dimension: 64, scanCandidateCount: 2)
+        let byBits = try VectorStore(directory: folder.appending(path: "bits"), format: .signedBytes, dimension: 64, scanBudget: 0, bitCandidateCount: 2)
         for store in [byBytes, byBits] {
             try store.append(rows)
-            #expect(store.nearest(to: query, limit: 2).map(\.passageID) == [1, 2])
-            #expect(store.nearest(to: query, limit: 5, among: IdentifierSet([20, 18])).map(\.passageID) == [18, 20])
+            #expect(store.nearest(to: query, limit: 2).map(\.identifier) == [1, 2])
+            #expect(store.nearest(to: query, limit: 5, among: IdentifierSet([20, 18])).map(\.identifier) == [18, 20])
             #expect(store.nearest(to: query, limit: 5, among: IdentifierSet()).isEmpty)
         }
     }
@@ -162,40 +238,40 @@ struct VectorStoreTests {
     @Test func vectorsStayAcrossAdditionsRemovalsAndReopening() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
-        let vectors = (1...40).map { (passageID: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
+        let vectors = (1...40).map { (identifier: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
         func nearestToEach(in store: VectorStore) -> [Int64] {
             vectors.compactMap { row in
                 let query = row.vector.map { Float(Int8(bitPattern: $0)) / 127 }
-                return store.nearest(to: query, limit: 1).first.flatMap { $0.score >= 0.9 ? $0.passageID : nil }
+                return store.nearest(to: query, limit: 1).first.flatMap { $0.score >= 0.9 ? $0.identifier : nil }
             }
         }
         do {
-            let store = try VectorStore(directory: folder, dimension: 64)
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
             try store.append(Array(vectors.prefix(25)))
             try store.append(Array(vectors.dropFirst(25)))
-            #expect(nearestToEach(in: store) == vectors.map(\.passageID))
-            try store.remove(passageIDs: [1, 7, 38, 39, 40, 99])
+            #expect(nearestToEach(in: store) == vectors.map(\.identifier))
+            try store.remove(identifiers: [1, 7, 38, 39, 40, 99])
             #expect(store.count == 35)
         }
-        let kept = vectors.map(\.passageID).filter { ![1, 7, 38, 39, 40].contains($0) }
-        let reopened = try VectorStore(directory: folder, dimension: 64)
-        #expect(reopened.passageIDs.sorted() == kept)
+        let kept = vectors.map(\.identifier).filter { ![1, 7, 38, 39, 40].contains($0) }
+        let reopened = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+        #expect(reopened.storedIdentifiers.sorted() == kept)
         // Each vector is still its passage's, wherever its row went.
         #expect(nearestToEach(in: reopened) == kept)
         #expect(try reopened.verify() == 0)
         try reopened.append([vectors[0]])
         #expect(reopened.count == 36)
         // The scan of bits reads the same rows.
-        let byBits = try VectorStore(directory: folder, dimension: 64, scanBudget: 0)
-        #expect(nearestToEach(in: byBits) == vectors.map(\.passageID).filter { ![7, 38, 39, 40].contains($0) })
+        let byBits = try VectorStore(directory: folder, format: .signedBytes, dimension: 64, scanBudget: 0)
+        #expect(nearestToEach(in: byBits) == vectors.map(\.identifier).filter { ![7, 38, 39, 40].contains($0) })
         try byBits.removeAll()
-        #expect(try VectorStore(directory: folder, dimension: 64).count == 0)
+        #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).count == 0)
     }
 
     @Test func aTornWriteCostsOnlyTheVectorsItTouched() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0xD1B5_4A32_D192_ED03)
-        let vectors = (1...30).map { (passageID: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
+        let vectors = (1...30).map { (identifier: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
         func write(_ bytes: Data, to name: String, at offset: UInt64) throws {
             let file = try FileHandle(forWritingTo: folder.appending(path: name))
             defer { try? file.close() }
@@ -203,22 +279,22 @@ struct VectorStoreTests {
             try file.write(contentsOf: bytes)
         }
         func missing(from store: VectorStore) -> [Int64] {
-            SemanticIndex.differences(between: vectors.map(\.passageID), and: store.passageIDs.sorted()).onlyFirst
+            SemanticIndex.differences(between: vectors.map(\.identifier), and: store.storedIdentifiers.sorted()).onlyFirst
         }
-        try VectorStore(directory: folder, dimension: 64).append(vectors)
+        try VectorStore(directory: folder, format: .signedBytes, dimension: 64).append(vectors)
 
         // An addition that did not reach its end: rows in the files that were never counted.
         try write(Data(repeating: 9, count: 64 * 3), to: "vectors", at: 64 * 30)
-        try write(Data(repeating: 9, count: 16 * 2), to: "passages", at: 16 * 30)
-        var store = try VectorStore(directory: folder, dimension: 64)
+        try write(Data(repeating: 9, count: 16 * 2), to: "identifiers", at: 16 * 30)
+        var store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
         #expect(store.count == 30)
         #expect(try store.verify() == 0)
 
         // A row that is not what was written: found by its checksum, and only it is lost.
         try write(Data(repeating: 5, count: 10), to: "vectors", at: 64 * 11 + 20)
-        store = try VectorStore(directory: folder, dimension: 64)
+        store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
         let query = vectors[11].vector.map { Float(Int8(bitPattern: $0)) / 127 }
-        #expect(store.nearest(to: query, limit: 30).contains { $0.passageID == 12 } == false)
+        #expect(store.nearest(to: query, limit: 30).contains { $0.identifier == 12 } == false)
         #expect(store.hasDamage)
         #expect(try store.verify() == 1)
         #expect(missing(from: store) == [12])
@@ -229,21 +305,21 @@ struct VectorStoreTests {
         let interrupted = try String(contentsOf: state, encoding: .utf8).replacingOccurrences(of: "\"isChanging\":false", with: "\"isChanging\":true")
         #expect(interrupted.contains("\"isChanging\":true"))
         try write(try Data(contentsOf: folder.appending(path: "vectors")).suffix(64), to: "vectors", at: 64 * 2)
-        try write(try Data(contentsOf: folder.appending(path: "passages")).suffix(16), to: "passages", at: 16 * 2)
+        try write(try Data(contentsOf: folder.appending(path: "identifiers")).suffix(16), to: "identifiers", at: 16 * 2)
         try interrupted.write(to: state, atomically: true, encoding: .utf8)
         // The passage of the last row, which stands in two places now.
-        let moved = try Data(contentsOf: folder.appending(path: "passages")).suffix(16).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
-        store = try VectorStore(directory: folder, dimension: 64)
+        let moved = try Data(contentsOf: folder.appending(path: "identifiers")).suffix(16).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
+        store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
         #expect(store.count == 28)
         // Each passage here has one row, so the rows and the passages are as many.
-        #expect(store.passageIDs.contains(moved) && store.passageIDs.count == store.count)
+        #expect(store.storedIdentifiers.contains(moved) && store.storedIdentifiers.count == store.count)
         #expect(missing(from: store) == [3, 12])
         // What is left is whole, and a later opening finds nothing to repair.
-        #expect(try VectorStore(directory: folder, dimension: 64).verify() == 0)
+        #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).verify() == 0)
 
         // Files too short for what was counted: the rows they do not hold are not there.
         try FileHandle(forWritingTo: folder.appending(path: "vectors")).truncate(atOffset: 64 * 20 + 7)
-        store = try VectorStore(directory: folder, dimension: 64)
+        store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
         #expect(store.count == 20)
         #expect(try store.verify() == 0)
     }
@@ -256,20 +332,20 @@ struct VectorStoreTests {
         // Text gathers around subjects, and so do the made vectors: thirty groups, each
         // around a direction of its own, some rows nearer to it than others.
         let centers = (0..<30).map { _ in unitVector(dimension: dimension, using: &generator) }
-        var stored: [(passageID: Int64, vector: Data)] = []
+        var stored: [(identifier: Int64, vector: Data)] = []
         for index in 0..<rowCount {
             let near = vector(near: centers[index % centers.count], share: Float(index % 11 + 2) * 0.15, using: &generator)
             stored.append((Int64(index + 1), VectorStore.quantized(near)))
         }
         // Every twentieth row passes the first pass; the app passes on a smaller share of a larger store.
-        let store = try VectorStore(directory: folder, dimension: dimension, scanBudget: 0, bitCandidateCount: rowCount / 20, rowsPerThread: 500)
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: dimension, scanBudget: 0, bitCandidateCount: rowCount / 20, rowsPerThread: 500)
         try store.append(stored)
         var foundCount = 0
         let queryCount = 4
         for number in 0..<queryCount {
             let query = vector(near: centers[number * 7], share: 0.4, using: &generator)
             let exact = scores(of: stored, against: query).sorted { $0.value > $1.value }.prefix(10).map(\.key)
-            let found = store.nearest(to: query, limit: 10).map(\.passageID)
+            let found = store.nearest(to: query, limit: 10).map(\.identifier)
             foundCount += Set(found).intersection(exact).count
         }
         #expect(Double(foundCount) / Double(queryCount * 10) >= 0.9)

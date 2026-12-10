@@ -131,6 +131,9 @@ nonisolated final class SQLiteDatabase {
         return Int(current)
     }
 
+    /// The identifier of the row that the last INSERT made.
+    var lastInsertedRowID: Int64 { sqlite3_last_insert_rowid(handle) }
+
     /// Runs one or more statements that take no parameters and return no rows.
     func execute(_ sql: String) throws {
         try check(sqlite3_exec(handle, sql, nil, nil, nil))

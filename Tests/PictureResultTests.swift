@@ -121,12 +121,13 @@ struct PictureResultTests {
         // The place a picture was last seen in an app is found however many later frames of
         // other apps show it.
         let hash = Data(repeating: 7, count: 32)
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), dimension: 2)
         for frameID in [Int64(1), 2, 3, 4] {
             try await library.setPictures(
-                [FramePicture(hash: hash, vector: frameID == 1 ? PictureIndex.stored([1, 0]) : nil, box: box)], forFrame: frameID
+                [FramePicture(hash: hash, vector: frameID == 1 ? VectorStore.halfFloats([1, 0]) : nil, box: box)], forFrame: frameID
             )
         }
-        let pictureID = try #require(try await library.pictureVectors(after: 0).first?.id)
+        let pictureID = try #require(try await library.pictures(nearestTo: [1, 0], limit: 1).first?.pictureID)
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a"], limit: 1)[pictureID]?.map(\.frame.id) == [1])
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a", "b"], limit: 1)[pictureID]?.map(\.frame.id) == [2])
         #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["z"], limit: 1)[pictureID]?.isEmpty == true)

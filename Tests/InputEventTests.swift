@@ -101,7 +101,7 @@ import Testing
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, from: 0, to: 22, device: .current)
+            try Library.migrate(database, at: location, from: 0, to: 22, device: .current)
             try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
             for value in [
                 "{\"keys\":\"⌘\u{F702}\"}", "{\"keys\":\"⌘\u{7F}\"}", "{\"keys\":\"⇧⌘\u{F70E}\"}", "{\"keys\":\"⌘ \"}", "{\"keys\":\"⌘S\"}",

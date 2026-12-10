@@ -101,4 +101,59 @@ struct LibrarySchemaTests {
     private static func freePages(of database: SQLiteDatabase) throws -> Int64 {
         try database.query("PRAGMA freelist_count") { $0.integer(0) }.first ?? -1
     }
+
+    /// The vectors of pictures stored in their rows move into a store of their own, the stores
+    /// of the passages' vectors move into the folder of their kind, and nothing is made again.
+    @Test(.timeLimit(.minutes(1))) func vectorsStoredBeforeMoveToFoldersByKind() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let pictures = Provenance(identifier: "pictures", digest: "a", processingVersion: 1)
+        let passages = Provenance(identifier: "passages", digest: "b", processingVersion: 1)
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 27, device: .current)
+            try database.run("INSERT INTO property (name, value) VALUES ('pictureProvenance', ?)", pictures.description)
+            try database.run(
+                "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount) VALUES (1, '1.mov', 1, 10, 10, ?, 10)", start
+            )
+            try database.run("INSERT INTO frame (id, date, chunkID, chunkIndex, pictureState) VALUES (1, ?, 1, 0, 1)", start)
+            // Three pictures, of which the last was deleted: its identifier is not given again.
+            for (hash, vector) in [(Data([1]), [Float(1), 0]), (Data([2]), [0, 1]), (Data([3]), [0, 1])] {
+                try database.run("INSERT INTO picture (hash, vector) VALUES (?, ?)", hash, VectorStore.halfFloats(vector))
+            }
+            try database.execute("DELETE FROM picture WHERE id = 3")
+            for id in [1, 2] { try database.run("INSERT INTO framePicture (frameID, pictureID, box) VALUES (1, ?, ?)", id, Data(count: 8)) }
+            // A store of the passages' vectors as it was: in a folder of its own in the vectors'
+            // folder, its identifiers in `passages`, and no format in its state.
+            let folder = location.vectorsDirectory.appending(path: passages.description)
+            do {
+                let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 8)
+                try store.append([(identifier: 5, vector: VectorStore.quantized([1, 0, 0, 0, 0, 0, 0, 0]))])
+                try store.synchronize()
+            }
+            try FileManager.default.moveItem(at: folder.appending(path: "identifiers"), to: folder.appending(path: "passages"))
+            try Data(#"{"version":1,"dimension":8,"count":1,"isChanging":false}"#.utf8).write(to: folder.appending(path: "state"))
+        }
+
+        let library = try Library(location: location)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT name FROM pragma_table_info('picture')") { $0.text(0) } == ["id", "hash"])
+        #expect(try database.query("SELECT id, hash FROM picture ORDER BY id") { [Data([UInt8($0.integer(0))]), $0.data(1)] } == [[Data([1]), Data([1])], [Data([2]), Data([2])]])
+        #expect(try database.query("SELECT pictureID FROM framePicture ORDER BY pictureID") { $0.integer(0) } == [1, 2])
+        #expect(try database.query("SELECT pictureState FROM frame") { $0.integer(0) } == [1])
+
+        let moved = try VectorStore(directory: location.passageVectorsDirectory(for: passages), format: .signedBytes, dimension: 8)
+        #expect(moved.storedIdentifiers == [5])
+        #expect(try moved.verify() == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: location.vectorsDirectory.path).sorted() == ["Passages", "Pictures"])
+
+        // The same files and code make the pictures: none is made again, and each has its vector.
+        try await library.preparePictures(for: pictures, dimension: 2)
+        #expect(try await library.framesAwaitingPictures(limit: 10).isEmpty)
+        #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.pictureID) == [1, 2])
+        #expect(try await library.pictures(nearestTo: [0, 1], limit: 10).map(\.cosine) == [1, 0])
+        try await library.setPictures([FramePicture(hash: Data([4]), vector: VectorStore.halfFloats([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))], forFrame: 1)
+        #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.pictureID).sorted() == [1, 2, 4])
+    }
 }

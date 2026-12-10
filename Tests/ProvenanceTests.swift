@@ -66,9 +66,9 @@ struct ProvenanceTests {
         let otherCode = Provenance(identifier: new.identifier, digest: new.digest, processingVersion: new.processingVersion - 1)
         for old in [otherFiles, otherCode] {
             await index.setModel(.standard, installed: (model, old))
-            #expect(FileManager.default.fileExists(atPath: library.location.vectorsDirectory(for: old).path))
+            #expect(FileManager.default.fileExists(atPath: library.location.passageVectorsDirectory(for: old).path))
             await index.setModel(.standard, installed: (model, new))
-            let folders = try FileManager.default.contentsOfDirectory(atPath: library.location.vectorsDirectory.path)
+            let folders = try FileManager.default.contentsOfDirectory(atPath: library.location.passageVectorsDirectory.path)
             #expect(folders == [new.description])
         }
     }

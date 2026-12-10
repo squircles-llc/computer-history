@@ -1,15 +1,13 @@
 import Foundation
 import OSLog
 
-/// Finds recorded pictures by a description in words: compares the query's vector with
-/// the vector of every picture.
+/// Finds recorded pictures by a description in words: the library compares the query's
+/// vector with the vector of every picture.
 ///
 /// It works only while the picture models are installed. Without them it finds nothing.
 actor PictureSearch {
     private let library: Library
     private var encoder: PictureQueryEncoder?
-    private var index: PictureIndex?
-    private var updating: Task<PictureIndex, any Error>?
     private let logger = Logger(subsystem: "Pictures", category: "PictureSearch")
     private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
@@ -21,26 +19,16 @@ actor PictureSearch {
     /// Starts using installed models, or stops when `encoder` is `nil`.
     func setEncoder(_ encoder: PictureQueryEncoder?) {
         self.encoder = encoder
-        index = nil
-        updating = nil
     }
 
-    /// Loads the model for queries and the pictures' vectors, so that the first query typed
-    /// waits for neither.
+    /// Loads the model for queries, so that the first query typed does not wait for it.
     func prepare() async {
         guard let encoder else { return }
         do {
             try await encoder.prepare()
-            _ = try await currentIndex(dimension: encoder.model.dimension)
         } catch {
             logger.error("Could not prepare picture search: \(error.localizedDescription)")
         }
-    }
-
-    /// Forgets the vectors in memory, after the library's were deleted.
-    func reset() {
-        index = nil
-        updating = nil
     }
 
     /// The pictures most like what `text` describes, best first, each with where it was seen.
@@ -68,8 +56,7 @@ actor PictureSearch {
         }
         let scope = try await scope()
         do {
-            let index = try await currentIndex(dimension: encoder.model.dimension)
-            let nearest = index.nearest(to: query, limit: limit, among: scope?.pictures)
+            let nearest = try await library.pictures(nearestTo: query, limit: limit, among: scope?.pictures)
             let appearances = try await library.appearances(
                 ofPictures: nearest.map(\.pictureID), bundleIDs: scope?.bundleIDs ?? [], period: scope?.period, limit: appearanceLimit
             )
@@ -84,29 +71,5 @@ actor PictureSearch {
             logger.error("Picture search failed: \(error.localizedDescription)")
             return []
         }
-    }
-
-    /// The index with every picture the library holds. Queries that come while it is being
-    /// brought up to date wait for that one update.
-    private func currentIndex(dimension: Int) async throws -> PictureIndex {
-        if let updating { return try await updating.value }
-        let task = Task { try await updatedIndex(dimension: dimension) }
-        updating = task
-        defer { if updating == task { updating = nil } }
-        return try await task.value
-    }
-
-    private func updatedIndex(dimension: Int) async throws -> PictureIndex {
-        var index = self.index ?? PictureIndex(dimension: dimension)
-        for picture in try await library.pictureVectors(after: index.lastPictureID) {
-            index.append(pictureID: picture.id, vector: picture.vector)
-        }
-        // Fewer pictures in the library than in memory: some were deleted with their frames.
-        if try await library.pictureCount() < index.count {
-            index = PictureIndex(dimension: dimension)
-            for picture in try await library.pictureVectors(after: 0) { index.append(pictureID: picture.id, vector: picture.vector) }
-        }
-        self.index = index
-        return index
     }
 }

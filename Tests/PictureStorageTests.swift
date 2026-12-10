@@ -26,7 +26,12 @@ struct PictureStorageTests {
         try await library.insert(FrameRecord(id: id, date: date, chunkID: chunk, chunkIndex: Int(id), windowSpanID: nil))
     }
 
-    private func vector(_ values: [Float]) -> Data { PictureIndex.stored(values) }
+    private func vector(_ values: [Float]) -> Data { VectorStore.halfFloats(values) }
+
+    /// The stored pictures, the one most like `query` first.
+    private func pictures(in library: Library, nearestTo query: [Float] = [1, 0]) async throws -> [Int64] {
+        try await library.pictures(nearestTo: query, limit: 100).map(\.pictureID)
+    }
 
     /// The provenance of model files that differ by their bytes alone, run by code of a version.
     private func files(_ digest: String, processingVersion: Int = 1) -> Provenance {
@@ -35,7 +40,7 @@ struct PictureStorageTests {
 
     @Test(.timeLimit(.minutes(1))) func aPictureIsStoredOnceForTheFramesThatShowIt() async throws {
         let (library, _) = try await makeLibrary()
-        try await library.preparePictures(for: files("a"))
+        try await library.preparePictures(for: files("a"), dimension: 2)
         for id in [Int64(1), 2] { try await insertFrame(id, chunk: 1, in: library) }
         try await insertFrame(3, chunk: 2, in: library)
         // A chunk at a time, the chunk of the newest frame first, its frames in the order it
@@ -58,15 +63,16 @@ struct PictureStorageTests {
         #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [3])
         #expect(try await library.pictureProgress().lookedAt == 2)
 
-        let stored = try await library.pictureVectors(after: 0)
+        let stored = try await pictures(in: library)
         #expect(stored.count == 3)
-        let pearID = try #require(stored.first { $0.vector == vector([1, 0]) }?.id)
+        let pearID = stored[0]
+        #expect(try await library.pictures(nearestTo: [1, 0], limit: 100).map(\.cosine) == [1, 0, 0])
+        #expect(try await library.pictures(nearestTo: [1, 0], limit: 100, among: IdentifierSet(Array(stored.dropFirst()))).map(\.cosine) == [0, 0])
         let seen = try #require(try await library.appearances(ofPictures: [pearID], limit: 5)[pearID])
         #expect(seen.map(\.frame.id) == [2, 1])
         #expect(abs(seen[0].box.minX - 0.5) < 0.001 && abs(seen[0].box.width - 0.25) < 0.001)
         let latest = try await library.appearances(ofPictures: [pearID], limit: 1)[pearID] ?? []
         #expect(latest.map(\.frame.id) == [2])
-        #expect(try await library.pictureVectors(after: stored[1].id).count == 1)
 
         // A picture named without a vector that is not stored leaves its frame waiting.
         try await library.setPictures([FramePicture(hash: Data([9]), vector: nil, box: whole)], forFrame: 3)
@@ -74,8 +80,9 @@ struct PictureStorageTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func picturesGoWithTheirLastFrameAndWithTheFilesAndCodeThatMadeThem() async throws {
-        let (library, _) = try await makeLibrary()
-        try await library.preparePictures(for: files("a"))
+        let (library, directory) = try await makeLibrary()
+        let location = LibraryLocation(directory: directory)
+        try await library.preparePictures(for: files("a"), dimension: 2)
         try await insertFrame(1, chunk: 1, in: library)
         try await insertFrame(2, chunk: 2, in: library)
         let pear = Data([1])
@@ -86,28 +93,64 @@ struct PictureStorageTests {
 
         // The first chunk goes: its screen goes with it, the pear stays for the frame left.
         try await library.purge(before: start.addingTimeInterval(1800))
-        let left = try await library.pictureVectors(after: 0)
-        #expect(left.map(\.vector) == [vector([1, 0])])
-        let remaining = try await library.appearances(ofPictures: left.map(\.id), limit: 5)[left[0].id] ?? []
+        let left = try await library.pictures(nearestTo: [1, 0], limit: 100)
+        #expect(left.map(\.cosine) == [1])
+        let remaining = try await library.appearances(ofPictures: left.map(\.pictureID), limit: 5)[left[0].pictureID] ?? []
         #expect(remaining.map(\.frame.id) == [2])
 
         // The same files again change nothing; vectors made by other files cannot be traced
         // to these, so they go and every frame waits again.
-        try await library.preparePictures(for: files("a"))
-        #expect(try await library.pictureVectors(after: 0).count == 1)
-        try await library.preparePictures(for: files("b"))
-        #expect(try await library.pictureVectors(after: 0).isEmpty)
+        try await library.preparePictures(for: files("a"), dimension: 2)
+        #expect(try await pictures(in: library).count == 1)
+        try await library.preparePictures(for: files("b"), dimension: 2)
+        #expect(try await pictures(in: library).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: location.pictureVectorsDirectory.path) == [files("b").description])
         #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [2])
 
         try await library.setPictures([FramePicture(hash: pear, vector: vector([1, 0]), box: whole)], forFrame: 2)
         // An identifier is not given to another picture.
-        #expect(try await library.pictureVectors(after: 0).map(\.id).allSatisfy { $0 > left[0].id })
+        #expect(try await pictures(in: library).allSatisfy { $0 > left[0].pictureID })
 
         // The same files run by new code: the pictures go as well.
-        try await library.preparePictures(for: files("b", processingVersion: 2))
-        #expect(try await library.pictureVectors(after: 0).isEmpty)
+        try await library.preparePictures(for: files("b", processingVersion: 2), dimension: 2)
+        #expect(try await pictures(in: library).isEmpty)
         #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [2])
+        try await library.setPictures([FramePicture(hash: pear, vector: vector([1, 0]), box: whole)], forFrame: 2)
         try await library.deleteAll()
-        #expect(try await library.pictureVectors(after: 0).isEmpty)
+        #expect(try await pictures(in: library).isEmpty)
+    }
+
+    /// The vectors are in files beside the database, and the app can stop between a write
+    /// to one and a write to the other.
+    @Test(.timeLimit(.minutes(1))) func picturesAndTheirVectorsAreThoseOfEachOtherAfterTheAppStopped() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PictureStorageTests-\(UUID().uuidString)")
+        let location = LibraryLocation(directory: directory)
+        let folder = location.pictureVectorsDirectory.appending(path: files("a").description)
+        var keptID: Int64 = 0
+        do {
+            let library = try Library(location: location)
+            try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+            try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+            try await library.preparePictures(for: files("a"), dimension: 2)
+            for id in [Int64(1), 2] { try await insertFrame(id, chunk: 1, in: library) }
+            try await library.setPictures([FramePicture(hash: Data([1]), vector: vector([1, 0]), box: whole)], forFrame: 1)
+            try await library.setPictures([FramePicture(hash: Data([2]), vector: vector([0, 1]), box: whole)], forFrame: 2)
+            keptID = try #require(try await pictures(in: library).first)
+            // The vectors were not brought to the disk by hand: what was written counts when the store is opened again.
+        }
+        // A vector whose picture the database lost, and a picture whose vector the files lost.
+        do {
+            let store = try VectorStore(directory: folder, format: .halfFloats, dimension: 2)
+            #expect(store.count == 2)
+            try store.remove(identifiers: store.storedIdentifiers.subtracting([keptID]))
+            try store.append([(identifier: 99, vector: vector([0, 1]))])
+            try store.synchronize()
+        }
+        let library = try Library(location: location)
+        try await library.preparePictures(for: files("a"), dimension: 2)
+        #expect(try await pictures(in: library) == [keptID])
+        // The frame that showed the picture without a vector waits to be looked at again.
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [2])
+        #expect(try VectorStore(directory: folder, format: .halfFloats, dimension: 2).storedIdentifiers == [keptID])
     }
 }

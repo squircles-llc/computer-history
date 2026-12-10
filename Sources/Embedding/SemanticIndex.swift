@@ -66,10 +66,10 @@ actor SemanticIndex {
             return
         }
         do {
-            let folder = library.location.vectorsDirectory(for: installed.provenance)
-            let others = (try? FileManager.default.contentsOfDirectory(at: library.location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+            let folder = library.location.passageVectorsDirectory(for: installed.provenance)
+            let others = (try? FileManager.default.contentsOfDirectory(at: library.location.passageVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
-            store = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
+            store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
             passageEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .all)
             queryEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .cpuOnly)
         } catch {
@@ -83,9 +83,9 @@ actor SemanticIndex {
         do {
             if let store {
                 try store.removeAll()
-            } else if FileManager.default.fileExists(atPath: library.location.vectorsDirectory.path) {
+            } else if FileManager.default.fileExists(atPath: library.location.passageVectorsDirectory.path) {
                 // No model is in use, so no store is open: the files go as they are.
-                try FileManager.default.removeItem(at: library.location.vectorsDirectory)
+                try FileManager.default.removeItem(at: library.location.passageVectorsDirectory)
             }
         } catch {
             logger.error("Could not remove the vectors: \(String(describing: error))")
@@ -127,7 +127,7 @@ actor SemanticIndex {
             return []
         }
         let allowed = try await among()
-        return store?.nearest(to: query, limit: limit, among: allowed) ?? []
+        return store?.nearest(to: query, limit: limit, among: allowed).map { RelatedPassage(passageID: $0.identifier, score: $0.score) } ?? []
     }
 
     /// How many of the library's passages have a vector. Unknown until the passages were
@@ -187,12 +187,13 @@ actor SemanticIndex {
             defer { inWork.subtract(batch) }
             // A passage deleted since it was listed is not among those returned.
             let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
-            var rows: [(passageID: Int64, vector: Data)] = []
+            var rows: [(identifier: Int64, vector: Data)] = []
             for passage in passages {
                 for vector in try await passageEmbedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
             }
             guard self.store === store else { return }
             try store.append(rows)
+            try store.synchronize()
             let done = Set(batch)
             recent.removeAll(where: done.contains)
             waiting.removeAll(where: done.contains)
@@ -224,9 +225,9 @@ actor SemanticIndex {
         }
         guard self.store === store else { return }
         if isComplete {
-            let held = store.passageIDs.sorted()
+            let held = store.storedIdentifiers.sorted()
             let (missing, extra) = Self.differences(between: existing, and: held)
-            try store.remove(passageIDs: Set(extra))
+            try store.remove(identifiers: Set(extra))
             waiting = missing.reversed()
             recent = []
         } else {

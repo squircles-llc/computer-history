@@ -2,7 +2,8 @@
 // rows, written with the processor's vector instructions.
 //
 // A row of signed bytes is a unit vector with each component times 127. A row of bits has
-// one bit for each component, set where the component is above zero, in 64-bit words.
+// one bit for each component, set where the component is above zero, in 64-bit words. A row
+// of halves is a vector as 16-bit floating-point numbers.
 
 #ifndef VECTOR_SCAN_H
 #define VECTOR_SCAN_H
@@ -19,6 +20,13 @@
 // order. Returns how many were written.
 size_t vector_scan_nearest_by_dot(const int8_t *rows, size_t first, size_t count, size_t dimension, const int8_t *query,
                                   const uint8_t *allowed, size_t limit, uint32_t *indices, int32_t *scores);
+
+// Finds the rows with the highest dot product with `query`, `dimension` 32-bit floats, among
+// the `count` rows of `dimension` halves at `rows`. Writes at most `limit` of them to
+// `indices`, each as `first` plus its place among the rows, and their dot products to
+// `scores`, in no order. Returns how many were written.
+size_t vector_scan_nearest_by_half_dot(const uint16_t *rows, size_t first, size_t count, size_t dimension, const float *query,
+                                       const uint8_t *allowed, size_t limit, uint32_t *indices, float *scores);
 
 // Writes to `distances` the number of bits in which each of the `count` rows of `words`
 // 64-bit words at `bits` differs from `query`; a row that is not allowed gets the largest

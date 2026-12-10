@@ -30,11 +30,14 @@ nonisolated struct LibraryLocation: Sendable {
     /// The index of the passages' words: made from the database, never the only copy of anything.
     var wordIndexDirectory: URL { directory.appending(path: "WordIndex", directoryHint: .isDirectory) }
 
-    /// The vectors of the passages, in one folder named by their provenance.
+    /// The vectors, by what they are the vectors of. Each kind has one folder, named by the
+    /// provenance of its vectors.
     var vectorsDirectory: URL { directory.appending(path: "Vectors", directoryHint: .isDirectory) }
+    var passageVectorsDirectory: URL { vectorsDirectory.appending(path: "Passages", directoryHint: .isDirectory) }
+    var pictureVectorsDirectory: URL { vectorsDirectory.appending(path: "Pictures", directoryHint: .isDirectory) }
 
-    func vectorsDirectory(for provenance: Provenance) -> URL {
-        vectorsDirectory.appending(path: provenance.description, directoryHint: .isDirectory)
+    func passageVectorsDirectory(for provenance: Provenance) -> URL {
+        passageVectorsDirectory.appending(path: provenance.description, directoryHint: .isDirectory)
     }
 
     /// The sound files, grouped like the chunks.

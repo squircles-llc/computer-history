@@ -23,6 +23,8 @@ actor Library {
     private var commitTask: Task<Void, Never>?
     /// Why the last gathered changes could not be committed, until a change reports it.
     private var commitFailure: (any Error)?
+    /// The vectors of the pictures, once `preparePictures` said which files and code make them.
+    private var pictureVectors: VectorStore?
 
     /// The longest that a change waits for its commit: what the app loses of the last
     /// seconds when it stops without notice. Chromium's history database commits at the
@@ -59,7 +61,7 @@ actor Library {
             PRAGMA temp_store = MEMORY;
             """
         )
-        try Self.migrate(database, from: version, device: device)
+        try Self.migrate(database, at: location, from: version, device: device)
         if try database.query("PRAGMA auto_vacuum", map: { $0.integer(0) }) != [2] {
             try database.execute("VACUUM")
         }
@@ -88,6 +90,13 @@ actor Library {
     private func giveBackFreePages() throws {
         try Self.giveBackFreePages(of: database)
         try database.checkpoint()
+    }
+
+    enum PictureStorageError: Error {
+        /// `preparePictures` has not said which files and code make the pictures.
+        case notPrepared
+        /// A vector is not of the size of the stored ones.
+        case vectorOfAnotherSize
     }
 
     enum MigrationError: LocalizedError {
@@ -514,16 +523,83 @@ actor Library {
         CREATE INDEX span_windowContentApplication
             ON span(json_extract(value, '$.bundleID'), startDate) WHERE kind = 'windowContent';
         """,
+        // The vectors of pictures are kept as the vectors of passages are, in files of their
+        // own (`VectorStore`), where a search reads them without loading them; a picture's
+        // row keeps its hash, by which a frame that shows it again finds it. Each kind of
+        // vector has its folder (`moveVectorsToFoldersByKind`).
+        "",
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
     /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
-    private static let tableRebuilds: Set<Int> = [15]
+    private static let tableRebuilds: Set<Int> = [15, 28]
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
-    private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [
-        12: moveTextToReadings, 14: moveTitlesToWindowDescriptions, 23: nameModifiersByIdentifier, 25: nameSpansByUUID,
+    private static let dataMoves: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [
+        12: { database, _ in try moveTextToReadings(database) }, 14: { database, _ in try moveTitlesToWindowDescriptions(database) },
+        23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
+        28: moveVectorsToFoldersByKind,
     ]
+
+    /// Moves the vectors of the pictures from their rows into a store of vectors, and the
+    /// stores of the passages' vectors into the folder of their kind. The names of the
+    /// files and the values of `state` are written out here, as they are at this version.
+    ///
+    /// The files are not part of the database's transaction, so each step leaves what a
+    /// second run of the entry needs: a folder moved is not found again, and the pictures'
+    /// folder is made anew from the rows, which go only when the entry is kept.
+    private static func moveVectorsToFoldersByKind(_ database: SQLiteDatabase, location: LibraryLocation) throws {
+        let files = FileManager.default
+        let kinds = [location.passageVectorsDirectory, location.pictureVectorsDirectory]
+        let folders = (try? files.contentsOfDirectory(at: location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where !kinds.map(\.lastPathComponent).contains(folder.lastPathComponent) {
+            // The file of identifiers is named for what it holds in a store of any kind.
+            let identifiers = folder.appending(path: "passages")
+            if files.fileExists(atPath: identifiers.path) { try files.moveItem(at: identifiers, to: folder.appending(path: "identifiers")) }
+            let state = folder.appending(path: "state")
+            if let data = try? Data(contentsOf: state), var values = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                values["version"] = 2
+                values["format"] = "signedBytes"
+                try JSONSerialization.data(withJSONObject: values).write(to: state, options: .atomic)
+            }
+            try files.createDirectory(at: location.passageVectorsDirectory, withIntermediateDirectories: true)
+            try files.moveItem(at: folder, to: location.passageVectorsDirectory.appending(path: folder.lastPathComponent))
+        }
+
+        try? files.removeItem(at: location.pictureVectorsDirectory)
+        let provenance = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
+        let length = try database.query("SELECT length(vector) FROM picture LIMIT 1") { Int($0.integer(0)) }.first
+        if let provenance, let length {
+            let store = try VectorStore(
+                directory: location.pictureVectorsDirectory.appending(path: provenance, directoryHint: .isDirectory), format: .halfFloats,
+                dimension: length / 2
+            )
+            var last: Int64 = 0
+            while true {
+                let rows = try database.query("SELECT id, vector FROM picture WHERE id > ? ORDER BY id LIMIT 4096", [last]) {
+                    (identifier: $0.integer(0), vector: $0.data(1))
+                }
+                guard let newest = rows.last else { break }
+                try store.append(rows)
+                last = newest.identifier
+            }
+            try store.synchronize()
+        }
+        // An identifier is still never given twice: the new table counts on from where the old one was.
+        try database.execute(
+            """
+            CREATE TABLE pictureNew (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hash BLOB NOT NULL UNIQUE
+            );
+            INSERT INTO pictureNew (id, hash) SELECT id, hash FROM picture;
+            DELETE FROM sqlite_sequence WHERE name = 'pictureNew';
+            INSERT INTO sqlite_sequence (name, seq) SELECT 'pictureNew', seq FROM sqlite_sequence WHERE name = 'picture';
+            DROP TABLE picture;
+            ALTER TABLE pictureNew RENAME TO picture;
+            """
+        )
+    }
 
     /// Gives every span a UUID of its own. SQL alone cannot: a random value in one statement
     /// is not certain to differ from row to row, and a UUID has fixed version bits.
@@ -593,7 +669,9 @@ actor Library {
     /// Runs the entries of `migrations` after `version` up to `target`. A test of an entry
     /// makes a library at the version before it this way, so that the entry runs once, on the
     /// schema it was written for.
-    static func migrate(_ database: SQLiteDatabase, from version: Int, to target: Int = schemaVersion, device: DeviceIdentity) throws {
+    static func migrate(
+        _ database: SQLiteDatabase, at location: LibraryLocation, from version: Int, to target: Int = schemaVersion, device: DeviceIdentity
+    ) throws {
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
@@ -603,7 +681,7 @@ actor Library {
             defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
             try database.transaction {
                 try database.execute(migration)
-                try dataMoves[index + 1]?(database)
+                try dataMoves[index + 1]?(database, location)
                 if rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
                     throw MigrationError.brokenReferences(version: index + 1)
                 }
@@ -677,9 +755,21 @@ actor Library {
             try database.run("COMMIT")
         } catch {
             try? database.run("ROLLBACK")
+            // The pictures of the changes that are gone have their vectors in the files still.
+            try? reconcilePictureVectors()
             throw error
         }
         if database.logPageCount >= Self.checkpointPageCount { try database.checkpoint() }
+    }
+
+    /// Commits the changes gathered and brings the vectors of the pictures to the disk, before
+    /// the app quits. While the app runs the vectors are written and not waited for: bringing
+    /// them to the disk stops the library for tens of milliseconds, and vectors that a
+    /// failure of power loses are found missing when the library is next opened
+    /// (`reconcilePictureVectors`) and made again.
+    func prepareToClose() throws {
+        try commit()
+        try pictureVectors?.synchronize()
     }
 
     private func commitGathered() {
@@ -1672,16 +1762,49 @@ actor Library {
 
     /// Makes the stored pictures those that `provenance` makes: pictures stored from other
     /// files or by other code are deleted, and every frame waits to be looked at again.
-    func preparePictures(for provenance: Provenance) throws {
+    func preparePictures(for provenance: Provenance, dimension: Int) throws {
         let name = provenance.description
         let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
-        guard current != name else { return }
-        try change(commit: .atOnce) {
-            try database.execute("DELETE FROM picture")
-            try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
-            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
+        if current != name {
+            pictureVectors = nil
+            try change(commit: .atOnce) {
+                try database.execute("DELETE FROM picture")
+                try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
+                try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
+            }
+            try giveBackFreePages()
         }
-        try giveBackFreePages()
+        let others = (try? FileManager.default.contentsOfDirectory(at: location.pictureVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for other in others where other.lastPathComponent != name { try? FileManager.default.removeItem(at: other) }
+        if pictureVectors?.dimension != dimension {
+            pictureVectors = try VectorStore(
+                directory: location.pictureVectorsDirectory.appending(path: name, directoryHint: .isDirectory), format: .halfFloats, dimension: dimension
+            )
+        }
+        try reconcilePictureVectors()
+    }
+
+    /// Makes the pictures and the vectors in the files those of each other. The two are
+    /// written one after the other, so the app can stop between them: a vector whose
+    /// picture is gone is removed, and a picture whose vector is gone is deleted, and the
+    /// frames that showed it wait to be looked at again.
+    private func reconcilePictureVectors() throws {
+        guard let pictureVectors else { return }
+        let stored = pictureVectors.storedIdentifiers
+        let known = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
+        try pictureVectors.remove(identifiers: stored.subtracting(known))
+        let lost = known.subtracting(stored)
+        guard !lost.isEmpty else { return }
+        logger.error("\(lost.count) pictures had no vector and are made again.")
+        try change(commit: .atOnce) {
+            for id in lost {
+                try database.run(
+                    "UPDATE frame SET pictureState = ? WHERE id IN (SELECT frameID FROM framePicture WHERE pictureID = ?)",
+                    FramePictureState.notLookedAt.rawValue, id
+                )
+                try database.run("DELETE FROM picture WHERE id = ?", id)
+            }
+        }
     }
 
     /// Which of the hashes belong to pictures that are stored.
@@ -1697,14 +1820,24 @@ actor Library {
     /// frame was looked at. A picture given without its vector must be stored already; one
     /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
+        guard let pictureVectors else { throw PictureStorageError.notPrepared }
+        let vectorSize = pictureVectors.dimension * pictureVectors.format.componentSize
+        guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
         try change {
             var state = FramePictureState.lookedAt
+            var new: [(identifier: Int64, vector: Data)] = []
+            func identifier(of picture: FramePicture) throws -> Int64? {
+                try database.query("SELECT id FROM picture WHERE hash = ?", [picture.hash], map: { $0.integer(0) }).first
+            }
             try database.run("DELETE FROM framePicture WHERE frameID = ?", frameID)
             for picture in pictures {
-                if let vector = picture.vector {
-                    try database.run("INSERT OR IGNORE INTO picture (hash, vector) VALUES (?, ?)", picture.hash, vector)
+                var id = try identifier(of: picture)
+                if id == nil, let vector = picture.vector {
+                    try database.run("INSERT INTO picture (hash) VALUES (?)", picture.hash)
+                    id = database.lastInsertedRowID
+                    new.append((database.lastInsertedRowID, vector))
                 }
-                guard let id = try database.query("SELECT id FROM picture WHERE hash = ?", [picture.hash], map: { $0.integer(0) }).first else {
+                guard let id else {
                     state = .notLookedAt
                     continue
                 }
@@ -1713,6 +1846,8 @@ actor Library {
                 )
             }
             try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
+            // Last, when nothing else of the change can fail: the files do not undo with it.
+            try pictureVectors.append(new)
         }
     }
 
@@ -1745,14 +1880,18 @@ actor Library {
         }.first ?? (0, 0)
     }
 
-    func pictureCount() throws -> Int {
-        try database.query("SELECT COUNT(*) FROM picture") { Int($0.integer(0)) }.first ?? 0
-    }
 
-    /// Stored pictures with an identifier above `pictureID`, in order, for loading the
-    /// vectors in memory and keeping them current.
-    func pictureVectors(after pictureID: Int64) throws -> [(id: Int64, vector: Data)] {
-        try database.query("SELECT id, vector FROM picture WHERE id > ? ORDER BY id", [pictureID]) { ($0.integer(0), $0.data(1)) }
+    /// The pictures most like `query`, the vector of a description, best first, each with the
+    /// cosine of the two vectors. With `among`, only those pictures are ranked.
+    func pictures(nearestTo query: [Float], limit: Int, among allowed: IdentifierSet? = nil) throws -> [(pictureID: Int64, cosine: Float)] {
+        guard let pictureVectors else { return [] }
+        let nearest = pictureVectors.nearest(to: query, limit: limit, among: allowed)
+        if pictureVectors.hasDamage {
+            let removed = try pictureVectors.verify()
+            logger.error("Removed \(removed) vectors of pictures that were not what was written.")
+            try reconcilePictureVectors()
+        }
+        return nearest.map { ($0.identifier, $0.score) }
     }
 
     /// The frames in sealed chunks that show each picture, the latest first, `limit` at most
@@ -2285,6 +2424,7 @@ actor Library {
             )
             try deleteOrphanedRows()
         }
+        try reconcilePictureVectors()
         try giveBackFreePages()
         for (_, relativePath) in sounds {
             try? FileManager.default.removeItem(at: location.soundURL(relativePath: relativePath))
@@ -2320,6 +2460,7 @@ actor Library {
     /// Removes rows left without frames after interrupted chunks were trimmed at launch.
     func cleanUpAfterRecovery() throws {
         try change(commit: .atOnce) { try deleteOrphanedRows() }
+        try reconcilePictureVectors()
         try giveBackFreePages()
     }
 
@@ -2333,6 +2474,9 @@ actor Library {
             }
         }
         passageRemovalCount += 1
+        try reconcilePictureVectors()
+        // No picture model is in use, so no store is open: the files go as they are.
+        if pictureVectors == nil { try? FileManager.default.removeItem(at: location.pictureVectorsDirectory) }
         // Writes the file anew, so that nothing of what was deleted stays in its free pages.
         try database.execute("VACUUM")
         try database.checkpoint()

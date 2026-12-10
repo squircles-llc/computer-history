@@ -131,7 +131,7 @@ actor PictureIndexer {
         for cut in cuts where !known.contains(cut.hash) && !new.contains(where: { $0.hash == cut.hash }) { new.append((cut.hash, cut.input)) }
         let vectors = try await encoder.vectors(for: new.map(\.input))
         try Task.checkCancellation()
-        let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(PictureIndex.stored)))
+        let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(VectorStore.halfFloats)))
         try await library.setPictures(cuts.map { FramePicture(hash: $0.hash, vector: stored[$0.hash], box: $0.box) }, forFrame: frameID)
     }
 }

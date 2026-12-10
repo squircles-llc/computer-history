@@ -120,19 +120,6 @@ struct PictureChainTests {
         // The model's probability is one half where scale times cosine equals the offset.
         #expect(abs(model.probability(cosine: 0.14855) - 0.5) < 0.005)
         #expect(model.probability(cosine: 0.09) < 0.01 && model.probability(cosine: 0.2) > 0.99)
-        func unit(_ values: [Float]) -> [Float] {
-            let length = values.reduce(0) { $0 + $1 * $1 }.squareRoot()
-            return values.map { $0 / length }
-        }
-        var index = PictureIndex(dimension: 4)
-        index.append(pictureID: 1, vector: PictureIndex.stored(unit([1, 0, 0, 0])))
-        index.append(pictureID: 2, vector: PictureIndex.stored(unit([1, 1, 0, 0])))
-        index.append(pictureID: 3, vector: PictureIndex.stored(unit([0, 0, 1, 0])))
-        index.append(pictureID: 4, vector: Data([1, 2, 3]))
-        #expect(index.count == 3 && index.lastPictureID == 4)
-        let nearest = index.nearest(to: unit([1, 0.1, 0, 0]), limit: 2)
-        #expect(nearest.map(\.pictureID) == [1, 2])
-        #expect(abs(nearest[0].cosine - 0.99504) < 0.0005)
         let box = CGRect(x: 0.25, y: 0.5, width: 0.125, height: 0.0625)
         let unpacked = FramePicture.unpacked(FramePicture.packed(box))
         #expect(abs(unpacked.minX - 0.25) < 0.0001 && abs(unpacked.height - 0.0625) < 0.0001)

@@ -32,7 +32,7 @@ actor PictureEncoder {
     /// files: reading the frame's pixels (`PixelImage`), the finder's input and output
     /// (`Resampling.cubic`, `LayoutFinder`), keeping boxes (`RegionList`), resizing the cuts
     /// (`Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
-    /// `PictureIndex.stored`). Raise it with any change there that changes a stored picture,
+    /// `VectorStore.halfFloats`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
     static let processingVersion = 2

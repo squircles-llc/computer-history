@@ -71,7 +71,7 @@ struct SemanticSearchTests {
             "Safari — Flights\nDeparture from Lisbon at noon, seat 14C",
         ]
         let folder = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
-        let index = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
+        let index = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
         for (offset, passage) in passages.enumerated() {
             let vectors = try await embedder.embed(passage: passage)
             #expect(vectors.count == 1 && vectors[0].count == EmbeddingModel.dimension)
@@ -80,7 +80,7 @@ struct SemanticSearchTests {
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
             let vector = try await queryEmbedder.embed(query: query)
             let hits = index.nearest(to: vector, limit: 3)
-            #expect(hits.first?.passageID == Int64(expected), "\(query): \(hits)")
+            #expect(hits.first?.identifier == Int64(expected), "\(query): \(hits)")
             // The processor gives the vector the other units give.
             let elsewhere = try await embedder.embed(query: query)
             let cosine = zip(vector, elsewhere).reduce(0) { $0 + $1.0 * $1.1 }
@@ -92,10 +92,10 @@ struct SemanticSearchTests {
         let long = "关于酸面包的做法：每天喂两次酵种。" + filler + "从里斯本出发的航班在中午起飞，座位是十四C。"
         let windows = try await embedder.embed(passage: long)
         #expect(windows.count > 1)
-        let store = try VectorStore(directory: folder.appending(path: "long"), dimension: EmbeddingModel.dimension)
+        let store = try VectorStore(directory: folder.appending(path: "long"), format: .signedBytes, dimension: EmbeddingModel.dimension)
         try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler)[0]))])
         let plane = store.nearest(to: try await queryEmbedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
-        #expect(plane.first?.passageID == 9)
+        #expect(plane.first?.identifier == 9)
     }
 
     /// With the real model (see above): the passages found without a vector are made as catch-up, at the priority
