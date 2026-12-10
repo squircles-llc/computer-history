@@ -280,6 +280,39 @@ import Testing
         #expect(controller.preferredContentSize.height > closedHeight)
     }
 
+    /// This Moment is a dot with a line running on from it to "This Moment" at the trailing
+    /// edge: in the drawing, every pixel from the dot's centre to the line's end is covered.
+    @Test func theMomentsDotAndLineMeet() async throws {
+        let library = try makeLibrary()
+        try await fillRuns(library)
+        let controller = MomentInfoViewController(
+            details: MomentDescription(try await library.moment(at: date(100))),
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        controller.setGroup(.done, isOpen: true)
+        window.layoutIfNeeded()
+        func lines(in view: NSView) -> [MomentLine] { ((view as? MomentLine).map { [$0] } ?? []) + view.subviews.flatMap(lines) }
+        let line = try #require(lines(in: controller.view).first)
+        #expect(line.frame.width > 150)
+        let bitmap = try #require(line.bitmapImageRepForCachingDisplay(in: line.bounds))
+        line.cacheDisplay(in: line.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / line.bounds.width
+        let middle = Int(line.bounds.midY * scale)
+        let start = Int(MomentLine.dotDiameter / 2 * scale)
+        let uncovered = (start..<bitmap.pixelsWide - 1).filter { (bitmap.colorAt(x: $0, y: middle)?.alphaComponent ?? 0) < 0.1 }
+        #expect(uncovered.isEmpty, "uncovered columns: \(uncovered.prefix(10))")
+        // "This Moment" ends at the trailing edge of the rows' text.
+        func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
+        let label = try #require(labels(in: controller.view).first { $0.stringValue == "This Moment" })
+        let typed = try #require(labels(in: controller.view).first { $0.stringValue == "Pressed ⌘W 9 times and ⌘⇥ 2 times" })
+        let labelEnd = label.convert(NSPoint(x: label.bounds.maxX, y: 0), to: nil).x
+        let textStart = typed.convert(NSPoint(x: 0, y: 0), to: nil).x
+        #expect(labelEnd > textStart + 200)
+    }
+
     @Test func openGroupsAreRemembered() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)

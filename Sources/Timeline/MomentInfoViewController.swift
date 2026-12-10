@@ -307,36 +307,37 @@ final class MomentInfoViewController: NSViewController {
     private func makeTimeline() -> [NSView] {
         var rows: [NSView] = []
         var marked = false
-        // The moment is marked as Calendar marks the current time in a day: its time, and a
-        // line across the list that starts with a dot. It is not a control, so it is drawn in
-        // the quiet colours of text, never in the accent colour.
+        // The moment is marked as Calendar's day view marks the current time: the time at
+        // the leading edge, and a dot in the symbol column from which a line runs across the
+        // list, with "This Moment" at its end. It is not a control, so it is drawn in the
+        // quiet colours of text, never in the accent colour.
         func markMoment() {
             let label = NSTextField(labelWithString: "This Moment")
-            label.font = .systemFont(ofSize: Metrics.small.pointSize, weight: .medium)
+            label.font = Metrics.small
             label.textColor = .secondaryLabelColor
-            let line = NSBox()
-            line.boxType = .custom
-            line.borderWidth = 0
-            line.fillColor = .tertiaryLabelColor
+            label.alignment = .right
             let content = NSView()
-            for view in [label, line] {
-                view.translatesAutoresizingMaskIntoConstraints = false
-                content.addSubview(view)
-            }
-            let dot = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .tertiaryLabelColor)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(label)
+            // The symbol column holds the place where the dot is drawn, for the row's
+            // alignment; the dot and the line are one drawing.
+            let place = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .clear)
             let row = MomentRow(
-                time: Self.timeLabel(details.momentTime, color: .secondaryLabelColor), symbol: dot, content: content, baseline: label
+                time: Self.timeLabel(details.momentTime, color: .secondaryLabelColor), symbol: place, content: content, baseline: label
             )
+            let line = MomentLine()
+            line.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(line)
             NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                label.trailingAnchor.constraint(equalTo: content.trailingAnchor),
                 label.topAnchor.constraint(equalTo: content.topAnchor),
                 label.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-                line.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 6),
-                line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                line.heightAnchor.constraint(equalToConstant: 1),
                 // Across the list, to where the rows' text may reach.
                 content.widthAnchor.constraint(equalToConstant: Metrics.actionTextWidth),
-                line.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
+                line.leadingAnchor.constraint(equalTo: place.centerXAnchor, constant: -MomentLine.dotDiameter / 2),
+                line.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -6),
+                line.centerYAnchor.constraint(equalTo: place.centerYAnchor),
+                line.heightAnchor.constraint(equalToConstant: MomentLine.dotDiameter),
             ])
             rows.append(row)
             marked = true
@@ -771,6 +772,22 @@ final class MomentRow: NSView {
 /// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
 /// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
 /// A group whose summary says all there is has no triangle and does not open.
+/// The mark of the moment in What Was Done: a dot and a line that runs on from it, drawn as
+/// one shape in one colour, so that they meet without a gap or a darker overlap.
+final class MomentLine: NSView {
+    static let dotDiameter: CGFloat = 6
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(ovalIn: NSRect(x: 0, y: (bounds.height - Self.dotDiameter) / 2, width: Self.dotDiameter, height: Self.dotDiameter))
+        path.append(NSBezierPath(rect: NSRect(x: Self.dotDiameter / 2, y: bounds.midY - 0.5, width: max(0, bounds.width - Self.dotDiameter / 2), height: 1)))
+        path.windingRule = .nonZero
+        NSColor.tertiaryLabelColor.setFill()
+        path.fill()
+    }
+}
+
 /// The line under a run of actions that says how many there were and over how long, with a
 /// disclosure triangle before it, as Finder's Get Info opens a section: a click on either
 /// shows the actions one by one under the run.
