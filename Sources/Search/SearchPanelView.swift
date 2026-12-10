@@ -284,6 +284,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// content inside take each step of the animation together (see the redraw policy set
     /// in `init`), so they cannot drift apart.
     private func animate(duration: TimeInterval, _ changes: () -> Void, completion: @escaping @MainActor () -> Void = {}) {
+        runningAnimationCount += 1
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -291,9 +292,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             changes()
             layoutSubtreeIfNeeded()
         }, completionHandler: {
-            MainActor.assumeIsolated(completion)
+            MainActor.assumeIsolated {
+                completion()
+                self.runningAnimationCount -= 1
+                guard self.runningAnimationCount == 0 else { return }
+                let waiting = self.waitingForRest
+                self.waitingForRest = []
+                waiting.forEach { $0.resume() }
+            }
         })
     }
+
+    /// The animations under way, and what waits for them all to end.
+    private var runningAnimationCount = 0
+    private var waitingForRest: [CheckedContinuation<Void, Never>] = []
 
     // The glass always fills the panel. It keeps a capsule shape while the panel is small
     // and settles at the panel's radius as it grows, so it can start and end as the
@@ -571,11 +583,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
     }
 
-    /// Returns once the search in progress has shown its results and the line about the
-    /// index of words has caught up with it.
-    func searchSettled() async {
+    /// Returns once the panel is at rest: the search in progress has shown its results, the
+    /// line about the index of words has caught up with it, and every animation has ended.
+    func settled() async {
         await searchTask?.value
         await indexingTask?.value
+        guard runningAnimationCount > 0 else { return }
+        await withCheckedContinuation { waitingForRest.append($0) }
     }
 
     /// Shows how far the index of words has come while a search is answered without part

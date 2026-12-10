@@ -86,8 +86,8 @@ import Testing
         #expect(panel.frame.size == restingSize)
         #expect(!panel.isHidden)
 
-        // The abandoned collapse finishes its animation about now; it must change nothing.
-        try await Task.sleep(for: .milliseconds(500))
+        // The abandoned collapse's animation ends; that must change nothing.
+        await panel.settled()
         #expect(panel.frame.size == restingSize)
         #expect(!panel.isHidden)
     }
@@ -110,16 +110,6 @@ import Testing
         isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
     }
 
-    /// Waits until the condition holds, for at most 5 s, and says whether it did.
-    private func waitUntil(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return true
-    }
-
     /// The panel grows out of the search button's frame and comes to rest at its own, with
     /// its glass at its size, however transitions interrupt one another. (Off screen the
     /// frame still steps to its end over the animation's duration; how the display draws
@@ -134,11 +124,12 @@ import Testing
 
         var collapsed = false
         panel.collapse(to: button) { collapsed = true }
-        try #require(await waitUntil { collapsed })
-        #expect(panel.isHidden)
+        await panel.settled()
+        #expect(collapsed && panel.isHidden)
         frames.taken = []
         panel.expand(from: button)
-        try #require(await waitUntil { !panel.isTransitioning })
+        await panel.settled()
+        #expect(!panel.isTransitioning)
         // It starts at the button, not at the panel's last resting place, and ends at rest.
         #expect(frames.taken.contains(button))
         #expect(frames.taken.firstIndex(of: button) ?? .max < frames.taken.lastIndex(of: resting) ?? -1)
@@ -149,7 +140,8 @@ import Testing
         collapsed = false
         panel.collapse(to: button) { collapsed = true }
         panel.expand(from: button)
-        try #require(await waitUntil { collapsed && !panel.isTransitioning })
+        await panel.settled()
+        #expect(collapsed && !panel.isTransitioning)
         #expect(panel.frame == resting && glass.frame.size == resting.size)
         #expect(!panel.isHidden)
     }
@@ -165,13 +157,13 @@ import Testing
         // Starred alone is a query, so the panel grows to show results; off again, it shrinks.
         starred.performClick(nil)
         // The panel resizes once the search has answered, over a short animation.
-        await panel.searchSettled()
-        try #require(await waitUntil { panel.frame.height == 500 })
+        await panel.settled()
+        #expect(panel.frame.height == 500)
         #expect(panel.frame.maxY == compact.maxY && panel.frame.midX == compact.midX)
         #expect(glass.frame.size == panel.frame.size)
         starred.performClick(nil)
-        await panel.searchSettled()
-        try #require(await waitUntil { panel.frame == compact })
+        await panel.settled()
+        #expect(panel.frame == compact)
         #expect(glass.frame.size == compact.size)
     }
 
@@ -240,7 +232,7 @@ import Testing
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         field.stringValue = "budget"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
-        await panel.searchSettled()
+        await panel.settled()
         let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
         let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first)
         #expect(bar.isHiddenOrHasHiddenAncestor)
