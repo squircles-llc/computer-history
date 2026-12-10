@@ -1,0 +1,18 @@
+# Opens a pull request when something the build takes by version has a new one: a Rust package
+# of the word index, the Rust toolchain, an action of the workflows. Pull requests are
+# reviewed by hand; nothing merges on its own. Dependencies.json lists these entries with
+# everything else the app depends on.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/WordIndex"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "rust-toolchain"
+    directory: "/WordIndex"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

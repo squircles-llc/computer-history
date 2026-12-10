@@ -1,0 +1,75 @@
+# Tells when something the app depends on, and no package manager updates, has moved upstream:
+# the source files copied from other projects and the models the app runs (Dependencies.json).
+# Once a week Tools/dependencies.sh asks the upstreams. When one has moved past what the
+# inventory has seen, the workflow opens one pull request, or brings the open one up to date,
+# from the branch dependency-watch: it changes only what the inventory has seen, and its
+# description lists what moved, with links. Merging it says that the changes were read; it
+# brings nothing over. When nothing has moved, the pull request is closed and the branch
+# deleted. Issues are off in this repository, so the report is a pull request, as Dependabot's
+# are.
+#
+# Opening the pull request needs the repository setting "Allow GitHub Actions to create and
+# approve pull requests" (Settings, Actions, General).
+name: Dependencies
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependency-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: dependency-watch
+      TITLE: Upstreams of copied sources and models have moved
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          sparse-checkout: |
+            Dependencies.json
+            Tools/dependencies.sh
+            .github/dependabot.yml
+          sparse-checkout-cone-mode: false
+      - name: Ask the upstreams
+        run: sh Tools/dependencies.sh Dependencies.json .github/dependabot.yml "$RUNNER_TEMP/report.md"
+      - name: Open, update or close the pull request
+        run: |
+          set -eu
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if git diff --quiet -- Dependencies.json; then
+            echo "Nothing has moved."
+            if [ -n "$open" ]; then
+              gh pr close "$open" --repo "$GITHUB_REPOSITORY" --comment "Nothing is behind any more."
+            fi
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+              git push origin --delete "$BRANCH"
+            fi
+            exit 0
+          fi
+          {
+            echo "What moved upstream since Dependencies.json last saw it. This pull request changes only what the inventory has seen; merging it brings nothing over. To bring a change over, see Documentation/Dependencies.md."
+            echo
+            cat "$RUNNER_TEMP/report.md"
+          } > "$RUNNER_TEMP/body.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit --quiet --message "Record what the upstreams have moved to" -- Dependencies.json
+          git push --force origin "$BRANCH"
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; then
+            echo "::error::The pull request could not be opened. Turn on \"Allow GitHub Actions to create and approve pull requests\" in the repository's Settings, Actions, General, and run this workflow again."
+            exit 1
+          fi

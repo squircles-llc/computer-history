@@ -37,6 +37,8 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 - Before adding a background type or passing data between actors, read "Concurrency model" in `Documentation/Architecture.md` and follow it.
 - Schema changes are new entries appended to `Library.migrations`; never edit an existing entry.
 - Comments explain why, not what. Doc comments on types and non-obvious members.
+- A change that adds a dependency adds its line to `Dependencies.json` in the same change, and one that removes a dependency removes its line: a package with a manifest (and its entry in `.github/dependabot.yml`), source files copied from another project (in a folder of their own, with their licence), or a model the app runs (its upstream and the revision the files were made from). `Documentation/Dependencies.md` says how each kind is recorded and watched.
+- The files in `FluidAudioCohere/` are another project's, under its licence. Change them as little as the task needs, do not restyle them, and say at the top of a file what was changed in it.
 
 ## Project format
 
@@ -82,7 +84,7 @@ xcrun xcresulttool export attachments --path /path/to/result.xcresult --output-p
 
 ## Documents
 
-- The documents here stay close to the code: `README.md` about the project, this file for agents, `Documentation/Architecture.md` for how the app is built, `Documentation/Behavior.md` for what it is required to do, `Documentation/Lessons.md` for what was learned building it, and `Documentation/LiquidGlass.md` for Apple's design guidance and how the app applies it.
+- The documents here stay close to the code: `README.md` about the project, this file for agents, `Documentation/Architecture.md` for how the app is built, `Documentation/Behavior.md` for what it is required to do, `Documentation/Lessons.md` for what was learned building it, `Documentation/Dependencies.md` for what the app depends on and how upstream changes are noticed, and `Documentation/LiquidGlass.md` for Apple's design guidance and how the app applies it.
 - `[owner]` In Markdown files, "no line breaks in paragraphs etc. … let the text flow naturally." One paragraph or list item is one line.
 - `[owner]` "is there is duplicated content in any of the md files, keep one and only one. decide where is the best place to have it."
 - `[owner]` It is "not the code repo's README's job to inform about how to use the app."
