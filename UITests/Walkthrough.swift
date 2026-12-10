@@ -18,6 +18,16 @@ class Walkthrough: XCTestCase {
         application.launch()
     }
 
+    /// Launches the app again into the same library, in the given appearance: the argument
+    /// domain's `AppleInterfaceStyle` stands in for the system's, so the Mac's own setting is
+    /// left as it is.
+    @MainActor func relaunch(dark: Bool) {
+        let application = XCUIApplication()
+        application.launchEnvironment["LIBRARY_DIRECTORY"] = libraryDirectory?.path(percentEncoded: false)
+        application.launchArguments = ["-AppleInterfaceStyle", dark ? "Dark" : "Light"]
+        application.launch()
+    }
+
     @MainActor override func tearDown() async throws {
         app.terminate()
         if let libraryDirectory { try? FileManager.default.removeItem(at: libraryDirectory) }

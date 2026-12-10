@@ -169,6 +169,45 @@ final class TimelineWalkthroughTests: Walkthrough {
     }
 }
 
+final class MomentInfoWalkthroughTests: Walkthrough {
+    /// A text in full, at rest and with the pointer over its back button, light and dark.
+    @MainActor func testTextInFull() {
+        for dark in [false, true] {
+            relaunch(dark: dark)
+            let appearance = dark ? "dark" : "light"
+            pause(6) // Let a few frames, and the text of their windows, be recorded.
+            openTimeline()
+            // The info is off at Now; one frame back has some.
+            app.typeKey(.leftArrow, modifierFlags: [])
+            pause(0.5)
+            app.buttons["Get Info"].firstMatch.click()
+            pause(1)
+            let showAll = app.buttons["Show All"].firstMatch
+            if !showAll.exists {
+                // The group of texts was left closed.
+                app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Text'")).firstMatch.click()
+                pause(0.5)
+            }
+            capture("info-\(appearance)")
+            XCTAssertTrue(showAll.waitForExistence(timeout: 2), "Some text of the moment can be shown in full")
+            showAll.click()
+            // Away from the back button, for the page at rest.
+            screenPoint(x: 40, y: screenSize.height / 2).hover()
+            pause(0.8)
+            capture("page-\(appearance)-rest")
+            app.buttons["Back"].firstMatch.hover()
+            pause(0.8)
+            capture("page-\(appearance)-hover")
+            app.buttons["Back"].firstMatch.click()
+            pause(0.5)
+            capture("info-\(appearance)-back")
+            app.typeKey(.escape, modifierFlags: [])
+            pause(0.3)
+            app.typeKey(.escape, modifierFlags: [])
+        }
+    }
+}
+
 final class SearchWalkthroughTests: Walkthrough {
     @MainActor func testOpeningAResultAndStarring() {
         pause(3)

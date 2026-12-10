@@ -65,6 +65,8 @@ final class MomentInfoViewController: NSViewController {
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
     /// The page of a text shown in full, in place of the info while it is open.
     private var textPage: TextPage?
+    /// The info's height, kept while a text in full is shown in its place.
+    private var infoHeight: CGFloat = 0
     /// How changes are shown.
     var motion = MomentInfoMotion.system()
 
@@ -673,6 +675,12 @@ final class MomentInfoViewController: NSViewController {
         guard let fullText = sender.fullText, textPage == nil else { return }
         let page = TextPage(fullText, target: self, back: #selector(showInfo))
         textPage = page
+        // The page is as tall as its text, up to the limit, and keeps that height while it is
+        // shown; Back gives the info back its own.
+        infoHeight = preferredContentSize.height
+        // The popover follows the preferred size and sizes the view to it; a view sized here
+        // first would keep the popover at its old size.
+        preferredContentSize.height = min(page.fittingHeight, Metrics.maximumHeight)
         show(page: page)
         view.window?.makeFirstResponder(page.textView)
     }
@@ -681,11 +689,13 @@ final class MomentInfoViewController: NSViewController {
     @objc private func showInfo() {
         guard textPage != nil else { return }
         textPage = nil
+        preferredContentSize.height = infoHeight
         show(page: infoScrollView)
     }
 
     /// The view of the text shown in full, and the way back from it, for tests.
     var fullTextView: NSTextView? { textPage?.textView }
+    var fullTextBackButton: NSButton? { textPage?.backButton }
     func showInfoPage() { showInfo() }
 
     /// Opens a text in full, for tests and previews.
@@ -698,7 +708,16 @@ final class MomentInfoViewController: NSViewController {
 
 /// A text in full: a back button and the text's title over the text, which scrolls.
 private final class TextPage: NSView {
+    /// A toolbar item's side on macOS 27, and the toolbar's inset around it: its items are
+    /// 36-point controls in a bar 52 points high.
+    private static let itemSide: CGFloat = 36
+    private static let itemInset: CGFloat = 8
+    private static let headerHeight = itemSide + 2 * itemInset
+    /// The space between a toolbar's back item and the window's title beside it.
+    private static let titleSpacing: CGFloat = 12
+
     let textView: NSTextView
+    private(set) var backButton: NSButton!
     /// The title of the text, by which the same text of another moment is found.
     let title: String
 
@@ -710,46 +729,51 @@ private final class TextPage: NSView {
         title = fullText.title
         super.init(frame: .zero)
         // The way back is drawn as a window's toolbar draws its back item on macOS 27: the
-        // backward chevron at 20 points, regular, with no bezel, and the title beside it at
-        // the toolbar title's 15 points, semibold. The bezel shows only under the pointer.
-        // ⌘[ is its shortcut.
-        let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!, target: target, action: back)
-        backButton.bezelStyle = .accessoryBarAction
-        backButton.showsBorderOnlyWhileMouseInside = true
-        backButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .regular, scale: .medium)
+        // backward chevron at 20 points, regular, in a glass circle of the toolbar item's
+        // 36 points. The chevron is centred by its optical centre, not by its image, whose
+        // glyph stands to the left. ⌘[ is its shortcut.
+        let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 20, weight: .regular, scale: .medium))!
+        let backButton = NSButton(image: symbol.opticallyCentred(), target: target, action: back)
+        backButton.bezelStyle = .glass
+        backButton.borderShape = .circle
         backButton.imagePosition = .imageOnly
         backButton.keyEquivalent = "["
         backButton.keyEquivalentModifierMask = .command
         backButton.toolTip = "Back"
+        self.backButton = backButton
         let title = NSTextField(labelWithString: fullText.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [backButton, title])
-        header.spacing = 8
-        header.alignment = .centerY
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
         textView.font = Metrics.body
         textView.textColor = .labelColor
-        // The text starts on the page's margin, the one the back button stands on: the inset
-        // and the line's own padding make it up.
-        textView.textContainerInset = NSSize(width: Metrics.padding - textView.textContainer!.lineFragmentPadding, height: Metrics.sectionSpacing)
+        // The text stands on the info's margins: the inset and the line's own padding make
+        // them up.
+        textView.textContainerInset = NSSize(width: Metrics.padding - textView.textContainer!.lineFragmentPadding, height: Metrics.padding)
         textView.string = fullText.text
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         let separator = NSBox()
         separator.boxType = .separator
-        for subview in [header, separator, scroll] {
+        for subview in [backButton, title, separator, scroll] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             addSubview(subview)
         }
+        // The header row is a toolbar's height, with the circle inset by a toolbar's inset
+        // around its items, and the title the toolbar's space after the circle.
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.sectionSpacing),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.padding),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.padding),
-            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Metrics.sectionSpacing),
+            backButton.widthAnchor.constraint(equalToConstant: Self.itemSide),
+            backButton.heightAnchor.constraint(equalToConstant: Self.itemSide),
+            backButton.topAnchor.constraint(equalTo: topAnchor, constant: Self.itemInset),
+            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.itemInset),
+            title.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: Self.titleSpacing),
+            title.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.padding),
+            separator.topAnchor.constraint(equalTo: topAnchor, constant: Self.headerHeight),
             // The separator is one line high, and the text takes the rest of the page. A
             // separator box's own height is not known at its first layout: left to it, the box
             // took the page's height and drew its line across the middle, with no room left
@@ -766,6 +790,15 @@ private final class TextPage: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// How tall the page is with all of its text, at the info's width.
+    var fittingHeight: CGFloat {
+        setFrameSize(NSSize(width: Metrics.width, height: Metrics.maximumHeight))
+        layoutSubtreeIfNeeded()
+        guard let layout = textView.textLayoutManager else { return Metrics.maximumHeight }
+        layout.ensureLayout(for: layout.documentRange)
+        return Self.headerHeight + 1 + layout.usageBoundsForTextContainer.height.rounded(.up) + 2 * textView.textContainerInset.height
+    }
 
     /// Shows the same kind of text of another moment, from its start.
     func show(_ text: String) {

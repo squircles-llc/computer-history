@@ -405,6 +405,46 @@ import Testing
         #expect(controller.fullTextView == nil)
     }
 
+    /// A text in full is as tall as its text up to the info's limit, and Back gives the info
+    /// back its own height. The back button is a toolbar item's glass circle around a chevron placed
+    /// by its optical centre.
+    @Test func aTextInFullFitsItsText() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let short = String(repeating: "a few words ", count: 20)
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 99, value: #"{"duration":1,"text":"\#(short)"}"#))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.layoutIfNeeded()
+        let infoHeight = controller.preferredContentSize.height
+
+        let typed = try #require(details.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
+        controller.showFullText(typed)
+        window.layoutIfNeeded()
+        let textView = try #require(controller.fullTextView)
+        let scroll = try #require(textView.enclosingScrollView)
+        // All of the text shows, with nothing left over under it.
+        #expect(controller.preferredContentSize.height < 200, "\(controller.preferredContentSize)")
+        #expect(abs(textView.frame.height - scroll.contentView.bounds.height) < 1, "\(textView.frame) in \(scroll.contentView.bounds)")
+
+        let back = try #require(controller.fullTextBackButton)
+        #expect(back.frame.size == NSSize(width: 36, height: 36))
+        #expect(back.bezelStyle == .glass && back.borderShape == .circle)
+        let image = try #require(back.image)
+        let centre = image.opticalCentre
+        #expect(abs(centre.x - image.size.width / 2) < 0.05 && abs(centre.y - image.size.height / 2) < 0.05, "\(centre) in \(image.size)")
+
+        controller.showInfoPage()
+        #expect(controller.preferredContentSize.height == infoHeight)
+        let long = MomentDescription.FullText(title: "Typed Text", text: (1...100).map { "Line \($0)" }.joined(separator: "\n"))
+        controller.showFullText(long)
+        #expect(controller.preferredContentSize.height == 560)
+    }
+
     /// How long the info takes to follow the moment on a copy of a real library, when
     /// `TEST_RUNNER_LIBRARY_COPY_DIRECTORY` names its folder: reading the moment, putting it in
     /// words and showing it, at moments spread over the whole recording.
