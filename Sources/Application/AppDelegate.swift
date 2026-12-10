@@ -125,17 +125,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the overlay at the moment a link names (`LibraryLink`). A link that opens the
     /// app is opened once the app has launched.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last, let link = LibraryLink(url: url) else { return }
+        guard let url = urls.last else { return }
+        guard let link = LibraryLink(url: url) else {
+            logger.notice("Not a link of the library: \(url, privacy: .private)")
+            NSSound.beep()
+            return
+        }
         if timelineWindowController == nil { linkAtLaunch = link } else { open(link) }
     }
 
     private func open(_ link: LibraryLink) {
         Task {
-            guard let date = try? await services.library.date(of: link) else {
-                // The link names nothing that is still in the library.
+            let date: Date?
+            do {
+                date = try await services.library.date(of: link)
+            } catch {
+                logger.error("Could not find what a link names: \(error)")
                 NSSound.beep()
                 return
             }
+            guard let date else {
+                logger.notice("A link names nothing that is in the library: \(link.url(), privacy: .private)")
+                NSSound.beep()
+                return
+            }
+            logger.info("Opening a link at \(LibraryLink.format(date), privacy: .public)")
             timelineWindowController.show(date)
         }
     }
