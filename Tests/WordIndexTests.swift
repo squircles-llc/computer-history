@@ -18,14 +18,14 @@ struct WordIndexTests {
     }
 
     /// Records one frame whose recognized text is `lines`, `minutes` after the start.
-    private func record(_ id: Int64, in library: Library, minutes: Double, lines: [String]) async throws {
+    private func record(_ id: Int64, in library: Library, minutes: Double, lines: [String], width: CGFloat? = nil) async throws {
         let date = start.addingTimeInterval(minutes * 60)
         try await library.insert(frontWindow(
             id: id, bundleID: "a", appName: "a", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
         ))
         try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
         let content = FrameContent(lines: lines.enumerated().map { index, text in
-            FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + 0.05 * CGFloat(index), width: 0.1 * CGFloat(id), height: 0.02))
+            FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + 0.05 * CGFloat(index), width: width ?? 0.1 * CGFloat(id), height: 0.02))
         })
         try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
     }
@@ -60,6 +60,26 @@ struct WordIndexTests {
         let some = try await library.search(SearchQuery(text: "zeppelins submarine"))
         #expect(some.map(\.frame.id) == [1])
         #expect(some.first?.matches.isEmpty == true)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theCutAmongEqualScoresKeepsTheNewestPassagesWhateverTheSegments() async throws {
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        let count = 150
+        do {
+            let library = try await makeLibrary(in: directory)
+            // More passages than a search takes, all with the same score, in three segments. Each
+            // line is of its own size, so that no result is taken for a look-alike of another.
+            for id in 1...Int64(count) {
+                try await record(id, in: library, minutes: Double(id) * 10, lines: [String(format: "harbor q%03d", id)], width: 0.01 + 0.011 * CGFloat(id % 40))
+                if id.isMultiple(of: 50) { try await library.indexWords() }
+            }
+            let first = try await found("harbor", in: library)
+            #expect(first == Array((Int64(count) - 99...Int64(count)).reversed()))
+        }
+        // The index opened again, as by another process, keeps the same ones.
+        let library = try await makeLibrary(in: directory)
+        let again = try await found("harbor", in: library)
+        #expect(again == Array((Int64(count) - 99...Int64(count)).reversed()))
     }
 
     @Test(.timeLimit(.minutes(1))) func textWithoutSpacesAndPartsOfIdentifiersAreFound() async throws {

@@ -32,9 +32,10 @@ int64_t word_index_count(WordIndex *_Nonnull index);
 // commit. Returns how many there are; when that is more than `capacity`, none is written.
 int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull identifiers, size_t capacity);
 
-// Writes the passages that hold any of the words, best first by BM25, at most
-// `capacity`. `words` is UTF-8 text; the words are what its tokens are. With `prefix`,
-// the last word stands for every word that begins with it.
+// Writes the passages that hold any of the words, best first by BM25 and, among equal
+// scores, the higher identifier first, at most `capacity`. `words` is UTF-8 text; the
+// words are what its tokens are. With `prefix`, the last word stands for every word that
+// begins with it.
 int64_t word_index_search(
     WordIndex *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
     uint64_t *_Nonnull identifiers, size_t capacity);

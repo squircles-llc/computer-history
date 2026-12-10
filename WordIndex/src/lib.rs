@@ -18,12 +18,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Mutex;
 
+use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
 use tantivy::collector::{DocSetCollector, TopDocs};
 use tantivy::directory::MmapDirectory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
-use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, Term};
+use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
 
 /// The design of the index: its fields and how text becomes terms. A folder written
 /// with another number is not opened.
@@ -353,6 +354,9 @@ impl WordIndex {
         Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
     }
 
+    /// The passages that hold any of the words, best first. Among equal scores the newer
+    /// passage (the higher identifier) comes first. The collector orders by both, so that
+    /// the passages kept at the limit are the same whatever order the segments are read in.
     fn search(&self, words: &str, prefix: bool, limit: usize) -> tantivy::Result<Vec<u64>> {
         let (whole, typed) = query_words(words, prefix);
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
@@ -365,13 +369,9 @@ impl WordIndex {
         if clauses.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let searcher = self.reader.searcher();
-        let best = searcher.search(&BooleanQuery::new(clauses), &TopDocs::with_limit(limit).order_by_score())?;
-        let identifiers = self.identifiers_of(&searcher, best.iter().map(|(_, address)| *address))?;
-        // Among equal scores the newer passage comes first.
-        let mut scored: Vec<(f32, u64)> = best.iter().map(|(score, _)| *score).zip(identifiers).collect();
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
-        Ok(scored.into_iter().map(|(_, identifier)| identifier).collect())
+        let order = (SortBySimilarityScore, (SortByStaticFastValue::<u64>::for_field("identifier"), Order::Desc));
+        let best = self.reader.searcher().search(&BooleanQuery::new(clauses), &TopDocs::with_limit(limit).order_by(order))?;
+        Ok(best.into_iter().filter_map(|((_, identifier), _)| identifier).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {

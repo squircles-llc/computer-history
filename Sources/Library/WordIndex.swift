@@ -73,8 +73,9 @@ actor WordIndex {
 
     /// The passages that hold any of the words, best first by BM25: a rare word counts for
     /// more than a common one, a word counts for more the more often a passage holds it,
-    /// and a short passage for more than a long one. The last word stands for every word
-    /// that begins with it, so results appear while it is typed.
+    /// and a short passage for more than a long one; among equal scores the newer passage
+    /// comes first. The last word stands for every word that begins with it, so results
+    /// appear while it is typed.
     func passages(rankedBy terms: [String], limit: Int, in library: Library) async throws -> [Int64] {
         try await prepareToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
