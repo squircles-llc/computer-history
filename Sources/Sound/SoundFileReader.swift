@@ -7,12 +7,18 @@ nonisolated enum SoundFileReader {
         case failed((any Error)?)
     }
 
-    /// The samples of one track, from the start of the file.
-    static func samples(of track: SoundTrack, in url: URL) async throws -> [Float] {
+    /// The samples of one track from the sample `start` on, at most `limit` of them. A file
+    /// that is still being written gives what of it is on disk: its finished fragments.
+    static func samples(of track: SoundTrack, in url: URL, from start: Int = 0, limit: Int = .max) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard let index = SoundTrack.allCases.firstIndex(of: track), index < tracks.count else { throw ReadError.missingTrack }
         let reader = try AVAssetReader(asset: asset)
+        let rate = CMTimeScale(SoundTrack.sampleRate)
+        reader.timeRange = CMTimeRange(
+            start: CMTime(value: CMTimeValue(start), timescale: rate),
+            duration: limit == .max ? .positiveInfinity : CMTime(value: CMTimeValue(limit), timescale: rate)
+        )
         let output = AVAssetReaderTrackOutput(track: tracks[index], outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: SoundTrack.sampleRate,
@@ -25,13 +31,18 @@ nonisolated enum SoundFileReader {
         let provider = reader.outputProvider(for: output)
         try reader.start()
         var samples: [Float] = []
-        while let buffer = try await provider.next() {
+        while samples.count < limit, let buffer = try await provider.next() {
             guard case .dataBuffer(let data) = buffer.content else { continue }
             let start = samples.count
             samples.append(contentsOf: repeatElement(0, count: data.count / MemoryLayout<Float>.size))
             samples.withUnsafeMutableBytes { bytes in _ = data.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: bytes[(start * 4)...])) }
         }
-        guard reader.status == .completed else { throw ReadError.failed(reader.error) }
+        if samples.count >= limit {
+            reader.cancelReading()
+            samples.removeLast(samples.count - limit)
+        } else if reader.status != .completed {
+            throw ReadError.failed(reader.error)
+        }
         return samples
     }
 

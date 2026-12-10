@@ -39,16 +39,16 @@ final class AudioCaptureController {
     private let logger = Logger(subsystem: "Sound", category: "AudioCaptureController")
 
     /// - Parameters:
-    ///   - onSoundEnded: Called after a sound file is complete on disk.
+    ///   - onSoundWritten: Called each time more of a sound file is on disk: a fragment of it, or its end.
     ///   - onStatusChange: Called when what is recorded, or what cannot be, changed.
     init(
         library: Library, preferences: Preferences, status: SoundCaptureStatusBox,
-        onSoundEnded: @escaping @Sendable () -> Void, onStatusChange: @escaping () -> Void
+        onSoundWritten: @escaping @Sendable () -> Void, onStatusChange: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.status = status
         self.onStatusChange = onStatusChange
-        recorder = SoundRecorder(library: library, onSoundEnded: onSoundEnded)
+        recorder = SoundRecorder(library: library, onSoundWritten: onSoundWritten)
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.synchronize() }
         }

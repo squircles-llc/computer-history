@@ -8,8 +8,9 @@ import AVFoundation
 /// nothing gives silence.
 nonisolated final class SoundFileWriter {
     static let bitRate = 24_000
-    /// How much sound a fragment holds.
-    private static let fragmentInterval = CMTime(value: 10, timescale: 1)
+    /// How much sound a fragment holds: 10 seconds. A reader of the file while it is written
+    /// sees it a fragment at a time.
+    static let fragmentLength = 10 * SoundTrack.sampleRate
 
     let url: URL
     /// How many samples each track holds.
@@ -23,7 +24,7 @@ nonisolated final class SoundFileWriter {
         self.url = url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
-        writer.movieFragmentInterval = Self.fragmentInterval
+        writer.movieFragmentInterval = CMTime(value: CMTimeValue(Self.fragmentLength), timescale: CMTimeScale(SoundTrack.sampleRate))
         // The header goes to disk with the first second, so a file cut short before its
         // first full fragment can be read back.
         writer.initialMovieFragmentInterval = CMTime(value: 1, timescale: 1)

@@ -34,7 +34,7 @@ final class AppServices {
         self.speechIndexer = speechIndexer
         audio = AudioCaptureController(
             library: library, preferences: preferences, status: soundStatus,
-            onSoundEnded: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
+            onSoundWritten: { speechIndexer.readWaitingSounds() }, onStatusChange: { activity.soundStatusDidChange() }
         )
         imageProvider = FrameImageProvider(location: library.location)
         let pictureSearch = PictureSearch(library: library)
