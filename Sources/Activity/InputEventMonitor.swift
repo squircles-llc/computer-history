@@ -30,7 +30,8 @@ final class InputEventMonitor {
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             guard let self, let input = Self.input(from: event) else { return }
             switch input {
-            case .mouseDown, .mouseUp: guard !Self.isOwnWindow(at: NSEvent.mouseLocation) else { return }
+            case .mouseDown(_, let location, _, _), .mouseUp(_, let location):
+                guard !Self.isOwnWindow(at: Self.screenPoint(fromGlobal: location)) else { return }
             default: break
             }
             let date = Date()
@@ -71,15 +72,20 @@ final class InputEventMonitor {
         Task { await recorder.handle(input, at: date) }
     }
 
-    private static func input(from event: NSEvent) -> InputEvent? {
+    /// What an event says the user did. A press is located where the event says it
+    /// happened, not where the pointer is when the event is handled: the pointer may have
+    /// moved on by then.
+    static func input(from event: NSEvent) -> InputEvent? {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            guard let location = event.cgEvent?.location else { return nil }
             return .mouseDown(
-                button: button(of: event), location: location(of: event), clickCount: event.clickCount,
+                button: button(of: event), location: location, clickCount: event.clickCount,
                 modifiers: modifiers(of: event.modifierFlags)
             )
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
-            return .mouseUp(button: button(of: event), location: location(of: event))
+            guard let location = event.cgEvent?.location else { return nil }
+            return .mouseUp(button: button(of: event), location: location)
         case .keyDown:
             return .keyDown(
                 characters: event.characters ?? "", name: event.charactersIgnoringModifiers ?? "",
@@ -109,12 +115,12 @@ final class InputEventMonitor {
         }
     }
 
-    /// The pointer in global display coordinates with a top-left origin, as the
-    /// Accessibility API and the window list count them.
-    private static func location(of event: NSEvent) -> CGPoint {
-        let point = NSEvent.mouseLocation
+    /// A point in global display coordinates with a top-left origin, as the Accessibility
+    /// API and the window list count them, in the screen coordinates with a bottom-left
+    /// origin that AppKit's windows use.
+    private static func screenPoint(fromGlobal point: CGPoint) -> NSPoint {
         let height = NSScreen.screens.first?.frame.height ?? 0
-        return CGPoint(x: point.x, y: height - point.y)
+        return NSPoint(x: point.x, y: height - point.y)
     }
 
     /// Modifier keys as the symbols menus use, in the order menus use.

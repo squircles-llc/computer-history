@@ -221,6 +221,20 @@ import Testing
 /// A press over this app's own window, such as its menu bar item or its menus, is left out
 /// before anything asks what is under it.
 @Suite @MainActor struct OwnWindowTests {
+    /// A press is where its event says, whatever the pointer does: an event that comes from
+    /// a touch, or one handled late, need not be where the pointer is.
+    @Test func aPressIsWhereItsEventSays() throws {
+        let place = CGPoint(x: 1234, y: 567)
+        let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: place, mouseButton: .right))
+        let event = try #require(NSEvent(cgEvent: cgEvent))
+        guard case .mouseDown(let button, let location, _, _) = InputEventMonitor.input(from: event) else {
+            Issue.record("Not a press")
+            return
+        }
+        #expect(button == .right)
+        #expect(location == place)
+    }
+
     @Test func aWindowOnTopIsKnownAsTheAppsOwn() async throws {
         // Opaque, as a menu is: a window that is nearly transparent lets clicks through.
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 4, height: 4), styleMask: .borderless, backing: .buffered, defer: false)
