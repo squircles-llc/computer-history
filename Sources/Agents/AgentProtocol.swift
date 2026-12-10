@@ -49,7 +49,7 @@ nonisolated struct AgentProtocol: Sendable {
     private static let serverInfoKey = "io.modelcontextprotocol/serverInfo"
 
     /// JSON-RPC's and the protocol's error codes.
-    enum ErrorCode: Int {
+    enum ErrorCode: Int64 {
         case parse = -32700
         case invalidRequest = -32600
         case methodNotFound = -32601
@@ -144,7 +144,7 @@ nonisolated struct AgentProtocol: Sendable {
     }
 
     private static func error(id: JSONValue, _ code: ErrorCode, _ message: String, data: JSONValue? = nil) -> Data {
-        var error: [String: JSONValue] = ["code": .number(Double(code.rawValue)), "message": .string(message)]
+        var error: [String: JSONValue] = ["code": .integer(code.rawValue), "message": .string(message)]
         error["data"] = data
         return JSONValue.object(["jsonrpc": "2.0", "id": id, "error": .object(error)]).encoded()
     }

@@ -189,7 +189,7 @@ struct AgentAccessTests {
                 "io.modelcontextprotocol/clientCapabilities": [:],
             ]
         }
-        return AgentMessage(id: .number(Double(id)), method: method, params: .object(params))
+        return AgentMessage(id: .integer(Int64(id)), method: method, params: .object(params))
     }
 
     private func reply(_ handler: AgentProtocol, _ message: AgentMessage, in session: AgentSession = AgentSession()) async throws -> JSONValue {
@@ -214,14 +214,14 @@ struct AgentAccessTests {
         for tool in list["result"]?["tools"]?.array ?? [] { #expect(tool["annotations"]?["readOnlyHint"] == true) }
 
         let unsupported = try await reply(handler, request("tools/list", params: [:], version: "1900-01-01"))
-        #expect(unsupported["error"]?["code"] == .number(-32022))
+        #expect(unsupported["error"]?["code"] == -32022)
         #expect(unsupported["error"]?["data"]?["supported"] == ["2026-07-28"])
         #expect(unsupported["error"]?["data"]?["requested"] == "1900-01-01")
 
         let noCapabilities = AgentMessage(id: 3, method: "tools/list", params: ["_meta": ["io.modelcontextprotocol/protocolVersion": "2026-07-28"]])
-        #expect(try await reply(handler, noCapabilities)["error"]?["code"] == .number(-32602))
-        #expect(try await reply(handler, request("resources/list"))["error"]?["code"] == .number(-32601))
-        #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == .number(-32602))
+        #expect(try await reply(handler, noCapabilities)["error"]?["code"] == -32602)
+        #expect(try await reply(handler, request("resources/list"))["error"]?["code"] == -32601)
+        #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == -32602)
         // A notification is not answered.
         #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession()) == nil)
     }
@@ -232,7 +232,7 @@ struct AgentAccessTests {
         let session = AgentSession()
 
         // Without the handshake or a version, a request is refused with what to do.
-        #expect(try await reply(handler, request("tools/list", version: nil), in: session)["error"]?["code"] == .number(-32602))
+        #expect(try await reply(handler, request("tools/list", version: nil), in: session)["error"]?["code"] == -32602)
 
         let opening = try await reply(handler, request("initialize", params: ["protocolVersion": "2025-06-18"], version: nil), in: session)
         #expect(opening["result"]?["protocolVersion"] == "2025-06-18")
@@ -298,27 +298,15 @@ struct AgentAccessTests {
 
     // MARK: Socket
 
-    /// Lines written to the socket are answered on it, and a connection whose agent has
-    /// closed its end is still answered before it ends.
-    @Test(.timeLimit(.minutes(1))) func theSocketAnswersEachLine() async throws {
-        let (library, location) = try await makeLibrary()
+    /// Writes the lines to a connection of a new server and closes the writing end; returns
+    /// each line the server wrote back, until it closed the connection.
+    private func exchange(_ lines: [String], library: Library, location: LibraryLocation) async throws -> [String] {
         let path = NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))"
         let server = AgentServer(protocolHandler: AgentProtocol(tools: tools(library, location)), path: path)
         server.start()
         defer { server.stop() }
-        #expect(server.isListening)
-        var status = stat()
-        #expect(stat(path, &status) == 0)
-        #expect(status.st_mode & 0o777 == 0o600)
-
         let socket = try UnixSocket.connect(to: path)
         defer { close(socket) }
-        let lines = [
-            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
-            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
-            "not json",
-        ]
         #expect(UnixSocket.write(Data((lines.joined(separator: "\n") + "\n").utf8), to: socket))
         shutdown(socket, SHUT_WR)
         let received = await Task.detached {
@@ -331,15 +319,58 @@ struct AgentAccessTests {
             }
             return data
         }.value
-        let answers = try String(decoding: received, as: UTF8.self).split(separator: "\n").map {
-            try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
-        }
+        return String(decoding: received, as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    /// Lines written to the socket are answered on it, and a connection whose agent has
+    /// closed its end is still answered before it ends.
+    @Test(.timeLimit(.minutes(1))) func theSocketAnswersEachLine() async throws {
+        let (library, location) = try await makeLibrary()
+        let path = NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))"
+        let server = AgentServer(protocolHandler: AgentProtocol(tools: tools(library, location)), path: path)
+        server.start()
+        #expect(server.isListening)
+        var status = stat()
+        #expect(stat(path, &status) == 0)
+        #expect(status.st_mode & 0o777 == 0o600)
+        server.stop()
+        #expect(stat(path, &status) != 0)
+
+        let answers = try await exchange([
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "not json",
+        ], library: library, location: location).map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
         #expect(answers.count == 3)
         #expect(answers.first { $0["id"] == 1 }?["result"]?["protocolVersion"] == "2025-11-25")
         #expect(answers.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
-        #expect(answers.first { $0["id"] == .null }?["error"]?["code"] == .number(-32700))
+        #expect(answers.first { $0["id"] == .null }?["error"]?["code"] == -32700)
+    }
 
-        server.stop()
-        #expect(stat(path, &status) != 0)
+    /// A request's id is written back as it was written, whatever its size, so that the
+    /// agent can match the answer to its request.
+    @Test(.timeLimit(.minutes(1))) func requestIdentifiersComeBackAsTheyWereWritten() async throws {
+        let (library, location) = try await makeLibrary()
+        let meta = #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+        let identifiers = ["9007199254740993", "9223372036854775807", "-9223372036854775808", "1.5", #""a\"b""#]
+        let lines = try await exchange(identifiers.map {
+            #"{"jsonrpc":"2.0","id":\#($0),"method":"tools/list","params":{\#(meta)}}"#
+        }, library: library, location: location)
+        #expect(lines.count == identifiers.count)
+        for identifier in identifiers {
+            #expect(lines.contains { $0.contains(#""id":\#(identifier),"#) }, "\(identifier)")
+        }
+
+        for text in ["9007199254740993", "-9223372036854775808", "0", "1.5", "1e+300"] {
+            let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+            #expect(String(decoding: value.encoded(), as: UTF8.self) == text)
+        }
+        #expect(try JSONDecoder().decode(JSONValue.self, from: Data("9007199254740993".utf8)) == .integer(9_007_199_254_740_993))
+        // A number past an integer's range is read, and a tool brings it into its own range.
+        let results = await tools(library, location).call("search", arguments: ["query": "budget", "limit": .number(1e300)])
+        #expect(results["isError"] == false)
+        let past = try JSONDecoder().decode(JSONValue.self, from: Data("[18446744073709551617]".utf8))
+        #expect(past.array?.first == .number(18_446_744_073_709_551_616.0))
     }
 }

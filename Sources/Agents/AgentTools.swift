@@ -521,8 +521,11 @@ nonisolated struct AgentTools: Sendable {
         return DateInterval(start: interval.0, end: interval.1)
     }
 
+    /// A number brought into the range before it is made an `Int`, which a number past
+    /// `Int`'s own range, such as 1e300, cannot be made.
     private static func integer(_ value: JSONValue?, default defaultValue: Int, in range: ClosedRange<Int>) -> Int {
-        value?.number.map { min(max(Int($0), range.lowerBound), range.upperBound) } ?? defaultValue
+        guard let number = value?.number else { return defaultValue }
+        return Int(min(max(number, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
     // MARK: Formats
