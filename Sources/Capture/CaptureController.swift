@@ -40,6 +40,8 @@ final class CaptureController {
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
+    /// The time the frames are raised from, while they are.
+    private var raisedSince: Date?
     private let library: Library
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
@@ -115,11 +117,38 @@ final class CaptureController {
         await pictureIndexer?.lookAtWaitingFrames(shouldDefer: shouldDefer) ?? true
     }
 
+    /// Has the frames captured since `date` read and looked at for pictures at utility
+    /// priority until `lower()`, those that wait in the library too. Returns `true` once
+    /// none of them waits in the library, `false` when that cannot be said: the work
+    /// failed or was given up, or the raise ended before.
+    func raise(since date: Date) async -> Bool {
+        raisedSince = date
+        async let pictures = { [pictureIndexer] in await pictureIndexer?.raise(since: date) ?? true }()
+        let text = await indexer.raise(since: date)
+        return await pictures && text
+    }
+
+    /// Ends the raise: frames are done at background priority again.
+    func lower() {
+        raisedSince = nil
+        indexer.lower()
+        pictureIndexer?.lower()
+    }
+
+    /// How many frames captured since `date` wait for their text to be read or, with the
+    /// picture models installed, for their pictures to be found.
+    func framesAwaiting(since date: Date) async -> Int {
+        guard let waiting = try? await library.framesAwaiting(since: date) else { return 0 }
+        return max(waiting.text, pictureIndexer == nil ? 0 : waiting.pictures)
+    }
+
     /// Has the pictures of frames found with installed models from now on, or no longer
     /// when `encoder` is `nil`.
     func setPictureEncoder(_ encoder: PictureEncoder?) async {
         let previous = pictureIndexer
         pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0) }
+        // A raise in force holds for the new indexer too.
+        if let raisedSince, let pictureIndexer { Task { await pictureIndexer.raise(since: raisedSince) } }
         await pipeline.setPictureIndexer(pictureIndexer)
         previous?.giveUpWaitingFrames()
         await previous?.drain()

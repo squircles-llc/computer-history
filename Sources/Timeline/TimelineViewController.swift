@@ -58,7 +58,8 @@ final class TimelineViewController: NSViewController {
     private let zoomControl = TimelineZoomControl(range: -4...5, value: 3)
     private lazy var searchPanel = SearchPanelView(
         library: services.library, imageProvider: services.imageProvider,
-        semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, searchModel: services.searchModel
+        semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, searchModel: services.searchModel,
+        recentIndexing: services.recentIndexing
     )
 
     private var layout = TimelineLayout()
@@ -990,12 +991,13 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Stops what the overlay does only for someone looking at it: reading the text of the
-    /// picture, playing, and the popovers. A popover's window does not go away with the window it
+    /// picture, the search's raise of the newest frames, playing, and the popovers. A popover's window does not go away with the window it
     /// points into, so the overlay closes its popovers when it closes.
     /// - Parameter animated: Whether the popovers fade, as when the user closes the overlay;
     ///   not when the app quits, where nothing may be left of them when the app's windows are closed.
     func willClose(animated: Bool) {
         frameView.stopAnalysis()
+        searchPanel.willClose()
         // A recording does not play on with nobody looking, nor start by itself at the next opening.
         setPlaying(false)
         for place in [infoPopover, datePopover] + searchPanel.popoverPlaces {

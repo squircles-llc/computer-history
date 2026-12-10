@@ -42,6 +42,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let semanticIndex: SemanticIndex
     private let pictureSearch: PictureSearch
     private let searchModel: ModelStore
+    private let recentIndexing: RecentIndexing
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
     private let modelButton = NSButton(title: "Search Model", target: nil, action: nil)
@@ -59,7 +60,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let emptyLabel = NSTextField(labelWithString: "No results")
     /// Spins from the moment the query changes until the results shown are final.
     private let searchIndicator = NSProgressIndicator()
-    /// Shown along the panel's bottom edge while the index of words lacks passages.
+    /// Shown along the panel's bottom edge while a search is answered without part of what
+    /// was recorded: the index of words lacks passages, or frames of the last minutes wait.
     private let indexingRow = NSStackView()
     private let indexingProgress = NSProgressIndicator()
     private var indexingTask: Task<Void, Never>?
@@ -94,13 +96,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     init(
         library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
-        searchModel: ModelStore
+        searchModel: ModelStore, recentIndexing: RecentIndexing
     ) {
         self.library = library
         self.imageProvider = imageProvider
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
         self.searchModel = searchModel
+        self.recentIndexing = recentIndexing
         super.init(frame: NSRect(origin: .zero, size: Self.compactSize))
         // The glass resizes by taking a new frame on every step of an animation, not by
         // having its layer animated. The panel must change the same way, or the two run on
@@ -368,6 +371,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Hides the panel by shrinking it into `destinationFrame`, the frame of the search
     /// button, then calls `completion` so the button can take its place.
     func collapse(to destinationFrame: NSRect, completion: @escaping () -> Void) {
+        recentIndexing.end()
         let generation = beginTransition()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             isTransitioning = false
@@ -467,6 +471,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
         Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexRecent() }
         Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
+        // The frames of the last minutes that wait are done now, not when the Mac is idle.
+        if !isHidden { recentIndexing.begin() }
+    }
+
+    /// The overlay closes: what the panel has done only while it is open ends.
+    func willClose() {
+        recentIndexing.end()
     }
 
     /// Runs the current query again, after something it may match has changed.
@@ -581,6 +592,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask = Task {
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
+            // What is indexed while the search runs may be missing from its answer.
+            let lacksRecentFrames = !query.isEmpty && recentIndexing.isLacking
             let signpost = Self.signposter.beginInterval("Search")
             defer { Self.signposter.endInterval("Search", signpost) }
             // A search that failed is not a search that found nothing, and must not read as one.
@@ -596,7 +609,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             setSearching(false)
             emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"
             emptyLabel.isHidden = !results.isEmpty || query.isEmpty
-            followIndexing()
+            followIndexing(wasIncomplete: lacksRecentFrames)
         }
     }
 
@@ -673,29 +686,39 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
     }
 
-    /// Shows how far the index of words has come while a search is answered without part
-    /// of the passages, and runs the query again once the index holds them all.
-    private func followIndexing() {
+    /// Shows how far indexing has come while a search is answered without part of what was
+    /// recorded, and runs the query again once nothing is lacking.
+    /// - Parameter wasIncomplete: Whether the search just answered began while part was lacking.
+    private func followIndexing(wasIncomplete: Bool) {
         indexingTask?.cancel()
         indexingTask = Task {
-            var wasIncomplete = false
+            var wasIncomplete = wasIncomplete
             while !Task.isCancelled {
-                let progress = query.isEmpty ? nil : await library.wordIndexProgress()
+                let fraction = query.isEmpty ? nil : await indexingFraction()
                 guard !Task.isCancelled else { return }
-                showIndexing(progress)
-                guard progress != nil else { break }
+                showIndexing(fraction)
+                guard fraction != nil else { break }
                 wasIncomplete = true
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            if wasIncomplete, !Task.isCancelled { queryDidChange(debounced: false) }
+            if wasIncomplete, !Task.isCancelled, !query.isEmpty { queryDidChange(debounced: false) }
         }
     }
 
-    func showIndexing(_ progress: WordIndex.Progress?) {
-        let isShown = progress != nil
-        if let progress {
-            indexingProgress.doubleValue = progress.totalCount > 0 ? Double(progress.addedCount) / Double(progress.totalCount) : 0
+    /// How far the indexing has come that searches are answered without: the index of words
+    /// while it lacks passages, or else the frames of the last minutes while they wait.
+    /// `nil` when searches lack nothing of the two.
+    private func indexingFraction() async -> Double? {
+        if let words = await library.wordIndexProgress() {
+            return words.totalCount > 0 ? Double(words.addedCount) / Double(words.totalCount) : 0
         }
+        return await recentIndexing.progress()
+    }
+
+    /// Shows the indexing row with its bar at `fraction`, or hides it when `nil`.
+    func showIndexing(_ fraction: Double?) {
+        let isShown = fraction != nil
+        if let fraction { indexingProgress.doubleValue = fraction }
         guard indexingRow.isHidden == isShown else { return }
         indexingRow.isHidden = !isShown
         // Deactivated first, so that the two are never both in force.

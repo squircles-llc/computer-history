@@ -5,9 +5,9 @@ import Testing
 @Suite(.temporaryFolder) @MainActor struct SearchPanelLayoutTests {
     /// A search panel inside a window that is never shown. Auto Layout only resolves
     /// fully for views that are in a window.
-    private func makePanel() throws -> (SearchPanelView, NSWindow) {
+    private func makePanel() async throws -> (SearchPanelView, NSWindow) {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
-        return try makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil)
+        return try await makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil)
     }
 
     /// Takes the window's views out, then closes it. AppKit keeps a closed window that held
@@ -21,13 +21,15 @@ import Testing
         window.close()
     }
 
-    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?) throws -> (SearchPanelView, NSWindow) {
-        let location = library.location
-        let index = SemanticIndex(library: library)
+    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?) async throws -> (SearchPanelView, NSWindow) {
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
         let panel = SearchPanelView(
-            library: library, imageProvider: FrameImageProvider(location: location),
-            semanticIndex: index, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
-            searchModel: ModelStore(package: EmbeddingModel.standard.package, location: location, onInstalled: { _ in }, onDeleted: {})
+            library: library, imageProvider: services.imageProvider,
+            semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
+            searchModel: services.searchModel, recentIndexing: services.recentIndexing
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
@@ -41,8 +43,8 @@ import Testing
 
     /// Dragged near its home position (centered, top edge at 78% of the height), the panel
     /// sits on the guide lines, which are shown for as long as the drag lasts.
-    @Test func aDraggedPanelSnapsToItsGuideLines() throws {
-        let (panel, window) = try makePanel()
+    @Test func aDraggedPanelSnapsToItsGuideLines() async throws {
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         func event(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws -> NSEvent {
             try #require(NSEvent.mouseEvent(
@@ -80,7 +82,7 @@ import Testing
     /// Reopening the overlay while the panel is still shrinking into the search button must
     /// show the panel whole, and the abandoned transition must not hide it afterwards.
     @Test(.timeLimit(.minutes(1))) func showingAtRestAbandonsATransitionInProgress() async throws {
-        let (panel, window) = try makePanel()
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         let restingSize = panel.frame.size
         #expect(restingSize.width == 340 && restingSize.height > 80)
@@ -119,7 +121,7 @@ import Testing
     /// frame still steps to its end over the animation's duration; how the display draws
     /// the steps is in the UI tests.)
     @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
-        let (panel, window) = try makePanel()
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         let resting = panel.frame
         let button = NSRect(x: 16, y: 80, width: 90, height: 24)
@@ -153,7 +155,7 @@ import Testing
     /// A change of filter resizes the panel about its top edge and its centre, with its
     /// glass at its size. (The steps between, as the display draws them, are in the UI tests.)
     @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func thePanelAndItsGlassResizeAsOne() async throws {
-        let (panel, window) = try makePanel()
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         let compact = panel.frame
         let glass = try #require(panel.subviews.first)
@@ -173,8 +175,8 @@ import Testing
 
     /// The collapse symbol's drawn shape is as far from the panel's top edge as from its
     /// right edge. Measured on rendered pixels, since a symbol's frame includes padding.
-    @Test func collapseSymbolIsEquallyFarFromTopAndRight() throws {
-        let (panel, window) = try makePanel()
+    @Test func collapseSymbolIsEquallyFarFromTopAndRight() async throws {
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
@@ -209,8 +211,8 @@ import Testing
 
     /// The filter buttons keep the same distance from the panel's left edge as from its
     /// bottom edge while the panel is compact.
-    @Test func filterButtonsHaveEqualLeftAndBottomPadding() throws {
-        let (panel, window) = try makePanel()
+    @Test func filterButtonsHaveEqualLeftAndBottomPadding() async throws {
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
@@ -230,7 +232,7 @@ import Testing
     /// so and the results end above it. An image goes to the preview folder when one is
     /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
     @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theIndexingLineStandsBelowTheResults() async throws {
-        let (panel, window) = try makePanel()
+        let (panel, window) = try await makePanel()
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
@@ -243,7 +245,7 @@ import Testing
 
         panel.showAtRest()
         #expect(panel.frame.width == 900)
-        panel.showIndexing(WordIndex.Progress(addedCount: 40, totalCount: 100))
+        panel.showIndexing(0.4)
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(!bar.isHiddenOrHasHiddenAncestor)
         #expect(bar.doubleValue == 0.4)
@@ -294,7 +296,7 @@ import Testing
         }
         try await record(1, "budget for the trip and other plans", width: 0.5)
         try await record(2, "budget", width: 0.1)
-        let (panel, window) = try makePanel(library: library, pictureEncoder: nil)
+        let (panel, window) = try await makePanel(library: library, pictureEncoder: nil)
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
@@ -425,7 +427,7 @@ import Testing
         _ = await writer.finish()
         try await library.sealChunk(id: 1, frameCount: screens.count, byteCount: 0)
 
-        let (panel, window) = try makePanel(library: library, pictureEncoder: encoder)
+        let (panel, window) = try await makePanel(library: library, pictureEncoder: encoder)
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })

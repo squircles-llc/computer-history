@@ -50,12 +50,15 @@ import Testing
     }
 
     /// The search panel's popovers are shown through places of their own; it keeps no popover.
-    @Test func theSearchPanelKeepsNoPopover() throws {
+    @Test func theSearchPanelKeepsNoPopover() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "PopoverPlaceTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
         let panel = SearchPanelView(
-            library: library, imageProvider: FrameImageProvider(location: library.location),
-            semanticIndex: SemanticIndex(library: library), pictureSearch: PictureSearch(library: library, encoder: nil),
-            searchModel: ModelStore(package: EmbeddingModel.standard.package, location: library.location, onInstalled: { _ in }, onDeleted: {})
+            library: library, imageProvider: services.imageProvider, semanticIndex: services.semanticIndex,
+            pictureSearch: services.pictureSearch, searchModel: services.searchModel, recentIndexing: services.recentIndexing
         )
         let stored = Mirror(reflecting: panel).children.map(\.value)
         #expect(!stored.contains { $0 is NSPopover })
