@@ -33,6 +33,8 @@ nonisolated struct AgentProtocol: Sendable {
     static let statelessVersions = ["2026-07-28"]
     /// The versions that open with a handshake, newest first.
     static let handshakeVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    /// Every version served, newest first: what `server/discover` and an unsupported version's error name.
+    static let supportedVersions = statelessVersions + handshakeVersions
     /// The only version whose messages may come in batches: 2025-06-18 took batches out of the protocol.
     static let batchVersion = "2025-03-26"
     /// The first version whose schema lets an error leave out an `id` it could not read;
@@ -43,6 +45,18 @@ nonisolated struct AgentProtocol: Sendable {
     private static let versionKey = "io.modelcontextprotocol/protocolVersion"
     private static let capabilitiesKey = "io.modelcontextprotocol/clientCapabilities"
     private static let serverInfoKey = "io.modelcontextprotocol/serverInfo"
+
+    /// How long a client may keep each result that 2026-07-28 makes cacheable (`ttlMs`, in
+    /// milliseconds), and whether a cache may share it with others (`cacheScope`).
+    private static let cacheHints: [String: (ttlMs: Int64, scope: String)] = [
+        // The instructions name this Mac's time zone and the time of the first recording,
+        // which change without notice; asking again costs one message on a local socket.
+        "server/discover": (0, "private"),
+        // The tools are the same for every user and change only with a new build of the app,
+        // and a new build ends every connection when the app quits. An hour bounds how long
+        // a client that keeps its cache across connections uses the list of an older build.
+        "tools/list": (3_600_000, "public"),
+    ]
 
     /// JSON-RPC's and the protocol's error codes.
     enum ErrorCode: Int64 {
@@ -139,7 +153,7 @@ nonisolated struct AgentProtocol: Sendable {
         if Self.isStateless(message), let version = meta?[Self.versionKey] {
             guard let version = version.string, Self.statelessVersions.contains(version) else {
                 return Self.error(id: id, .unsupportedVersion, "Unsupported protocol version", data: [
-                    "supported": .array(Self.statelessVersions.map(JSONValue.string)), "requested": version,
+                    "supported": .array(Self.supportedVersions.map(JSONValue.string)), "requested": version,
                 ])
             }
             guard meta?[Self.capabilitiesKey]?.object != nil else {
@@ -165,9 +179,11 @@ nonisolated struct AgentProtocol: Sendable {
         return await answer(message.method, message.params, id: id, stateless: false)
     }
 
-    /// Whether a request is of 2026-07-28's era: it names a version in `_meta`.
+    /// Whether a request is of 2026-07-28's era: it names a version in `_meta`, and not one
+    /// of the handshake's era.
     private static func isStateless(_ message: AgentMessage) -> Bool {
-        message.params?["_meta"]?[versionKey] != nil
+        guard let version = message.params?["_meta"]?[versionKey] else { return false }
+        return !handshakeVersions.contains(version.string ?? "")
     }
 
     /// Settles a connection's version from its `initialize` request: the version asked for
@@ -185,11 +201,12 @@ nonisolated struct AgentProtocol: Sendable {
         switch method {
         case "server/discover" where stateless:
             result = [
-                "supportedVersions": .array(Self.statelessVersions.map(JSONValue.string)),
+                "supportedVersions": .array(Self.supportedVersions.map(JSONValue.string)),
                 "capabilities": ["tools": [:]],
                 "instructions": .string(await tools.instructions()),
             ]
-        case "ping":
+        // 2026-07-28 took `ping` out of the protocol; the versions with a handshake keep it.
+        case "ping" where !stateless:
             result = [:]
         case "tools/list":
             result = ["tools": .array(AgentTools.definitions)]
@@ -207,6 +224,10 @@ nonisolated struct AgentProtocol: Sendable {
         if stateless {
             result["resultType"] = "complete"
             result["_meta"] = [Self.serverInfoKey: serverInfo]
+            if let hint = Self.cacheHints[method] {
+                result["ttlMs"] = .integer(hint.ttlMs)
+                result["cacheScope"] = .string(hint.scope)
+            }
         }
         return Self.result(id: id, .object(result))
     }

@@ -203,7 +203,7 @@ struct AgentAccessTests {
         let handler = AgentProtocol(tools: tools(library, location))
 
         let discovery = try await reply(handler, request("server/discover"))
-        #expect(discovery["result"]?["supportedVersions"] == ["2026-07-28"])
+        #expect(discovery["result"]?["supportedVersions"] == ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
         #expect(discovery["result"]?["resultType"] == "complete")
         #expect(discovery["result"]?["capabilities"]?["tools"] != nil)
         #expect(discovery["result"]?["_meta"]?["io.modelcontextprotocol/serverInfo"]?["name"]?.string != nil)
@@ -215,7 +215,7 @@ struct AgentAccessTests {
 
         let unsupported = try await reply(handler, request("tools/list", params: [:], version: "1900-01-01"))
         #expect(unsupported["error"]?["code"] == -32022)
-        #expect(unsupported["error"]?["data"]?["supported"] == ["2026-07-28"])
+        #expect(unsupported["error"]?["data"]?["supported"] == ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
         #expect(unsupported["error"]?["data"]?["requested"] == "1900-01-01")
 
         let noCapabilities = AgentMessage(id: 3, method: "tools/list", params: ["_meta": ["io.modelcontextprotocol/protocolVersion": "2026-07-28"]])
@@ -224,6 +224,44 @@ struct AgentAccessTests {
         #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == -32602)
         // A notification is not answered.
         #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession()) == nil)
+        // A version of the handshake's era named in _meta needs the handshake.
+        #expect(try await reply(handler, request("tools/list", version: "2025-11-25"))["error"]?["code"] == -32602)
+    }
+
+    /// The results that 2026-07-28 makes cacheable say how long a client may keep them and
+    /// whether a cache may share them: the discovery's instructions name this Mac's time zone
+    /// and first recording, the tools are the same for every user.
+    @Test(.timeLimit(.minutes(1))) func cacheableResultsSayHowLongToKeepThem() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+
+        let discovery = try await reply(handler, request("server/discover"))
+        #expect(discovery["result"]?["ttlMs"] == 0)
+        #expect(discovery["result"]?["cacheScope"] == "private")
+        let list = try await reply(handler, request("tools/list"))
+        #expect(list["result"]?["ttlMs"] == 3_600_000)
+        #expect(list["result"]?["cacheScope"] == "public")
+        let call = try await reply(handler, request("tools/call", params: ["name": "apps"]))
+        #expect(call["result"]?["ttlMs"] == nil)
+        #expect(call["result"]?["cacheScope"] == nil)
+
+        // The versions with a handshake have no cache hints.
+        let session = AgentSession()
+        _ = try await reply(handler, request("initialize", params: ["protocolVersion": "2025-11-25"], version: nil), in: session)
+        let earlierList = try await reply(handler, request("tools/list", version: nil), in: session)
+        #expect(earlierList["result"]?["ttlMs"] == nil)
+        #expect(earlierList["result"]?["cacheScope"] == nil)
+    }
+
+    /// 2026-07-28 has no `ping`; the versions with a handshake do.
+    @Test(.timeLimit(.minutes(1))) func pingIsAnsweredOnlyAfterAHandshake() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+        #expect(try await reply(handler, request("ping"))["error"]?["code"] == -32601)
+
+        let session = AgentSession()
+        _ = try await reply(handler, request("initialize", params: ["protocolVersion": "2025-06-18"], version: nil), in: session)
+        #expect(try await reply(handler, request("ping", version: nil), in: session)["result"] == [:])
     }
 
     /// What a line holds for a connection, as JSON: each answer ready without work, and for
