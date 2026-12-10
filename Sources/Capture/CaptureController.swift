@@ -224,6 +224,7 @@ final class CaptureController {
             logger.error("Could not start capture: \(error.localizedDescription)")
             isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
+            permissions.check()
             state = permissions.isGranted(.screenRecording) ? .failed : .needsPermission
             // A display that gave no image may give one later; nothing else would ask again.
             if state == .failed { restart(after: Self.retryDelay) }

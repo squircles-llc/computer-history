@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 
 /// How the app asks the system about a permission, and has the system ask the user for
@@ -13,11 +14,14 @@ struct PermissionSystem {
     var askForMicrophone: () async -> Void
     /// Asks for a permission not given, or shows the list in System Settings where it is given.
     var request: (Permission) -> Void
+    /// Whether System Settings runs, where the user gives and takes away permissions.
+    var isSettingsOpen: () -> Bool
 
     static let real = PermissionSystem(
         state: \.state,
         askForScreenRecording: { CGRequestScreenCaptureAccess() },
         askForMicrophone: { await Permission.askForMicrophone() },
-        request: { $0.request() }
+        request: { $0.request() },
+        isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
     )
 }

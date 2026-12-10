@@ -34,7 +34,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
         var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio]
-        let monitor = PermissionMonitor(system: .test { granted.contains($0) })
+        let monitor = PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }
         let count = Count()
@@ -55,6 +55,48 @@ import Testing
         monitor.check()
         #expect(announcements == 2)
         #expect(monitor.missing == Set(Permission.allCases))
+    }
+
+    /// Asking costs the system's permission service time, so only the monitor asks, when the
+    /// answer can have changed, and the rest of the app reads what it last heard.
+    @Test(.timeLimit(.minutes(1))) func theSystemIsAskedOnlyByTheMonitorAndOftenOnlyWhileSystemSettingsRun() async {
+        var askCount = 0
+        var areSettingsOpen = false
+        var granted = Set(Permission.allCases)
+        var system = PermissionSystem.test { granted.contains($0) }
+        let state = system.state
+        system.state = {
+            askCount += 1
+            return state($0)
+        }
+        system.isSettingsOpen = { areSettingsOpen }
+        let workspace = NotificationCenter()
+        let monitor = PermissionMonitor(system: system, workspace: workspace)
+        #expect(askCount == Permission.allCases.count)
+        #expect(monitor.checkInterval == PermissionMonitor.interval)
+
+        // What was heard is read without asking, on the main actor and off it.
+        granted.remove(.accessibility)
+        #expect(monitor.isGranted(.accessibility) && monitor.state(of: .microphone) == .allowed)
+        let states = monitor.states
+        #expect(await Task.detached { states.isGranted(.accessibility) }.value)
+        #expect(askCount == Permission.allCases.count)
+
+        // Another app launches: nothing is asked. System Settings launches: asked at once, and often from then on.
+        workspace.post(name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        #expect(askCount == Permission.allCases.count)
+        areSettingsOpen = true
+        workspace.post(name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        #expect(askCount == 2 * Permission.allCases.count)
+        #expect(monitor.checkInterval == PermissionMonitor.intervalWhileSettingsAreOpen)
+        #expect(monitor.missing == [.accessibility] && states.isGranted(.accessibility) == false)
+
+        // It quits: what was changed last is asked about, and the timer slows again.
+        granted.insert(.accessibility)
+        areSettingsOpen = false
+        workspace.post(name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        #expect(monitor.missing.isEmpty)
+        #expect(monitor.checkInterval == PermissionMonitor.interval)
     }
 
     @Test(.timeLimit(.minutes(1))) func thePaneSaysWhatIsAllowed() async throws {

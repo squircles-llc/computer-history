@@ -10,7 +10,7 @@ nonisolated struct PermissionStateSource: StateSource {
         let reason = "permissionMissing"
     }
 
-    /// Whether a permission is given now.
+    /// Whether a permission is given, as the monitor last asked.
     let isGranted: @Sendable (Permission) -> Bool
     let kinds: Set<String> = [SpanRecord.unavailableKind]
 

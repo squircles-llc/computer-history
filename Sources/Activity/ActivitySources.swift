@@ -20,7 +20,7 @@ struct ActivitySources {
             ),
             windows: WindowStateSource(),
             others: [
-                WindowContentSource { try? await library.store($0) }, PermissionStateSource(isGranted: \.isGranted), SelectionStateSource(), InputIdleSource(),
+                WindowContentSource { try? await library.store($0) }, SelectionStateSource(), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
             input: InputEventMonitor(), inputContext: .real

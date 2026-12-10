@@ -54,7 +54,9 @@ final class ActivityController {
         windows = sources.windows
         recorder = ActivityRecorder(
             library: library,
-            sources: [session, windows] + sources.others + [SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState)],
+            sources: [session, windows] + sources.others + [
+                PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
+            ],
             displaysAreAsleep: displaysAreAsleep
         )
         input = InputEventRecorder(log: recorder, context: sources.inputContext)

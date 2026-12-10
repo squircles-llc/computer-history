@@ -6,7 +6,7 @@ extension PermissionSystem {
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool) -> PermissionSystem {
         PermissionSystem(
             state: { isGranted($0) ? .allowed : .refused }, askForScreenRecording: { isGranted(.screenRecording) },
-            askForMicrophone: {}, request: { _ in }
+            askForMicrophone: {}, request: { _ in }, isSettingsOpen: { false }
         )
     }
 }

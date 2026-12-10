@@ -28,7 +28,7 @@ final class AppServices {
     ///   None of them is reached any other way.
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) {
         self.preferences = preferences
-        let permissions = PermissionMonitor(system: system.permissions)
+        let permissions = PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
         self.permissions = permissions
         self.library = library
         siteIcons = system.siteIcons(library)
