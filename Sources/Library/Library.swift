@@ -1750,9 +1750,9 @@ actor Library {
                 try database.run(
                     """
                     INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
-                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.track.rawValue,
+                    SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.resolution, heard.track.rawValue,
                     StateReading.encoded(value), source, UUID()
                 )
             }

@@ -22,6 +22,9 @@ nonisolated struct HeardSpeech: Sendable, Equatable {
     let startDate: Date
     let endDate: Date
     let text: String
+    /// How far, in seconds, the true start and end may lie from the stored ones: zero when
+    /// its words were timed, the length of its window when it is placed over the window.
+    var resolution: TimeInterval = 0
     /// The echo canceller that the sound it was transcribed from went through, if it did.
     var echoCanceller: String?
 }

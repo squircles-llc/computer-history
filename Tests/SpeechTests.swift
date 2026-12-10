@@ -220,15 +220,17 @@ import os
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
         let placed = spans.map {
-            ($0.identifier ?? "", $0.startDate.timeIntervalSince(start), ($0.endDate ?? start).timeIntervalSince(start))
+            ($0.identifier ?? "", $0.startDate.timeIntervalSince(start), ($0.endDate ?? start).timeIntervalSince(start), $0.resolution)
         }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+        // A sentence placed at its words is exact; one placed over its window is as approximate
+        // as the window is long.
         let expected = [
-            (SoundTrack.microphone.rawValue, 0.2, 1.8), (SoundTrack.microphone.rawValue, 3.1, 3.9), (SoundTrack.system.rawValue, 0, 2),
+            (SoundTrack.microphone.rawValue, 0.2, 1.8, 0.0), (SoundTrack.microphone.rawValue, 3.1, 3.9, 0), (SoundTrack.system.rawValue, 0, 2, 2),
         ].sorted { ($0.0, $0.1) < ($1.0, $1.1) }
         #expect(placed.count == expected.count)
         for (span, wanted) in zip(placed, expected) {
             #expect(span.0 == wanted.0)
-            #expect(abs(span.1 - wanted.1) < 0.01 && abs(span.2 - wanted.2) < 0.01)
+            #expect(abs(span.1 - wanted.1) < 0.01 && abs(span.2 - wanted.2) < 0.01 && abs(span.3 - wanted.3) < 0.01)
         }
     }
 

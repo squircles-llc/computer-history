@@ -331,7 +331,7 @@ actor SpeechIndexer {
         let rate = Double(SoundTrack.sampleRate)
         let windowStart = Double(window.range.lowerBound) / rate
         // A sentence none of whose words was timed is placed over its whole window, the most
-        // that is known of when it was said.
+        // that is known of when it was said, and says so by its resolution.
         let windowTime = 0...(Double(window.range.count) / rate)
         return transcript.sentences.map { sentence in
             let time = sentence.time ?? windowTime
@@ -340,7 +340,8 @@ actor SpeechIndexer {
             let samples = Int(start * rate)..<max(Int(start * rate) + 1, Int((end * rate).rounded(.up)))
             return HeardSpeech(
                 track: window.track, startDate: startDate.addingTimeInterval(start), endDate: startDate.addingTimeInterval(end),
-                text: sentence.text, echoCanceller: window.cleaned.contains { $0.overlaps(samples) } ? canceller : nil
+                text: sentence.text, resolution: sentence.time == nil ? windowTime.upperBound : 0,
+                echoCanceller: window.cleaned.contains { $0.overlaps(samples) } ? canceller : nil
             )
         }
     }
