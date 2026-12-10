@@ -130,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .cancel: return .terminateCancel
             }
         }
+        // The app's windows are closed by the system as it exits; the overlay is closed first,
+        // with its popovers, whose windows only the popovers may close.
+        timelineWindowController.close(animated: false)
         // The open movie and sound files are finished and the open spans are ended before exiting,
         // so nothing recorded is lost. Then the frame an indexer has in work is let finish.
         // Everything else that waits is given up, and the whole of it has a time limit:

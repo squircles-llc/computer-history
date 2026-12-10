@@ -131,9 +131,12 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
-    func close() {
+    /// - Parameter animated: Whether the overlay fades out; not when the app quits.
+    func close(animated: Bool = true) {
         guard panel.isVisible else { return }
         closeInstant = .now
+        viewController.closePopovers(animated: animated)
+        guard animated else { return panel.orderOut(nil) }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             panel.animator().alphaValue = 0

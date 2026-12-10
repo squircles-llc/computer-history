@@ -814,6 +814,19 @@ final class TimelineViewController: NSViewController {
         onOpenSettings?()
     }
 
+    /// Closes every popover the overlay shows. A popover's window belongs to the popover,
+    /// not to the app: it is closed only through its popover, and it does not go away with
+    /// the window it points into, so the overlay closes its popovers when it closes.
+    /// - Parameter animated: Whether they fade, as when the user closes the overlay; not when
+    ///   the app quits, where nothing may be left of them when the app's windows are closed.
+    func closePopovers(animated: Bool) {
+        for popover in [infoPopover, datePopover] + searchPanel.popovers where popover.isShown {
+            popover.animates = animated
+            popover.close()
+            popover.animates = true
+        }
+    }
+
     // MARK: Moment info
 
     /// Shows everything recorded about the moment under the playhead, in a popover.

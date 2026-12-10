@@ -50,6 +50,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let content = NSView()
     private let appsButton = NSButton(title: "Apps", target: nil, action: nil)
     private let appFilterPopover = NSPopover()
+    /// The popovers the panel shows, for the overlay to close with itself.
+    var popovers: [NSPopover] { [modelPopover, appFilterPopover] }
     private let starredButton = NSButton(title: "Starred", target: nil, action: nil)
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()

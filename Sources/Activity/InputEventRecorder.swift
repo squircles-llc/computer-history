@@ -34,7 +34,7 @@ actor InputEventRecorder {
     private struct ClickValue: Encodable {
         let button: InputEvent.MouseButton
         let clickCount: Int
-        let modifiers: String?
+        let modifiers: [InputEvent.Modifier]?
         let x: Double
         let y: Double
         let target: Element?
@@ -48,8 +48,12 @@ actor InputEventRecorder {
         let toY: Double
     }
 
+    /// A key pressed: the key and the modifiers by their identifiers, and how the system's
+    /// menus would show them.
     private struct KeyPressValue: Encodable {
         let keys: String
+        let keyCode: UInt16
+        let modifiers: [InputEvent.Modifier]?
     }
 
     private struct TypedTextValue: Encodable {
@@ -63,6 +67,13 @@ actor InputEventRecorder {
         let types: [String]
         let text: String?
         let isTruncated: Bool?
+        /// The files copied, each by its path beside its name.
+        let files: [File]?
+
+        struct File: Encodable {
+            let path: String
+            let name: String
+        }
     }
 
     private struct Typing {
@@ -125,16 +136,17 @@ actor InputEventRecorder {
                 value: DragValue(button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y),
                 bundleID: await frontBundleID(), at: date
             )
-        case .keyDown(let characters, let name, let keyCode, let modifiers, let isCommand, let isRepeat):
-            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isCommand: isCommand, isRepeat: isRepeat, at: date)
-        case .clipboard(let types, let text):
+        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
+            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, at: date)
+        case .clipboard(let types, let text, let files):
             guard recordsClipboard else { return }
             let redacted = text.map(SecretRedactor.redact)
             let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength
             log.record(
                 event: Self.clipboardKind, identifier: nil,
                 value: ClipboardValue(
-                    types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil
+                    types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
+                    files: files.isEmpty ? nil : files.map { ClipboardValue.File(path: $0.path(percentEncoded: false), name: $0.lastPathComponent) }
                 ),
                 bundleID: await frontBundleID(), at: date
             )
@@ -159,23 +171,22 @@ actor InputEventRecorder {
     }
 
     private func keyDown(
-        characters: String, name: String, keyCode: UInt16, modifiers: String, isCommand: Bool, isRepeat: Bool, at date: Date
+        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, at date: Date
     ) async {
         let scalar = characters.unicodeScalars.first
         let isDelete = keyCode == UInt16(kVK_Delete)
         // Keys that do something rather than type: with Command or Control held, and
         // Return, Tab and Escape.
-        let named: String? = switch Int(keyCode) {
-        case kVK_Return, kVK_ANSI_KeypadEnter: "↩"
-        case kVK_Tab: "⇥"
-        case kVK_Escape: "⎋"
-        default: nil
-        }
-        if isCommand || named != nil {
+        let isCommand = modifiers.contains(.command) || modifiers.contains(.control)
+        if isCommand || [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape].contains(Int(keyCode)) {
             await finishTyping()
             guard !isRepeat else { return }
             log.record(
-                event: Self.keyPressKind, identifier: nil, value: KeyPressValue(keys: modifiers + (named ?? name)),
+                event: Self.keyPressKind, identifier: nil,
+                value: KeyPressValue(
+                    keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
+                    keyCode: keyCode, modifiers: modifiers.isEmpty ? nil : modifiers
+                ),
                 bundleID: await frontBundleID(), at: date
             )
             return

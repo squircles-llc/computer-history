@@ -33,11 +33,8 @@ import Testing
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    private func key(_ characters: String, code: Int = kVK_ANSI_A, modifiers: String = "", isCommand: Bool = false) -> InputEvent {
-        .keyDown(
-            characters: characters, name: characters.uppercased(), keyCode: UInt16(code), modifiers: modifiers,
-            isCommand: isCommand, isRepeat: false
-        )
+    private func key(_ characters: String, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = []) -> InputEvent {
+        .keyDown(characters: characters, name: characters, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false)
     }
 
     private func type(_ text: String, into input: InputEventRecorder, from offset: TimeInterval = 0) async {
@@ -65,7 +62,7 @@ import Testing
         await log.input.handle(key("\u{7F}", code: kVK_Delete), at: start.addingTimeInterval(1))
         await type("lo", into: log.input, from: 1.1)
         // A command ends the typing and is an event of its own.
-        await log.input.handle(key("s", code: kVK_ANSI_S, modifiers: "⌘", isCommand: true), at: start.addingTimeInterval(2))
+        await log.input.handle(key("s", code: kVK_ANSI_S, modifiers: [.command]), at: start.addingTimeInterval(2))
         await type("x", into: log.input, from: 3)
         await log.input.handle(key("\r", code: kVK_Return), at: start.addingTimeInterval(4))
 
@@ -74,16 +71,77 @@ import Testing
         #expect(try text(of: events[0]) == "hello")
         #expect(events[0].value.contains("\"deletedBefore\":1"))
         #expect(events[0].date == start)
-        #expect(events[1].value == #"{"keys":"⌘S"}"#)
+        #expect(events[1].value == #"{"keyCode":1,"keys":"⌘S","modifiers":["command"]}"#)
         #expect(try text(of: events[2]) == "x")
-        #expect(events[3].value == #"{"keys":"↩"}"#)
+        #expect(events[3].value == #"{"keyCode":36,"keys":"↩"}"#)
+    }
+
+    /// A key press keeps the key and the modifiers by their identifiers beside how the
+    /// system's menus show them.
+    @Test func aKeyPressIsNamedAsTheMenusNameIt() async throws {
+        let log = try await makeLog()
+        await log.input.handle(.keyDown(characters: "\u{F702}", name: "\u{F702}", keyCode: UInt16(kVK_LeftArrow), modifiers: [.command], isRepeat: false), at: start)
+        await log.input.handle(.keyDown(characters: "\u{7F}", name: "\u{7F}", keyCode: UInt16(kVK_Delete), modifiers: [.command], isRepeat: false), at: start)
+        await log.input.handle(.keyDown(characters: "", name: "\u{F704}", keyCode: UInt16(kVK_F1), modifiers: [.control, .shift], isRepeat: false), at: start)
+        await log.input.handle(.keyDown(characters: " ", name: " ", keyCode: UInt16(kVK_Space), modifiers: [.command], isRepeat: false), at: start)
+        let events = try await log.events()
+        #expect(events.map(\.value) == [
+            #"{"keyCode":123,"keys":"⌘←","modifiers":["command"]}"#,
+            #"{"keyCode":51,"keys":"⌘⌫","modifiers":["command"]}"#,
+            #"{"keyCode":122,"keys":"⌃⇧F1","modifiers":["control","shift"]}"#,
+            #"{"keyCode":49,"keys":"⌘␣","modifiers":["command"]}"#,
+        ])
+    }
+
+    /// Key presses and clicks stored before keys had names and modifiers had identifiers get
+    /// both when the library is opened.
+    @Test func keysStoredBeforeGetTheirNames() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)"))
+        _ = try Library(location: location)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
+            for value in [
+                "{\"keys\":\"⌘\u{F702}\"}", "{\"keys\":\"⌘\u{7F}\"}", "{\"keys\":\"⇧⌘\u{F70E}\"}", "{\"keys\":\"⌘ \"}", "{\"keys\":\"⌘S\"}",
+            ] {
+                try database.run("INSERT INTO event (kind, deviceID, date, value, source) VALUES ('keyPress', 1, 0, ?, 'test')", value)
+            }
+            try database.run(#"INSERT INTO event (kind, deviceID, date, value, source) VALUES ('click', 1, 1, '{"button":"left","clickCount":1,"modifiers":"⌥⌘"}', 'test')"#)
+            try database.execute("PRAGMA user_version = 22")
+        }
+        let library = try Library(location: location)
+        let values = try await library.events(from: .distantPast, to: .distantFuture).map(\.value)
+        #expect(values == [
+            #"{"keys":"⌘←","modifiers":["command"]}"#,
+            #"{"keys":"⌘⌫","modifiers":["command"]}"#,
+            #"{"keys":"⇧⌘F11","modifiers":["shift","command"]}"#,
+            #"{"keys":"⌘␣","modifiers":["command"]}"#,
+            #"{"keys":"⌘S","modifiers":["command"]}"#,
+            #"{"button":"left","clickCount":1,"modifiers":["option","command"]}"#,
+        ])
+    }
+
+    /// A copy of files keeps each file's path beside its name; the description names the files,
+    /// or the kind of what was copied in the system's words, never a type identifier.
+    @Test @MainActor func aCopyIsDescribedInPlainWords() async throws {
+        let log = try await makeLog()
+        let files = [URL(filePath: "/Users/me/Report.pdf"), URL(filePath: "/Users/me/Notes.txt")]
+        await log.input.handle(.clipboard(types: ["public.file-url", "public.utf8-plain-text"], text: nil, files: files), at: start)
+        await log.input.handle(.clipboard(types: ["public.png"], text: nil, files: []), at: start.addingTimeInterval(1))
+        let events = try await log.events()
+        #expect(events[0].value.contains(#""files":[{"name":"Report.pdf","path":"/Users/me/Report.pdf"},{"name":"Notes.txt","path":"/Users/me/Notes.txt"}]"#))
+        let library = log.library
+        let description = MomentDescription(try await library.moment(at: start.addingTimeInterval(1)))
+        #expect(description.actions.map(\.text).contains("Copied “Report.pdf” and 1 more file"))
+        #expect(description.actions.map(\.text).contains("Copied a PNG image"))
+        #expect(!description.actions.contains { ($0.detail ?? "").contains("public.") || $0.text.contains("public.") })
     }
 
     @Test func secretsAreReplacedBeforeStoring() async throws {
         let log = try await makeLog()
         await type("card 4242 4242 4242 4242 ok", into: log.input)
         await log.input.finishTyping()
-        await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "token ghp_abcdefghijklmnopqrstuvwxyz0123456789"), at: start)
+        await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "token ghp_abcdefghijklmnopqrstuvwxyz0123456789", files: []), at: start)
         let events = try await log.events()
         #expect(try text(of: events[0]) == "card [redacted] ok")
         #expect(try text(of: events[1]) == "token [redacted]")
@@ -107,7 +165,7 @@ import Testing
         await log.input.configure(recordsTypedText: false, recordsClipboard: false)
         await type("unseen", into: log.input)
         await log.input.finishTyping()
-        await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "unseen"), at: start)
+        await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "unseen", files: []), at: start)
         #expect(try await log.events().isEmpty)
 
         // Nothing of an excluded app is stored, whatever the kind.
@@ -115,7 +173,7 @@ import Testing
         log.recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.secret"])
         await type("unseen", into: log.input)
         await log.input.finishTyping()
-        await log.input.handle(.mouseDown(button: .left, location: CGPoint(x: -5000, y: -5000), clickCount: 1, modifiers: ""), at: start)
+        await log.input.handle(.mouseDown(button: .left, location: CGPoint(x: -5000, y: -5000), clickCount: 1, modifiers: []), at: start)
         #expect(try await log.events().isEmpty)
     }
 
@@ -123,13 +181,13 @@ import Testing
         let log = try await makeLog()
         // Far outside any display, so that nothing is under the pointer.
         let origin = CGPoint(x: -5000, y: -5000)
-        await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: "⌥"), at: start)
+        await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: [.option]), at: start)
         await log.input.handle(.mouseUp(button: .left, location: CGPoint(x: -5000, y: -4998)), at: start.addingTimeInterval(0.1))
-        await log.input.handle(.mouseDown(button: .right, location: origin, clickCount: 1, modifiers: ""), at: start.addingTimeInterval(1))
+        await log.input.handle(.mouseDown(button: .right, location: origin, clickCount: 1, modifiers: []), at: start.addingTimeInterval(1))
         await log.input.handle(.mouseUp(button: .right, location: CGPoint(x: -4900, y: -5000)), at: start.addingTimeInterval(2))
         let events = try await log.events()
         #expect(events.map(\.kind) == ["click", "click", "drag"])
-        #expect(events[0].value.contains("\"modifiers\":\"⌥\"") && events[0].value.contains("\"button\":\"left\""))
+        #expect(events[0].value.contains("\"modifiers\":[\"option\"]") && events[0].value.contains("\"button\":\"left\""))
         #expect(events[2].value.contains("\"toX\":-4900"))
     }
 }

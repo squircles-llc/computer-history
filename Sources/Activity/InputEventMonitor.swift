@@ -65,7 +65,8 @@ final class InputEventMonitor {
         clipboardChangeCount = pasteboard.changeCount
         let types = (pasteboard.types ?? []).map(\.rawValue)
         guard Self.privateClipboardTypes.isDisjoint(with: types) else { return }
-        let input = InputEvent.clipboard(types: types, text: pasteboard.string(forType: .string))
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let input = InputEvent.clipboard(types: types, text: pasteboard.string(forType: .string), files: files)
         let date = Date()
         Task { await recorder.handle(input, at: date) }
     }
@@ -75,16 +76,14 @@ final class InputEventMonitor {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             return .mouseDown(
                 button: button(of: event), location: location(of: event), clickCount: event.clickCount,
-                modifiers: symbols(for: event.modifierFlags)
+                modifiers: modifiers(of: event.modifierFlags)
             )
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             return .mouseUp(button: button(of: event), location: location(of: event))
         case .keyDown:
-            let flags = event.modifierFlags
             return .keyDown(
-                characters: event.characters ?? "", name: (event.charactersIgnoringModifiers ?? "").uppercased(),
-                keyCode: event.keyCode, modifiers: symbols(for: flags),
-                isCommand: flags.contains(.command) || flags.contains(.control), isRepeat: event.isARepeat
+                characters: event.characters ?? "", name: event.charactersIgnoringModifiers ?? "",
+                keyCode: event.keyCode, modifiers: modifiers(of: event.modifierFlags), isRepeat: event.isARepeat
             )
         default:
             return nil
@@ -119,12 +118,8 @@ final class InputEventMonitor {
     }
 
     /// Modifier keys as the symbols menus use, in the order menus use.
-    private static func symbols(for flags: NSEvent.ModifierFlags) -> String {
-        var symbols = ""
-        if flags.contains(.control) { symbols += "⌃" }
-        if flags.contains(.option) { symbols += "⌥" }
-        if flags.contains(.shift) { symbols += "⇧" }
-        if flags.contains(.command) { symbols += "⌘" }
-        return symbols
+    private static func modifiers(of flags: NSEvent.ModifierFlags) -> [InputEvent.Modifier] {
+        let all: [(NSEvent.ModifierFlags, InputEvent.Modifier)] = [(.control, .control), (.option, .option), (.shift, .shift), (.command, .command)]
+        return all.filter { flags.contains($0.0) }.map(\.1)
     }
 }

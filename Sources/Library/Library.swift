@@ -390,6 +390,15 @@ actor Library {
         DROP INDEX frame_notRead;
         CREATE INDEX frame_awaitingText ON frame(textState, id) WHERE textState IN (0, 3);
         """,
+        // A key press names its key as the system's menus do: the arrows, delete keys, page
+        // and line keys and F1 to F20 were stored as the characters AppKit gives them, which
+        // no font draws, and a space as a space.
+        """
+        UPDATE event SET value = json_set(value, '$.keys', replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(json_extract(value, '$.keys'), char(63232), '↑'), char(63233), '↓'), char(63234), '←'), char(63235), '→'), char(63236), 'F1'), char(63237), 'F2'), char(63238), 'F3'), char(63239), 'F4'), char(63240), 'F5'), char(63241), 'F6'), char(63242), 'F7'), char(63243), 'F8'), char(63244), 'F9'), char(63245), 'F10'), char(63246), 'F11'), char(63247), 'F12'), char(63248), 'F13'), char(63249), 'F14'), char(63250), 'F15'), char(63251), 'F16'), char(63252), 'F17'), char(63253), 'F18'), char(63254), 'F19'), char(63255), 'F20'), char(63272), '⌦'), char(63273), '↖'), char(63275), '↘'), char(63276), '⇞'), char(63277), '⇟'), char(63289), '⌧'), char(127), '⌫'))
+        WHERE kind = 'keyPress';
+        UPDATE event SET value = json_set(value, '$.keys', substr(json_extract(value, '$.keys'), 1, length(json_extract(value, '$.keys')) - 1) || '␣')
+        WHERE kind = 'keyPress' AND substr(json_extract(value, '$.keys'), -1) = ' ';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -397,7 +406,9 @@ actor Library {
     private static let tableRebuilds: Set<Int> = [15]
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
-    private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [12: moveTextToReadings, 14: moveTitlesToWindowDescriptions]
+    private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [
+        12: moveTextToReadings, 14: moveTitlesToWindowDescriptions, 23: nameModifiersByIdentifier,
+    ]
 
     /// Work that takes stored data out of the database, by the schema version whose entry
     /// then drops it. It runs before the entry, and again from the start if the entry is not kept.
@@ -425,6 +436,30 @@ actor Library {
 
     /// How many vectors go to the store at a time when they leave the database.
     private static let vectorExportBatchSize = 4096
+
+    /// Gives key presses and clicks their modifier keys by identifier, as they are recorded
+    /// now, from the symbols they were stored as. The names are written out here, as they
+    /// were at this version.
+    private static func nameModifiersByIdentifier(_ database: SQLiteDatabase) throws {
+        let names: [(symbol: Character, name: String)] = [("⌃", "control"), ("⌥", "option"), ("⇧", "shift"), ("⌘", "command")]
+        func identifiers(_ symbols: Substring) -> [String] { names.filter { symbols.contains($0.symbol) }.map(\.name) }
+        let rows = try database.query("SELECT id, kind, value FROM event WHERE kind IN ('keyPress', 'click')") {
+            ($0.integer(0), $0.text(1), $0.text(2))
+        }
+        for (id, kind, value) in rows {
+            guard var object = try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any] else { continue }
+            if kind == "keyPress", let keys = object["keys"] as? String {
+                let held = identifiers(keys.prefix { character in names.contains { $0.symbol == character } })
+                if !held.isEmpty { object["modifiers"] = held }
+            } else if kind == "click", let symbols = object["modifiers"] as? String {
+                object["modifiers"] = identifiers(Substring(symbols))
+            } else {
+                continue
+            }
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+            try database.run("UPDATE event SET value = ? WHERE id = ?", String(decoding: data, as: UTF8.self), id)
+        }
+    }
 
     /// Moves recognized text and window text from the stores they had into readings.
     private static func moveTextToReadings(_ database: SQLiteDatabase) throws {

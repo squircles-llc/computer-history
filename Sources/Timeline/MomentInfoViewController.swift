@@ -296,14 +296,38 @@ final class MomentInfoViewController: NSViewController {
     private func makeTimeline() -> [NSView] {
         var rows: [NSView] = []
         var marked = false
+        // The moment is marked as Calendar marks the current time in a day: its time, and a
+        // line across the list that starts with a dot. It is not a control, so it is drawn in
+        // the quiet colours of text, never in the accent colour.
         func markMoment() {
             let label = NSTextField(labelWithString: "This Moment")
-            label.font = .systemFont(ofSize: Metrics.body.pointSize, weight: .medium)
-            label.textColor = .controlAccentColor
-            rows.append(MomentRow(
-                time: Self.timeLabel(details.momentTime, color: .controlAccentColor),
-                symbol: Self.symbolImage("smallcircle.filled.circle", color: .controlAccentColor), content: label, baseline: label
-            ))
+            label.font = .systemFont(ofSize: Metrics.small.pointSize, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            let line = NSBox()
+            line.boxType = .custom
+            line.borderWidth = 0
+            line.fillColor = .tertiaryLabelColor
+            let content = NSView()
+            for view in [label, line] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                content.addSubview(view)
+            }
+            let dot = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .tertiaryLabelColor)
+            let row = MomentRow(
+                time: Self.timeLabel(details.momentTime, color: .secondaryLabelColor), symbol: dot, content: content, baseline: label
+            )
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                label.topAnchor.constraint(equalTo: content.topAnchor),
+                label.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                line.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 6),
+                line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                line.heightAnchor.constraint(equalToConstant: 1),
+                // Across the list, to where the rows' text may reach.
+                content.widthAnchor.constraint(equalToConstant: Metrics.groupWidth - Metrics.timeWidth - Metrics.symbolWidth - 12),
+                line.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
+            ])
+            rows.append(row)
             marked = true
         }
         for action in details.actions {
@@ -480,12 +504,13 @@ final class MomentInfoViewController: NSViewController {
     /// alignment rectangle runs from the text's baseline to its cap height, so the view stands
     /// on the text's baseline as the symbol would in a line of that text.
     private static func symbolImage(
-        _ name: String, font: NSFont = Metrics.body, color: NSColor = .secondaryLabelColor, width: CGFloat? = Metrics.symbolWidth
+        _ name: String, font: NSFont = Metrics.body, scale: NSImage.SymbolScale = .medium, color: NSColor = .secondaryLabelColor,
+        width: CGFloat? = Metrics.symbolWidth
     ) -> NSImageView {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: nil)!
         let view = NSImageView(image: image.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular, scale: .medium)
+            NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular, scale: scale)
         )!)
         view.contentTintColor = color
         view.imageAlignment = .alignCenter

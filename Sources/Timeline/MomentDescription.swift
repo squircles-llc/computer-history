@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// What the moment's info shows, in words, in levels: what the moment is (the window, its site
 /// or document, the time) and one line of what was happening then; then groups, each with a
@@ -380,7 +381,12 @@ struct MomentDescription: Equatable {
         return groups
     }
 
-    /// "1 quote", "4 more actions".
+    /// "a" or "an" before a word, by its first letter.
+    private static func article(_ word: String) -> String {
+        "AEIOUaeiou".contains(word.first ?? "x") ? "an" : "a"
+    }
+
+        /// "1 quote", "4 more actions".
     private static func count(_ count: Int, _ noun: String) -> String {
         count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
     }
@@ -419,7 +425,8 @@ struct MomentDescription: Equatable {
             let count = value["clickCount"] as? Int ?? 1
             var verb = count == 2 ? "Double-clicked" : count > 2 ? "Clicked \(count) times" : "Clicked"
             if value["button"] as? String == "right" { verb = "Right-clicked" }
-            if let modifiers = value["modifiers"] as? String, !modifiers.isEmpty { verb = "\(modifiers)-\(verb.lowercased())" }
+            let modifiers = InputEvent.Modifier.symbols((value["modifiers"] as? [String] ?? []).compactMap(InputEvent.Modifier.init))
+            if !modifiers.isEmpty { verb = "\(modifiers)-\(verb.lowercased())" }
             let symbol = "cursorarrow.click"
             guard let target = value["target"] as? [String: Any] else { return (symbol, verb, nil, nil) }
             let role = roleDescription(target["role"] as? String, subrole: target["subrole"] as? String)
@@ -442,7 +449,15 @@ struct MomentDescription: Equatable {
                     fullText("Copied Text", text)
                 )
             }
-            return ("doc.on.clipboard", "Copied", (value["types"] as? [String])?.first, nil)
+            // Files by their names; anything else by the kind of content, in the system's words.
+            if let files = value["files"] as? [[String: Any]], let first = files.first?["name"] as? String {
+                let text = files.count == 1 ? "Copied “\(first)”" : "Copied “\(first)” and \(Self.count(files.count - 1, "more file"))"
+                return ("doc.on.clipboard", text, nil, nil)
+            }
+            let types = value["types"] as? [String] ?? []
+            if types.contains(UTType.fileURL.identifier) { return ("doc.on.clipboard", "Copied a file", nil, nil) }
+            let kind = types.lazy.compactMap { UTType($0) }.first { !$0.isDynamic && $0.localizedDescription != nil }?.localizedDescription
+            return ("doc.on.clipboard", kind.map { "Copied \(Self.article($0)) \($0)" } ?? "Copied", nil, nil)
         case ActivityController.applicationLaunchedKind:
             return ("arrow.up.forward.app", "Opened \(value["name"] as? String ?? event.identifier ?? "an app")", nil, nil)
         case ActivityController.applicationQuitKind:
