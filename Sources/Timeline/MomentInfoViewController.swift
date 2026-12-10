@@ -16,6 +16,9 @@ private enum Metrics {
     static let groupWidth = contentWidth - groupIndent
     /// The width of the times in the timeline: as wide as "12:59:59 PM".
     static let timeWidth: CGFloat = 70
+    /// How wide the text of a row of What Was Done may be: the group's width less the time
+    /// and symbol columns and the spaces after them.
+    static let actionTextWidth = groupWidth - timeWidth - symbolWidth - 12
     static let detailsLabelWidth: CGFloat = 96
     static let body = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small) + 1)
     static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -241,6 +244,14 @@ final class MomentInfoViewController: NSViewController {
         (view as? MomentRow).map { [$0] } ?? view.subviews.flatMap { rows(in: $0) }
     }
 
+    /// Opens or closes every run of actions, as a click on each does, for tests and previews.
+    func setRunsOpen(_ isOpen: Bool) {
+        func runs(in view: NSView) -> [RunDisclosure] {
+            (view as? RunDisclosure).map { [$0] } ?? view.subviews.flatMap { runs(in: $0) }
+        }
+        runs(in: view).forEach { $0.setOpen(isOpen) }
+    }
+
     /// Whether a group is open.
     func isGroupOpen(_ kind: MomentDescription.Group.Kind) -> Bool { groupViews[kind]?.isOpen == true }
 
@@ -324,29 +335,53 @@ final class MomentInfoViewController: NSViewController {
                 line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
                 line.heightAnchor.constraint(equalToConstant: 1),
                 // Across the list, to where the rows' text may reach.
-                content.widthAnchor.constraint(equalToConstant: Metrics.groupWidth - Metrics.timeWidth - Metrics.symbolWidth - 12),
+                content.widthAnchor.constraint(equalToConstant: Metrics.actionTextWidth),
                 line.centerYAnchor.constraint(equalTo: dot.centerYAnchor),
             ])
             rows.append(row)
             marked = true
         }
-        for action in details.actions {
-            if action.isAfter && !marked { markMoment() }
-            let text = NSTextField(wrappingLabelWithString: action.text)
-            text.font = Metrics.body
-            text.isSelectable = true
-            text.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.timeWidth - Metrics.symbolWidth - 12
-            var lines: [NSView] = [text]
-            if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: text.preferredMaxLayoutWidth)) }
-            if let fullText = action.fullText { lines.append(makeShowAll(fullText)) }
-            let column = NSStackView(views: lines)
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 2
-            rows.append(MomentRow(time: Self.timeLabel(action.time), symbol: Self.symbolImage(action.symbolName), content: column, baseline: text))
+        for entry in details.entries {
+            if entry.isAfter && !marked { markMoment() }
+            switch entry {
+            case .action(let action):
+                rows.append(makeActionRow(action))
+            case .run(let run):
+                // The run's row, and under it its actions, shown when it is opened.
+                let actionRows = run.actions.map(makeActionRow)
+                actionRows.forEach { $0.isHidden = true }
+                let disclosure = RunDisclosure(run.extent) { [weak self] isOpen in
+                    actionRows.forEach { $0.isHidden = !isOpen }
+                    self?.fitHeight()
+                }
+                rows.append(makeActionRow(
+                    time: run.time, symbolName: run.symbolName, text: run.text, lines: [disclosure]
+                ))
+                rows += actionRows
+            }
         }
         if !marked { markMoment() }
         return rows
+    }
+
+    private func makeActionRow(_ action: MomentDescription.Action) -> NSView {
+        var lines: [NSView] = []
+        if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: Metrics.actionTextWidth)) }
+        if let fullText = action.fullText { lines.append(makeShowAll(fullText)) }
+        return makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines)
+    }
+
+    /// A row of What Was Done: the time, the symbol, the text and the lines under it.
+    private func makeActionRow(time: String, symbolName: String, text string: String, lines: [NSView]) -> NSView {
+        let text = NSTextField(wrappingLabelWithString: string)
+        text.font = Metrics.body
+        text.isSelectable = true
+        text.preferredMaxLayoutWidth = Metrics.actionTextWidth
+        let column = NSStackView(views: [text] + lines)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return MomentRow(time: Self.timeLabel(time), symbol: Self.symbolImage(symbolName), content: column, baseline: text)
     }
 
     /// The text there was: from the app, in the picture, selected.
@@ -736,6 +771,52 @@ final class MomentRow: NSView {
 /// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
 /// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
 /// A group whose summary says all there is has no triangle and does not open.
+/// The line under a run of actions that says how many there were and over how long, with a
+/// disclosure triangle before it, as Finder's Get Info opens a section: a click on either
+/// shows the actions one by one under the run.
+private final class RunDisclosure: NSStackView {
+    private let disclosure = NSButton()
+    private let onToggle: (Bool) -> Void
+
+    init(_ extent: String, onToggle: @escaping (Bool) -> Void) {
+        self.onToggle = onToggle
+        super.init(frame: .zero)
+        disclosure.setButtonType(.pushOnPushOff)
+        disclosure.bezelStyle = .disclosure
+        disclosure.controlSize = .small
+        disclosure.title = ""
+        disclosure.target = self
+        disclosure.action = #selector(disclosureClicked)
+        disclosure.setAccessibilityLabel(extent)
+        let label = NSTextField(labelWithString: extent)
+        label.font = Metrics.small
+        label.textColor = .tertiaryLabelColor
+        setViews([disclosure, label], in: .leading)
+        spacing = 2
+        alignment = .centerY
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var isOpen: Bool { disclosure.state == .on }
+
+    /// Opens or closes the run, as a click does, for tests and previews.
+    func setOpen(_ isOpen: Bool) {
+        disclosure.state = isOpen ? .on : .off
+        disclosureClicked()
+    }
+
+    @objc private func clicked() {
+        setOpen(!isOpen)
+    }
+
+    @objc private func disclosureClicked() {
+        onToggle(isOpen)
+    }
+}
+
 private final class GroupView: NSStackView {
     var onToggle: ((Bool) -> Void)?
     let canOpen: Bool

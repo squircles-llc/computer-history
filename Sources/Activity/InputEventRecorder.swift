@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Carbon
 import Foundation
@@ -29,6 +30,11 @@ actor InputEventRecorder {
         var subrole: String?
         var title: String?
         var identifier: String?
+        /// The app the element belongs to, by its identifier beside its name.
+        var bundleID: String?
+        var applicationName: String?
+        /// The title of the window the element is in.
+        var window: String?
     }
 
     private struct ClickValue: Encodable {
@@ -119,13 +125,17 @@ actor InputEventRecorder {
         case .mouseDown(let button, let location, let clickCount, let modifiers):
             await finishTyping()
             press = (button, location)
+            let target = element(at: location)
+            // A click belongs to the app it lands in, which is not yet in front when the
+            // click brings it forward.
+            let bundleID = if let bundleID = target?.bundleID { bundleID } else { await frontBundleID() }
             log.record(
                 event: Self.clickKind, identifier: nil,
                 value: ClickValue(
                     button: button, clickCount: clickCount, modifiers: modifiers.isEmpty ? nil : modifiers,
-                    x: location.x, y: location.y, target: element(at: location)
+                    x: location.x, y: location.y, target: target
                 ),
-                bundleID: await frontBundleID(), at: date
+                bundleID: bundleID, at: date
             )
         case .mouseUp(let button, let location):
             guard let press, press.button == button else { return }
@@ -231,11 +241,19 @@ actor InputEventRecorder {
         guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &found) == .success,
               let found else { return nil }
         let subrole = Self.string(kAXSubroleAttribute, of: found)
+        var processIdentifier: pid_t = 0
+        let application = AXUIElementGetPid(found, &processIdentifier) == .success
+            ? NSRunningApplication(processIdentifier: processIdentifier) : nil
+        var window: AnyObject?
+        let windowTitle = AXUIElementCopyAttributeValue(found, kAXWindowAttribute as CFString, &window) == .success
+            && window.map({ CFGetTypeID($0) == AXUIElementGetTypeID() }) == true
+            ? Self.string(kAXTitleAttribute, of: window as! AXUIElement) : nil
         return Element(
             role: Self.string(kAXRoleAttribute, of: found), subrole: subrole,
             // What a password field shows is its dots; its name is enough.
             title: Self.string(kAXTitleAttribute, of: found) ?? Self.string(kAXDescriptionAttribute, of: found),
-            identifier: Self.string(kAXIdentifierAttribute, of: found)
+            identifier: Self.string(kAXIdentifierAttribute, of: found),
+            bundleID: application?.bundleIdentifier, applicationName: application?.localizedName, window: windowTitle
         )
     }
 

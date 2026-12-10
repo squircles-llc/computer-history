@@ -87,6 +87,39 @@ struct MomentDescription: Equatable {
         var fullText: FullText? = nil
         /// Whether it happened after the moment; the timeline marks the moment between.
         let isAfter: Bool
+        /// What it is one of, in a run of actions of its kind: the keys of a key press, the
+        /// whole of a click; `nil` for an action that is never folded into a run.
+        var item: String? = nil
+        /// The kind of event it is, by which runs are made.
+        var kind: String = ""
+    }
+
+    /// Actions of one kind one after the other, with nothing else and not the moment between,
+    /// shown as one row that opens to them, as the system's log says that a message was
+    /// repeated and Photos shows a burst as one photo.
+    struct Run: Equatable {
+        let actions: [Action]
+        /// "Pressed ⌘W 9 times and ⌘⇥ 2 times".
+        let text: String
+        /// How many actions over how long: "11 actions in 14 seconds".
+        let extent: String
+
+        var time: String { actions[0].time }
+        var symbolName: String { actions[0].symbolName }
+        var isAfter: Bool { actions[0].isAfter }
+    }
+
+    /// A row of What Was Done: an action, or a run of them.
+    enum Entry: Equatable {
+        case action(Action)
+        case run(Run)
+
+        var isAfter: Bool {
+            switch self {
+            case .action(let action): action.isAfter
+            case .run(let run): run.isAfter
+            }
+        }
     }
 
     /// A text recorded at the moment.
@@ -137,7 +170,10 @@ struct MomentDescription: Equatable {
     let quotes: [Quote]
     /// Whether the sound recorded then was written down, when it was not.
     let speechNote: String?
+    /// Every action, one by one; the group's summary counts these.
     let actions: [Action]
+    /// The actions as What Was Done shows them, with runs folded.
+    var entries: [Entry] { Self.entries(of: actions) }
     /// The time of the moment, where the timeline of actions marks it.
     let momentTime: String
     /// How far before and after the moment what was said and done is included, in seconds.
@@ -253,7 +289,7 @@ struct MomentDescription: Equatable {
             Self.action(for: event).map {
                 Action(
                     offset: event.date.timeIntervalSince(moment.date), time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
-                    isAfter: event.date > moment.date
+                    isAfter: event.date > moment.date, item: Self.runItem(of: event, text: $0.text), kind: event.kind
                 )
             }
         }
@@ -418,6 +454,54 @@ struct MomentDescription: Equatable {
 
     // MARK: Events
 
+    /// What an action is one of in a run: the keys of a key press, the whole of a click.
+    /// Typing, copies and apps opened each say something of their own and are never folded.
+    private static func runItem(of event: EventRecord, text: String) -> String? {
+        switch event.kind {
+        case InputEventRecorder.keyPressKind: object(event.value)?["keys"] as? String
+        case InputEventRecorder.clickKind: text
+        default: nil
+        }
+    }
+
+    /// The actions with every run of two or more of one kind folded into one entry.
+    static func entries(of actions: [Action]) -> [Entry] {
+        var entries: [Entry] = []
+        var index = actions.startIndex
+        while index < actions.endIndex {
+            let first = actions[index]
+            var end = index + 1
+            if first.item != nil {
+                while end < actions.endIndex, actions[end].kind == first.kind, actions[end].item != nil, actions[end].isAfter == first.isAfter {
+                    end += 1
+                }
+            }
+            let run = Array(actions[index..<end])
+            entries.append(run.count == 1 ? .action(first) : .run(Self.run(of: run)))
+            index = end
+        }
+        return entries
+    }
+
+    private static func run(of actions: [Action]) -> Run {
+        // Each item once, in the order it first came, with how many times.
+        var items: [(item: String, count: Int)] = []
+        for item in actions.compactMap(\.item) {
+            if let index = items.firstIndex(where: { $0.item == item }) { items[index].count += 1 } else { items.append((item, 1)) }
+        }
+        func times(_ count: Int) -> String { count == 1 ? "" : " \(count.formatted()) times" }
+        let text: String = if actions[0].kind == InputEventRecorder.keyPressKind {
+            "Pressed " + items.map { "\($0.item)\(times($0.count))" }.formatted(.list(type: .and))
+        } else if items.count == 1 {
+            items[0].item + times(items[0].count)
+        } else {
+            "Clicked" + times(actions.count)
+        }
+        let seconds = Int((actions[actions.count - 1].offset - actions[0].offset).rounded())
+        let extent = "\(count(actions.count, "action")) " + (seconds < 1 ? "within a second" : "in \(count(seconds, "second"))")
+        return Run(actions: actions, text: text, extent: extent)
+    }
+
     private static func action(for event: EventRecord) -> (symbolName: String, text: String, detail: String?, fullText: FullText?)? {
         let value = object(event.value) ?? [:]
         switch event.kind {
@@ -429,11 +513,14 @@ struct MomentDescription: Equatable {
             if !modifiers.isEmpty { verb = "\(modifiers)-\(verb.lowercased())" }
             let symbol = "cursorarrow.click"
             guard let target = value["target"] as? [String: Any] else { return (symbol, verb, nil, nil) }
-            let role = roleDescription(target["role"] as? String, subrole: target["subrole"] as? String)
             if let title = target["title"] as? String, !title.isEmpty {
+                let role = roleDescription(target["role"] as? String, subrole: target["subrole"] as? String)
                 return (symbol, "\(verb) “\(title)”", role, nil)
             }
-            return (symbol, role.map { "\(verb) \($0)" } ?? verb, nil, nil)
+            // What has no name is said by where it is: its app, and its window when it has
+            // a title. The kind of element ("group", "text entry area") says little to anyone.
+            guard let application = target["applicationName"] as? String else { return (symbol, verb, nil, nil) }
+            return (symbol, "\(verb) in \(application)", target["window"] as? String, nil)
         case InputEventRecorder.dragKind:
             return ("hand.draw", "Dragged", nil, nil)
         case InputEventRecorder.keyPressKind:

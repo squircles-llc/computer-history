@@ -219,6 +219,67 @@ import Testing
         #expect(!none.groups.contains { $0.kind == .notRecorded })
     }
 
+    /// A library with the moment at 100 s after a run of shortcuts: ⌘W nine times with ⌘⇥
+    /// twice between, then two clicks on things with no name, recorded before clicks named
+    /// their app; after the moment one more ⌘W and a click in Safari.
+    private func fillRuns(_ library: Library) async throws {
+        let keys = ["⌘W", "⌘W", "⌘W", "⌘⇥", "⌘W", "⌘W", "⌘W", "⌘W", "⌘⇥", "⌘W", "⌘W"]
+        for (index, key) in keys.enumerated() {
+            try await library.insert(event(InputEventRecorder.keyPressKind, at: 80 + Double(index), value: #"{"keys":"\#(key)","modifiers":["command"]}"#))
+        }
+        for seconds in [92.0, 93] {
+            try await library.insert(event(
+                InputEventRecorder.clickKind, at: seconds, value: #"{"button":"left","clickCount":1,"target":{"role":"AXGroup"},"x":10,"y":10}"#
+            ))
+        }
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: 104, value: #"{"keys":"⌘W","modifiers":["command"]}"#))
+        try await library.insert(event(
+            InputEventRecorder.clickKind, at: 106,
+            value: #"{"button":"left","clickCount":1,"target":{"applicationName":"Safari","bundleID":"com.apple.Safari","role":"AXGroup","window":"Release Notes"},"x":10,"y":10}"#
+        ))
+    }
+
+    /// Actions of one kind one after another are one row that counts them and opens to them;
+    /// the moment splits a run; the group's summary counts actions, not rows.
+    @Test func runsOfActionsAreFolded() async throws {
+        let library = try makeLibrary()
+        try await fillRuns(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let rows = details.entries.map { entry -> String in
+            switch entry {
+            case .action(let action): action.text
+            case .run(let run): "\(run.text) · \(run.extent) · \(run.time)"
+            }
+        }
+        #expect(rows == [
+            "Pressed ⌘W 9 times and ⌘⇥ 2 times · 11 actions in 10 seconds · \(details.actions[0].time)",
+            "Clicked 2 times · 2 actions in 1 second · \(details.actions[11].time)",
+            "Pressed ⌘W",
+            "Clicked in Safari",
+        ])
+        #expect(details.actions.last?.detail == "Release Notes")
+        if case .run(let run) = details.entries[0] { #expect(run.actions.count == 11) } else { Issue.record("not a run") }
+        #expect(details.groups.first { $0.kind == .done }?.summary == "14 more actions within 30 seconds")
+
+        // Opened, a run shows its actions one by one under it.
+        let controller = MomentInfoViewController(details: details, preferences: Preferences(
+            defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)"))
+        ))
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        controller.setGroup(.done, isOpen: true)
+        window.layoutIfNeeded()
+        func shownRows() -> Int { MomentInfoViewController.rows(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }.count }
+        // The headline; two runs, two single actions and This Moment.
+        #expect(shownRows() == 6)
+        let closedHeight = controller.preferredContentSize.height
+        controller.setRunsOpen(true)
+        window.layoutIfNeeded()
+        #expect(shownRows() == 6 + 13)
+        #expect(controller.preferredContentSize.height > closedHeight)
+    }
+
     @Test func openGroupsAreRemembered() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
@@ -398,6 +459,9 @@ import Testing
             SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#
         ))
         try await missing.insert(span(SpanRecord.unavailableKind, from: 280, to: 400, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
+        // The owner's case of a run of shortcuts and clicks.
+        let runs = try makeLibrary()
+        try await fillRuns(runs)
         // A moment while recording was paused: nothing of it was recorded.
         let paused = try makeLibrary()
         try await paused.insert(span(SpanRecord.unavailableKind, from: 300, to: 400, identifier: "activity", value: #"{"reason":"paused"}"#, resolution: 5))
@@ -409,6 +473,7 @@ import Testing
             ("sparse", MomentDescription(try await sparse.moment(at: date(1050)))),
             ("missing", MomentDescription(try await missing.moment(at: date(350)))),
             ("paused", MomentDescription(try await paused.moment(at: date(350)))),
+            ("runs", MomentDescription(try await runs.moment(at: date(100)))),
         ]
         for (name, details) in cases {
             let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
@@ -429,9 +494,13 @@ import Testing
             if details.groups.contains(where: { $0.kind == .notRecorded }) {
                 pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.setGroup(.notRecorded, isOpen: true) }))
             }
+            if details.entries.contains(where: { if case .run = $0 { true } else { false } }) {
+                pages.append(("\(name)-runs-open", { controller.setRunsOpen(true) }))
+            }
             // Every group open, to measure every list's columns and baselines.
             pages.append(("\(name)-all", {
                 details.groups.forEach { controller.setGroup($0.kind, isOpen: true) }
+                controller.setRunsOpen(true)
             }))
             if name == "rich", let fullText = details.texts.first?.fullText {
                 pages.append(("\(name)-text", {
