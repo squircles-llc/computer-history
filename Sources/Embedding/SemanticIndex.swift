@@ -13,12 +13,13 @@ import OSLog
 /// without a vector gets one, and a vector without a passage goes. A passage longer than
 /// the model reads at once has a vector for each window of it.
 ///
-/// Passages get their vectors in two ways. Those recorded since the vectors were last
-/// compared with the library are live work: `indexRecent` makes their vectors as it is asked,
-/// every few minutes and when search opens. Those found without a vector when every passage
-/// is compared (at launch, after a deletion, and all of them after a change of model or code)
-/// are catch-up: `indexWaiting` makes theirs when the system has the catch-up done
-/// (`WaitingWork`), at background priority, and stops when the system asks.
+/// Passages get their vectors in two ways, both at background priority. Those recorded since
+/// the vectors were last compared with the library get theirs from `indexRecent`, as it is
+/// asked, every few minutes. Search asks too when it opens, at a higher priority, and a pass
+/// in work is raised to it. Those found without a vector when every passage is compared (at
+/// launch, after a deletion, and all of them after a change of model or code) get theirs from
+/// `indexWaiting`, when the system has the work that waits done (`WaitingWork`), and it stops
+/// when the system asks.
 actor SemanticIndex {
     private static let batchSize = 32
     private static let identifierPageSize = 100_000
@@ -44,7 +45,8 @@ actor SemanticIndex {
     private var compared: WordIndex.Marks?
     /// Whether every row was checked against its checksum since the store was opened.
     private var isVerified = false
-    private var isIndexingRecent = false
+    /// The pass of `indexRecent` in work.
+    private var recentPass: Task<Void, Never>?
     private var isIndexingWaiting = false
     private let logger = Logger(subsystem: "Embedding", category: "SemanticIndex")
     private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
@@ -145,16 +147,24 @@ actor SemanticIndex {
     /// library, newest first, and removes the vectors of passages that are gone. The first
     /// pass, and the first after passages were deleted, compares every passage: those it finds
     /// without a vector wait for `indexWaiting`.
+    ///
+    /// The pass runs at the caller's priority. A pass in work compared the passages before
+    /// this was asked, so it is waited for and another follows; the wait raises it to the
+    /// caller's priority (Swift raises a task that a task of higher priority waits for).
     func indexRecent() async {
-        guard let passageEmbedder, let store, !isIndexingRecent else { return }
-        isIndexingRecent = true
-        defer { isIndexingRecent = false }
-        do {
-            try await compare(store)
-            try await makeVectors(for: .recent, with: passageEmbedder, in: store) { false }
-        } catch {
-            logger.error("Indexing stopped: \(String(describing: error))")
+        while let recentPass { await recentPass.value }
+        guard let passageEmbedder, let store else { return }
+        let pass = Task {
+            do {
+                try await compare(store)
+                try await makeVectors(for: .recent, with: passageEmbedder, in: store) { false }
+            } catch {
+                logger.error("Indexing stopped: \(String(describing: error))")
+            }
+            recentPass = nil
         }
+        recentPass = pass
+        await pass.value
     }
 
     /// Makes a vector for each passage that waits for one, newest first, until none is left

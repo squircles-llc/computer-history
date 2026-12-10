@@ -82,7 +82,7 @@ final class AppServices {
                 do {
                     let provenance = try await embeddingModel.provenance(in: directory)
                     await semanticIndex.setModel(embeddingModel, installed: (directory, provenance))
-                    Task(priority: .utility) { await semanticIndex.indexRecent() }
+                    Task(priority: .background) { await semanticIndex.indexRecent() }
                 } catch {
                     logger.error("Could not read the files of the embedding model: \(error.localizedDescription)")
                 }

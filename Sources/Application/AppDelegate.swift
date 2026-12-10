@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Text recorded since the last pass is indexed in batches: its words, and its
         // vectors, so that the embedding model is loaded now and then instead of staying
         // in memory all day. The pass at launch also makes the word index again when it
-        // is missing. Opening search starts a pass too.
+        // is missing. Opening search starts a pass too, at a higher priority.
         indexingTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.indexRecordedText() }
         }
@@ -97,10 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyRetention()
     }
 
-    /// Has the words and the meaning of text recorded since the last pass indexed.
+    /// Has the words and the meaning of text recorded since the last pass indexed, at
+    /// background priority, as all indexing of what is recorded.
     private func indexRecordedText() {
-        Task(priority: .utility) { [library = services.library] in try? await library.indexWords() }
-        Task(priority: .utility) { [index = services.semanticIndex] in await index.indexRecent() }
+        Task(priority: .background) { [library = services.library] in try? await library.indexWords() }
+        Task(priority: .background) { [index = services.semanticIndex] in await index.indexRecent() }
     }
 
     private func applyRetention() {
