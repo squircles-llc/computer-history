@@ -31,9 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds())
             await AppCatalog.shared.restore(from: library)
         } catch {
+            // Nothing is recorded: without the library there is nowhere to keep it.
             logger.fault("Could not open the library: \(error)")
             let alert = NSAlert(error: error)
-            alert.messageText = "Computer History could not open its library."
+            alert.messageText = "Computer History can’t open its library."
             alert.runModal()
             NSApp.terminate(nil)
             return

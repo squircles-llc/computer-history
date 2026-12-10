@@ -21,15 +21,38 @@ actor Library {
         self.location = location
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         database = try SQLiteDatabase(url: location.databaseURL)
+        // Before anything is written: a library from a newer build has tables and rows in
+        // shapes this build does not know, and writing in its own shapes would damage it.
+        let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
+        guard version <= Self.schemaVersion else { throw MigrationError.newerVersion(found: version, known: Self.schemaVersion) }
         try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
-        try Self.migrate(database, device: device)
+        try Self.migrate(database, from: version, device: device)
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
     }
 
-    enum MigrationError: Error {
+    enum MigrationError: LocalizedError {
         /// Rows were left referring to rows that are gone.
         case brokenReferences(version: Int)
+        /// The library was migrated by a newer build, to a schema version this one does not have.
+        case newerVersion(found: Int, known: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .brokenReferences(let version): "Migrating the library to version \(version) left rows referring to rows that are gone."
+            case .newerVersion(let found, let known): "The library is at schema version \(found); this build knows versions up to \(known)."
+            }
+        }
+
+        var recoverySuggestion: String? {
+            switch self {
+            case .brokenReferences: nil
+            case .newerVersion: "The library is from a newer version of Computer History. Install the latest version of Computer History to open it."
+            }
+        }
     }
+
+    /// The schema version this build makes: `PRAGMA user_version` counts the migrations applied.
+    static var schemaVersion: Int { migrations.count }
 
     // MARK: Schema
 
@@ -471,11 +494,10 @@ actor Library {
         }
     }
 
-    private static func migrate(_ database: SQLiteDatabase, device: DeviceIdentity) throws {
+    private static func migrate(_ database: SQLiteDatabase, from version: Int, device: DeviceIdentity) throws {
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
-        let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
         for (index, migration) in migrations.enumerated().dropFirst(version) {
             let rebuildsTables = tableRebuilds.contains(index + 1)
             if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
