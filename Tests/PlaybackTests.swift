@@ -330,6 +330,22 @@ import Testing
         #expect(output.waitingSampleCount == .max)
     }
 
+    /// The engine on the Mac's own output device, given half a second of silence: it
+    /// starts, takes the silence at the speed of the clock, and stops. Nothing is heard.
+    @Test(.timeLimit(.minutes(1)), .liveSystem) func theEngineStartsOnTheMacsOutputAndKeepsTime() async throws {
+        let output = EngineSoundOutput(destination: .device)
+        try output.start()
+        output.enqueue([Float](repeating: 0, count: Self.rate / 2))
+        #expect(output.waitingSampleCount > Self.rate / 4)
+        let started = ContinuousClock.now
+        while output.waitingSampleCount > 0, ContinuousClock.now - started < .seconds(5) { try await Task.sleep(for: .milliseconds(10)) }
+        let taken = (ContinuousClock.now - started) / .seconds(1)
+        #expect(output.waitingSampleCount == 0)
+        #expect(taken > 0.3 && taken < 1.5)
+        output.stop()
+        #expect(output.waitingSampleCount == .max)
+    }
+
     // MARK: What the library gives
 
     @Test(.timeLimit(.minutes(1))) func theLibrarysSoundIsBothTracksAtTheirMomentsWithoutExcludedApps() async throws {
