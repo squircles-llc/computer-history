@@ -15,49 +15,42 @@ struct AcknowledgmentsTests {
         #expect(text.contains("Apache License"))
         // A package's NOTICE file is passed on with it.
         #expect(text.contains("Apache DataSketches"))
-        // The Swift packages, with the licences of the code they carry that the app builds,
-        // and not of the code it leaves out.
-        #expect(text.contains("FluidAudio"))
-        #expect(text.contains("Daniel Müllner"))
-        #expect(text.contains("BUT Speech@FIT"))
-        #expect(!text.contains("espeak-ng"))
+        // The project whose source files are copied into the repository, with the commit copied.
+        #expect(text.contains("FluidAudio 4f2da07"))
     }
 
-    // MARK: The listing of the Swift packages
+    // MARK: The listing of the copied sources
 
-    /// A package as the listing finds it: a resolved pin, its checkout and the list of what
-    /// was read.
+    /// Copied sources as the listing finds them: their folder in the repository, with the
+    /// licence and the commit copied, and the list of what was read.
     private struct Fixture {
         let folder = TemporaryFolder.current.appending(path: "Acknowledgments-\(UUID().uuidString)")
         var license = "Permission is hereby granted, free of charge, to any person.\n"
         var extraFiles: [String: String] = [:]
-        var listed = true
+        var listedFolder = "Example"
         var checksum: String?
         var licenseID = "MIT"
 
         func run() throws -> (status: Int32, output: String, error: String) {
-            let checkout = folder.appending(path: "checkouts/Example")
+            let checkout = folder.appending(path: "Example")
             try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
             try license.write(to: checkout.appending(path: "LICENSE"), atomically: true, encoding: .utf8)
+            try "abcdef0123456789\n".write(to: checkout.appending(path: "UpstreamCommit"), atomically: true, encoding: .utf8)
             for (path, text) in extraFiles {
                 let url = checkout.appending(path: path)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try text.write(to: url, atomically: true, encoding: .utf8)
             }
-            let resolved = #"{"pins":[{"identity":"example","kind":"remoteSourceControl","location":"https://example.com/Example.git","state":{"version":"1.2.3","revision":"abcdef0123"}}],"version":3}"#
-            try resolved.write(to: folder.appending(path: "Package.resolved"), atomically: true, encoding: .utf8)
             let sha = checksum ?? Self.sha256(of: license)
-            let packages = listed
-                ? #"{"licenseNames":{"MIT":"MIT License","GPL-3.0":"GNU General Public License v3.0"},"packages":{"example":{"name":"Example","licenses":[{"path":"LICENSE","license":"\#(licenseID)","sha256":"\#(sha)"}],"notices":[],"notBuilt":{}}}}"#
-                : #"{"licenseNames":{},"packages":{}}"#
-            try packages.write(to: folder.appending(path: "packages.json"), atomically: true, encoding: .utf8)
+            let sources = #"{"licenseNames":{"MIT":"MIT License","GPL-3.0":"GNU General Public License v3.0"},"sources":[{"name":"Example","folder":"\#(listedFolder)","commit":"UpstreamCommit","licenses":[{"path":"LICENSE","license":"\#(licenseID)","sha256":"\#(sha)"}],"notices":[]}]}"#
+            try sources.write(to: folder.appending(path: "copied-sources.json"), atomically: true, encoding: .utf8)
             try #"accepted = ["MIT", "Apache-2.0"]"#.write(to: folder.appending(path: "about.toml"), atomically: true, encoding: .utf8)
 
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [
-                AcknowledgmentsTests.script.path, folder.appending(path: "Package.resolved").path, folder.appending(path: "checkouts").path,
-                folder.appending(path: "packages.json").path, folder.appending(path: "about.toml").path,
+                AcknowledgmentsTests.script.path, folder.path, folder.appending(path: "copied-sources.json").path,
+                folder.appending(path: "about.toml").path,
             ]
             process.environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin"]
             let output = Pipe()
@@ -90,23 +83,23 @@ struct AcknowledgmentsTests {
 
     /// The listing script, beside the tests in the source folder.
     nonisolated static let script = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Acknowledgments/swift-packages.sh")
+        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Acknowledgments/copied-sources.sh")
 
-    @Test func aPackageThatWasReadIsListedWithItsText() throws {
+    @Test func sourcesThatWereReadAreListedWithTheirText() throws {
         let fixture = Fixture()
         let result = try fixture.run()
         #expect(result.status == 0)
         #expect(result.output.contains(#""name": "Example""#))
-        #expect(result.output.contains(#""version": "1.2.3""#))
+        #expect(result.output.contains(#""version": "abcdef0""#))
         #expect(result.output.contains("Permission is hereby granted"))
     }
 
-    @Test func aPackageThatWasNotReadFailsTheBuild() throws {
+    @Test func aFolderThatIsMissingFailsTheBuild() throws {
         var fixture = Fixture()
-        fixture.listed = false
+        fixture.listedFolder = "Other"
         let result = try fixture.run()
         #expect(result.status != 0)
-        #expect(result.error.contains("not in Acknowledgments/packages.json"))
+        #expect(result.error.contains("was not found"))
     }
 
     @Test func aLicenceTextThatChangedFailsTheBuild() throws {
@@ -119,10 +112,10 @@ struct AcknowledgmentsTests {
 
     @Test func aLicenceFileNotListedFailsTheBuild() throws {
         var fixture = Fixture()
-        fixture.extraFiles = ["ThirdPartyLicenses/other-LICENSE.md": "Other terms.\n"]
+        fixture.extraFiles = ["Other/NOTICE.txt": "Other terms.\n"]
         let result = try fixture.run()
         #expect(result.status != 0)
-        #expect(result.error.contains("ThirdPartyLicenses/other-LICENSE.md"))
+        #expect(result.error.contains("Other/NOTICE.txt"))
     }
 
     @Test func aLicenceNotAcceptedFailsTheBuild() throws {

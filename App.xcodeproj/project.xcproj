@@ -7,16 +7,9 @@
   "localizations": {
     "development": "en"
   },
-  "packages": [
-    {
-      "kind": "remote",
-      "repository": "https://github.com/FluidInference/FluidAudio",
-      "version": { "revision": "4f2da071b5c4d2fd948676163fb55a4a78e5de3c" },
-      "traits": [ "Diarizer" ]
-    }
-  ],
   "files": [
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "FluidAudioCohere/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
     { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
@@ -80,9 +73,10 @@
             "$(SRCROOT)/Acknowledgments/build.sh",
             "$(SRCROOT)/Acknowledgments/about.toml",
             "$(SRCROOT)/Acknowledgments/Acknowledgments.jq",
-            "$(SRCROOT)/Acknowledgments/swift-packages.sh",
-            "$(SRCROOT)/Acknowledgments/packages.json",
-            "$(SRCROOT)/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+            "$(SRCROOT)/Acknowledgments/copied-sources.sh",
+            "$(SRCROOT)/Acknowledgments/copied-sources.json",
+            "$(SRCROOT)/FluidAudioCohere/LICENSE",
+            "$(SRCROOT)/FluidAudioCohere/UpstreamCommit",
             "$(SRCROOT)/WordIndex/Cargo.toml",
             "$(SRCROOT)/WordIndex/Cargo.lock"
           ],
@@ -90,9 +84,6 @@
             "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.html"
           ]
         }
-      ],
-      "package-product-members": [
-        { "package": "FluidAudio", "product-name": "FluidAudio", "build-phase": { "build-phase": "frameworks" } }
       ]
     },
     {

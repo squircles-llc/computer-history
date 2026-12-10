@@ -1,8 +1,0 @@
-# Opens a pull request when a Swift package the app uses has a new version. Pull requests
-# are reviewed by hand; nothing merges on its own.
-version: 2
-updates:
-  - package-ecosystem: "swift"
-    directory: "/"
-    schedule:
-      interval: "daily"
