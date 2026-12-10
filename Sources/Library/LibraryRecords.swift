@@ -27,14 +27,18 @@ nonisolated struct FrameRecord: Sendable {
 
 /// What is known about the text of a frame or of a sound.
 nonisolated enum TextState: Int64, Sendable {
-    /// Nobody has read it yet: it waits, it was passed over while others were read, or
-    /// reading it as it was captured failed or took too long.
+    /// Nobody has tried to read it yet: it waits, or it was passed over while others were read.
     case notRead = 0
     /// It was read. It has the text that was found, or none because none was found.
     case read = 1
-    /// Reading was given up: reading a frame from its chunk failed or took too long, or a
-    /// sound could not be written down.
+    /// It cannot be read: a frame's image cannot be decoded, or a sound could not be
+    /// written down.
     case unreadable = 2
+    /// Reading a frame was begun and did not finish: Vision failed, or took longer than its
+    /// time limit. That happens while other work keeps the Neural Engine busy, so it says
+    /// more about the Mac at the time than about the frame. It is read again, after the
+    /// frames nobody has tried.
+    case unfinished = 3
 }
 
 /// A frame whose text has not been read, with what reading it needs.

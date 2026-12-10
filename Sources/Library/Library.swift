@@ -385,6 +385,11 @@ actor Library {
         // given up on before, many of them only because Vision was not ready yet, get that
         // reading.
         "UPDATE frame SET textState = 0 WHERE textState = 2;",
+        // Frames whose reading did not finish wait with those nobody has tried, behind them.
+        """
+        DROP INDEX frame_notRead;
+        CREATE INDEX frame_awaitingText ON frame(textState, id) WHERE textState IN (0, 3);
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -618,12 +623,13 @@ actor Library {
         try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID)
     }
 
-    /// The newest viewable frames whose text nobody has read.
+    /// The viewable frames whose text is still to be read: the newest that nobody has tried
+    /// first, then the newest whose reading did not finish.
     func framesAwaitingText(limit: Int) throws -> [FrameAwaitingText] {
         try database.query(
             """
             SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
-            WHERE frame.textState = 0 ORDER BY frame.id DESC LIMIT ?
+            WHERE frame.textState IN (0, 3) ORDER BY frame.textState, frame.id DESC LIMIT ?
             """,
             [limit]
         ) { row in
@@ -634,9 +640,9 @@ actor Library {
         }
     }
 
-    /// How many frames have been read for text, out of how many there are.
+    /// How many frames need no more reading for text (read, or unreadable), out of how many there are.
     func textProgress() throws -> (read: Int, total: Int) {
-        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE textState != 0), (SELECT COUNT(*) FROM frame)") {
+        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE textState NOT IN (0, 3)), (SELECT COUNT(*) FROM frame)") {
             (Int($0.integer(0)), Int($0.integer(1)))
         }.first ?? (0, 0)
     }

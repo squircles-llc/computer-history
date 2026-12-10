@@ -224,17 +224,19 @@ import Testing
     @Test func aFrameSaysWhetherItsTextWasRead() async throws {
         let (library, _) = try makeLibrary()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
-        for id in [Int64(1), 2, 3, 4] {
+        for id in [Int64(1), 2, 3, 4, 5] {
             try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
         }
-        try await library.sealChunk(id: 1, frameCount: 4, byteCount: 1)
+        try await library.sealChunk(id: 1, frameCount: 5, byteCount: 1)
         let content = FrameContent(lines: [FrameContent.Line(text: "Words", box: CGRect(x: 0, y: 0, width: 0.1, height: 0.1))])
         try await library.setReading(content.reading, forFrame: 1)
         try await library.setTextState(.read, forFrame: 2)
         try await library.setTextState(.unreadable, forFrame: 3)
+        try await library.setTextState(.unfinished, forFrame: 4)
 
-        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [4])
-        #expect(try await library.textProgress() == (read: 3, total: 4))
+        // Frames nobody has tried come before those whose reading did not finish.
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [5, 4])
+        #expect(try await library.textProgress() == (read: 3, total: 5))
     }
 
     /// A frame that was passed over when it was captured is read later from its chunk.
@@ -257,10 +259,10 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
     }
 
-    /// A frame not read in time as it was captured stays not read; one not read in time from
-    /// its chunk is given up on. The models are made ready before the clock starts, so a
-    /// limit far shorter than their loading still gives each frame its try.
-    @Test func framesNotReadInTimeAreReadLaterOnce() async throws {
+    /// A frame not read in time is unfinished, whether it was read as it was captured or
+    /// from its chunk, and is read again once reading is quick enough. The models are made
+    /// ready before the clock starts, and that is checked on a sample line.
+    @Test func framesNotReadInTimeAreReadAgain() async throws {
         try await TextRecognizer().prepare()
         let (library, location) = try makeLibrary()
         let indexer = TextIndexer(library: library, recognitionTimeLimit: .nanoseconds(1))
@@ -269,13 +271,18 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
+        #expect(try await library.textProgress() == (read: 0, total: 1))
 
-        let later = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .nanoseconds(1))
-        later.readWaitingFrames(limit: 10)
-        await later.drain()
+        let busy = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .nanoseconds(1))
+        busy.readWaitingFrames(limit: 10)
+        await busy.drain()
+        #expect(try await library.framesAwaitingText(limit: 10).count == 1)
+
+        let quiet = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location))
+        quiet.readWaitingFrames(limit: 10)
+        await quiet.drain()
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
-        #expect(try await library.textProgress() == (read: 1, total: 1))
-        #expect(try await library.search(SearchQuery(text: "slow")).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "slow")).count == 1)
     }
 
     /// Frames that wait are given up without being read, so that what waits cannot hold up

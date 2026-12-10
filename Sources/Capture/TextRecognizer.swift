@@ -1,4 +1,6 @@
+import CoreText
 import CoreVideo
+import Foundation
 import Vision
 
 /// Finds the text in a captured frame.
@@ -6,22 +8,40 @@ nonisolated struct TextRecognizer: Sendable, Equatable {
     /// Recognizes languages beyond English at some cost in speed.
     var usesAdditionalLanguages = false
 
-    /// Has Vision get its models ready, by recognizing the text of a blank image. Vision
-    /// does this at its first recognition in a process, and the first time a new build of
-    /// the app recognizes text it also compiles them for the Neural Engine, which takes
-    /// from a few seconds to half a minute.
-    func prepare() async throws {
-        _ = try await request.perform(on: Self.blankImage)
+    /// The text a line of the sample image says.
+    static let sampleText = "Ready to read"
+
+    struct NotReady: LocalizedError {
+        var errorDescription: String? { "Vision did not read the sample line" }
     }
 
-    private static let blankImage: CGImage = {
-        let width = 256, height = 64
+    /// Has Vision get its models ready, by reading a sample line of text. Vision loads a
+    /// model when a recognition first needs it: the one that finds lines for any image, the
+    /// one that reads them only once a line is found, so an image without text leaves the
+    /// second unloaded. The first time a build of the app uses a model, Vision also has it
+    /// compiled for the Neural Engine, which takes from a few seconds to a minute while
+    /// other work keeps the Neural Engine busy. Throws `NotReady` when the line was not read.
+    func prepare() async throws {
+        let lines = content(of: try await request.perform(on: Self.sampleImage)).lines
+        guard lines.contains(where: { $0.text == Self.sampleText }) else { throw NotReady() }
+    }
+
+    private static let sampleImage: CGImage = {
+        let width = 512, height = 96
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         )!
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateUIFontForLanguage(.system, 40, nil)!
+        let text = NSAttributedString(string: sampleText, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ])
+        context.setFillColor(gray: 0, alpha: 1)
+        context.textPosition = CGPoint(x: 24, y: 32)
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
         return context.makeImage()!
     }()
 

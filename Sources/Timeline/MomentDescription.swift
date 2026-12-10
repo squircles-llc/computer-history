@@ -222,7 +222,7 @@ struct MomentDescription: Equatable {
         if let frame = moment.frame {
             let title = "In the Picture"
             switch frame.textState {
-            case .notRead:
+            case .notRead, .unfinished:
                 texts.append(Text(symbolName: "text.viewfinder", title: title, value: "Not read yet"))
             case .unreadable:
                 texts.append(Text(symbolName: "text.viewfinder", title: title, value: "Could not be read"))
