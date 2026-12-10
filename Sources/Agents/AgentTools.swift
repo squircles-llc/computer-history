@@ -60,7 +60,7 @@ nonisolated struct AgentTools: Sendable {
 
     private static let time: JSONValue = [
         "type": "string",
-        "description": "ISO 8601: a time with its offset or Z, or a date alone for the start of that day on this Mac.",
+        "description": "ISO 8601: a time to the second, such as 2026-12-10T14:03:00, in this Mac's time zone unless it ends with Z or an offset; or a date alone for the start of that day on this Mac.",
     ]
 
     private static let readOnly: JSONValue = [
@@ -509,7 +509,7 @@ nonisolated struct AgentTools: Sendable {
         func date(_ key: String) throws -> Date? {
             guard let value = arguments[key] else { return nil }
             guard let text = value.string, let date = LibraryLink.date(from: text) else {
-                throw Refusal("\(key) is not a time in ISO 8601.")
+                throw Refusal("\(key) is not a time in ISO 8601, such as 2026-12-10T14:03:00.")
             }
             return date
         }

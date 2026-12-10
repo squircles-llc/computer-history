@@ -102,24 +102,37 @@ nonisolated enum LibraryLink: Sendable, Hashable {
 
     /// A time as links write it: ISO 8601 in UTC, to the millisecond.
     static func format(_ date: Date) -> String {
-        formatter(fractions: true).string(from: date)
+        formatter([.withInternetDateTime, .withFractionalSeconds]).string(from: date)
     }
 
-    /// Reads a time written in ISO 8601: with a time zone (`Z` or an offset), with or without
-    /// fractions of a second. A date alone stands for the start of that day in `timeZone`.
+    /// Reads a time written in ISO 8601, to the second or finer. A time with `Z` or an offset
+    /// is in that zone; a time without one, as ISO 8601 has it, is local: in `timeZone`. A date
+    /// alone stands for the start of that day in `timeZone`.
+    ///
+    /// The text's form is matched whole first: `ISO8601DateFormatter` reads a time at the start
+    /// of a text and ignores what follows, so it reads `2026-12-10T14:03` as the start of that
+    /// day. It reads and writes the exact millisecond; `Date.ISO8601FormatStyle` cuts the
+    /// fraction instead, and writes 0.862 s, which is a little less in binary, as 0.861 s.
     static func date(from text: String, timeZone: TimeZone = .current) -> Date? {
         let text = text.trimmingCharacters(in: .whitespaces)
-        if let date = formatter(fractions: true).date(from: text) ?? formatter(fractions: false).date(from: text) { return date }
-        let day = ISO8601DateFormatter()
-        day.formatOptions = [.withFullDate]
-        day.timeZone = timeZone
-        return day.date(from: text)
+        var options: ISO8601DateFormatter.Options
+        if let match = text.wholeMatch(of: #/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/#) {
+            options = match.2 == nil ? [.withFullDate, .withTime, .withColonSeparatorInTime] : .withInternetDateTime
+            if match.1 != nil { options.insert(.withFractionalSeconds) }
+        } else if text.wholeMatch(of: #/\d{4}-\d{2}-\d{2}/#) != nil {
+            options = .withFullDate
+        } else {
+            return nil
+        }
+        let formatter = Self.formatter(options)
+        formatter.timeZone = timeZone
+        return formatter.date(from: text)
     }
 
-    /// A formatter of times with their zone, made for each use: formatters are not `Sendable`.
-    private static func formatter(fractions: Bool) -> ISO8601DateFormatter {
+    /// A formatter made for each use: formatters are not `Sendable`.
+    private static func formatter(_ options: ISO8601DateFormatter.Options) -> ISO8601DateFormatter {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = fractions ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+        formatter.formatOptions = options
         return formatter
     }
 

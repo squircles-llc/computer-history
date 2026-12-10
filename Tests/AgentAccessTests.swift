@@ -83,10 +83,23 @@ struct AgentAccessTests {
         #expect(moment >= date)
         #expect(moment.timeIntervalSince(date) < 0.001)
         #expect(LibraryLink.format(Date(timeIntervalSince1970: 0)) == "1970-01-01T00:00:00.000Z")
+        // A link's time is written and read back to the same millisecond.
+        #expect(LibraryLink.format(Date(timeIntervalSince1970: 1_796_855_903.862)) == "2026-12-09T22:38:23.862Z")
+        let frame = Date(timeIntervalSince1970: 1_796_855_903.861_5)
+        let link = LibraryLink.moment(of: frame).url(scheme: "test-links")
+        guard case .moment(let read) = LibraryLink(url: link, scheme: "test-links") else { Issue.record("Not a moment"); return }
+        #expect(read >= frame)
         #expect(LibraryLink.date(from: "2026-12-10T14:03:22.512+01:00") == Date(timeIntervalSince1970: 1_796_907_802.512))
         #expect(LibraryLink.date(from: "2026-12-10T13:03:22Z") == Date(timeIntervalSince1970: 1_796_907_802))
         let day = try #require(LibraryLink.date(from: "2026-12-10", timeZone: TimeZone(identifier: "America/Los_Angeles")!))
         #expect(day == Date(timeIntervalSince1970: 1_796_860_800 + 8 * 3600))
+        let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
+        #expect(LibraryLink.date(from: "2026-12-10T14:03:22", timeZone: losAngeles) == Date(timeIntervalSince1970: 1_796_907_802 + 9 * 3600))
+        #expect(LibraryLink.date(from: "2026-12-10T14:03:22.5", timeZone: losAngeles) == Date(timeIntervalSince1970: 1_796_907_802.5 + 9 * 3600))
+        // Only a whole time is read: not a time cut short, nor one with more after it.
+        #expect(LibraryLink.date(from: "2026-12-10T14:03") == nil)
+        #expect(LibraryLink.date(from: "2026-12-10T13:03:22Zmore") == nil)
+        #expect(LibraryLink.date(from: "2026-12-10 14:03:22") == nil)
     }
 
     /// Spans stored before spans had UUIDs get one each when the library is opened, and a
