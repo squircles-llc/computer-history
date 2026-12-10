@@ -89,4 +89,21 @@ struct FrameWorkQueueTests {
         #expect(await queue.doWaitingFrames(shouldDefer: { false }) == false)
         #expect(work.done.withLock { $0.count } == 10)
     }
+
+    /// Giving up cancels the frame in work, and the queue goes on with frames enqueued later.
+    @Test(.timeLimit(.minutes(1))) func theFrameInWorkIsCancelledWhenGivenUp() async {
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let done = Mutex<[String]>([])
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        queue.start(captured: { name in
+            start.yield()
+            do { try await Task.sleep(for: .seconds(3600)) } catch { done.withLock { $0.append("\(name) cancelled") }; return }
+            done.withLock { $0.append(name) }
+        }, waiting: { _, _ in .finished })
+        queue.enqueue("first")
+        for await _ in starts { break }
+        queue.giveUp()
+        await queue.drain()
+        #expect(done.withLock { $0 } == ["first cancelled"])
+    }
 }

@@ -310,6 +310,27 @@ import Testing
         await indexer.drain()
         #expect(try await library.framesAwaitingText(limit: 10).contains { $0.frame.id == 3 } == false)
     }
+
+    /// The frame being read when the frames are given up is stopped at once, not let finish,
+    /// so that quitting is not held up; it stays not read, not taken for one whose reading
+    /// did not finish. Reading here would otherwise take an hour.
+    @Test(.timeLimit(.minutes(1))) func theFrameInWorkIsStoppedWhenGivenUp() async throws {
+        let (library, _) = try makeLibrary()
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+        for id in [Int64(1), 2] {
+            try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        try await library.setTextState(.unfinished, forFrame: 2)
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let indexer = TextIndexer(library: library, recognitionTimeLimit: .seconds(3600), reader: TestReader(duration: .seconds(3600), started: start))
+        indexer.enqueue(frameID: 1, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["In work"]))
+        for await _ in started { break }
+        indexer.giveUpWaitingFrames()
+        await indexer.drain()
+        // Not read comes before unfinished: the frame given up is still not read.
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [1, 2])
+    }
 }
 
 @Suite(.temporaryFolder) struct FrameSizeTests {

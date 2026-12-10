@@ -135,8 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // with its popovers, whose windows only the popovers may close.
         timelineWindowController.close(animated: false)
         // The open movie and sound files are finished and the open spans are ended before exiting,
-        // so nothing recorded is lost. Then the frame an indexer has in work is let finish.
-        // Everything else that waits is given up, and the whole of it has a time limit:
+        // so nothing recorded is lost. The frames that wait for their text or pictures are
+        // given up, the frame in work too, and stay waiting; and the whole of it has a time limit:
         // what is not on disk by then is found and put right at the next launch, and
         // nothing may keep the app from quitting.
         Task {

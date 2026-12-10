@@ -123,8 +123,8 @@ final class CaptureController {
     }
 
     /// Stops capture and finishes all files. Frames that wait for their text or their
-    /// pictures are given up, however many there are: they are done from their chunks
-    /// the next time the waiting work runs.
+    /// pictures are given up, however many there are, and the frame in work is stopped:
+    /// they are done from their chunks the next time the waiting work runs.
     func endCapture() async {
         restartTask?.cancel()
         await recorder.stop()
@@ -136,7 +136,7 @@ final class CaptureController {
     }
 
     /// Returns once no indexer has a frame in work. After `endCapture` that is when
-    /// nothing reads or writes a frame any more.
+    /// nothing reads or writes a frame any more: the frame in work has stopped.
     func finishFrameInWork() async {
         await indexer.drain()
         await pictureIndexer?.drain()

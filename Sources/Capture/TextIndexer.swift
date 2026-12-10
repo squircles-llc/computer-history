@@ -70,8 +70,8 @@ actor TextIndexer {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
     }
 
-    /// Gives up the frames that wait to be read. They stay not read, and are read later
-    /// from their chunks. The frame in work is finished; frames enqueued from here on are
+    /// Gives up the frames that wait to be read, and stops reading the frame in work. They
+    /// stay not read, and are read later from their chunks; frames enqueued from here on are
     /// read as before. For when what waits must not hold up what comes next: quitting,
     /// or deleting the recordings.
     nonisolated func giveUpWaitingFrames() {
@@ -101,6 +101,8 @@ actor TextIndexer {
                 let id = try await library.setReading(content.reading, forFrame: job.frameID)
                 latestContent[job.displayID] = (id, content)
             }
+        } catch let failure as RecognitionFailure where failure.isCancellation {
+            // Given up: the frame stays waiting, and is read later from its chunk.
         } catch let failure as RecognitionFailure {
             logger.notice("Could not read the text of a captured frame now: \(failure.localizedDescription)")
             try? await library.setTextState(.unfinished, forFrame: job.frameID)
@@ -125,6 +127,8 @@ actor TextIndexer {
             do {
                 image = try await imageProvider.image(for: item.frame)
             } catch {
+                // Given up: the frame stays waiting.
+                if Task.isCancelled { return .continuing }
                 logger.error("Could not decode a stored frame, whose text is given up on: \(error.localizedDescription)")
                 try? await library.setTextState(.unreadable, forFrame: item.frame.id)
                 continue
@@ -142,6 +146,8 @@ actor TextIndexer {
                 try await library.setReading(
                     recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
                 )
+            } catch let failure as RecognitionFailure where failure.isCancellation {
+                return .continuing
             } catch let failure as RecognitionFailure {
                 logger.notice("Could not read the text of a stored frame now: \(failure.localizedDescription)")
                 try? await library.setTextState(.unfinished, forFrame: item.frame.id)
@@ -157,6 +163,8 @@ actor TextIndexer {
     /// Why the text of a frame was not read.
     private struct RecognitionFailure: LocalizedError {
         let reason: any Error
+        /// The work was given up, which says nothing about the frame.
+        var isCancellation: Bool { reason is CancellationError }
         var errorDescription: String? {
             reason is TimeLimit.Exceeded ? "it took longer than the time limit" : reason.localizedDescription
         }

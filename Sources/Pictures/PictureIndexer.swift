@@ -44,9 +44,9 @@ actor PictureIndexer {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
     }
 
-    /// Gives up the frames that wait. They stay not looked at, and are done later from
-    /// their chunks. The frame in work is finished; frames enqueued from here on are done
-    /// as before.
+    /// Gives up the frames that wait, and stops the frame in work before its next step. They
+    /// stay not looked at, and are done later from their chunks; frames enqueued from here on
+    /// are done as before.
     nonisolated func giveUpWaitingFrames() {
         queue.giveUp()
     }
@@ -57,6 +57,7 @@ actor PictureIndexer {
     }
 
     private func index(_ job: Job) async {
+        guard !Task.isCancelled else { return }
         guard let screen = try? PixelImage(job.pixelBuffer) else {
             try? await library.setPictureState(.unreadable, forFrame: job.frameID)
             return
@@ -77,11 +78,13 @@ actor PictureIndexer {
         for frame in waiting {
             guard !shouldStop() else { return .continuing }
             guard let image = try? await imageProvider.image(for: frame), let screen = try? PixelImage(image) else {
+                // Given up: the frame stays waiting.
+                if Task.isCancelled { return .continuing }
                 try? await library.setPictureState(.unreadable, forFrame: frame.id)
                 continue
             }
             // When the models fail, the rest of the batch would fail the same way.
-            guard await store(picturesOf: screen, forFrame: frame.id) else { return .failed }
+            guard await store(picturesOf: screen, forFrame: frame.id) else { return Task.isCancelled ? .continuing : .failed }
         }
         return .continuing
     }
@@ -93,6 +96,8 @@ actor PictureIndexer {
         do {
             try await storeThrowing(picturesOf: screen, forFrame: frameID)
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             logger.error("Could not find the pictures of a frame: \(error.localizedDescription)")
             return false
@@ -100,12 +105,16 @@ actor PictureIndexer {
     }
 
     private func storeThrowing(picturesOf screen: PixelImage, forFrame frameID: Int64) async throws {
+        // Each step first checks that the work was not given up; a frame given up stays waiting.
+        try Task.checkCancellation()
         let cuts = try await encoder.cuts(of: screen)
+        try Task.checkCancellation()
         // A picture that is already stored, from an earlier frame, is not encoded again.
         let known = try await library.knownPictures(amongHashes: cuts.map(\.hash))
         var new: [(hash: Data, input: PixelImage)] = []
         for cut in cuts where !known.contains(cut.hash) && !new.contains(where: { $0.hash == cut.hash }) { new.append((cut.hash, cut.input)) }
         let vectors = try await encoder.vectors(for: new.map(\.input))
+        try Task.checkCancellation()
         let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(PictureIndex.stored)))
         try await library.setPictures(cuts.map { FramePicture(hash: $0.hash, vector: stored[$0.hash], box: $0.box) }, forFrame: frameID)
     }

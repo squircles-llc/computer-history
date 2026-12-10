@@ -7,7 +7,8 @@ import Synchronization
 /// stays waiting in the library. When asked, the frames that wait in the library are done
 /// a batch at a time, newest first, until none is left; each batch goes behind the frames
 /// just captured, and stops as soon as one of those waits. When to ask is the system's to
-/// decide (`WaitingFrameWork`), so this has no timer of its own.
+/// decide (`WaitingFrameWork`), so this has no timer of its own. Work that is given up is
+/// stopped, also the frame in work: frames that are not done stay waiting in the library.
 nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// What became of a batch of the frames that wait in the library.
     enum BatchOutcome: Sendable {
@@ -39,8 +40,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     private let stream: AsyncStream<Command>
     private let commands: AsyncStream<Command>.Continuation
     private let capturedCount = Atomic<Int>(0)
-    /// Raised when the work that waits is given up: work asked for in an earlier round is not begun.
+    /// Raised when the work is given up: work asked for in an earlier round is not begun.
+    /// Changed only together with `inWork`.
     private let round = Atomic<Int>(0)
+    /// Cancels the work being done; called when the work is given up.
+    private let inWork = Mutex<(@Sendable () -> Void)?>(nil)
 
     init(maximumCapturedCount: Int) {
         self.maximumCapturedCount = maximumCapturedCount
@@ -72,10 +76,13 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         }
     }
 
-    /// Gives up the work that waits. The frames stay waiting in the library. The frame in
-    /// work is finished; frames enqueued from here on are done as before.
+    /// Gives up the work that waits, and cancels the frame in work. The frames stay waiting
+    /// in the library. Frames enqueued from here on are done as before.
     func giveUp() {
-        round.add(1, ordering: .relaxed)
+        inWork.withLock { cancel in
+            round.add(1, ordering: .relaxed)
+            cancel?()
+        }
     }
 
     /// Returns once every command given so far has been carried out, or given up.
@@ -83,12 +90,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         await withCheckedContinuation { commands.yield(.drain($0)) }
     }
 
-    private func perform(_ command: Command, captured: CapturedWork, waiting: WaitingWork) async {
+    private func perform(_ command: Command, captured: @escaping CapturedWork, waiting: @escaping WaitingWork) async {
         switch command {
         case .captured(let job, let round):
             defer { capturedCount.subtract(1, ordering: .relaxed) }
-            guard round == self.round.load(ordering: .relaxed) else { return }
-            await captured(job)
+            await work(of: round) { await captured(job) }
         case .waiting(let round, let shouldDefer, let continuation):
             guard round == self.round.load(ordering: .relaxed), !shouldDefer() else {
                 continuation.resume(returning: false)
@@ -99,9 +105,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 commands.yield(command)
                 return
             }
-            let outcome = await waiting(Self.batchSize) { [self] in
-                capturedCount.load(ordering: .relaxed) > 0 || round != self.round.load(ordering: .relaxed) || shouldDefer()
-            }
+            let outcome = await work(of: round) {
+                await waiting(Self.batchSize) { [self] in
+                    capturedCount.load(ordering: .relaxed) > 0 || round != self.round.load(ordering: .relaxed) || shouldDefer()
+                }
+            } ?? .continuing
             switch outcome {
             case .continuing: commands.yield(command)
             case .finished: continuation.resume(returning: true)
@@ -110,5 +118,20 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         case .drain(let continuation):
             continuation.resume()
         }
+    }
+
+    /// Does `body` unless the work of `round` was given up, in a task that giving up cancels.
+    /// Returns `nil` when it was not begun.
+    private func work<Value: Sendable>(of round: Int, _ body: @escaping @Sendable () async -> Value) async -> Value? {
+        let task = inWork.withLock { cancel -> Task<Value, Never>? in
+            guard round == self.round.load(ordering: .relaxed) else { return nil }
+            let task = Task<Value, Never>(priority: .utility) { await body() }
+            cancel = { task.cancel() }
+            return task
+        }
+        guard let task else { return nil }
+        let value = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        inWork.withLock { $0 = nil }
+        return value
     }
 }

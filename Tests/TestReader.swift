@@ -12,15 +12,19 @@ nonisolated struct TestReader: TextReader {
     var linesOfStoredFrames: [String] = []
     /// How long a reading takes; a reading is cancelled when it is given up on.
     var duration: Duration = .zero
+    /// Told when a reading begins.
+    var started: AsyncStream<Void>.Continuation?
 
     func prepare() async throws {}
 
     func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
+        started?.yield()
         try await Task.sleep(for: duration)
         return FrameContent(lines: TestImages.lines(of: pixelBuffer))
     }
 
     func recognize(_ image: CGImage) async throws -> FrameContent {
+        started?.yield()
         try await Task.sleep(for: duration)
         return FrameContent(lines: linesOfStoredFrames.enumerated().map { index, text in
             FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1 + Double(index) * 0.1, width: 0.5, height: 0.04))
