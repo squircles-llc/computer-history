@@ -7,15 +7,27 @@ import CoreGraphics
 actor FrameImageProvider {
     private let location: LibraryLocation
     /// Assets of recently used chunks, most recent last. Keeping them avoids reparsing
-    /// the movie header for every frame while scrubbing within a chunk.
+    /// the movie header for every frame while scrubbing within a chunk. An asset holds its
+    /// file open, so they are kept only while frames are being asked for.
     private var assets: [(path: String, asset: AVURLAsset)] = []
     private static let maximumAssetCount = 6
+    /// How long after the last frame asked for the assets are let go.
+    private let idleInterval: Duration
+    private var release: Task<Void, Never>?
 
-    init(location: LibraryLocation) {
+    init(location: LibraryLocation, idleInterval: Duration = .seconds(10)) {
         self.location = location
+        self.idleInterval = idleInterval
     }
 
     func image(for frame: FrameReference) async throws -> CGImage {
+        release?.cancel()
+        defer {
+            release = Task { [idleInterval] in
+                guard (try? await Task.sleep(for: idleInterval)) != nil else { return }
+                self.releaseAssets()
+            }
+        }
         let path = frame.chunkRelativePath
         do {
             return try await image(at: frame.chunkIndex, in: asset(forChunkAt: path))
@@ -32,6 +44,10 @@ actor FrameImageProvider {
             if frame.chunkIndex >= readableCount { assets.removeAll { $0.path == path } }
             return try await image(at: min(frame.chunkIndex, readableCount - 1), in: asset)
         }
+    }
+
+    private func releaseAssets() {
+        assets.removeAll()
     }
 
     private func image(at index: Int, in asset: AVURLAsset) async throws -> CGImage {

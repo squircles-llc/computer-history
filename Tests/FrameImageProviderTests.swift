@@ -34,4 +34,40 @@ import Testing
         _ = await writer.finish()
         _ = try await provider.image(for: frame(39))
     }
+
+    /// What shows frames is closed most of the time, and a chunk's file is not held open for it.
+    @Test(.timeLimit(.minutes(1))) func aChunkIsNotHeldOpenOnceNoFrameIsAskedFor() async throws {
+        let directory = TemporaryFolder.current.appending(path: "FrameImageProviderTests-\(UUID().uuidString)")
+        let location = LibraryLocation(directory: directory)
+        let url = location.chunkURL(relativePath: "chunk.mov")
+        do {
+            let writer = try ChunkWriter(url: url, width: 640, height: 360)
+            for index in 0..<6 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"])) }
+            _ = await writer.finish()
+        }
+        /// Whether this process has the chunk's file open.
+        func isOpen() -> Bool {
+            let path = url.resolvingSymlinksInPath().path
+            return (0..<getdtablesize()).contains { descriptor in
+                var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return false }
+                let open = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+                return URL(fileURLWithPath: open).resolvingSymlinksInPath().path == path
+            }
+        }
+        let provider = FrameImageProvider(location: location, idleInterval: .milliseconds(200))
+        let frame = FrameReference(
+            id: 1, date: Date(), chunkRelativePath: "chunk.mov", chunkIndex: 2, bundleID: "", appName: "", windowTitle: nil, url: nil
+        )
+        // The writer's own hold on the file ends some time after it finishes.
+        var deadline = ContinuousClock.now + .seconds(20)
+        while isOpen(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!isOpen())
+        _ = try await provider.image(for: frame)
+        #expect(isOpen())
+        // The file is closed some time after the provider lets its asset go.
+        deadline = ContinuousClock.now + .seconds(20)
+        while isOpen(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(!isOpen())
+    }
 }
