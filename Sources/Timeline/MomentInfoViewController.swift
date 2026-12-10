@@ -5,6 +5,8 @@ private enum Metrics {
     static let width: CGFloat = 380
     static let maximumHeight: CGFloat = 560
     static let padding: CGFloat = 16
+    /// The space between a header and what is under it.
+    static let sectionSpacing: CGFloat = 12
     static let contentWidth = width - 2 * padding
     static let iconSide: CGFloat = 40
     static let rowSpacing: CGFloat = 8
@@ -28,12 +30,9 @@ private enum Metrics {
 struct MomentInfoMotion {
     /// Runs changes that show or hide part of the info, then `completion` once they are shown.
     var changeLayout: (_ changes: () -> Void, _ completion: @escaping @MainActor () -> Void) -> Void
-    /// How one page of the info replaces another: forward to a text in full, back to the info.
-    var pageTransition: (_ forward: Bool) -> NSViewController.TransitionOptions
 
-    /// AppKit's own animation of a change of layout, implicit animation of the views' frames;
-    /// a page pushed and popped with AppKit's slides for a level in and back. With Reduce
-    /// Motion, changes at once and a cross-fade from page to page.
+    /// AppKit's own animation of a change of layout, implicit animation of the views' frames.
+    /// With Reduce Motion, changes at once.
     static func system(reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) -> MomentInfoMotion {
         MomentInfoMotion(
             changeLayout: { changes, completion in
@@ -43,8 +42,7 @@ struct MomentInfoMotion {
                 } completionHandler: {
                     MainActor.assumeIsolated { completion() }
                 }
-            },
-            pageTransition: { forward in reducesMotion() ? .crossfade : forward ? .slideForward : .slideBackward }
+            }
         )
     }
 }
@@ -53,7 +51,8 @@ struct MomentInfoMotion {
 /// the moment is: the header, with a mark when a source was not recorded then, and one line
 /// of what was happening. Then one row for each group that holds something, closed, with a
 /// summary of what is in it; a group opens in place under its row, and the groups the user
-/// opened stay open for the next moment. A text can be read in full on a page of its own.
+/// opened stay open for the next moment. A text can be read in full on a page of its own,
+/// which takes the info's place at once, as a level in System Settings does.
 /// It follows the moment the timeline shows, as an inspector follows the selection.
 final class MomentInfoViewController: NSViewController {
     private(set) var details: MomentDescription
@@ -61,12 +60,11 @@ final class MomentInfoViewController: NSViewController {
     private var siteIcon: NSImage?
     private let siteView = NSImageView()
     private let infoScrollView = NSScrollView()
-    /// The page of the info, the first level; a text in full is a page pushed over it.
-    private let infoPage = NSViewController()
+
     private let stack = NSStackView()
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
     /// The page of a text shown in full, in place of the info while it is open.
-    private var textPage: (controller: NSViewController, view: TextPage)?
+    private var textPage: TextPage?
     /// How changes are shown.
     var motion = MomentInfoMotion.system()
 
@@ -87,8 +85,6 @@ final class MomentInfoViewController: NSViewController {
     override func loadView() {
         // Sized by its host from `preferredContentSize`, as a popover sizes its content.
         let root = NSView()
-        // A transition from page to page animates layers.
-        root.wantsLayer = true
         let content = FlippedView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -114,18 +110,16 @@ final class MomentInfoViewController: NSViewController {
         view = root
         fitHeight()
         root.setFrameSize(preferredContentSize)
-        infoPage.view = infoScrollView
-        addPage(infoPage)
-        root.addSubview(infoScrollView)
+        show(page: infoScrollView)
     }
 
-    /// A page fills the popover. Pages are placed by their frames, which a transition from one
-    /// to another sets.
-    private func addPage(_ page: NSViewController) {
-        addChild(page)
-        page.view.translatesAutoresizingMaskIntoConstraints = true
-        page.view.autoresizingMask = [.width, .height]
-        page.view.frame = view.bounds
+    /// Shows one page of the info, filling the popover, in place of the one shown.
+    private func show(page: NSView) {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        page.translatesAutoresizingMaskIntoConstraints = true
+        page.autoresizingMask = [.width, .height]
+        page.frame = view.bounds
+        view.addSubview(page)
     }
 
     /// The info of the moment, in the stack: the header, the headline and the groups, each
@@ -162,7 +156,7 @@ final class MomentInfoViewController: NSViewController {
         self.siteIcon = siteIcon
         guard isViewLoaded else { return }
         fillStack()
-        if let page = textPage?.view {
+        if let page = textPage {
             if let fullText = Self.fullTexts(of: details).first(where: { $0.title == page.title }) {
                 page.show(fullText.text)
             } else {
@@ -674,29 +668,24 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: Full text
 
-    /// Shows a text in full on a page of its own, made for it, pushed over the info.
+    /// Shows a text in full on a page of its own, made for it, in place of the info.
     @objc private func showText(_ sender: ShowTextButton) {
         guard let fullText = sender.fullText, textPage == nil else { return }
         let page = TextPage(fullText, target: self, back: #selector(showInfo))
-        let controller = NSViewController()
-        controller.view = page
-        addPage(controller)
-        textPage = (controller, page)
-        transition(from: infoPage, to: controller, options: motion.pageTransition(true))
+        textPage = page
+        show(page: page)
+        view.window?.makeFirstResponder(page.textView)
     }
 
-    /// Goes back from a text in full to the info.
+    /// Goes back from a text in full to the info, as the user left it.
     @objc private func showInfo() {
-        guard let (controller, _) = textPage else { return }
+        guard textPage != nil else { return }
         textPage = nil
-        transition(from: controller, to: infoPage, options: motion.pageTransition(false)) {
-            // AppKit calls this on the main thread, once the page is out of sight.
-            MainActor.assumeIsolated { controller.removeFromParent() }
-        }
+        show(page: infoScrollView)
     }
 
     /// The view of the text shown in full, and the way back from it, for tests.
-    var fullTextView: NSTextView? { textPage?.view.textView }
+    var fullTextView: NSTextView? { textPage?.textView }
     func showInfoPage() { showInfo() }
 
     /// Opens a text in full, for tests and previews.
@@ -720,20 +709,29 @@ private final class TextPage: NSView {
         textView = scroll.documentView as! NSTextView
         title = fullText.title
         super.init(frame: .zero)
-        let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!, target: target, action: back)
-        backButton.bezelStyle = .accessoryBarAction
-        backButton.isBordered = false
+        // The way back is the system's back button, as in System Settings' header: a glass
+        // button with the backward chevron, ⌘[ as its shortcut, the title beside it.
+        let backButton = NSButton(image: NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!, target: target, action: back)
+        backButton.bezelStyle = .glass
+        backButton.imagePosition = .imageOnly
+        backButton.keyEquivalent = "["
+        backButton.keyEquivalentModifierMask = .command
+        backButton.toolTip = "Back"
         let title = NSTextField(labelWithString: fullText.title)
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let header = NSStackView(views: [backButton, title])
-        header.spacing = 4
+        header.spacing = 8
+        header.alignment = .centerY
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
         textView.font = Metrics.body
         textView.textColor = .labelColor
-        textView.textContainerInset = NSSize(width: Metrics.padding - 5, height: 8)
+        // The text starts on the page's margin, the one the back button stands on: the inset
+        // and the line's own padding make it up.
+        textView.textContainerInset = NSSize(width: Metrics.padding - textView.textContainer!.lineFragmentPadding, height: Metrics.sectionSpacing)
         textView.string = fullText.text
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
@@ -744,10 +742,10 @@ private final class TextPage: NSView {
             addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.sectionSpacing),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.padding),
             header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.padding),
-            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            separator.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Metrics.sectionSpacing),
             // The separator is one line high, and the text takes the rest of the page. A
             // separator box's own height is not known at its first layout: left to it, the box
             // took the page's height and drew its line across the middle, with no room left

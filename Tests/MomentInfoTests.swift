@@ -13,7 +13,7 @@ import Testing
     /// ends. `changesAreAnimated` checks what is asked for otherwise.
     private static func makeController(details: MomentDescription, preferences: Preferences) -> MomentInfoViewController {
         let controller = MomentInfoViewController(details: details, preferences: preferences)
-        controller.motion = MomentInfoMotion(changeLayout: { changes, completion in changes(); completion() }, pageTransition: { _ in [] })
+        controller.motion = MomentInfoMotion(changeLayout: { changes, completion in changes(); completion() })
         return controller
     }
 
@@ -610,9 +610,8 @@ import Testing
         }
     }
 
-    /// Opening and closing a group or a run asks for an animated change of layout, and Show All
-    /// and the way back ask for a page to be pushed and popped; AppKit animates both, except
-    /// with Reduce Motion. One thing moves: the popover keeps its height, and the header and
+    /// Opening and closing a group or a run asks for an animated change of layout, which AppKit
+    /// animates except with Reduce Motion; Show All and the way back are not animated. One thing moves: the popover keeps its height, and the header and
     /// the row that was clicked stay where they are; only what is below the row moves, from
     /// where it stood before the click.
     @Test func changesAreAnimated() async throws {
@@ -628,7 +627,6 @@ import Testing
         /// Where each group's row stands in the window.
         func groupRows() -> [CGFloat] { triangles().map { $0.convert($0.bounds, to: nil).midY } }
         var layoutChanges = 0
-        var pages: [Bool] = []
         var atStart: [CGFloat] = []
         controller.motion = MomentInfoMotion(
             changeLayout: { changes, completion in
@@ -636,8 +634,7 @@ import Testing
                 atStart = groupRows()
                 changes()
                 completion()
-            },
-            pageTransition: { forward in pages.append(forward); return [] }
+            }
         )
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
@@ -668,22 +665,25 @@ import Testing
         window.layoutIfNeeded()
         #expect(groupRows() == before)
 
+        // Show All puts the text's page in the info's place at once, and Back puts the info
+        // back at once, as a level in System Settings does: no change is animated.
+        let changesBefore = layoutChanges
         controller.showFullText(MomentDescription.FullText(title: "Typed", text: "A text in full"))
-        #expect(controller.fullTextView != nil)
-        controller.showInfoPage()
-        #expect(pages == [true, false] && controller.fullTextView == nil)
+        let page = try #require(controller.fullTextView?.enclosingScrollView?.superview)
+        #expect(controller.view.subviews == [page] && layoutChanges == changesBefore)
+        let back = try #require(views(NSButton.self, in: page).first)
+        #expect(back.keyEquivalent == "[" && back.keyEquivalentModifierMask == .command)
+        #expect(back.sendAction(back.action, to: back.target))
+        #expect(controller.fullTextView == nil && controller.view.subviews.count == 1 && groupRows() == before)
 
-        // The system's way: implicit animation of layout, and a slide forward and back; with
-        // Reduce Motion, changes at once and a cross-fade.
+        // The system's way: implicit animation of layout; with Reduce Motion, changes at once.
         var context: (allowsImplicitAnimation: Bool, duration: TimeInterval)?
         let system = MomentInfoMotion.system(reducesMotion: { false })
         system.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
         #expect(context?.allowsImplicitAnimation == true && (context?.duration ?? 0) > 0)
-        #expect(system.pageTransition(true) == .slideForward && system.pageTransition(false) == .slideBackward)
         let reduced = MomentInfoMotion.system(reducesMotion: { true })
         reduced.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
         #expect(context?.allowsImplicitAnimation == false && context?.duration == 0)
-        #expect(reduced.pageTransition(true) == .crossfade && reduced.pageTransition(false) == .crossfade)
     }
 
     @Test func previews() async throws {
