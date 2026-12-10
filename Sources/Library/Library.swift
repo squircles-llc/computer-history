@@ -514,11 +514,14 @@ actor Library {
         }
     }
 
-    private static func migrate(_ database: SQLiteDatabase, from version: Int, device: DeviceIdentity) throws {
+    /// Runs the entries of `migrations` after `version` up to `target`. A test of an entry
+    /// makes a library at the version before it this way, so that the entry runs once, on the
+    /// schema it was written for.
+    static func migrate(_ database: SQLiteDatabase, from version: Int, to target: Int = schemaVersion, device: DeviceIdentity) throws {
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
-        for (index, migration) in migrations.enumerated().dropFirst(version) {
+        for (index, migration) in migrations.enumerated().dropFirst(version).prefix(target - version) {
             let rebuildsTables = tableRebuilds.contains(index + 1)
             if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
             defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }

@@ -97,9 +97,10 @@ import Testing
     /// both when the library is opened.
     @Test(.timeLimit(.minutes(1))) func keysStoredBeforeGetTheirNames() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)"))
-        _ = try Library(location: location)
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, from: 0, to: 22, device: .current)
             try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
             for value in [
                 "{\"keys\":\"⌘\u{F702}\"}", "{\"keys\":\"⌘\u{7F}\"}", "{\"keys\":\"⇧⌘\u{F70E}\"}", "{\"keys\":\"⌘ \"}", "{\"keys\":\"⌘S\"}",
@@ -107,7 +108,6 @@ import Testing
                 try database.run("INSERT INTO event (kind, deviceID, date, value, source) VALUES ('keyPress', 1, 0, ?, 'test')", value)
             }
             try database.run(#"INSERT INTO event (kind, deviceID, date, value, source) VALUES ('click', 1, 1, '{"button":"left","clickCount":1,"modifiers":"⌥⌘"}', 'test')"#)
-            try database.execute("PRAGMA user_version = 22")
         }
         let library = try Library(location: location)
         let values = try await library.events(from: .distantPast, to: .distantFuture).map(\.value)
