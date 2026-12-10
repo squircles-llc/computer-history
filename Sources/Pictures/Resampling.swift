@@ -1,54 +1,75 @@
 import Foundation
 
-/// Two ways to resize, each the same arithmetic as the library that the models' published code uses.
+/// Two ways to resize, each the same arithmetic as the published processor of the model it feeds.
 nonisolated enum Resampling {
-    // MARK: For the finders: OpenCV's INTER_LINEAR, as Ultralytics' letterbox calls it
+    // MARK: For the finder: OpenCV's INTER_CUBIC, as the model's published processor calls it
 
-    /// Resizes the whole image with plain two-by-two interpolation (no averaging when the image gets smaller).
-    /// The arithmetic is OpenCV's for 8-bit images: weights of 11 bits, and its rounding.
-    static func linear(_ source: PixelImage, width: Int, height: Int) -> PixelImage {
-        if source.width == width, source.height == height { return source }
-        func taps(_ count: Int, _ sourceCount: Int) -> (index: [Int], first: [Int32], second: [Int32]) {
-            var index = [Int](repeating: 0, count: count)
-            var first = [Int32](repeating: 0, count: count)
-            var second = [Int32](repeating: 0, count: count)
+    /// Resizes the whole image to `width` × `height` with Keys' cubic kernel (a = −0.75) over four by four source pixels,
+    /// pixel centres matched (source x = (x + 0.5) × scale − 0.5) and the edge pixels repeated where the taps leave the image.
+    /// The kernel does not widen when the image gets smaller. Both passes are summed in 32-bit floats and the result is
+    /// rounded to 8 bits once, a half to the even value.
+    static func cubic(_ source: PixelImage, width: Int, height: Int) -> PixelImage {
+        // For each position of the result, its four source pixels and their weights. Each part of a pass writes only its
+        // own rows, and the second pass starts when the first has ended, so the passes read and write through pointers.
+        func taps(_ count: Int, _ sourceCount: Int) -> (index: UnsafeMutablePointer<SIMD4<Int32>>, weight: UnsafeMutablePointer<SIMD4<Float>>) {
             let scale = Double(sourceCount) / Double(count)
+            let index = UnsafeMutablePointer<SIMD4<Int32>>.allocate(capacity: count), weight = UnsafeMutablePointer<SIMD4<Float>>.allocate(capacity: count)
             for position in 0..<count {
-                var fraction = Float((Double(position) + 0.5) * scale - 0.5)
-                var start = Int(fraction.rounded(.down))
-                fraction -= Float(start)
-                if start < 0 { start = 0; fraction = 0 }
-                if start >= sourceCount - 1 { start = sourceCount - 1; fraction = 0 }
-                index[position] = start
-                first[position] = Int32(((1 - fraction) * 2048).rounded(.toNearestOrEven))
-                second[position] = Int32((fraction * 2048).rounded(.toNearestOrEven))
+                let center = (Double(position) + 0.5) * scale - 0.5
+                let start = Int(center.rounded(.down))
+                let t = Float(center - Double(start))
+                let a: Float = -0.75
+                func near(_ x: Float) -> Float { ((a + 2) * x - (a + 3)) * x * x + 1 }
+                func far(_ x: Float) -> Float { ((a * x - 5 * a) * x + 8 * a) * x - 4 * a }
+                weight[position] = SIMD4(far(t + 1), near(t), near(1 - t), far(2 - t))
+                index[position] = SIMD4((0..<4).map { Int32(min(max(start - 1 + $0, 0), sourceCount - 1)) })
             }
-            return (index, first, second)
+            return (index, weight)
         }
-        let columns = taps(width, source.width)
-        let rows = taps(height, source.height)
-        var result = [UInt8](repeating: 255, count: width * height * 4)
-        var upper = [Int32](repeating: 0, count: width * 3)
-        var lower = [Int32](repeating: 0, count: width * 3)
-        source.bytes.withUnsafeBufferPointer { bytes in
-            func fill(_ line: inout [Int32], row: Int) {
-                let base = bytes.baseAddress! + row * source.width * 4
-                for column in 0..<width {
-                    let left = base + columns.index[column] * 4
-                    let right = base + min(columns.index[column] + 1, source.width - 1) * 4
-                    for channel in 0..<3 {
-                        line[column * 3 + channel] = Int32(left[channel]) * columns.first[column] + Int32(right[channel]) * columns.second[column]
+        nonisolated(unsafe) let columns = taps(width, source.width)
+        nonisolated(unsafe) let rows = taps(height, source.height)
+        defer {
+            columns.index.deallocate(); columns.weight.deallocate()
+            rows.index.deallocate(); rows.weight.deallocate()
+        }
+        // The first pass makes only the source rows that the second reads.
+        let firstRow = Int(rows.index[0].min()), lastRow = Int(rows.index[height - 1].max()) + 1
+        var across = [SIMD4<Float>](repeating: .zero, count: (lastRow - firstRow) * width)
+        var result = [UInt8](repeating: 0, count: width * height * 4)
+        source.bytes.withUnsafeBytes { pixels in
+            across.withUnsafeMutableBufferPointer { across in
+                result.withUnsafeMutableBytes { result in
+                    nonisolated(unsafe) let pixels = pixels.bindMemory(to: SIMD4<UInt8>.self).baseAddress!
+                    nonisolated(unsafe) let across = across.baseAddress!
+                    nonisolated(unsafe) let result = result.bindMemory(to: SIMD4<UInt8>.self).baseAddress!
+                    inParts(lastRow - firstRow) { part in
+                        for row in part {
+                            let line = pixels + (firstRow + row) * source.width, target = across + row * width
+                            for column in 0..<width {
+                                let i = columns.index[column], w = columns.weight[column]
+                                var sum = float(line[Int(i[0])]) * w[0]
+                                sum += float(line[Int(i[1])]) * w[1]
+                                sum += float(line[Int(i[2])]) * w[2]
+                                sum += float(line[Int(i[3])]) * w[3]
+                                target[column] = sum
+                            }
+                        }
                     }
-                }
-            }
-            for row in 0..<height {
-                fill(&upper, row: rows.index[row])
-                fill(&lower, row: min(rows.index[row] + 1, source.height - 1))
-                let first = rows.first[row], second = rows.second[row]
-                for column in 0..<width {
-                    for channel in 0..<3 {
-                        let value = (((first * (upper[column * 3 + channel] >> 4)) >> 16) + ((second * (lower[column * 3 + channel] >> 4)) >> 16) + 2) >> 2
-                        result[(row * width + column) * 4 + channel] = UInt8(max(0, min(255, value)))
+                    inParts(height) { part in
+                        for row in part {
+                            let i = rows.index[row], w = rows.weight[row]
+                            let l0 = across + (Int(i[0]) - firstRow) * width, l1 = across + (Int(i[1]) - firstRow) * width
+                            let l2 = across + (Int(i[2]) - firstRow) * width, l3 = across + (Int(i[3]) - firstRow) * width
+                            let target = result + row * width
+                            for column in 0..<width {
+                                var sum = l0[column] * w[0]
+                                sum += l1[column] * w[1]
+                                sum += l2[column] * w[2]
+                                sum += l3[column] * w[3]
+                                let value = sum.rounded(.toNearestOrEven).clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 255))
+                                target[column] = SIMD4(UInt8(value.x), UInt8(value.y), UInt8(value.z), 255)
+                            }
+                        }
                     }
                 }
             }
@@ -136,5 +157,19 @@ nonisolated enum Resampling {
             }
         }
         return PixelImage(width: size, height: size, bytes: result)
+    }
+
+    // MARK: Helpers
+
+    /// Runs `body` on parts of `0..<count` at once, one part for each of the processor's active cores, and returns when all have ended.
+    private static func inParts(_ count: Int, _ body: @Sendable (Range<Int>) -> Void) {
+        let parts = max(1, min(count, ProcessInfo.processInfo.activeProcessorCount))
+        DispatchQueue.concurrentPerform(iterations: parts) { part in
+            body((count * part / parts)..<(count * (part + 1) / parts))
+        }
+    }
+
+    @inline(__always) private static func float(_ pixel: SIMD4<UInt8>) -> SIMD4<Float> {
+        SIMD4(Float(pixel.x), Float(pixel.y), Float(pixel.z), 0)
     }
 }

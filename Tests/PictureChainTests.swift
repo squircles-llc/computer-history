@@ -4,7 +4,7 @@ import Testing
 @testable import App
 
 /// The steps between a screen and its pictures' vectors, each against values worked out by
-/// hand from the rules of the libraries the models were published with.
+/// hand from the rules of the processors the models were published with.
 struct PictureChainTests {
     private func image(width: Int, height: Int, _ color: (Int, Int) -> (UInt8, UInt8, UInt8)) -> PixelImage {
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -19,24 +19,6 @@ struct PictureChainTests {
         return PixelImage(width: width, height: height, bytes: bytes)
     }
 
-    @Test func aScreenIsScaledToFitTheFindersInputAndBoxesComeBack() {
-        let same = Letterbox(screenWidth: 2560, screenHeight: 1440)
-        #expect(same.scaledWidth == 1024 && same.scaledHeight == 576 && same.left == 0 && same.top == 0)
-        // 16:10 is narrower than the input: bars of gray stand left and right.
-        let narrow = Letterbox(screenWidth: 1920, screenHeight: 1200)
-        #expect(narrow.scaledWidth == 922 && narrow.scaledHeight == 576 && narrow.left == 51 && narrow.top == 0)
-        let input = narrow.input(for: image(width: 1920, height: 1200) { _, _ in (10, 20, 30) })
-        #expect(input.width == 1024 && input.height == 576)
-        #expect(Array(input.bytes[0..<3]) == [114, 114, 114])
-        #expect(Array(input.bytes[(51 * 4)..<(51 * 4 + 3)]) == [10, 20, 30])
-        #expect(Array(input.bytes[((51 + 921) * 4)..<((51 + 921) * 4 + 3)]) == [10, 20, 30])
-        #expect(Array(input.bytes[((51 + 922) * 4)..<((51 + 922) * 4 + 3)]) == [114, 114, 114])
-        let box = narrow.toScreen(Detection(x1: 51, y1: 0, x2: 51 + 461, y2: 288, confidence: 1, classIndex: 0))
-        #expect(box.x1 == 0 && box.y1 == 0 && abs(box.x2 - 960) < 0.01 && abs(box.y2 - 600) < 0.01)
-        // A box that reaches into a bar is cut at the screen's edge.
-        #expect(narrow.toScreen(Detection(x1: 0, y1: 0, x2: 2000, y2: 576, confidence: 1, classIndex: 0)).x2 == 1920)
-    }
-
     @Test func resizingFollowsThePublishedArithmetic() {
         // Columns of black and white, made half as wide with a filter that reads every
         // source pixel: the first column weighs its three pixels 0.75, 0.75 and 0.25, the
@@ -49,48 +31,48 @@ struct PictureChainTests {
         let patch = image(width: 600, height: 400) { column, row in (100..<300).contains(column) && (50..<250).contains(row) ? (200, 100, 50) : (0, 0, 0) }
         let cut = Resampling.triangle(patch, x: 100, y: 50, width: 200, height: 200, to: 256)
         #expect(stride(from: 0, to: cut.bytes.count, by: 4).allSatisfy { cut.bytes[$0] == 200 && cut.bytes[$0 + 1] == 100 && cut.bytes[$0 + 2] == 50 })
-        // The finders' resize does not average: at half size it lands between two pixels.
-        let plain = Resampling.linear(stripes, width: 256, height: 256)
-        #expect(plain.bytes[0] == 128 && plain.bytes[100 * 4] == 128)
-        #expect(Resampling.linear(stripes, width: 512, height: 512).bytes == stripes.bytes)
-        // Half size by the mean of two by two.
-        #expect(stripes.halved().bytes[0] == 128 && stripes.halved().width == 256)
+        // The finder's resize reads four pixels with Keys' weights −0.09375, 0.59375, 0.59375
+        // and −0.09375 at half size, the edge pixel repeated: 0.59375 × 255 at the first column,
+        // 127.5 to the even value after it.
+        let cubic = Resampling.cubic(stripes, width: 256, height: 256)
+        #expect(cubic.bytes[0] == 151 && cubic.bytes[4] == 128 && cubic.bytes[(200 * 256 + 100) * 4 + 2] == 128)
+        #expect(Resampling.cubic(stripes, width: 512, height: 512).bytes == stripes.bytes)
+        // Made larger, a step overshoots on both sides, and the overshoot is clipped to 0 and 255.
+        let step = image(width: 4, height: 1) { column, _ in column < 2 ? (0, 0, 0) : (255, 255, 255) }
+        let wide = Resampling.cubic(step, width: 8, height: 1)
+        #expect(stride(from: 0, to: 32, by: 4).map { wide.bytes[$0] } == [0, 0, 0, 58, 197, 255, 255, 255])
+        // A screen of another shape is made square: the image is stretched, not padded.
+        let screen = image(width: 2880, height: 1800) { _, _ in (10, 20, 30) }
+        let square = Resampling.cubic(screen, width: 800, height: 800)
+        #expect(square.width == 800 && square.height == 800 && Array(square.bytes[0..<3]) == [10, 20, 30])
     }
 
-    @Test func overlappingBoxesGiveWayToTheMoreConfident() {
-        let boxes = [
-            Detection(x1: 0, y1: 0, x2: 100, y2: 100, confidence: 0.6, classIndex: 0),
-            Detection(x1: 2, y1: 2, x2: 100, y2: 100, confidence: 0.9, classIndex: 0),
-            Detection(x1: 0, y1: 0, x2: 100, y2: 100, confidence: 0.5, classIndex: 1),
-            Detection(x1: 300, y1: 300, x2: 400, y2: 400, confidence: 0.4, classIndex: 0),
-        ]
-        #expect(OverlapRemoval.keep(boxes, threshold: 0.5, byClass: false).map(\.confidence) == [0.9, 0.4])
-        // By class, a box only gives way to one of its own class.
-        #expect(OverlapRemoval.keep(boxes, threshold: 0.5, byClass: true).map(\.confidence) == [0.9, 0.5, 0.4])
-    }
-
-    @Test func boxesOfFlatColorAndOfOddSizeAreNotPictures() {
-        // A screen of one gray, with a square of many colors and a square of one color.
-        let screen = image(width: 2560, height: 1440) { column, row in
-            (200..<600).contains(column) && (200..<600).contains(row) ? (UInt8(column % 256), UInt8(row % 256), UInt8((column + row) % 256)) : (240, 240, 240)
+    @Test func theFinderKeepsQueriesThatArePicturesAsTheBoxAroundTheirCorners() {
+        func scores(_ index: Int, _ logit: Float) -> [Float] {
+            var row = [Float](repeating: -10, count: LayoutFinder.classNames.count)
+            row[index] = logit
+            return row
         }
-        let colorful = PixelBox(x: 200, y: 200, width: 400, height: 400)
-        let flat = PixelBox(x: 1000, y: 200, width: 400, height: 400)
-        let small = PixelBox(x: 200, y: 200, width: 400, height: 50)
-        let large = PixelBox(x: 0, y: 0, width: 2560, height: 1440)
-        let thin = PixelBox(x: 200, y: 200, width: 400, height: 90)
-        #expect(SizeAndColorFilter.coarseColorCount(of: colorful, in: screen) >= 24)
-        #expect(SizeAndColorFilter.coarseColorCount(of: flat, in: screen) == 1)
-        #expect(SizeAndColorFilter.keep([flat, small, thin, colorful, large], in: screen) == [colorful])
-        // Of two boxes that are almost the same, the larger stays.
-        let almost = PixelBox(x: 205, y: 205, width: 390, height: 390)
-        #expect(SizeAndColorFilter.keep([almost, colorful], in: screen) == [colorful])
+        // The centre, then each corner's offset plus 0.5: corners from 0.3 to 0.7 across and 0.4 to 0.6 down, one of them
+        // drawn in so that the box is the one around the four.
+        let box: [Float] = [0.5, 0.5, 0.3, 0.4, 0.7, 0.45, 0.65, 0.6, 0.3, 0.6]
+        let pictures = LayoutFinder.pictures(
+            logits: [scores(14, 0), scores(3, -0.01), scores(22, 5), scores(9, 2)],
+            boxes: [box, box, box, [0.25, 0.25, 0.4, 0.4, 0.6, 0.4, 0.6, 0.6, 0.4, 0.6]],
+            screenWidth: 1000, screenHeight: 500
+        )
+        // An image at a probability of exactly one half is kept; a chart under it, and text, are not.
+        #expect(pictures.count == 2)
+        let first = pictures[0], second = pictures[1]
+        #expect(abs(first.x - 300) < 0.01 && abs(first.y - 200) < 0.01 && abs(first.width - 400) < 0.01 && abs(first.height - 100) < 0.01)
+        #expect(abs(second.x - 150) < 0.01 && abs(second.y - 75) < 0.01 && abs(second.width - 200) < 0.01 && abs(second.height - 100) < 0.01)
+        #expect(LayoutFinder.pictureClasses.map { LayoutFinder.classNames[$0] } == ["chart", "footer_image", "header_image", "image"])
     }
 
     @Test func regionsAreWholePixelsInsideTheScreenTheLargestFirst() {
-        let regions = RegionList.join([
-            [PixelBox(x: 100.4, y: 100.9, width: 200.5, height: 100.2), PixelBox(x: 10, y: 10, width: 20, height: 200)],
-            [PixelBox(x: 100.1, y: 100.2, width: 200.9, height: 100.9), PixelBox(x: 2400, y: 1300, width: 400, height: 400)],
+        let regions = RegionList.regions(from: [
+            PixelBox(x: 100.4, y: 100.9, width: 200.5, height: 100.2), PixelBox(x: 10, y: 10, width: 20, height: 200),
+            PixelBox(x: 100.1, y: 100.2, width: 200.9, height: 100.9), PixelBox(x: 2400, y: 1300, width: 400, height: 400),
         ], screenWidth: 2560, screenHeight: 1440)
         // The two boxes that are equal once their fractions are dropped count once; a side
         // under 32 pixels drops a box; a box is cut at the screen's edges.
@@ -99,7 +81,7 @@ struct PictureChainTests {
         #expect(RegionList.cut(for: regions[1], screenWidth: 2560, screenHeight: 1440) == PixelRegion(x: 90, y: 95, width: 220, height: 110))
         #expect(RegionList.cut(for: regions[0], screenWidth: 2560, screenHeight: 1440) == PixelRegion(x: 2392, y: 1293, width: 168, height: 147))
         let many = (0..<60).map { PixelBox(x: Double($0), y: 0, width: 100 + Double($0), height: 100) }
-        #expect(RegionList.join([many], screenWidth: 2560, screenHeight: 1440).count == 48)
+        #expect(RegionList.regions(from: many, screenWidth: 2560, screenHeight: 1440).count == 48)
     }
 
     @Test func storedVectorsKeepTheirOrderAndTheModelsProbability() {

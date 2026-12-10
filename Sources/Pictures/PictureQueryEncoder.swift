@@ -5,7 +5,7 @@ import OSLog
 /// Runs the picture models' text encoder: turns the text of a search query into a unit
 /// vector, in the space where `PictureEncoder` puts the pictures of screens.
 ///
-/// It is apart from `PictureEncoder` so that a query never waits for a screen: the finders
+/// It is apart from `PictureEncoder` so that a query never waits for a screen: the finder
 /// and the image encoder hold that encoder for as long as a screen takes, which on a busy
 /// Neural Engine was up to 2.4 s.
 ///

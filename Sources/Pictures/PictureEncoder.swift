@@ -1,5 +1,4 @@
 import CoreML
-import CoreVideo
 import CryptoKit
 import Foundation
 import OSLog
@@ -23,22 +22,20 @@ actor PictureEncoder {
     }
 
     private struct ScreenModels {
-        let segmenter: RawDetector
-        let layoutDetector: RawDetector
+        let finder: LayoutFinder
         let encoder: MLModel
         let inputName: String
         let outputName: String
     }
 
     /// The version of the code that makes the stored pictures of a frame with the models'
-    /// files: reading the frame's pixels (`PixelImage`), halving, the finders' input and
-    /// output (`Letterbox`, `RawDetector`, `SegmentFinder`, `LayoutFinder`), keeping and
-    /// joining boxes (`SizeAndColorFilter`, `RegionList`), resizing the cuts (`Resampling`),
-    /// hashing them and the vectors (here), and storing them (`PictureIndexer`,
+    /// files: reading the frame's pixels (`PixelImage`), the finder's input and output
+    /// (`Resampling.cubic`, `LayoutFinder`), keeping boxes (`RegionList`), resizing the cuts
+    /// (`Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
     /// `PictureIndex.stored`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
-    static let processingVersion = 1
+    static let processingVersion = 2
 
     private static let idleInterval: Duration = .seconds(60)
 
@@ -56,24 +53,10 @@ actor PictureEncoder {
         self.directory = directory
     }
 
-    /// A screen this large is made half size first, each pixel the mean of two by two: the
-    /// finders give other boxes when a screen of this size is resized to their input with
-    /// plain interpolation.
-    static func needsHalving(width: Int, height: Int) -> Bool {
-        width >= 5120 || height >= 2880
-    }
-
     /// The whole screen and each picture found on it, the largest first.
-    func cuts(of fullScreen: PixelImage) async throws -> [Cut] {
+    func cuts(of screen: PixelImage) async throws -> [Cut] {
         let models = try await loadScreenModels()
-        let screen = Self.needsHalving(width: fullScreen.width, height: fullScreen.height) ? fullScreen.halved() : fullScreen
-        // One input serves both finders.
-        let letterbox = Letterbox(screenWidth: screen.width, screenHeight: screen.height)
-        let input = letterbox.input(for: screen).makePixelBuffer()
-        let segments = SegmentFinder.boxes(from: try models.segmenter.predict(input), detector: models.segmenter, letterbox: letterbox)
-        let colorful = SizeAndColorFilter.keep(segments.map(\.box), in: screen)
-        let pictures = LayoutFinder.boxes(from: try models.layoutDetector.predict(input), detector: models.layoutDetector, letterbox: letterbox)
-        let regions = RegionList.join([colorful, pictures.map(\.box)], screenWidth: screen.width, screenHeight: screen.height)
+        let regions = RegionList.regions(from: try models.finder.pictures(in: screen), screenWidth: screen.width, screenHeight: screen.height)
 
         let whole = PixelRegion(x: 0, y: 0, width: screen.width, height: screen.height)
         let width = CGFloat(screen.width), height = CGFloat(screen.height)
@@ -144,18 +127,11 @@ actor PictureEncoder {
         // Another use may have loaded the models while this one waited.
         if let screenModels { return screenModels }
         let encoder = try MLModel(contentsOf: encoderURL, configuration: Self.encoderConfiguration)
-        // The finders are right on every unit, so Core ML chooses.
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
         guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
               let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
         else { throw CocoaError(.fileReadCorruptFile) }
         let loaded = ScreenModels(
-            segmenter: try RawDetector(contentsOf: PictureModel.segmentFinderURL(in: directory), classCount: 1, configuration: configuration),
-            layoutDetector: try RawDetector(
-                contentsOf: PictureModel.layoutFinderURL(in: directory), classCount: LayoutFinder.classNames.count, configuration: configuration
-            ),
-            encoder: encoder, inputName: inputName, outputName: outputName
+            finder: try LayoutFinder(contentsOf: PictureModel.layoutFinderURL(in: directory)), encoder: encoder, inputName: inputName, outputName: outputName
         )
         screenModels = loaded
         logger.info("Loaded the picture models")

@@ -45,47 +45,4 @@ nonisolated struct PixelImage: Sendable {
         }
         guard status == kvImageNoError else { throw CocoaError(.coderInvalidValue) }
     }
-
-    /// The picture at half size: each pixel is the mean of two by two pixels.
-    func halved() -> PixelImage {
-        let newWidth = width / 2, newHeight = height / 2
-        var result = [UInt8](repeating: 255, count: newWidth * newHeight * 4)
-        bytes.withUnsafeBufferPointer { source in
-            for row in 0..<newHeight {
-                let upper = source.baseAddress! + (row * 2) * width * 4, lower = upper + width * 4
-                for column in 0..<newWidth {
-                    for channel in 0..<3 {
-                        let at = column * 8 + channel
-                        result[(row * newWidth + column) * 4 + channel] = UInt8((Int(upper[at]) + Int(upper[at + 4]) + Int(lower[at]) + Int(lower[at + 4]) + 2) >> 2)
-                    }
-                }
-            }
-        }
-        return PixelImage(width: newWidth, height: newHeight, bytes: result)
-    }
-
-    /// A 32BGRA pixel buffer with the same pixels, the type the Core ML models take for an image input.
-    func makePixelBuffer() -> CVPixelBuffer {
-        var made: CVPixelBuffer?
-        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes, &made)
-        let buffer = made!
-        CVPixelBufferLockBaseAddress(buffer, [])
-        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
-        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-        bytes.withUnsafeBufferPointer { source in
-            for row in 0..<height {
-                let target = base + row * rowBytes
-                let from = source.baseAddress! + row * width * 4
-                for column in 0..<width {
-                    target[column * 4] = from[column * 4 + 2]
-                    target[column * 4 + 1] = from[column * 4 + 1]
-                    target[column * 4 + 2] = from[column * 4]
-                    target[column * 4 + 3] = 255
-                }
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(buffer, [])
-        return buffer
-    }
 }

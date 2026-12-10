@@ -1,19 +1,19 @@
 import Foundation
 
-/// The finders' boxes made into the list of regions that get a vector.
+/// The finder's boxes made into the list of regions that get a vector.
 nonisolated enum RegionList {
     /// The least side of a region: 32 pixels of a screen 1440 pixels high.
     static let leastSide = 32.0 / 1440.0
     static let mostRegions = 48
     static let addedShare = 0.05
 
-    /// Cuts each box at the screen's edges, drops the fractions, drops small boxes and equal boxes, and keeps the largest.
-    /// Of the finders' lists together, only boxes that are equal after this step are dropped.
-    static func join(_ lists: [[PixelBox]], screenWidth: Int, screenHeight: Int) -> [PixelRegion] {
+    /// Cuts each box at the screen's edges, drops the fractions, drops small boxes and boxes equal to one before them,
+    /// and keeps the largest.
+    static func regions(from boxes: [PixelBox], screenWidth: Int, screenHeight: Int) -> [PixelRegion] {
         let least = Int((leastSide * Double(screenHeight)).rounded())
         var seen = Set<PixelRegion>()
         var regions: [PixelRegion] = []
-        for box in lists.joined() {
+        for box in boxes {
             let left = max(0, box.x), top = max(0, box.y)
             let right = min(Double(screenWidth), box.x + box.width), bottom = min(Double(screenHeight), box.y + box.height)
             guard right - left >= Double(least), bottom - top >= Double(least) else { continue }
