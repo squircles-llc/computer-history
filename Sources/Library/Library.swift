@@ -1765,6 +1765,20 @@ actor Library {
         }
     }
 
+    /// The text of the sentences heard on one track of a sound that overlap `start` to `end`,
+    /// in order.
+    func speech(ofSound soundID: Int64, track: SoundTrack, from start: Date, to end: Date) throws -> [String] {
+        let readings = try database.query(
+            """
+            SELECT json_extract(value, '$.reading') FROM span
+            WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ? AND startDate < ? AND endDate > ?
+            ORDER BY startDate
+            """,
+            [soundID, track.rawValue, end, start]
+        ) { $0.integer(0) }
+        return try readings.compactMap { try Self.reading(id: $0, in: database)?.text(of: .speech) }
+    }
+
     /// Notes that every window of a complete sound was transcribed, unless the library's
     /// speech is now from other files or code than `provenance`. Returns whether it was noted.
     @discardableResult

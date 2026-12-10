@@ -8,8 +8,10 @@ import Synchronization
 /// It runs apart from capture: sound is recorded whether or not this keeps up. A sound is read
 /// while it is still being recorded: each time more of its file is on disk, the windows that
 /// it settles are transcribed (`SoundReading`), so that what was said is found about a minute
-/// later, however long the recording goes on. The microphone's windows are first cleaned of
-/// what it heard of the Mac's own sound (`EchoCancellation`). The model transcribes each window
+/// later, however long the recording goes on. A microphone window whose transcript repeats what
+/// the Mac played over its time (`EchoInTranscript`) is transcribed again cleaned of what it
+/// heard of the Mac's own sound (`EchoCancellation`); elsewhere it is kept exactly as heard.
+/// The model transcribes each window
 /// within a time limit. The text is kept as the model writes it, one sentence at a time, each
 /// placed at its words, under the provenance of the models' files and this code, and each
 /// window is noted as transcribed, so that after a restart the reading goes on from there. A
@@ -60,11 +62,12 @@ actor SpeechIndexer {
     /// The version of the code between the models' files and the stored speech: reading the
     /// tracks (`SoundFileReader`), the windows (`SoundReading`, `TranscriptionWindows`), the delay
     /// step and the stretches the canceller runs over (`EchoDelay`, `EchoCancellation`), running
-    /// the canceller (`DTLNEchoCanceller`, `BlockFFT`), the transcriber's settings
-    /// (`CohereTranscriber`), and the sentences and their times (`Transcript`, here). Raise it
+    /// the canceller (`DTLNEchoCanceller`, `BlockFFT`), where its output is used
+    /// (`EchoInTranscript`), the transcriber's settings (`CohereTranscriber`), and the
+    /// sentences and their times (`Transcript`, here). Raise it
     /// with any change there that changes what is stored: the speech is kept under it
     /// (`Provenance`), and a new version transcribes every sound again.
-    static let processingVersion = 1
+    static let processingVersion = 2
 
     /// The longest a window may take before it is left for a later reading. A window of 35
     /// seconds takes about a second on the Neural Engine; this allows for a busy Mac.
@@ -301,16 +304,14 @@ actor SpeechIndexer {
         var heard: [HeardSpeech] = []
         // A window of digital silence holds nothing to transcribe.
         if !TranscriptionWindows.isDigitalSilence(window.samples[...]) {
-            do {
-                let transcript = try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
-                    try await engines.transcriber.transcribe(window.samples)
-                }
-                heard = Self.speech(in: transcript, of: window, startingAt: sound.startDate, cleanedBy: engines.echoCanceller.identifier)
-            } catch {
-                let reason = error is TimeLimit.Exceeded ? "it took longer than the time limit" : String(describing: error)
-                Self.logger.notice("Could not transcribe a window of sound now: \(reason)")
-                return .failed
+            guard var transcript = await transcribe(window.samples, with: engines) else { return .failed }
+            var cleaned: [Range<Int>] = []
+            if let clean = window.cleaned, try await repeatsTheMac(transcript, in: window, of: sound) {
+                guard let again = await transcribe(clean.samples, with: engines) else { return .failed }
+                transcript = again
+                cleaned = clean.stretches
             }
+            heard = Self.speech(in: transcript, of: window, startingAt: sound.startDate, cleaned: cleaned, by: engines.echoCanceller.identifier)
         }
         if deviceID == nil {
             let device = DeviceIdentity.current
@@ -323,10 +324,36 @@ actor SpeechIndexer {
         return kept ? .done : .notKept
     }
 
+    /// The transcript of a window's samples, or `nil` when the model failed on them or did not
+    /// finish in time.
+    private func transcribe(_ samples: [Float], with engines: Engines) async -> Transcript? {
+        do {
+            return try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
+                try await engines.transcriber.transcribe(samples)
+            }
+        } catch {
+            let reason = error is TimeLimit.Exceeded ? "it took longer than the time limit" : String(describing: error)
+            Self.logger.notice("Could not transcribe a window of sound now: \(reason)")
+            return nil
+        }
+    }
+
+    /// Whether the transcript of a microphone window repeats what the Mac's track was
+    /// transcribed to over the window's time, or up to `EchoDelay.longest` before it, when the
+    /// microphone may have heard it.
+    private func repeatsTheMac(_ transcript: Transcript, in window: SoundReading.Window, of sound: SoundRecord) async throws -> Bool {
+        let rate = Double(SoundTrack.sampleRate)
+        let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound - EchoDelay.longest) / rate)
+        let end = sound.startDate.addingTimeInterval(Double(window.range.upperBound) / rate)
+        let played = try await library.speech(ofSound: sound.id, track: .system, from: start, to: end)
+        return EchoInTranscript.isRepeated(played, in: transcript.text)
+    }
+
     /// The sentences of a window's transcript, each placed at its words. A sentence said within
-    /// a stretch of the window that went through the echo canceller names `canceller`.
+    /// `cleaned`, the stretches of the window that went through the echo canceller before it
+    /// was transcribed, names `canceller`.
     nonisolated static func speech(
-        in transcript: Transcript, of window: SoundReading.Window, startingAt startDate: Date, cleanedBy canceller: String
+        in transcript: Transcript, of window: SoundReading.Window, startingAt startDate: Date, cleaned: [Range<Int>], by canceller: String
     ) -> [HeardSpeech] {
         let rate = Double(SoundTrack.sampleRate)
         let windowStart = Double(window.range.lowerBound) / rate
@@ -341,7 +368,7 @@ actor SpeechIndexer {
             return HeardSpeech(
                 track: window.track, startDate: startDate.addingTimeInterval(start), endDate: startDate.addingTimeInterval(end),
                 text: sentence.text, resolution: sentence.time == nil ? windowTime.upperBound : 0,
-                echoCanceller: window.cleaned.contains { $0.overlaps(samples) } ? canceller : nil
+                echoCanceller: cleaned.contains { $0.overlaps(samples) } ? canceller : nil
             )
         }
     }

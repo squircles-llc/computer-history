@@ -269,17 +269,19 @@ import os
         }
 
         // A hundred seconds recorded and the file still open: the windows its fragments on
-        // disk settle are transcribed, on both tracks, while it goes on.
+        // disk settle are transcribed, on both tracks, while it goes on; the microphone's
+        // behind the Mac's, which must be known past where the microphone could hear it.
         try await write(seconds: 0..<100)
         let indexer = makeIndexer()
         await indexer.drain()
         let whileOpen = try await library.transcribedEnds(ofSound: sound.id)
-        for track in SoundTrack.allCases {
-            let end = try #require(whileOpen[track])
-            #expect(end >= 50 * rate && end < 100 * rate)
-        }
+        let systemEnd = try #require(whileOpen[.system])
+        let microphoneEnd = try #require(whileOpen[.microphone])
+        #expect(systemEnd >= 50 * rate && systemEnd < 100 * rate)
+        #expect(microphoneEnd > 0 && microphoneEnd <= systemEnd)
         let spansWhileOpen = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
-        #expect(spansWhileOpen.count >= 4)
+        #expect(spansWhileOpen.count >= 3)
+        // The microphone says what the Mac played, so its windows are transcribed again cleaned.
         #expect(spansWhileOpen.contains { (try? JSONDecoder().decode(SpeechValue.self, from: Data($0.value.utf8)))?.echoCanceller == "marking" })
         #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
         let countWhileOpen = transcriber.count.withLock { $0 }
@@ -294,13 +296,49 @@ import os
         let ends = try await library.transcribedEnds(ofSound: sound.id)
         #expect(ends[.system] == 130 * rate && ends[.microphone] == 130 * rate)
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
-        #expect(spans.count == transcriber.count.withLock { $0 })
+        let cleaned = spans.filter { (try? JSONDecoder().decode(SpeechValue.self, from: Data($0.value.utf8)))?.echoCanceller != nil }
+        #expect(spans.count + cleaned.count == transcriber.count.withLock { $0 })
         #expect(spans.count > countWhileOpen)
-        // Each window was transcribed once: 130 s in windows of at most 35 s, each its own.
+        // Each window was transcribed once as heard, and once more cleaned where it repeated
+        // the Mac: 130 s in windows of at most 35 s, each its own.
         for track in SoundTrack.allCases {
             let starts = spans.filter { $0.identifier == track.rawValue }.map(\.startDate)
             #expect(starts.count >= 4 && Set(starts).count == starts.count)
         }
+    }
+
+    /// A transcriber that writes what the Mac played for loud samples and what the user said
+    /// for quiet ones, and counts what it is given.
+    private final class LevelTranscriber: Transcriber, Sendable {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        func transcribe(_ samples: [Float]) async throws -> Transcript {
+            count.withLock { $0 += 1 }
+            let text = (samples.map(abs).max() ?? 0) > 0.2 ? "The Mac played this sentence aloud." : "The user said something else entirely."
+            return Transcript(text: text, words: [.init(text: "The", start: 0.5, end: 0.6)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMicrophoneThatDoesNotRepeatTheMacIsKeptAsHeard() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        // The Mac plays throughout; the microphone, as with earphones, hears only the user.
+        let played = (0..<(10 * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.5 }
+        let said = (0..<(10 * rate)).map { Float(sin(Double($0) * 2 * .pi * 150 / Double(rate))) * 0.1 }
+        try await writer.append([.system: played, .microphone: said])
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(10), byteCount: await writer.finish())
+        let transcriber = LevelTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        await indexer.drain()
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        // One window a track, each transcribed once; the microphone's text is as heard.
+        #expect(spans.count == 2 && transcriber.count.withLock { $0 } == 2)
+        #expect(spans.allSatisfy { (try? JSONDecoder().decode(SpeechValue.self, from: Data($0.value.utf8)))?.echoCanceller == nil })
     }
 
     /// A transcriber that fails until it is let work, as while the Neural Engine is busy.

@@ -1,125 +1,107 @@
 import Accelerate
 
-/// Finds how much later the microphone hears what the Mac plays, with the generalized
-/// cross-correlation with phase transform (GCC-PHAT; Knapp and Carter, "The Generalized
-/// Correlation Method for Estimation of Time Delay", 1976), over a recording from its start.
+/// Finds how much later the microphone hears what the Mac plays, over a stretch of recent
+/// sound, with the generalized cross-correlation with phase transform (GCC-PHAT; Knapp and
+/// Carter, "The Generalized Correlation Method for Estimation of Time Delay", 1976).
 ///
-/// The cross-power spectrum of the two signals is estimated by adding it up over segments
-/// (Welch's averaged estimate), so that a recording of any length takes the same memory, and a
-/// recording that grows adds a segment at a time: segment `k` holds the microphone's samples
-/// from `k * span` to `(k + 1) * span` and the reference from `longest` samples before them,
-/// so that every delay up to `longest` sees all the segment's microphone samples, in a
-/// transform of `segmentLength` points. The sum is weighted by the inverse of its magnitude
-/// (the phase transform), and the delay is where the correlation that follows is largest. A
-/// recording of up to about a minute is one segment.
-nonisolated struct EchoDelay {
+/// The cross-power spectrum of the two signals is estimated by Welch's method: Hann-windowed
+/// segments of `segmentLength` samples, each half over the one before, the last one ending at
+/// the stretch's end, and only those in which the Mac played sound. The sum is weighted by the
+/// inverse of its magnitude (the phase transform), over `band`, and the delay is where the
+/// correlation that follows is largest, from 0 to `longest`. The window keeps the edges of a
+/// segment from correlating with each other, which a cut without one does at every lag; and a
+/// stretch of recent sound, not the recording from its start, follows a change of output
+/// device in a long recording.
+///
+/// The delay is always the best that the stretch gives. Whether the microphone heard the Mac
+/// at all is not decided here: a weak echo, such as earphones leak, has a true and steady delay
+/// too, and is no harm if the transcriber does not hear it (`EchoInTranscript`).
+nonisolated enum EchoDelay {
     /// The longest delay looked for: 3 seconds, more than a speaker that buffers (AirPlay
     /// speakers buffer about 2 s) adds.
     static let longest = 3 * SoundTrack.sampleRate
-    /// The points of one segment's transform: 2^20, 65.5 seconds.
-    static let segmentLength = 1 << 20
-    /// The microphone samples of one segment.
-    static let span = segmentLength - longest
+    /// The points of one segment: 2^17, 8.2 seconds, so that an echo up to `longest` late falls
+    /// mostly within the segment it was played in.
+    static let segmentLength = 1 << 17
+    /// The frequencies looked at, in hertz: wideband speech's band (ITU-T G.722 carries 50 Hz to
+    /// 7 kHz), less its lowest part, where a room's rumble and mains hum are, which no echo
+    /// path carries.
+    static let band = 100.0...7_000.0
 
-    /// The cross-power spectrum of the segments added so far, in vDSP's packed form.
-    private var real = [Float](repeating: 0, count: segmentLength / 2)
-    private var imaginary = [Float](repeating: 0, count: segmentLength / 2)
-    /// How many whole segments, from the first, are in the sum.
-    private(set) var segmentCount = 0
-    /// The transform of a segment. Made once: making it takes more than ten transforms do.
-    private let setup: vDSP.FFT<DSPSplitComplex>
-
-    init() {
-        guard let setup = vDSP.FFT(log2n: vDSP_Length(Self.segmentLength.trailingZeroBitCount), radix: .radix2, ofType: DSPSplitComplex.self) else {
-            preconditionFailure("vDSP has no FFT of \(Self.segmentLength) points")
+    /// The transform of a segment. Made once: making it takes longer than a transform. A
+    /// setup is only read once made, and vDSP lets threads share it.
+    private nonisolated(unsafe) static let setup: vDSP.FFT<DSPSplitComplex> = {
+        guard let setup = vDSP.FFT(log2n: vDSP_Length(segmentLength.trailingZeroBitCount), radix: .radix2, ofType: DSPSplitComplex.self) else {
+            preconditionFailure("vDSP has no FFT of \(segmentLength) points")
         }
-        self.setup = setup
-    }
+        return setup
+    }()
+    private static let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: segmentLength, isHalfWindow: false)
 
-    /// Adds the next whole segment: the microphone's `span` samples of segment `segmentCount`,
-    /// and the reference's from `longest` samples before them (fewer at the recording's start).
-    mutating func addSegment(microphone: ArraySlice<Float>, reference: ArraySlice<Float>) {
-        precondition(microphone.count == Self.span)
-        let (real, imaginary) = Self.crossSpectrum(microphone: microphone, reference: reference, setup: setup)
-        vDSP.add(self.real, real, result: &self.real)
-        vDSP.add(self.imaginary, imaginary, result: &self.imaginary)
-        segmentCount += 1
-    }
-
-    /// The delay, in samples from 0 up to `longest`, by which the microphone follows the
-    /// reference over the whole segments added and `partial`, the microphone's samples after
-    /// them (shorter than `span`) with the reference's from `longest` before them; `nil` when
-    /// there is nothing to find, as when either signal is silent throughout.
-    func delay(partialMicrophone: ArraySlice<Float>, partialReference: ArraySlice<Float>) -> Int? {
-        var real = self.real
-        var imaginary = self.imaginary
-        if !partialMicrophone.isEmpty {
-            let partial = Self.crossSpectrum(microphone: partialMicrophone, reference: partialReference, setup: setup)
-            vDSP.add(real, partial.real, result: &real)
-            vDSP.add(imaginary, partial.imaginary, result: &imaginary)
-        }
-        guard vDSP.maximumMagnitude(real) > 0 || vDSP.maximumMagnitude(imaginary) > 0 else { return nil }
-        // The phase transform: every frequency weighs the same. The first real and imaginary
-        // parts are the bins at 0 and at half the rate, both real.
-        real[0] = real[0] == 0 ? 0 : real[0] / abs(real[0])
-        imaginary[0] = imaginary[0] == 0 ? 0 : imaginary[0] / abs(imaginary[0])
-        for bin in 1..<real.count {
-            let magnitude = (real[bin] * real[bin] + imaginary[bin] * imaginary[bin]).squareRoot()
-            guard magnitude > 0 else { continue }
-            real[bin] /= magnitude
-            imaginary[bin] /= magnitude
-        }
-        let values = Self.inverse(real: &real, imaginary: &imaginary, setup: setup)
-        // c[k] = sum over t of microphone[t] reference[t + k], the reference starting `longest`
-        // before the microphone: a delay d, where microphone[t] = reference[t - d], is largest
-        // at k = longest - d.
-        var best = 1
-        for k in 1...Self.longest where abs(values[k]) > abs(values[best]) { best = k }
-        return Self.longest - best
-    }
-
-    /// The delay over the whole of two lined-up signals.
-    static func delay(of microphone: [Float], behind reference: [Float]) -> Int? {
+    /// The delay, in samples from 0 to `longest`, by which `microphone` follows `reference`, two
+    /// lined-up stretches of the same length; `nil` when there is nothing to find, as when the
+    /// Mac played nothing in the stretch or the microphone heard nothing.
+    static func delay(of microphone: ArraySlice<Float>, behind reference: ArraySlice<Float>) -> Int? {
         let count = min(microphone.count, reference.count)
-        var estimate = EchoDelay()
-        while (estimate.segmentCount + 1) * span <= count {
-            let start = estimate.segmentCount * span
-            estimate.addSegment(microphone: microphone[start..<(start + span)], reference: reference[max(0, start - longest)..<(start + span)])
+        guard count > 0 else { return nil }
+        let microphone = microphone.prefix(count)
+        let reference = reference.prefix(count)
+        var starts = Array(stride(from: 0, through: max(count - segmentLength, 0), by: segmentLength / 2))
+        if let last = starts.last, last + segmentLength < count { starts.append(count - segmentLength) }
+        let half = segmentLength / 2
+        var real = [Float](repeating: 0, count: half)
+        var imaginary = real
+        for start in starts {
+            let end = min(start + segmentLength, count)
+            let referencePart = reference[(reference.startIndex + start)..<(reference.startIndex + end)]
+            guard vDSP.maximumMagnitude(referencePart) > 0 else { continue }
+            let (mr, mi) = transform(microphone[(microphone.startIndex + start)..<(microphone.startIndex + end)])
+            let (rr, ri) = transform(referencePart)
+            // The conjugate of the reference's spectrum times the microphone's. The first real
+            // and imaginary parts are the bins at 0 and at half the rate, both real.
+            real[0] += rr[0] * mr[0]
+            imaginary[0] += ri[0] * mi[0]
+            for bin in 1..<half {
+                real[bin] += rr[bin] * mr[bin] + ri[bin] * mi[bin]
+                imaginary[bin] += rr[bin] * mi[bin] - ri[bin] * mr[bin]
+            }
         }
-        let start = estimate.segmentCount * span
-        return estimate.delay(partialMicrophone: microphone[start..<count], partialReference: reference[max(0, start - longest)..<count])
+        // The phase transform over the band: each frequency in it weighs the same.
+        let binWidth = Double(SoundTrack.sampleRate) / Double(segmentLength)
+        let lowest = Int((band.lowerBound / binWidth).rounded(.up))
+        let highest = min(Int(band.upperBound / binWidth), half - 1)
+        var weighted = false
+        real[0] = 0
+        imaginary[0] = 0
+        for bin in 1..<half {
+            let magnitude = (real[bin] * real[bin] + imaginary[bin] * imaginary[bin]).squareRoot()
+            if bin >= lowest, bin <= highest, magnitude > 0 {
+                real[bin] /= magnitude
+                imaginary[bin] /= magnitude
+                weighted = true
+            } else {
+                real[bin] = 0
+                imaginary[bin] = 0
+            }
+        }
+        guard weighted else { return nil }
+        let values = inverse(real: &real, imaginary: &imaginary)
+        // values[k] = sum over t of microphone[t + k] reference[t]: a delay d, where
+        // microphone[t] = reference[t - d], is largest at k = d.
+        var best = 0
+        for k in 1...longest where abs(values[k]) > abs(values[best]) { best = k }
+        return best
     }
 
     // MARK: Transforms
 
-    /// The conjugate of the microphone's spectrum times the reference's, for one segment. The
-    /// reference ends with the microphone and is up to `longest` samples longer.
-    private static func crossSpectrum(
-        microphone: ArraySlice<Float>, reference: ArraySlice<Float>, setup: vDSP.FFT<DSPSplitComplex>
-    ) -> (real: [Float], imaginary: [Float]) {
-        precondition(reference.count >= microphone.count && reference.count <= microphone.count + longest)
+    /// The spectrum of a segment, windowed, in vDSP's packed form; a shorter segment is padded
+    /// with silence.
+    private static func transform(_ part: ArraySlice<Float>) -> (real: [Float], imaginary: [Float]) {
         var samples = [Float](repeating: 0, count: segmentLength)
-        samples.replaceSubrange(0..<microphone.count, with: microphone)
-        let (mr, mi) = transform(samples, setup: setup)
-        samples = [Float](repeating: 0, count: segmentLength)
-        // Placed so that its last sample lines up with the microphone's: a reference that
-        // starts after the recording's start has zeros before it.
-        let first = longest - (reference.count - microphone.count)
-        samples.replaceSubrange(first..<(first + reference.count), with: reference)
-        let (rr, ri) = transform(samples, setup: setup)
-        var real = [Float](repeating: 0, count: segmentLength / 2)
-        var imaginary = real
-        real[0] = mr[0] * rr[0]
-        imaginary[0] = mi[0] * ri[0]
-        for bin in 1..<real.count {
-            real[bin] = mr[bin] * rr[bin] + mi[bin] * ri[bin]
-            imaginary[bin] = mr[bin] * ri[bin] - mi[bin] * rr[bin]
-        }
-        return (real, imaginary)
-    }
-
-    private static func transform(_ samples: [Float], setup: vDSP.FFT<DSPSplitComplex>) -> (real: [Float], imaginary: [Float]) {
-        let half = samples.count / 2
+        samples.replaceSubrange(0..<part.count, with: part)
+        vDSP.multiply(samples, window, result: &samples)
+        let half = segmentLength / 2
         var real = [Float](repeating: 0, count: half)
         var imaginary = real
         real.withUnsafeMutableBufferPointer { real in
@@ -137,7 +119,7 @@ nonisolated struct EchoDelay {
     }
 
     /// The signal of a packed spectrum, unscaled: only where its largest value is matters.
-    private static func inverse(real: inout [Float], imaginary: inout [Float], setup: vDSP.FFT<DSPSplitComplex>) -> [Float] {
+    private static func inverse(real: inout [Float], imaginary: inout [Float]) -> [Float] {
         let half = real.count
         var samples = [Float](repeating: 0, count: 2 * half)
         real.withUnsafeMutableBufferPointer { real in

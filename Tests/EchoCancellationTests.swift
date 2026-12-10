@@ -3,7 +3,8 @@ import Testing
 @testable import App
 
 /// Cleaning the microphone track of the Mac's own sound: the delay, the stretches the
-/// canceller runs over, and the same result whether a track is cleaned at once or as it grows.
+/// canceller runs over, the same result whether a track is cleaned at once or as it grows, and
+/// the test of whether a transcript repeats the Mac.
 struct EchoCancellationTests {
     /// A canceller whose output shows what it was given and that its run keeps its memory: each
     /// output sample is the microphone's less half the reference's, plus how many samples the
@@ -48,17 +49,38 @@ struct EchoCancellationTests {
         }
     }
 
-    @Test func theDelayIsFoundOverSegmentsAsOverTheWhole() {
+    @Test func theDelayIsFoundOverTheStretchGiven() {
         let rate = SoundTrack.sampleRate
-        // Longer than a segment, so that the estimate adds one up and a part.
-        let count = EchoDelay.span + 10 * rate
+        // Longer than a segment, so that the last segment overlaps the one before.
+        let count = 20 * rate
         let reference = Self.noise(count: count, seed: 1)
-        let delay = 1_234
         let other = Self.noise(count: count, seed: 2)
-        let microphone = (0..<count).map { ($0 >= delay ? reference[$0 - delay] / 2 : 0) + other[$0] / 10 }
-        #expect(EchoDelay.delay(of: microphone, behind: reference) == delay)
+        for delay in [0, 1_234, EchoDelay.longest - 100] {
+            let microphone = (0..<count).map { ($0 >= delay ? reference[$0 - delay] / 2 : 0) + other[$0] / 10 }
+            #expect(EchoDelay.delay(of: microphone[...], behind: reference[...]) == delay)
+            // Shorter than a segment, padded with silence.
+            #expect(EchoDelay.delay(of: microphone.prefix(5 * rate), behind: reference.prefix(5 * rate)) == delay)
+        }
         // Nothing to find in silence.
-        #expect(EchoDelay.delay(of: microphone, behind: [Float](repeating: 0, count: count)) == nil)
+        #expect(EchoDelay.delay(of: reference[...], behind: [Float](repeating: 0, count: count)[...]) == nil)
+    }
+
+    @Test func aTranscriptRepeatsTheMacWhenItHoldsHalfItsWords() {
+        let played = ["The quick brown fox jumps.", "Over the lazy dog."]
+        // All the words, among others and with other punctuation.
+        #expect(EchoInTranscript.isRepeated(played, in: "Hmm, the quick brown fox, jumps over the lazy dog! Yes."))
+        // Half of them or more, in order.
+        #expect(EchoInTranscript.isRepeated(played, in: "quick brown fox over the"))
+        #expect(!EchoInTranscript.isRepeated(played, in: "quick fox over the"))
+        // Fewer than half, or out of order.
+        #expect(!EchoInTranscript.isRepeated(played, in: "the quick dog"))
+        #expect(!EchoInTranscript.isRepeated(played, in: "dog lazy the over jumps fox brown quick"))
+        // Too few words to tell from chance.
+        #expect(!EchoInTranscript.isRepeated(["Hello there."], in: "Hello there."))
+        // Nothing played, nothing repeated.
+        #expect(!EchoInTranscript.isRepeated([], in: "The quick brown fox."))
+        // Text without spaces is compared character by character.
+        #expect(EchoInTranscript.words(of: "我们走吧。Don't stop") == ["我", "们", "走", "吧", "don't", "stop"])
     }
 
     /// The microphone is the reference 300 ms later, with sound in the reference from 1 s to
@@ -169,7 +191,17 @@ struct EchoCancellationTests {
             #expect(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
             #expect(ranges.allSatisfy { $0.count <= TranscriptionWindows.length })
         }
-        #expect(complete.contains { $0.track == .microphone && !$0.cleaned.isEmpty })
-        #expect(complete.allSatisfy { $0.track == .microphone || $0.cleaned.isEmpty })
+        // A microphone window comes as heard, and cleaned where the canceller ran over it.
+        #expect(complete.contains { $0.track == .microphone && $0.cleaned != nil })
+        #expect(complete.allSatisfy { $0.track == .microphone || $0.cleaned == nil })
+        for window in complete where window.track == .microphone {
+            #expect(window.samples[...] == microphone[window.range])
+            #expect(window.cleaned.map { $0.samples.count == window.range.count } ?? true)
+        }
+        // A microphone window is given only after the Mac's track past where it could hear it.
+        for (index, window) in complete.enumerated() where window.track == .microphone {
+            let systemDone = complete[..<index].filter { $0.track == .system }.map(\.range.upperBound).max() ?? 0
+            #expect(systemDone >= min(window.range.lowerBound + TranscriptionWindows.length + EchoDelay.longest, count))
+        }
     }
 }
