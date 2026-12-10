@@ -128,7 +128,9 @@ import Testing
         #expect(details.header.title == "Release Notes")
         #expect(details.header.subtitle == "example.com" && details.header.host == "example.com")
         #expect(details.header.isStarred)
-        // The states that stand out, as marks; the rest in the details.
+        // What was happening, on one line: the words being said at the moment.
+        #expect(details.headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment"))
+        // The states that stand out; the rest in the details.
         #expect(details.marks.map(\.text) == ["Microphone in use by zoom.us"])
         #expect(detail("Display") == "Built-in Display")
         #expect(detail("Address") == "https://example.com/notes")
@@ -140,6 +142,7 @@ import Testing
         #expect(details.speechNote == nil)
         #expect(details.actions.map(\.text) == ["Clicked “Download”", "Typed “timeline”", "Pressed ⌘C", "Copied “Fixed the timeline”"])
         #expect(details.actions.map(\.isAfter) == [false, false, true, true])
+        #expect(details.actions.map(\.offset) == [-8, -2, 4, 5])
         // The text there was.
         #expect(details.texts.map(\.title) == ["From Safari", "In the Picture", "Selected"])
         #expect(details.texts.map(\.value) == ["3 lines", "2 lines", "“Fixed the timeline”"])
@@ -147,15 +150,65 @@ import Testing
         #expect(details.otherWindows.map(\.title) == ["Inbox"])
         #expect(details.missing.map(\.source) == ["Input and Window Text"])
         #expect(details.missing.first?.reason == "Not allowed in Privacy & Security")
+        // Each group in a row of its own, with what is in it in a few words.
+        #expect(details.groups.map(\.kind) == [.said, .done, .text, .windows, .states, .details])
+        #expect(details.groups.map(\.summary).prefix(5) == [
+            "1 quote within 30 seconds", "4 actions within 30 seconds", "From Safari, the picture, and a selection", "Mail",
+            "Microphone in use by zoom.us",
+        ])
+        #expect(details.groups.last?.summary.hasPrefix("Picture, Display, App, and ") == true)
+        // A group whose summary says all there is does not open.
+        #expect(details.groups.map(\.canOpen) == [true, true, true, true, false, true])
         // Every symbol named is one the system has.
         let symbols = details.marks.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
         for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
 
-        // Nothing on record: unknown is shown as unknown.
+        // Nothing on record: unknown is shown as unknown, and a group with nothing in it is left out.
         let empty = MomentDescription(try await library.moment(at: date(-1000)))
         #expect(empty.header.bundleID == nil && empty.header.title == "Unknown Window")
-        #expect(empty.actions.isEmpty && empty.quotes.isEmpty)
+        #expect(empty.actions.isEmpty && empty.quotes.isEmpty && empty.headline == nil)
         #expect(!empty.details.contains { $0.label == "App" })
+        #expect(!empty.groups.contains { [.said, .done, .windows, .states].contains($0.kind) })
+    }
+
+    /// A state that says by itself what was happening is the headline; otherwise the nearest of
+    /// what was said and done, said first when both are as near.
+    @Test func theHeadlineSaysWhatWasHappening() async throws {
+        let library = try makeLibrary()
+        try await library.insert(span(SessionStateSource.screenLockedKind, from: 0, to: nil))
+        try await library.insert(span(AudioStateSource.inputUseKind, from: 0, to: nil, identifier: "us.zoom.xos", value: #"{"processName":"zoom.us"}"#))
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: 99, value: #"{"keys":"⌘L"}"#))
+        let locked = MomentDescription(try await library.moment(at: date(100)))
+        #expect(locked.headline == .init(symbolName: "lock", text: "Screen locked", note: nil))
+        #expect(locked.marks.map(\.text) == ["Microphone in use by zoom.us"])
+
+        let quiet = try makeLibrary()
+        try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 97, value: #"{"keys":"⌘L"}"#))
+        try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
+        let description = MomentDescription(try await quiet.moment(at: date(100)))
+        #expect(description.headline == .init(symbolName: "command", text: "Pressed ⌘C", note: "1 second after"))
+        #expect(MomentDescription.distance(-12) == "12 seconds before")
+    }
+
+    /// The groups the user opened are open again for the next moment; the rest start closed.
+    @Test func openGroupsAreRemembered() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let first = MomentInfoViewController(details: details, preferences: preferences)
+        _ = first.view
+        #expect(MomentDescription.Group.Kind.allCases.allSatisfy { !first.isGroupOpen($0) })
+        first.setGroup(.done, isOpen: true)
+        first.setGroup(.details, isOpen: true)
+        first.setGroup(.details, isOpen: false)
+        // A group that does not open stays closed.
+        first.setGroup(.states, isOpen: true)
+        #expect(preferences.openMomentInfoGroups == ["done"])
+
+        let next = MomentInfoViewController(details: details, preferences: preferences)
+        _ = next.view
+        #expect(next.isGroupOpen(.done) && !next.isGroupOpen(.said) && !next.isGroupOpen(.details))
     }
 
     @Test func previews() async throws {
@@ -181,20 +234,26 @@ import Testing
             ("missing", MomentDescription(try await missing.moment(at: date(350)))),
         ]
         for (name, details) in cases {
-            let controller = MomentInfoViewController(details: details)
+            let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+            let controller = MomentInfoViewController(details: details, preferences: preferences)
             let window = NSWindow(contentViewController: controller)
             window.styleMask = [.borderless]
             window.isReleasedWhenClosed = false
             defer { window.close() }
             window.layoutIfNeeded()
-            #expect(controller.view.frame.height > 100)
+            #expect(controller.view.frame.height > 60)
             guard PreviewImage.directory != nil else { continue }
-            var pages: [(String, () -> Void)] = [(name, {})]
-            if name == "rich" {
-                pages.append(("\(name)-details", { controller.showDetails(true) }))
-                if let fullText = details.texts.first?.fullText {
-                    pages.append(("\(name)-text", { controller.showDetails(false); controller.showFullText(fullText) }))
-                }
+            // Closed, then with one group open: the timeline where there is one, else the details.
+            let opened: MomentDescription.Group.Kind = details.groups.contains { $0.kind == .done } ? .done : .details
+            var pages: [(String, () -> Void)] = [
+                ("\(name)-closed", {}),
+                ("\(name)-open", { controller.setGroup(opened, isOpen: true) }),
+            ]
+            if !details.missing.isEmpty {
+                pages.append(("\(name)-not-recorded", { controller.setGroup(opened, isOpen: false); controller.showMissing(true) }))
+            }
+            if name == "rich", let fullText = details.texts.first?.fullText {
+                pages.append(("\(name)-text", { controller.setGroup(opened, isOpen: false); controller.showFullText(fullText) }))
             }
             for (page, show) in pages {
                 show()

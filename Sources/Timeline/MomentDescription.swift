@@ -1,10 +1,11 @@
 import AppKit
 
-/// What the moment's info shows, in words, arranged by what the user looks for first: what
-/// the moment is (the window, its site or document, the time), the states of the Mac that
-/// stand out, what was said, what was done around it, the text there was, the other windows,
-/// and the rest of the record as details. Unknown is said to be unknown, an approximate time
-/// is said to be approximate, and a source that was not available is listed with its reason.
+/// What the moment's info shows, in words, in levels: what the moment is (the window, its site
+/// or document, the time) and one line of what was happening then; then groups, each with a
+/// summary of what is in it (what was said, what was done around it, the text there was, the
+/// other windows, the states of the Mac, the rest of the record as details). A group with
+/// nothing in it is left out. Unknown is said to be unknown, an approximate time is said to
+/// be approximate, and a source that was not available is listed with its reason.
 struct MomentDescription: Equatable {
     /// What the moment is: the window in front and when.
     struct Header: Equatable {
@@ -19,14 +20,51 @@ struct MomentDescription: Equatable {
         let isStarred: Bool
     }
 
-    /// A state of the Mac that stands out, shown as a small mark under the header.
+    /// A state of the Mac that changes what the moment was.
     struct Mark: Equatable {
         let symbolName: String
         let text: String
+        /// Whether the state says by itself what was happening: no one was at the screen.
+        var isHeadline = false
+    }
+
+    /// The one line of what was happening at the moment: a state that says it, or what was
+    /// said or done nearest to it.
+    struct Headline: Equatable {
+        let symbolName: String
+        let text: String
+        /// How far from the moment it was, such as "2 seconds before".
+        let note: String?
+    }
+
+    /// A group of the info after the first lines, shown closed as one row with a summary.
+    struct Group: Equatable {
+        enum Kind: String, CaseIterable {
+            case said, done, text, windows, states, details
+
+            var title: String {
+                switch self {
+                case .said: "What Was Said"
+                case .done: "What Was Done"
+                case .text: "Text"
+                case .windows: "Other Windows"
+                case .states: "State of the Mac"
+                case .details: "Details"
+                }
+            }
+        }
+
+        let kind: Kind
+        /// What is in the group, in a few words.
+        let summary: String
+        /// Whether opening it shows more than the summary says.
+        let canOpen: Bool
     }
 
     /// Something said around the moment.
     struct Quote: Equatable {
+        /// Seconds from the moment to when it was said; 0 when it was being said then.
+        let offset: TimeInterval
         let time: String
         let source: String
         let symbolName: String
@@ -36,6 +74,8 @@ struct MomentDescription: Equatable {
 
     /// One thing done around the moment, a step of the timeline.
     struct Action: Equatable {
+        /// Seconds from the moment, negative before it.
+        let offset: TimeInterval
         let time: String
         let symbolName: String
         let text: String
@@ -49,6 +89,9 @@ struct MomentDescription: Equatable {
     struct Text: Equatable {
         let symbolName: String
         let title: String
+        /// What the text is, for the group's summary ("Safari", "the picture"); `nil` when
+        /// the row says only that it was not read.
+        let name: String?
         let value: String
         var detail: String? = nil
         var fullText: FullText? = nil
@@ -73,6 +116,9 @@ struct MomentDescription: Equatable {
         let source: String
         let reason: String
         let since: String
+
+        /// The source, its reason and since when, on one line.
+        var line: String { "\(source): \(reason) · \(since)" }
     }
 
     struct FullText: Equatable {
@@ -81,18 +127,21 @@ struct MomentDescription: Equatable {
     }
 
     let header: Header
+    let headline: Headline?
+    /// The states of the Mac that change what the moment was, but the one in the headline.
     let marks: [Mark]
     let quotes: [Quote]
-    /// Whether the sound recorded then was written down, when that is not plain from the quotes.
+    /// Whether the sound recorded then was written down, when it was not.
     let speechNote: String?
     let actions: [Action]
     /// The time of the moment, where the timeline of actions marks it.
     let momentTime: String
-    /// How far around the moment what was said and done is included.
-    let reach: String
+    /// How far before and after the moment what was said and done is included, in seconds.
+    let reachSeconds: Int
     let texts: [Text]
     let otherWindows: [Window]
     let details: [Detail]
+    /// The sources that were not available at the moment, shown as a mark by the header.
     let missing: [Missing]
 
     /// - Parameter displayNames: Names of displays by their identifier, for the displays
@@ -128,8 +177,7 @@ struct MomentDescription: Equatable {
             )
         }
         momentTime = time(moment.date)
-        let seconds = Int((moment.surroundings.duration / 2).rounded())
-        reach = "From \(seconds) seconds before to \(seconds) seconds after"
+        reachSeconds = Int((moment.surroundings.duration / 2).rounded())
 
         // The states that stand out, and the rest of the record as details.
         var marks: [Mark] = []
@@ -164,18 +212,20 @@ struct MomentDescription: Equatable {
                 }
             }
         }
-        self.marks = marks
 
         // What was said around the moment.
-        quotes = moment.speech.map { speech in
+        let quotes = moment.speech.map { speech in
             let text = speech.text.passages.map(\.text).joined(separator: " ")
             let (source, symbolName) = switch speech.track {
             case .microphone: ("Heard by the microphone", "mic")
             case .system: ("Played by the Mac", "speaker.wave.2")
             case nil: ("Source unknown", "questionmark")
             }
+            let end = speech.span.endDate ?? speech.span.startDate
+            let offset = speech.span.startDate > moment.date ? speech.span.startDate.timeIntervalSince(moment.date)
+                : end < moment.date ? end.timeIntervalSince(moment.date) : 0
             return Quote(
-                time: time(speech.span.startDate), source: source, symbolName: symbolName,
+                offset: offset, time: time(speech.span.startDate), source: source, symbolName: symbolName,
                 text: "“\(Self.excerpt(text, length: Self.quoteLength))”",
                 fullText: Self.fullText("What Was Said", text, length: Self.quoteLength)
             )
@@ -184,11 +234,9 @@ struct MomentDescription: Equatable {
         // Whether the sound recorded then was written down.
         let states = Set(moment.sounds.map(\.textState))
         speechNote = if states.contains(.notRead) {
-            "The sound recorded then is not written down yet."
+            "Not written down yet"
         } else if states.contains(.unreadable) {
-            "The sound recorded then could not be written down."
-        } else if !moment.sounds.isEmpty && moment.speech.isEmpty {
-            "Nothing was said."
+            "Could not be written down"
         } else {
             nil
         }
@@ -197,10 +245,10 @@ struct MomentDescription: Equatable {
         }
 
         // What was done around the moment.
-        actions = moment.events.compactMap { event in
+        let actions = moment.events.compactMap { event in
             Self.action(for: event).map {
                 Action(
-                    time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
+                    offset: event.date.timeIntervalSince(moment.date), time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
                     isAfter: event.date > moment.date
                 )
             }
@@ -212,34 +260,32 @@ struct MomentDescription: Equatable {
         if let windowText = moment.windowText {
             let text = windowText.text.passages.map(\.text).joined(separator: "\n")
             texts.append(Text(
-                symbolName: "macwindow", title: "From \(applicationName)", value: Self.lineCount(text),
+                symbolName: "macwindow", title: "From \(applicationName)", name: applicationName, value: Self.lineCount(text),
                 detail: windowText.isTruncated ? "Read up to a limit, not to the end" : nil,
                 fullText: FullText(title: "Text from \(applicationName)", text: text)
             ))
-        } else {
-            texts.append(Text(symbolName: "macwindow", title: "From \(applicationName)", value: "None recorded"))
         }
         if let frame = moment.frame {
             let title = "In the Picture"
             switch frame.textState {
             case .notRead, .unfinished:
-                texts.append(Text(symbolName: "text.viewfinder", title: title, value: "Not read yet"))
+                texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Not read yet"))
             case .unreadable:
-                texts.append(Text(symbolName: "text.viewfinder", title: title, value: "Could not be read"))
+                texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Could not be read"))
             case .read:
                 let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
-                texts.append(text.isEmpty
-                    ? Text(symbolName: "text.viewfinder", title: title, value: "None found")
-                    : Text(
-                        symbolName: "text.viewfinder", title: title, value: Self.lineCount(text),
+                if !text.isEmpty {
+                    texts.append(Text(
+                        symbolName: "text.viewfinder", title: title, name: "the picture", value: Self.lineCount(text),
                         fullText: FullText(title: "Text in the Picture", text: text)
                     ))
+                }
             }
         }
         for span in moment.spans where span.kind == SelectionStateSource.kind {
             guard let value = Self.object(span.value), let text = value["text"] as? String else { continue }
             texts.append(Text(
-                symbolName: "selection.pin.in.out", title: "Selected", value: "“\(Self.excerpt(text))”", detail: since(span),
+                symbolName: "selection.pin.in.out", title: "Selected", name: "a selection", value: "“\(Self.excerpt(text))”", detail: since(span),
                 fullText: Self.fullText("Selected Text", text)
             ))
         }
@@ -256,6 +302,78 @@ struct MomentDescription: Equatable {
             let reason = Self.object(span.value)?["reason"] as? String
             return Missing(source: Self.sourceName(span.identifier), reason: Self.reasonText(reason), since: since(span))
         }
+
+        // The one line of what was happening: a state that says it by itself, or else what was
+        // said or done nearest to the moment, what was said first when both are as near.
+        let state = marks.first(where: \.isHeadline)
+        self.marks = marks.filter { $0 != state }
+        self.quotes = quotes
+        self.actions = actions
+        if let state {
+            headline = Headline(symbolName: state.symbolName, text: state.text, note: nil)
+        } else {
+            let quote = quotes.min { abs($0.offset) < abs($1.offset) }
+            let action = actions.min { abs($0.offset) < abs($1.offset) }
+            if let quote, action.map({ abs(quote.offset) <= abs($0.offset) }) ?? true {
+                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(quote.offset))
+            } else if let action {
+                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(action.offset))
+            } else {
+                headline = nil
+            }
+        }
+    }
+
+    /// The groups after the first lines, in order, each only when it holds something.
+    var groups: [Group] {
+        var groups: [Group] = []
+        let within = "within \(reachSeconds) seconds"
+        if !quotes.isEmpty {
+            groups.append(Group(kind: .said, summary: "\(Self.count(quotes.count, "quote")) \(within)", canOpen: true))
+        } else if let speechNote {
+            groups.append(Group(kind: .said, summary: speechNote, canOpen: false))
+        }
+        if !actions.isEmpty {
+            groups.append(Group(kind: .done, summary: "\(Self.count(actions.count, "action")) \(within)", canOpen: true))
+        }
+        let names = texts.compactMap(\.name)
+        if !names.isEmpty {
+            groups.append(Group(kind: .text, summary: "From \(names.formatted(.list(type: .and)))", canOpen: true))
+        } else if let text = texts.first {
+            groups.append(Group(kind: .text, summary: "Picture \(text.value.lowercased())", canOpen: false))
+        }
+        if !otherWindows.isEmpty {
+            groups.append(Group(kind: .windows, summary: Self.someOf(Self.unique(otherWindows.map(\.applicationName))), canOpen: true))
+        }
+        if !marks.isEmpty {
+            groups.append(Group(kind: .states, summary: Self.someOf(marks.map(\.text), shown: 1), canOpen: marks.count > 1))
+        }
+        if !details.isEmpty {
+            groups.append(Group(kind: .details, summary: Self.someOf(Self.unique(details.map(\.label)), shown: 3), canOpen: true))
+        }
+        return groups
+    }
+
+    /// "1 quote", "4 actions".
+    private static func count(_ count: Int, _ noun: String) -> String {
+        count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
+    }
+
+    /// The first few of a list, and how many more there are.
+    private static func someOf(_ items: [String], shown: Int = 2) -> String {
+        items.count <= shown + 1 ? items.formatted(.list(type: .and)) : (items.prefix(shown) + ["\(items.count - shown) more"]).formatted(.list(type: .and))
+    }
+
+    private static func unique(_ items: [String]) -> [String] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0).inserted }
+    }
+
+    /// How far from the moment something was, in whole seconds.
+    static func distance(_ offset: TimeInterval) -> String {
+        let seconds = Int(abs(offset).rounded())
+        guard seconds > 0 else { return "At this moment" }
+        return "\(seconds == 1 ? "1 second" : "\(seconds) seconds") \(offset < 0 ? "before" : "after")"
     }
 
     /// How long a quote is shown before it offers the rest.
@@ -323,9 +441,9 @@ struct MomentDescription: Equatable {
         let value = object(span.value) ?? [:]
         let name = value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
-        case SessionStateSource.screenLockedKind: return Mark(symbolName: "lock", text: "Screen locked")
-        case SessionStateSource.displaysAsleepKind: return Mark(symbolName: "display", text: "Displays asleep")
-        case SessionStateSource.asleepKind: return Mark(symbolName: "moon.zzz", text: "Mac asleep")
+        case SessionStateSource.screenLockedKind: return Mark(symbolName: "lock", text: "Screen locked", isHeadline: true)
+        case SessionStateSource.displaysAsleepKind: return Mark(symbolName: "display", text: "Displays asleep", isHeadline: true)
+        case SessionStateSource.asleepKind: return Mark(symbolName: "moon.zzz", text: "Mac asleep", isHeadline: true)
         case InputIdleSource.kind: return Mark(symbolName: "hourglass", text: "No input · \(since)")
         case AudioStateSource.inputUseKind: return Mark(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
         case AudioStateSource.outputUseKind: return Mark(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")

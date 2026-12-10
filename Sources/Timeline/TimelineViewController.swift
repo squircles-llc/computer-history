@@ -830,7 +830,9 @@ final class TimelineViewController: NSViewController {
                 }
             }
             let details = MomentDescription(record, displayNames: displayNames)
-            let controller = MomentInfoViewController(details: details, siteIcon: record.site?.icon.flatMap(NSImage.init(data:)))
+            let controller = MomentInfoViewController(
+                details: details, siteIcon: record.site?.icon.flatMap(NSImage.init(data:)), preferences: services.preferences
+            )
             infoPopover.contentViewController = controller
             infoPopover.behavior = .transient
             infoPopover.appearance = infoButton.effectiveAppearance

@@ -68,6 +68,7 @@ final class Preferences {
         static let recordsTypedText = "recordsTypedText"
         static let recordsClipboard = "recordsClipboard"
         static let remindsWhenPaused = "remindsWhenPaused"
+        static let openMomentInfoGroups = "openMomentInfoGroups"
     }
 
     var isCaptureEnabled: Bool {
@@ -152,6 +153,13 @@ final class Preferences {
     var timelineZoom: Double? {
         get { defaults.object(forKey: Key.timelineZoom) as? Double }
         set { defaults.set(newValue, forKey: Key.timelineZoom) }
+    }
+
+    /// The groups of the moment's info the user left open, by name, so that the next moment
+    /// shows them open too.
+    var openMomentInfoGroups: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.openMomentInfoGroups) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: Key.openMomentInfoGroups) }
     }
 
     private func set(_ value: Any, for key: String) {
