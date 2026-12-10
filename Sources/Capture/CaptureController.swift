@@ -38,7 +38,6 @@ final class CaptureController {
     private let library: Library
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
-    private var waitingFrameWork: WaitingFrameWork?
     /// Whether images of the screen are being taken, whatever becomes of them.
     private var isTakingImages = false
     /// How long after capture could not start it is tried again.
@@ -83,11 +82,12 @@ final class CaptureController {
         }
     }
 
-    /// Has the frames that wait in the library done, at times the system chooses, for as
-    /// long as the app runs.
-    func scheduleWaitingFrameWork() {
-        guard waitingFrameWork == nil else { return }
-        waitingFrameWork = WaitingFrameWork(textIndexer: indexer) { [weak self] in self?.pictureIndexer }
+    /// Has the frames that wait in the library done, their text read and their pictures
+    /// found, until none waits or `shouldDefer` says to stop. Returns whether none waits.
+    func doWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
+        let isTextDone = await indexer.readWaitingFrames(shouldDefer: shouldDefer)
+        let arePicturesDone = await pictureIndexer?.lookAtWaitingFrames(shouldDefer: shouldDefer) ?? true
+        return isTextDone && arePicturesDone
     }
 
     /// Has the pictures of frames found with installed models from now on, or no longer

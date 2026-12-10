@@ -456,7 +456,7 @@ actor Library {
         // Nothing records which files wrote the speech here, so its value keeps the model's
         // identifier, and its sounds are transcribed again (`prepareSpeech`). A sound is
         // transcribed one window at a time, while it is still being recorded, and each window
-        // of a track transcribed or given up is a row: where a sound has been transcribed to.
+        // of a track transcribed is a row: where a sound has been transcribed to.
         """
         UPDATE span SET value = json_remove(json_set(value, '$.provenance', json_extract(value, '$.model')), '$.model')
         WHERE kind = 'speech';
@@ -465,7 +465,6 @@ actor Library {
             track TEXT NOT NULL,
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
-            textState INTEGER NOT NULL,
             PRIMARY KEY (soundID, track, start)
         ) WITHOUT ROWID;
         """,
@@ -1592,8 +1591,7 @@ actor Library {
     }
 
     /// Stores what was said in one window of a track of a sound, each stretch as a span of the
-    /// activity log that names its reading, and notes that the window was transcribed, or
-    /// given up when `state` is `unreadable`. Speech stored before for the track and said within
+    /// activity log that names its reading, and notes that the window was transcribed. Speech stored before for the track and said within
     /// the window is replaced. Nothing is stored for a sound that was deleted meanwhile, nor
     /// speech that other files or code wrote than the library's speech is now from
     /// (`prepareSpeech`). Returns whether the speech was stored.
@@ -1635,8 +1633,8 @@ actor Library {
                 )
             }
             try database.run(
-                "INSERT OR REPLACE INTO soundWindow (soundID, track, start, end, textState) VALUES (?, ?, ?, ?, ?)",
-                sound.id, window.track.rawValue, window.range.lowerBound, window.range.upperBound, window.state.rawValue
+                "INSERT OR REPLACE INTO soundWindow (soundID, track, start, end) VALUES (?, ?, ?, ?)",
+                sound.id, window.track.rawValue, window.range.lowerBound, window.range.upperBound
             )
             if replaced > 0 { try deleteOrphanedRows() }
             return true
@@ -1949,11 +1947,10 @@ actor Library {
     /// window there.
     private func speechState(ofSound soundID: Int64, state: TextState, at position: Int) throws -> TextState {
         guard state != .unreadable else { return .unreadable }
-        let windows = try database.query(
-            "SELECT track, textState FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
-        ) { ($0.text(0), TextState(rawValue: $0.integer(1)) ?? .notRead) }
-        if windows.contains(where: { $0.1 == .unreadable }) { return .unreadable }
-        return Set(windows.map(\.0)).count == SoundTrack.allCases.count ? .read : state
+        let tracks = try database.query(
+            "SELECT DISTINCT track FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
+        ) { $0.text(0) }
+        return tracks.count == SoundTrack.allCases.count ? .read : state
     }
 
     // MARK: Deleting

@@ -7,7 +7,7 @@ import Synchronization
 /// stays waiting in the library. When asked, the frames that wait in the library are done
 /// a batch at a time, newest first, until none is left; each batch goes behind the frames
 /// just captured, and stops as soon as one of those waits. When to ask is the system's to
-/// decide (`WaitingFrameWork`), so this has no timer of its own. Work that is given up is
+/// decide (`WaitingWork`), so this has no timer of its own. Work that is given up is
 /// stopped, also the frame in work: frames that are not done stay waiting in the library.
 nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// What became of a batch of the frames that wait in the library.

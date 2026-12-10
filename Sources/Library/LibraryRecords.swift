@@ -31,8 +31,7 @@ nonisolated enum TextState: Int64, Sendable {
     case notRead = 0
     /// It was read. It has the text that was found, or none because none was found.
     case read = 1
-    /// It cannot be read: a frame's image cannot be decoded, a sound's file cannot be read, or
-    /// a window of a sound could not be transcribed.
+    /// It cannot be read: a frame's image cannot be decoded, or a sound's file cannot be read.
     case unreadable = 2
     /// Reading a frame was begun and did not finish: Vision failed, or took longer than its
     /// time limit. That happens while other work keeps the Neural Engine busy, so it says

@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Transcribes what was said in recorded sounds, in the background, one window at a time,
 /// oldest sound first, and stores it in the library.
@@ -8,11 +9,16 @@ import OSLog
 /// while it is still being recorded: each time more of its file is on disk, the windows that
 /// it settles are transcribed (`SoundReading`), so that what was said is found about a minute
 /// later, however long the recording goes on. The microphone's windows are first cleaned of
-/// what it heard of the Mac's own sound (`EchoCancellation`). The model writes each window
-/// down within a time limit. The text is kept as the model writes it, one sentence at a time,
-/// each placed at its words, under the provenance of the models' files and this code, and each
-/// window is noted as transcribed, so that after a restart the reading goes on from there. The
-/// models are loaded when a window is ready, and let go of a while after the last one.
+/// what it heard of the Mac's own sound (`EchoCancellation`). The model transcribes each window
+/// within a time limit. The text is kept as the model writes it, one sentence at a time, each
+/// placed at its words, under the provenance of the models' files and this code, and each
+/// window is noted as transcribed, so that after a restart the reading goes on from there. A
+/// window the model fails on, or does not finish in time, is not given up: that happens while
+/// other work keeps the Neural Engine busy, and says more about the Mac at the time than about
+/// the sound. Its sound waits, the other sounds are read meanwhile, and the window is tried
+/// again at the next reading: when more sound is on disk, or when the system has the work that
+/// waits done (`WaitingWork`). The models are loaded when a window is ready, and let go of a
+/// while after the last one.
 actor SpeechIndexer {
     /// What transcribes the speech of a sound, loaded from the models' folder.
     struct Engines: Sendable {
@@ -22,9 +28,31 @@ actor SpeechIndexer {
 
     typealias EnginesLoader = @Sendable (URL) async throws -> Engines
 
+    /// Where the transcription of a sound stands between readings.
+    private struct Reading {
+        var reading: SoundReading
+        /// Where each track was transcribed to before the reading began.
+        let transcribed: [SoundTrack: Int]
+        /// The window that was taken and not transcribed: it is tried again first.
+        var failed: SoundReading.Window?
+    }
+
+    /// What became of a window, or of the reading of a sound.
+    private enum Outcome {
+        /// It was stored, or read as far as the file on disk goes.
+        case done
+        /// The library did not keep it: its models changed meanwhile.
+        case notKept
+        /// The model failed on it, or did not finish in time.
+        case failed
+        /// It was not tried: the work was asked to stop, or the models could not be loaded.
+        case deferred
+    }
+
     private enum Command: Sendable {
         case setModel((directory: URL, provenance: Provenance)?)
         case readWaitingSounds
+        case readWaitingSoundsUntil(shouldDefer: @Sendable () -> Bool, CheckedContinuation<Bool, Never>)
         case letGoOfModel(generation: Int)
         case drain(CheckedContinuation<Void, Never>)
     }
@@ -38,8 +66,8 @@ actor SpeechIndexer {
     /// (`Provenance`), and a new version transcribes every sound again.
     static let processingVersion = 1
 
-    /// The longest a window may take before it is given up. A window of 35 seconds takes
-    /// about a second on the Neural Engine; this allows for a busy Mac.
+    /// The longest a window may take before it is left for a later reading. A window of 35
+    /// seconds takes about a second on the Neural Engine; this allows for a busy Mac.
     static let windowTimeLimit: Duration = .seconds(60)
     /// How long the model stays loaded after the last work.
     static let idleTime: Duration = .seconds(120)
@@ -54,11 +82,14 @@ actor SpeechIndexer {
     /// Measures the time limit of a window and how long the model stays loaded.
     private let clock: any Clock<Duration>
     private let commands: AsyncStream<Command>.Continuation
+    /// Whether a reading of the sounds that wait is asked for and not begun: more asks are the
+    /// same ask, so a reading slower than the recorder's notices does not fall behind them.
+    private let isReadingAsked = Mutex(false)
     private var installed: (directory: URL, provenance: Provenance)?
     private var engines: Engines?
-    /// The readings of sounds still being recorded, kept between the times more of them is on
-    /// disk, with where each track was transcribed to before.
-    private var readings: [Int64: (reading: SoundReading, transcribed: [SoundTrack: Int])] = [:]
+    /// The readings of sounds not finished, kept between the times more of them is on disk or a
+    /// window is tried again, with where each track was transcribed to before.
+    private var readings: [Int64: Reading] = [:]
     /// Raised by each piece of work, so that a later one keeps the model loaded.
     private var generation = 0
     private var deviceID: Int64?
@@ -84,12 +115,22 @@ actor SpeechIndexer {
     /// `provenance`, from now on, or none when it is `nil`, and reads the sounds that wait.
     nonisolated func setModel(_ installed: (directory: URL, provenance: Provenance)?) {
         commands.yield(.setModel(installed))
-        commands.yield(.readWaitingSounds)
+        readWaitingSounds()
     }
 
     /// Transcribes the windows of the sounds that wait that their files on disk settle.
     nonisolated func readWaitingSounds() {
-        commands.yield(.readWaitingSounds)
+        let isNew = isReadingAsked.withLock { isAsked in
+            defer { isAsked = true }
+            return !isAsked
+        }
+        if isNew { commands.yield(.readWaitingSounds) }
+    }
+
+    /// Transcribes the windows of the sounds that wait, as `readWaitingSounds()`, until none
+    /// is left or `shouldDefer` says to stop. Returns whether no window is left to try again.
+    nonisolated func readWaitingSounds(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
+        await withCheckedContinuation { commands.yield(.readWaitingSoundsUntil(shouldDefer: shouldDefer, $0)) }
     }
 
     /// Returns once everything asked for so far is done.
@@ -111,7 +152,11 @@ actor SpeechIndexer {
             engines = nil
             readings = [:]
         case .readWaitingSounds:
-            await readWaitingSounds()
+            isReadingAsked.withLock { $0 = false }
+            _ = await readSounds(shouldDefer: { false })
+        case .readWaitingSoundsUntil(let shouldDefer, let continuation):
+            let isDone = await readSounds(shouldDefer: shouldDefer)
+            continuation.resume(returning: isDone && !readings.values.contains { $0.failed != nil })
         case .letGoOfModel(let generation):
             if generation == self.generation { engines = nil }
         case .drain(let continuation):
@@ -119,22 +164,32 @@ actor SpeechIndexer {
         }
     }
 
-    private func readWaitingSounds() async {
-        guard let installed else { return }
+    /// Reads the sounds that wait, oldest first. Returns whether it went through all of them
+    /// without being asked to stop.
+    private func readSounds(shouldDefer: @Sendable () -> Bool) async -> Bool {
+        guard let installed else { return true }
         defer { if engines != nil { scheduleLettingGo() } }
         var after: Int64 = 0
         var waiting: Set<Int64> = []
         while let sounds = try? await library.soundsAwaitingText(after: after, limit: Self.batchSize), let last = sounds.last {
             for sound in sounds {
                 waiting.insert(sound.id)
-                // Speech that the library no longer keeps (its models changed meanwhile) is
-                // not stored; the next model reads the sounds that wait.
-                guard await read(sound, provenance: installed.provenance) else { return }
+                switch await read(sound, provenance: installed.provenance, shouldDefer: shouldDefer) {
+                case .done, .failed:
+                    continue
+                case .notKept:
+                    // Speech that the library no longer keeps (its models changed meanwhile)
+                    // is not stored; the next model reads the sounds that wait.
+                    return true
+                case .deferred:
+                    return false
+                }
             }
             after = last.id
         }
         // A sound deleted while it was being recorded waits no more.
         readings = readings.filter { waiting.contains($0.key) }
+        return true
     }
 
     /// The engines, loaded if they are not. Each call counts as work that keeps them loaded.
@@ -155,52 +210,73 @@ actor SpeechIndexer {
         }
     }
 
-    /// Transcribes the windows of a sound that its file on disk settles, and stores each.
-    /// Returns whether the library kept what was stored.
-    private func read(_ sound: SoundRecord, provenance: Provenance) async -> Bool {
+    /// Transcribes the windows of a sound that its file on disk settles, and stores each, until
+    /// a window fails or `shouldDefer` says to stop.
+    private func read(_ sound: SoundRecord, provenance: Provenance, shouldDefer: () -> Bool) async -> Outcome {
         let url = library.location.soundURL(relativePath: sound.relativePath)
         // A reading goes from the sound's start: the canceller's run over a stretch goes on
         // from window to window, and its memory is not stored. The windows transcribed before
         // come out the same, and are passed over.
-        var reading: SoundReading
-        let transcribed: [SoundTrack: Int]
+        var current: Reading
         if let kept = readings.removeValue(forKey: sound.id) {
-            (reading, transcribed) = kept
+            current = kept
         } else {
-            guard let ends = try? await library.transcribedEnds(ofSound: sound.id) else { return true }
-            (reading, transcribed) = (SoundReading(), ends)
+            guard let ends = try? await library.transcribedEnds(ofSound: sound.id) else { return .done }
+            current = Reading(reading: SoundReading(), transcribed: ends, failed: nil)
         }
         // Whether all of the file that is on disk has been read.
         var readToDisk = false
         do {
             while true {
-                if let track = reading.trackWithWindow {
+                if current.failed != nil || current.reading.trackWithWindow != nil {
+                    guard !shouldDefer() else {
+                        readings[sound.id] = current
+                        return .deferred
+                    }
                     let engines: Engines
                     do {
                         engines = try await loadedEngines()
                     } catch {
                         Self.logger.error("Could not load the transcription model: \(error.localizedDescription)")
-                        readings[sound.id] = (reading, transcribed)
-                        return false
+                        readings[sound.id] = current
+                        return .deferred
                     }
-                    guard let window = try await reading.nextWindow(of: track, with: engines.echoCanceller) else { break }
-                    guard window.range.upperBound > transcribed[track] ?? 0 else { continue }
-                    guard try await store(window, of: sound, with: engines, provenance: provenance) else { return false }
-                } else if reading.isFinished {
-                    return try await library.finishSpeech(forSound: sound.id, provenance: provenance)
+                    let window: SoundReading.Window
+                    if let failed = current.failed {
+                        window = failed
+                    } else {
+                        guard let track = current.reading.trackWithWindow,
+                              let next = try await current.reading.nextWindow(of: track, with: engines.echoCanceller) else { break }
+                        guard next.range.upperBound > current.transcribed[track] ?? 0 else { continue }
+                        window = next
+                    }
+                    switch try await store(window, of: sound, with: engines, provenance: provenance) {
+                    case .done:
+                        current.failed = nil
+                    case .notKept, .deferred:
+                        return .notKept
+                    case .failed:
+                        current.failed = window
+                        readings[sound.id] = current
+                        return .failed
+                    }
+                } else if current.reading.isFinished {
+                    return try await library.finishSpeech(forSound: sound.id, provenance: provenance) ? .done : .notKept
                 } else if readToDisk {
                     break
                 } else {
-                    let system = try await SoundFileReader.samples(of: .system, in: url, from: reading.end(of: .system), limit: Self.pieceLength)
-                    let microphone = try await SoundFileReader.samples(
-                        of: .microphone, in: url, from: reading.end(of: .microphone), limit: Self.pieceLength
+                    let system = try await SoundFileReader.samples(
+                        of: .system, in: url, from: current.reading.end(of: .system), limit: Self.pieceLength
                     )
-                    reading.append(system, to: .system)
-                    reading.append(microphone, to: .microphone)
+                    let microphone = try await SoundFileReader.samples(
+                        of: .microphone, in: url, from: current.reading.end(of: .microphone), limit: Self.pieceLength
+                    )
+                    current.reading.append(system, to: .system)
+                    current.reading.append(microphone, to: .microphone)
                     if system.count < Self.pieceLength && microphone.count < Self.pieceLength {
                         // Nothing more on disk: the file is complete, or more of it is to come.
                         if sound.endDate != nil {
-                            reading.complete()
+                            current.reading.complete()
                         } else {
                             readToDisk = true
                         }
@@ -213,17 +289,16 @@ actor SpeechIndexer {
             if sound.endDate != nil {
                 Self.logger.error("Could not read the speech of a sound: \(error.localizedDescription)")
                 try? await library.setTextState(.unreadable, forSound: sound.id)
-                return true
+                return .done
             }
         }
-        readings[sound.id] = (reading, transcribed)
-        return true
+        readings[sound.id] = current
+        return .done
     }
 
-    /// Transcribes one window and stores what was said in it. Returns whether the library kept it.
-    private func store(_ window: SoundReading.Window, of sound: SoundRecord, with engines: Engines, provenance: Provenance) async throws -> Bool {
+    /// Transcribes one window and stores what was said in it.
+    private func store(_ window: SoundReading.Window, of sound: SoundRecord, with engines: Engines, provenance: Provenance) async throws -> Outcome {
         var heard: [HeardSpeech] = []
-        var state = TextState.read
         // A window of digital silence holds nothing to transcribe.
         if !TranscriptionWindows.isDigitalSilence(window.samples[...]) {
             do {
@@ -232,18 +307,20 @@ actor SpeechIndexer {
                 }
                 heard = Self.speech(in: transcript, of: window, startingAt: sound.startDate, cleanedBy: engines.echoCanceller.identifier)
             } catch {
-                Self.logger.notice("A window of sound was not transcribed: \(String(describing: error))")
-                state = .unreadable
+                let reason = error is TimeLimit.Exceeded ? "it took longer than the time limit" : String(describing: error)
+                Self.logger.notice("Could not transcribe a window of sound now: \(reason)")
+                return .failed
             }
         }
         if deviceID == nil {
             let device = DeviceIdentity.current
             deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
         }
-        return try await library.setSpeech(
-            heard, in: TranscribedWindow(track: window.track, range: window.range, state: state), of: sound, deviceID: deviceID ?? 0,
+        let kept = try await library.setSpeech(
+            heard, in: TranscribedWindow(track: window.track, range: window.range), of: sound, deviceID: deviceID ?? 0,
             provenance: provenance, source: Self.sourceName
         )
+        return kept ? .done : .notKept
     }
 
     /// The sentences of a window's transcript, each placed at its words. A sentence said within

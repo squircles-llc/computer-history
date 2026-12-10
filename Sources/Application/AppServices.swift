@@ -20,6 +20,7 @@ final class AppServices {
     /// Answers agents while they are allowed; nothing listens otherwise.
     let agents: AgentServer
     let agentExclusions = AgentExclusions()
+    private var waitingWork: WaitingWork?
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, permissions: PermissionMonitor = PermissionMonitor()) {
         self.preferences = preferences
@@ -105,5 +106,17 @@ final class AppServices {
             },
             onDeleted: { speechIndexer.setModel(nil) }
         )
+    }
+
+    /// Has the work that waits in the library done, at times the system chooses, for as long
+    /// as the app runs.
+    func scheduleWaitingWork() {
+        guard waitingWork == nil else { return }
+        let capture = capture
+        let speechIndexer = speechIndexer
+        waitingWork = WaitingWork([
+            { shouldDefer in await capture.doWaitingFrames(shouldDefer: shouldDefer) },
+            { shouldDefer in await speechIndexer.readWaitingSounds(shouldDefer: shouldDefer) },
+        ])
     }
 }

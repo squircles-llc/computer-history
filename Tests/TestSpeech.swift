@@ -13,7 +13,7 @@ extension Library {
         let length = Int(end.timeIntervalSince(sound.startDate) * Double(SoundTrack.sampleRate))
         for track in SoundTrack.allCases {
             try setSpeech(
-                speech.filter { $0.track == track }, in: TranscribedWindow(track: track, range: 0..<length, state: .read), of: sound,
+                speech.filter { $0.track == track }, in: TranscribedWindow(track: track, range: 0..<length), of: sound,
                 deviceID: deviceID, provenance: testSpeechProvenance, source: "test"
             )
         }

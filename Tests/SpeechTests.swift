@@ -38,7 +38,7 @@ import os
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         func store(_ speech: [HeardSpeech], track: SoundTrack, seconds: Range<Int>, provenance: Provenance = testSpeechProvenance) async throws -> Bool {
             try await library.setSpeech(
-                speech, in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate), state: .read),
+                speech, in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate)),
                 of: sound, deviceID: deviceID, provenance: provenance, source: "test"
             )
         }
@@ -93,22 +93,23 @@ import os
         let sound = try await library.beginSound(at: start)
         let rate = SoundTrack.sampleRate
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        for (track, seconds, state) in [
-            (SoundTrack.system, 0..<30, TextState.read), (.microphone, 0..<30, .read), (.system, 30..<60, .read), (.microphone, 30..<60, .unreadable),
-        ] {
+        for (track, seconds) in [(SoundTrack.system, 0..<30), (.microphone, 0..<30), (.system, 30..<60)] {
             try await library.setSpeech(
-                [], in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate), state: state),
+                [], in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate)),
                 of: sound, deviceID: deviceID, provenance: testSpeechProvenance, source: "test"
             )
         }
         func state(at seconds: TimeInterval) async throws -> TextState? {
             try await library.moment(at: start.addingTimeInterval(seconds)).sounds.first?.textState
         }
-        // Transcribed where both tracks' windows are; given up where one was; not yet past
-        // them, while the sound is still being recorded.
+        // Transcribed where both tracks' windows are; not yet where one track's is not, while
+        // the sound is still being recorded.
         #expect(try await state(at: 10) == .read)
-        #expect(try await state(at: 40) == .unreadable)
+        #expect(try await state(at: 40) == .notRead)
         #expect(try await state(at: 70) == .notRead)
+        // A sound whose file cannot be read could not be transcribed anywhere.
+        try await library.setTextState(.unreadable, forSound: sound.id)
+        #expect(try await state(at: 10) == .unreadable)
     }
 
     @Test(.timeLimit(.minutes(1))) func soundsGoWithTheRecordingsTheyBelongTo() async throws {
@@ -135,7 +136,7 @@ import os
         // Speech stored for a sound deleted meanwhile is not stored.
         #expect(try await !library.setSpeech(
             [HeardSpeech(track: .system, startDate: start, endDate: start.addingTimeInterval(5), text: "late")],
-            in: TranscribedWindow(track: .system, range: 0..<SoundTrack.sampleRate, state: .read), of: old, deviceID: deviceID,
+            in: TranscribedWindow(track: .system, range: 0..<SoundTrack.sampleRate), of: old, deviceID: deviceID,
             provenance: testSpeechProvenance, source: "test"
         ))
         #expect(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind]).isEmpty)
@@ -298,6 +299,46 @@ import os
             let starts = spans.filter { $0.identifier == track.rawValue }.map(\.startDate)
             #expect(starts.count >= 4 && Set(starts).count == starts.count)
         }
+    }
+
+    /// A transcriber that fails until it is let work, as while the Neural Engine is busy.
+    private final class BusyTranscriber: Transcriber, Sendable {
+        let isBusy = OSAllocatedUnfairLock(initialState: true)
+        struct Busy: Error {}
+        func transcribe(_ samples: [Float]) async throws -> Transcript {
+            guard !isBusy.withLock({ $0 }) else { throw Busy() }
+            return Transcript(text: "Said while the Mac was busy.", words: [.init(text: "Said", start: 0.5, end: 0.6)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aWindowThatFailsIsTriedAgainLater() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let speech = (0..<(5 * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
+        try await writer.append([.system: speech, .microphone: speech])
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(5), byteCount: await writer.finish())
+        let transcriber = BusyTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        await indexer.drain()
+        // Nothing was given up: the sound waits, and the waiting work is not done.
+        #expect(try await library.transcribedEnds(ofSound: sound.id).isEmpty)
+        #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
+        #expect(await !indexer.readWaitingSounds(shouldDefer: { false }))
+        // Asked to stop, it tries nothing.
+        transcriber.isBusy.withLock { $0 = false }
+        #expect(await !indexer.readWaitingSounds(shouldDefer: { true }))
+        #expect(try await library.transcribedEnds(ofSound: sound.id).isEmpty)
+        // Once the Mac has room, the window is transcribed and the sound waits no more.
+        #expect(await indexer.readWaitingSounds(shouldDefer: { false }))
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spans.count == 2)
     }
 
     /// Runs the real models through the app's own path over a manifest of recordings. Each is

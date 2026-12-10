@@ -10,12 +10,10 @@ nonisolated struct SoundRecord: Sendable, Equatable {
     var endDate: Date?
 }
 
-/// A window of a track of a sound that was transcribed, in samples from the sound's start:
-/// `read`, or `unreadable` when it was given up.
+/// A window of a track of a sound that was transcribed, in samples from the sound's start.
 nonisolated struct TranscribedWindow: Sendable, Equatable {
     let track: SoundTrack
     let range: Range<Int>
-    let state: TextState
 }
 
 /// One stretch of speech heard on one track of a sound, with what was said.
