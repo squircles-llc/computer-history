@@ -6,9 +6,11 @@ import Foundation
 /// on the number of elements, and ends when the app stops answering.
 ///
 /// The window is walked from its root: each element is asked what it says and what its
-/// children are. A web page is not walked. It is asked once for all of its elements, and
-/// those are asked what they say from several threads, which takes a half to a quarter of
-/// the time of a walk for the same lines. A page that does not know that question is walked.
+/// children are. Each element is read once, however many paths lead to it: a tree can
+/// hold an element twice, and even hold an element inside itself. A web page is not
+/// walked. It is asked once for all of its elements, and those are asked what they say
+/// from several threads, which takes a half to a quarter of the time of a walk for the
+/// same lines. A page that does not know that question is walked.
 nonisolated struct WindowContentReader: Sendable {
     struct Content: Sendable, Equatable {
         var lines: [String]
@@ -48,6 +50,7 @@ nonisolated struct WindowContentReader: Sendable {
             characterCount += lines.reduce(0) { $0 + $1.count }
             content.lines += lines
         }
+        var seen: Set<Tree.Element> = []
         // Depth first, so the lines come in the order the window is read.
         var stack: [(element: Tree.Element, depth: Int)] = [(root, 0)]
         walk: while let (element, depth) = stack.popLast() {
@@ -55,6 +58,7 @@ nonisolated struct WindowContentReader: Sendable {
                 content.isTruncated = true
                 break
             }
+            guard seen.insert(element).inserted else { continue }
             content.elementCount += 1
             let attributes: WindowContentAttributes<Tree.Element>
             switch tree.attributes(ofEach: [element], with: .children).first {
@@ -79,7 +83,8 @@ nonisolated struct WindowContentReader: Sendable {
                 stack.append(contentsOf: attributes.children.reversed().map { ($0, depth + 1) })
                 continue
             }
-            if inside.first == element { inside.removeFirst() }
+            // The page itself may be among them, and so may elements already read.
+            inside = inside.filter { seen.insert($0).inserted }
             // The elements come in document order, so an element's parent comes before
             // it, and its depth is its parent's plus one.
             var depths = [element: depth]
@@ -97,8 +102,7 @@ nonisolated struct WindowContentReader: Sendable {
                     switch answer {
                     case .value(let attributes):
                         let memberDepth = attributes.parent.flatMap { depths[$0] }.map { $0 + 1 } ?? depth + 1
-                        // An element that the page gives twice keeps the depth of its first place.
-                        if depths[member] == nil { depths[member] = memberDepth }
+                        depths[member] = memberDepth
                         add(attributes, depth: memberDepth)
                     case .notAnswering:
                         content.isTruncated = true

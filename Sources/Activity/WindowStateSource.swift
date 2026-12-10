@@ -6,6 +6,7 @@ import Synchronization
 /// thread.
 nonisolated final class WindowStateSource: StateSource {
     let kinds: Set<String> = [SpanRecord.windowKind]
+    let readsScreen = true
 
     /// What the front window was last found to show, reused while the same window keeps
     /// the same title.
@@ -94,10 +95,12 @@ nonisolated final class WindowStateSource: StateSource {
     /// page as an element with the web area role that carries its address, so this needs
     /// no list of browsers and also finds the page of an app that is built on a web view.
     /// The search goes level by level and gives up after `searchLimit` elements; each
-    /// element costs one message to its app.
+    /// element costs one message to its app, and is asked once however many paths lead
+    /// to it.
     private func pageAddress(in window: AXUIElement) -> String? {
         let names = [kAXRoleAttribute, kAXChildrenAttribute, "AXURL"] as CFArray
         var queue = [window]
+        var seen: Set<AXUIElement> = [window]
         var visited = 0
         while !queue.isEmpty, visited < Self.searchLimit {
             let element = queue.removeFirst()
@@ -109,7 +112,7 @@ nonisolated final class WindowStateSource: StateSource {
                 return (values[2] as? URL)?.absoluteString
             }
             if let children = values[1] as? [AXUIElement] {
-                queue.append(contentsOf: children)
+                queue.append(contentsOf: children.filter { seen.insert($0).inserted })
             }
         }
         return nil

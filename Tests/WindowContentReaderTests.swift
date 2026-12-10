@@ -119,6 +119,40 @@ import Testing
         #expect(!content.isTruncated)
     }
 
+    @Test func anElementIsReadOnceHoweverManyPathsLeadToIt() {
+        // A table cell is reached through its row and through its column, in a walk and
+        // in what a page gives.
+        for search in [Tree.Search.unknown, .answers(includingPage: true)] {
+            let tree = Tree()
+            tree.search = search
+            tree.nodes = [
+                0: .init(role: "AXWebArea", title: "Page", children: [1, 2]),
+                1: .init(role: "AXRow", children: [3]),
+                2: .init(role: "AXColumn", children: [3]),
+                3: .init(role: "AXCell", value: "42"),
+            ]
+            let content = WindowContentReader.read(from: 0, in: tree)
+            // The cell's depth follows the parent it names, which this tree does not fix.
+            #expect(content.lines.first == "WebArea: Page" && content.lines.count == 2)
+            #expect(content.lines.last?.trimmingCharacters(in: .whitespaces) == "Cell: 42")
+            #expect(content.elementCount == 4 && !content.isTruncated)
+            #expect(tree.askedOneByOne + tree.askedInBatches == 4)
+        }
+
+        // The lock screen's app gives itself as its focused window and lists itself among
+        // its children; a walk that followed it would read it until a limit.
+        let looped = Tree()
+        looped.nodes = [
+            0: .init(role: "AXApplication", title: "loginwindow", children: [0, 1]),
+            1: .init(role: "AXGroup", children: [2, 0]),
+            2: .init(role: "AXStaticText", value: "Enter Password", children: [1]),
+        ]
+        let content = WindowContentReader.read(from: 0, in: looped)
+        #expect(content.lines == ["Application: loginwindow", "  StaticText: Enter Password"])
+        #expect(content.elementCount == 3 && !content.isTruncated)
+        #expect(looped.askedOneByOne == 3)
+    }
+
     @Test func aReadEndsWhenTheAppStopsAnswering() {
         // A page that does not answer the one question is not walked instead.
         let hung = makeWindow()
