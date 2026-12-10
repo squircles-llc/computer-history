@@ -229,3 +229,15 @@ nonisolated struct IdentifierSeeds: Sendable {
     let chunk: Int64
     let frame: Int64
 }
+
+/// A passage of text as the library keeps it: once, by the hash of its text.
+nonisolated struct PassageRecord: Sendable, Equatable {
+    let id: Int64
+    /// The 16 bytes that name it (`LibraryLink.passage`).
+    let hash: Data
+    let text: String
+    /// The first moment it was there; `nil` when nothing that held it is left.
+    let firstDate: Date?
+    /// The last moment it was there, as search gives it.
+    let lastDate: Date?
+}

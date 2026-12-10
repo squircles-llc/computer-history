@@ -49,6 +49,13 @@ nonisolated extension Data: SQLiteBindable {
     }
 }
 
+/// A UUID is stored as its 16 bytes.
+nonisolated extension UUID: SQLiteBindable {
+    func bind(to statement: OpaquePointer, at index: Int32) -> Int32 {
+        withUnsafeBytes(of: uuid) { sqlite3_bind_blob(statement, index, $0.baseAddress, Int32($0.count), transientDestructor) }
+    }
+}
+
 /// Read access to the current row of a stepping statement.
 nonisolated struct SQLiteRow {
     fileprivate let statement: OpaquePointer
@@ -74,6 +81,13 @@ nonisolated struct SQLiteRow {
     func data(_ column: Int32) -> Data {
         guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
         return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
+    }
+
+    /// A UUID stored as its 16 bytes; `nil` for anything else.
+    func uuid(_ column: Int32) -> UUID? {
+        let bytes = data(column)
+        guard bytes.count == 16 else { return nil }
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 }
 

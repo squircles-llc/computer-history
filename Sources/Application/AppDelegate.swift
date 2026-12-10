@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pauseReminder: PauseReminder?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
+    /// The link that opened the app, opened once the app has launched.
+    private var linkAtLaunch: LibraryLink?
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
     /// How long quitting may take. Longer than the time a frame's text may take to read.
     private static let terminationTimeLimit: Duration = .seconds(15)
@@ -73,9 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.indexRecordedText() }
         }
         indexRecordedText()
+        if let linkAtLaunch {
+            self.linkAtLaunch = nil
+            open(linkAtLaunch)
+        }
     }
 
-    /// Brings shortcuts, the Dock icon and retention in line with the preferences.
+    /// Brings shortcuts, the Dock icon, agents' access and retention in line with the preferences.
     private func applyPreferences() {
         let preferences = services.preferences
         NSApp.setActivationPolicy(preferences.showsInDock ? .regular : .accessory)
@@ -112,6 +118,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         settingsWindowController.show()
+    }
+
+    /// Opens the overlay at the moment a link names (`LibraryLink`). A link that opens the
+    /// app is opened once the app has launched.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last, let link = LibraryLink(url: url) else { return }
+        if timelineWindowController == nil { linkAtLaunch = link } else { open(link) }
+    }
+
+    private func open(_ link: LibraryLink) {
+        Task {
+            guard let date = try? await services.library.date(of: link) else {
+                // The link names nothing that is still in the library.
+                NSSound.beep()
+                return
+            }
+            timelineWindowController.show(date)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

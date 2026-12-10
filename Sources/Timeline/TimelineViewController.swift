@@ -205,17 +205,28 @@ final class TimelineViewController: NSViewController {
 
     // MARK: Opening
 
+    /// Where the overlay opens.
+    enum Opening: Equatable {
+        /// At the present, with an empty search.
+        case present
+        /// As it was left: the moment shown, the search.
+        case resumed
+        /// Scrolled back from the present by this many points, by the gesture that opened it.
+        case scrolled(byPoints: CGFloat)
+        /// At a moment a link named, with an empty search.
+        case moment(Date)
+    }
+
     /// Loads the timeline up to this moment and puts the overlay at the moment it opens on.
     /// Called each time the overlay is about to appear. It returns once the overlay shows
     /// that moment completely, the picture and the controls matched to it, so that it
     /// appears as it is meant to be and nothing changes in front of the user.
     /// - Parameters:
     ///   - displayID: The display the overlay covers, whose screen stands behind it at "Now".
-    ///   - isResuming: Whether the overlay comes back as it was left (the moment shown, the
-    ///     search) instead of starting over at the present with an empty search.
-    ///   - scrubPoints: Scrolling back from the present that opened the overlay.
-    func prepare(on displayID: CGDirectDisplayID?, resuming isResuming: Bool, scrubbingByPoints scrubPoints: CGFloat? = nil) async {
+    ///   - opening: Where the overlay opens.
+    func prepare(on displayID: CGDirectDisplayID?, opening: Opening) async {
         self.displayID = displayID
+        let isResuming = opening == .resumed
         // The controls' tone is measured where they and the search panel stand.
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
         zoomControl.setExpanded(false, animated: false)
@@ -223,13 +234,14 @@ final class TimelineViewController: NSViewController {
         isAdaptedToPresent = false
         let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
         // Opening at the present, the controls are matched to the screen while the timeline loads.
-        if resumedDate == nil, scrubPoints == nil { adaptToPresent() }
+        if resumedDate == nil, opening == .present || isResuming { adaptToPresent() }
         now = Date()
         if !isResuming {
             loadedStart = now.addingTimeInterval(-Self.loadingInterval)
             hasLoadedEverything = false
         }
         await reloadLayout()
+        if case .moment(let date) = opening, date < loadedStart { await loadEarlier(until: date) }
         if !isResuming {
             // The picture held is of the moment the overlay was left on, which it does not
             // come back to.
@@ -237,7 +249,8 @@ final class TimelineViewController: NSViewController {
             frameView.show(nil)
             frameView.highlights = []
             searchPanel.clear()
-            isSearchExpanded = true
+            // Opened at a moment, the overlay shows that moment, not the search.
+            if case .moment = opening { isSearchExpanded = false } else { isSearchExpanded = true }
         }
         // The overlay may have been closed in the middle of a search transition.
         if isSearchExpanded { searchPanel.showAtRest() } else { searchPanel.isHidden = true }
@@ -247,10 +260,15 @@ final class TimelineViewController: NSViewController {
         frameView.resumeAnalysis()
         if let resumedDate {
             setPlayheadOffset(layout.offset(for: resumedDate), showing: currentFrame)
-        } else if let scrubPoints {
-            setPlayheadOffset(layout.skippingGaps(from: layout.duration, to: layout.duration - TimeInterval(scrubPoints / pointsPerSecond)))
         } else {
-            setPlayheadOffset(layout.duration)
+            switch opening {
+            case .scrolled(let points):
+                setPlayheadOffset(layout.skippingGaps(from: layout.duration, to: layout.duration - TimeInterval(points / pointsPerSecond)))
+            case .moment(let date):
+                setPlayheadOffset(layout.offset(for: min(date, now)))
+            case .present, .resumed:
+                setPlayheadOffset(layout.duration)
+            }
         }
         await settle()
         finishChanges()
@@ -590,6 +608,16 @@ final class TimelineViewController: NSViewController {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             frameView.animator().alphaValue = alpha
+        }
+    }
+
+    /// Shows a moment a link named, while the overlay is open.
+    func show(_ date: Date) {
+        Task {
+            if date < loadedStart { await loadEarlier(until: date) }
+            collapseSearch()
+            frameView.highlights = []
+            setPlayheadOffset(layout.offset(for: min(date, now)))
         }
     }
 

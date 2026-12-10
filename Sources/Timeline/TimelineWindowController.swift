@@ -102,6 +102,25 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             if let scrubPoints { scrubPointsWhileOpening += scrubPoints }
             return
         }
+        // Reopened soon after closing, the overlay is as it was left; later, or when opened
+        // by scrolling, it starts over.
+        if let scrubPoints {
+            open(.scrolled(byPoints: scrubPoints))
+        } else {
+            open(closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false ? .resumed : .present)
+        }
+    }
+
+    /// Opens the overlay at a moment a link named, or goes to it when the overlay is open.
+    func show(_ date: Date) {
+        if isVisible {
+            viewController.show(date)
+        } else if !isOpening {
+            open(.moment(date))
+        }
+    }
+
+    private func open(_ place: TimelineViewController.Opening) {
         isOpening = true
         scrubPointsWhileOpening = 0
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -110,18 +129,15 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         panel.minSize = frame.size
         panel.maxSize = frame.size
         panel.setFrame(frame, display: false)
-        // Reopened soon after closing, the overlay is as it was left; later, or when opened
-        // by scrolling, it starts over.
-        let isResuming = scrubPoints == nil && closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false
-        let opening = signposter.beginInterval("Open", id: signposter.makeSignpostID(), "\(isResuming ? "resuming" : "starting over")")
+        let interval = signposter.beginInterval("Open", id: signposter.makeSignpostID(), "\(place == .resumed ? "resuming" : "starting over")")
         Task {
             // The overlay is ordered in only once it shows the moment it opens on: its
             // fade-in is the one change the user sees.
-            await viewController.prepare(on: screen?.displayID, resuming: isResuming, scrubbingByPoints: scrubPoints)
+            await viewController.prepare(on: screen?.displayID, opening: place)
             panel.alphaValue = 0
             bringApplicationForward()
             panel.makeKeyAndOrderFront(nil)
-            signposter.endInterval("Open", opening)
+            signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
             await NSAnimationContext.runAnimationGroup { context in

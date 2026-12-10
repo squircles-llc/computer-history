@@ -446,6 +446,12 @@ actor Library {
         // Pictures are kept under their provenance, the files and the code that made them.
         // Nothing records which code made the pictures here, so they are made again.
         "DELETE FROM property WHERE name = 'pictureModel';",
+        // A span is named outside the app by a UUID of its own, which no change to the
+        // library's rows changes (`LibraryLink`). `nameSpansByUUID` gives one to every span.
+        """
+        ALTER TABLE span ADD COLUMN uuid BLOB;
+        CREATE UNIQUE INDEX span_uuid ON span(uuid);
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -454,8 +460,16 @@ actor Library {
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
     private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [
-        12: moveTextToReadings, 14: moveTitlesToWindowDescriptions, 23: nameModifiersByIdentifier,
+        12: moveTextToReadings, 14: moveTitlesToWindowDescriptions, 23: nameModifiersByIdentifier, 25: nameSpansByUUID,
     ]
+
+    /// Gives every span a UUID of its own. SQL alone cannot: a random value in one statement
+    /// is not certain to differ from row to row, and a UUID has fixed version bits.
+    private static func nameSpansByUUID(_ database: SQLiteDatabase) throws {
+        for id in try database.query("SELECT id FROM span WHERE uuid IS NULL", map: { $0.integer(0) }) {
+            try database.run("UPDATE span SET uuid = ? WHERE id = ?", UUID(), id)
+        }
+    }
 
     /// Gives key presses and clicks their modifier keys by identifier, as they are recorded
     /// now, from the symbols they were stored as. The names are written out here, as they
@@ -619,7 +633,7 @@ actor Library {
         identity.update(data: Data(reading.source.rawValue.utf8))
         var passageIDs: [Int64] = []
         for passage in reading.passages {
-            let hash = Data(SHA256.hash(data: Data(passage.text.utf8)).prefix(16))
+            let hash = passage.hash
             try database.run("INSERT OR IGNORE INTO passage (hash, text) VALUES (?, ?)", hash, passage.text)
             passageIDs.append(try database.query("SELECT id FROM passage WHERE hash = ?", [hash]) { $0.integer(0) }.first ?? 0)
             identity.update(data: [UInt8(passage.part.rawValue)] + hash)
@@ -1520,11 +1534,11 @@ actor Library {
                 let value = SpeechValue(reading: readingID, sound: soundID, model: model)
                 try database.run(
                     """
-                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
-                    VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
                     """,
                     SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.track.rawValue,
-                    StateReading.encoded(value), source
+                    StateReading.encoded(value), source, UUID()
                 )
             }
             try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
@@ -1550,10 +1564,11 @@ actor Library {
             let value = span.kind == SpanRecord.windowKind ? try Self.describing(span.value, in: database) : span.value
             try database.run(
                 """
-                INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source)
-                VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                VALUES (NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                span.id, span.kind, span.deviceID, span.startDate, span.endDate, span.resolution, span.identifier, value, span.source
+                span.id, span.kind, span.deviceID, span.startDate, span.endDate, span.resolution, span.identifier, value, span.source,
+                span.uuid
             )
             return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
         }
@@ -1610,10 +1625,11 @@ actor Library {
             guard date > checkpoint.date else { return }
             try database.run(
                 """
-                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
-                VALUES (?, ?, ?, ?, ?, ?, '{"reason":"notRunning"}', ?)
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                VALUES (?, ?, ?, ?, ?, ?, '{"reason":"notRunning"}', ?, ?)
                 """,
-                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier, source
+                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier, source,
+                UUID()
             )
         }
     }
@@ -1625,19 +1641,111 @@ actor Library {
         let kindList = kinds.map { StateReading.encoded($0.sorted()) }
         return try database.query(
             """
-            SELECT id, kind, deviceID, startDate, endDate, resolution, identifier, value, source FROM span
+            SELECT \(Self.spanColumns) FROM span
             WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?)
                 AND (?3 IS NULL OR kind IN (SELECT value FROM json_each(?3)))
             ORDER BY startDate, id
             """,
-            [end, start, kindList]
-        ) { row in
-            SpanRecord(
-                id: row.integer(0), kind: row.text(1), deviceID: row.integer(2), startDate: row.date(3),
-                endDate: row.isNull(4) ? nil : row.date(4), resolution: row.double(5), identifier: row.optionalText(6),
-                value: row.text(7), source: row.text(8)
-            )
+            [end, start, kindList], map: Self.spanRecord
+        )
+    }
+
+    /// The span a UUID names; `nil` when it is not in the library (any more).
+    func span(uuid: UUID) throws -> SpanRecord? {
+        try database.query("SELECT \(Self.spanColumns) FROM span WHERE uuid = ?", [uuid], map: Self.spanRecord).first
+    }
+
+    // MARK: Links
+
+    /// The moment a link stands for, as search gives a moment for what it finds: a moment's
+    /// own time; the last frame of a window span, or a span's end (the present while it
+    /// holds); the last moment a passage was there; the last moment a window of the app,
+    /// site, page or file was in front. `nil` when the library holds nothing it names.
+    func date(of link: LibraryLink) throws -> Date? {
+        switch link {
+        case .moment(let date):
+            return date
+        case .span(let uuid):
+            guard let span = try span(uuid: uuid) else { return nil }
+            return try lastFrame(ofWindowSpan: span.id)?.date ?? span.endDate ?? Date()
+        case .passage(let hash):
+            guard let passage = try passage(hash: hash) else { return nil }
+            return passage.lastDate
+        case .app(let bundleID):
+            // `span_windowApplication` leads straight to the app's latest window in front.
+            return try lastFrontWindow("json_extract(value, '$.bundleID') = ? AND json_extract(value, '$.isFront') = 1", bundleID)
+        case .site(let host):
+            return try lastFrontWindow(
+                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host
+            ) { $0.url.flatMap(SiteRecord.host(of:)) == host }
+        case .page(let address):
+            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address)
+        case .file(let path):
+            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path)
         }
+    }
+
+    /// A passage by the hash of its text, with the first and last moments it was there.
+    func passage(hash: Data) throws -> PassageRecord? {
+        guard let (id, text) = try database.query("SELECT id, text FROM passage WHERE hash = ?", [hash], map: {
+            ($0.integer(0), $0.text(1))
+        }).first else { return nil }
+        let readings = try database.query("SELECT DISTINCT readingID FROM readingPassage WHERE passageID = ?", [id]) { $0.integer(0) }
+        let identifiers = Self.jsonArray(readings)
+        let frames = try database.query(
+            "SELECT MIN(date), MAX(date) FROM frame WHERE readingID IN (SELECT value FROM json_each(?))", [identifiers]
+        ) { $0.isNull(0) ? nil : (first: $0.date(0), last: $0.date(1)) }.first ?? nil
+        let spans = try database.query(
+            """
+            SELECT MIN(startDate), MAX(COALESCE(endDate, ?)) FROM span
+            WHERE json_extract(value, '$.reading') IN (SELECT value FROM json_each(?))
+            """,
+            [Date(), identifiers]
+        ) { $0.isNull(0) ? nil : (first: $0.date(0), last: $0.date(1)) }.first ?? nil
+        let last = try moments(of: readings, bundleIDs: []).values.map(\.date).max()
+        let first = [frames?.first, spans?.first].compactMap(\.self).min()
+        return PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last)
+    }
+
+    /// The last frame of a window span, when it was in front and recorded.
+    private func lastFrame(ofWindowSpan spanID: Int64) throws -> FrameReference? {
+        try database.query(
+            "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.windowSpanID = ? ORDER BY frame.id DESC LIMIT 1",
+            [spanID], map: Self.frameReference
+        ).first
+    }
+
+    /// The last moment a window in front matched, newest window first: its last frame, or
+    /// the frame shown at its end.
+    /// - Parameters:
+    ///   - condition: What the window spans must meet, in SQL, with one parameter.
+    ///   - matches: What the window must also meet, for what SQL can only narrow.
+    private func lastFrontWindow(
+        _ condition: String, _ value: String, where matches: ((WindowValue) -> Bool)? = nil
+    ) throws -> Date? {
+        // Without a further test, the newest span that meets the condition is the one.
+        let spans = try database.query(
+            "SELECT id, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
+            [value, matches == nil ? 1 : -1]
+        ) { ($0.integer(0), $0.isNull(1) ? nil : $0.date(1), $0.text(2)) }
+        for (id, endDate, value) in spans {
+            if let matches {
+                guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
+            }
+            if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
+            return try frame(at: endDate ?? Date())?.date ?? endDate ?? Date()
+        }
+        return nil
+    }
+
+    private static let spanColumns = "id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid"
+
+    private static func spanRecord(_ row: SQLiteRow) -> SpanRecord {
+        SpanRecord(
+            id: row.integer(0), kind: row.text(1), deviceID: row.integer(2), startDate: row.date(3),
+            endDate: row.isNull(4) ? nil : row.date(4), resolution: row.double(5), identifier: row.optionalText(6),
+            value: row.text(7), source: row.text(8), uuid: row.uuid(9) ?? UUID()
+        )
     }
 
     /// The events within a range, in order.

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The text one source gave at one moment: passages in order, each in a part. Every text
@@ -35,6 +36,10 @@ nonisolated struct TextReading: Sendable, Equatable {
     struct Passage: Sendable, Equatable {
         let part: Part
         let text: String
+
+        /// What names the text in the library, which keeps each text once: the first 16
+        /// bytes of the SHA-256 of its UTF-8.
+        var hash: Data { Data(SHA256.hash(data: Data(text.utf8)).prefix(16)) }
     }
 
     let source: Source

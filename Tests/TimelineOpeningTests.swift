@@ -12,6 +12,8 @@ import Testing
     @MainActor private struct Overlay {
         let controller: TimelineViewController
         let window: NSWindow
+        /// The time the frames are counted back from.
+        let recordedAt: Date
         var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
         var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
 
@@ -81,13 +83,13 @@ import Testing
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1920, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
-        return Overlay(controller: controller, window: window)
+        return Overlay(controller: controller, window: window, recordedAt: now)
     }
 
     /// Opens the overlay and moves it to the white screen 400 seconds ago, as the user would
     /// before closing it, and draws it there, as it is on screen.
     private func openAtAnOldMoment(_ overlay: Overlay) async throws {
-        await overlay.controller.prepare(on: nil, resuming: false)
+        await overlay.controller.prepare(on: nil, opening: .present)
         overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
         let deadline = ContinuousClock.now + .seconds(10)
         while overlay.controller.currentFrame == nil || !overlay.edge.isLight, ContinuousClock.now < deadline {
@@ -108,7 +110,7 @@ import Testing
         let oldPicture = overlay.frameView.image
         overlay.controller.willClose(animated: true)
 
-        await overlay.controller.prepare(on: nil, resuming: false)
+        await overlay.controller.prepare(on: nil, opening: .present)
         #expect(overlay.controller.currentFrame == nil)
         #expect(overlay.frameView.image == nil || overlay.frameView.image !== oldPicture)
         #expect(overlay.frameView.alphaValue == 0)
@@ -126,7 +128,7 @@ import Testing
         let picture = overlay.frameView.image
         overlay.controller.willClose(animated: true)
 
-        await overlay.controller.prepare(on: nil, resuming: true)
+        await overlay.controller.prepare(on: nil, opening: .resumed)
         #expect(overlay.controller.currentFrame?.id == frame?.id)
         #expect(overlay.frameView.image === picture)
         #expect(overlay.frameView.alphaValue == 1)
@@ -140,15 +142,30 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func openingByScrollingShowsTheMomentScrolledToFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
-        await overlay.controller.prepare(on: nil, resuming: false)
+        await overlay.controller.prepare(on: nil, opening: .present)
         #expect(!overlay.edge.isLight)
         overlay.draw()
         overlay.controller.willClose(animated: true)
 
         // 100 seconds back from the present: the white screen of 200 seconds ago.
-        await overlay.controller.prepare(on: nil, resuming: false, scrubbingByPoints: 100 * Self.pointsPerSecond)
+        await overlay.controller.prepare(on: nil, opening: .scrolled(byPoints: 100 * Self.pointsPerSecond))
         let frame = try #require(overlay.controller.currentFrame)
-        #expect(abs(frame.date.timeIntervalSinceNow + 200) < 5)
+        #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 200) < 5)
+        #expect(overlay.frameView.image != nil)
+        #expect(overlay.frameView.alphaValue == 1)
+        #expect(overlay.animatedLayers == [])
+        #expect(overlay.edge.isLight)
+    }
+
+    /// Opened by a link, the overlay shows the moment the link names, with that moment's
+    /// picture and without the search, when it is ordered in.
+    @Test(.timeLimit(.minutes(1))) func openingAtAMomentShowsThatMomentFromTheFirstFrame() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        // The white screen of 400 seconds ago, a little after its frame.
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-390)))
+        let frame = try #require(overlay.controller.currentFrame)
+        #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 400) < 1)
         #expect(overlay.frameView.image != nil)
         #expect(overlay.frameView.alphaValue == 1)
         #expect(overlay.animatedLayers == [])
