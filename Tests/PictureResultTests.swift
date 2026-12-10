@@ -112,8 +112,9 @@ struct PictureResultTests {
 
         // With apps chosen, the picture search is asked for the pictures inside them, and
         // the words for the passages inside them.
-        let inside: @Sendable (Int, SearchScope?) async -> [PictureMatch] = { _, scope in
-            matches.filter { scope?.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
+        let inside: @concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch] = { _, scope in
+            let scope = try await scope()
+            return matches.filter { scope?.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
         }
         let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: inside)
         #expect(filtered.map(\.frame.id) == [3, 4])

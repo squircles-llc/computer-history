@@ -70,12 +70,12 @@ struct PictureModelTests {
         }
 
         let search = PictureSearch(library: library, encoder: encoder)
-        let red = await search.matches(for: "a red screen", limit: 100)
-        let blue = await search.matches(for: "a blue screen", limit: 100)
+        let red = try await search.matches(for: "a red screen", limit: 100)
+        let blue = try await search.matches(for: "a blue screen", limit: 100)
         #expect(red.first?.appearances.first?.frame.id == 1)
         #expect(blue.first?.appearances.first?.frame.id == 2)
         #expect((red.first?.cosine ?? 0) > (red.last?.cosine ?? 1) || red.count == 1)
         #expect(red.allSatisfy { $0.probability == model.probability(cosine: $0.cosine) })
-        #expect(await search.matches(for: "  ", limit: 100).isEmpty)
+        #expect(try await search.matches(for: "  ", limit: 100).isEmpty)
     }
 }

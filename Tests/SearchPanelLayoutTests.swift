@@ -380,7 +380,7 @@ import Testing
         #expect(collectionView.numberOfItems(inSection: 0) == screens.count)
         #expect(thumbnails().count == screens.count && thumbnails().allSatisfy { $0.image != nil })
 
-        let results = try await library.search(SearchQuery(text: query), pictures: { await PictureSearch(library: library, encoder: encoder).matches(for: query, in: $1, limit: $0) })
+        let results = try await library.search(SearchQuery(text: query), pictures: { try await PictureSearch(library: library, encoder: encoder).matches(for: query, in: $1, limit: $0) })
         // The screens with the word and the picture the model is sure of come first; the
         // other pictures follow, the likeliest first.
         #expect(Set(results.prefix(3).map(\.frame.id)) == [1, 2, 3])

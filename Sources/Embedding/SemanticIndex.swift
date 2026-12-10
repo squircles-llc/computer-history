@@ -5,7 +5,7 @@ import OSLog
 /// compares a query's vector with them.
 ///
 /// It works only while the embedding model is installed. Without it nothing is indexed and
-/// `related(to:limit:)` finds nothing, which leaves search matching words alone.
+/// `related(to:limit:among:)` finds nothing, which leaves search matching words alone.
 ///
 /// The vectors are in a `VectorStore`, in a folder named by their provenance: the files
 /// and the code that made them.
@@ -78,17 +78,22 @@ actor SemanticIndex {
 
     /// The passages closest in meaning to `text`, best first. Nothing is left out by how
     /// close it is: the nearest `limit` are given, and the order says how related each is.
-    /// - Parameter among: When given, only these passages are ranked.
-    func related(to text: String, limit: Int, among: IdentifierSet? = nil) async -> [RelatedPassage] {
+    /// - Parameter among: Gives the passages to rank, or `nil` for all. It is asked once the
+    ///   query's vector is made, so that what it waits for is worked out in the meantime.
+    func related(
+        to text: String, limit: Int, among: @Sendable () async throws -> IdentifierSet? = { nil }
+    ) async throws -> [RelatedPassage] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let embedder, !text.isEmpty else { return [] }
+        let query: [Float]
         do {
-            let query = try await embedder.embed(query: text)
-            return store?.nearest(to: query, limit: limit, among: among) ?? []
+            query = try await embedder.embed(query: text)
         } catch {
             logger.error("Semantic search failed: \(error.localizedDescription)")
             return []
         }
+        let allowed = try await among()
+        return store?.nearest(to: query, limit: limit, among: allowed) ?? []
     }
 
     /// How many of the library's passages have a vector. Unknown until the passages were

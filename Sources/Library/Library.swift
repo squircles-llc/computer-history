@@ -998,15 +998,17 @@ actor Library {
     /// each result is the last moment inside them.
     /// - Parameter related: Gives the passages closest in meaning to the query, best first and
     ///   as many as asked for, among the passages of the scope when there is one, as the
-    ///   semantic index finds them. It runs while the words are looked up. Leave it out to
-    ///   search by words alone.
+    ///   semantic index finds them. It runs while the scope is worked out and the words are
+    ///   looked up, and is given the scope as a function to await once it needs it. Leave it
+    ///   out to search by words alone.
     /// - Parameter pictures: Gives the recorded pictures most like what the query describes,
     ///   best first and as many as asked for, each with the latest frame inside the scope
-    ///   that shows it, as the picture search finds them. Leave it out to search text alone.
+    ///   that shows it, as the picture search finds them; it runs and is given the scope as
+    ///   `related` is. Leave it out to search text alone.
     func search(
         _ query: SearchQuery, limit: Int = 300,
-        related: (@Sendable (_ limit: Int, _ scope: SearchScope?) async -> [RelatedPassage])? = nil,
-        pictures: (@Sendable (_ limit: Int, _ scope: SearchScope?) async -> [PictureMatch])? = nil
+        related: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [RelatedPassage])? = nil,
+        pictures: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [PictureMatch])? = nil
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
@@ -1019,11 +1021,16 @@ actor Library {
         } else if terms.isEmpty {
             candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, period: query.period, limit: limit)
         } else {
-            let scope = try scope(of: query, withPictures: pictures != nil)
-            async let byMeaning = related?(Self.orderLength, scope) ?? []
-            async let byPicture = pictures?(Self.orderLength, scope) ?? []
+            // The queries' vectors are made while the scope is worked out; the orders wait for it.
+            // The closures are `@concurrent`, so that they start off the library's actor, which
+            // is busy with the scope.
+            let working = Task { try self.scope(of: query, withPictures: pictures != nil) }
+            let inside: Scope = { try await working.value }
+            async let byMeaning = related?(Self.orderLength, inside) ?? []
+            async let byPicture = pictures?(Self.orderLength, inside) ?? []
+            let scope = try await working.value
             let byWords = try await wordIndex.passages(rankedBy: terms, limit: Self.orderLength, among: scope?.passages, in: self)
-            let votes = Self.votes(of: [byWords, await byMeaning.map(\.passageID)])
+            let votes = Self.votes(of: [byWords, try await byMeaning.map(\.passageID)])
             let readings = try readings(holding: Self.order(of: votes), among: scope?.readings, limit: limit)
             let moments = try moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs, period: query.period)
             let found = readings.compactMap { reading in
@@ -1032,7 +1039,7 @@ actor Library {
                 }
             }
             // A picture is shown where it was last seen inside the scope.
-            let shown = await byPicture.compactMap { match -> (moment: SearchMoment, probability: Float)? in
+            let shown = try await byPicture.compactMap { match -> (moment: SearchMoment, probability: Float)? in
                 match.appearances.first.map { (SearchMoment(frame: $0.frame, date: $0.frame.date, pictureBox: $0.box), match.probability) }
             }
             let fused = Self.fusing(
@@ -1439,6 +1446,8 @@ actor Library {
     /// How many each order brings into the merge: passages by words, passages by meaning
     /// and pictures alike.
     static let orderLength = 100
+    /// Gives the scope of a search once it is worked out (`nil` for the whole library).
+    typealias Scope = @Sendable () async throws -> SearchScope?
     /// How many keys' rows can be read in a pass over a whole table for the cost of looking
     /// up one key. Measured on a library of 60,000 frames, for `readingPassage` and
     /// `framePicture` (a few rows for each key): the two ways cost the same when about a

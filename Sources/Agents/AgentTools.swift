@@ -207,11 +207,11 @@ nonisolated struct AgentTools: Sendable {
         query.period = try Self.period(arguments)
         guard !query.isEmpty else { throw Refusal("Give a query, apps, a period (from, to) or starred.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
-        let related: (@Sendable (Int, SearchScope?) async -> [RelatedPassage])? = semanticIndex.map { index in
-            { @Sendable limit, scope in await index.related(to: text, limit: limit, among: scope?.passages) }
+        let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedPassage])? = semanticIndex.map { index in
+            { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.passages }) }
         }
-        let pictures: (@Sendable (Int, SearchScope?) async -> [PictureMatch])? = pictureSearch.map { search in
-            { @Sendable limit, scope in await search.matches(for: text, in: scope, limit: limit) }
+        let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
+            { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
         let found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var kept: [SearchResult] = []

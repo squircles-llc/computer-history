@@ -31,14 +31,25 @@ actor PictureSearch {
     /// Nothing is left out by its score: the caller decides what counts as a match.
     /// - Parameters:
     ///   - limit: How many pictures at most.
-    ///   - scope: When given, only the pictures that its frames showed are ranked, and only
-    ///     its frames count as places a picture was seen.
+    ///   - scope: Gives the search's scope, or `nil` for the whole library: only the pictures
+    ///     that its frames showed are ranked, and only its frames count as places a picture
+    ///     was seen. It is asked once the query's vector is made, so that what it waits for
+    ///     is worked out in the meantime.
     ///   - appearanceLimit: How many of the frames that show a picture are given, the latest first.
-    func matches(for text: String, in scope: SearchScope? = nil, limit: Int, appearanceLimit: Int = 1) async -> [PictureMatch] {
+    func matches(
+        for text: String, in scope: Library.Scope = { nil }, limit: Int, appearanceLimit: Int = 1
+    ) async throws -> [PictureMatch] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let encoder, !text.isEmpty else { return [] }
+        let query: [Float]
         do {
-            let query = try await encoder.vector(forQuery: text)
+            query = try await encoder.vector(forQuery: text)
+        } catch {
+            logger.error("Picture search failed: \(error.localizedDescription)")
+            return []
+        }
+        let scope = try await scope()
+        do {
             var index = self.index ?? PictureIndex(dimension: encoder.model.dimension)
             for picture in try await library.pictureVectors(after: index.lastPictureID) {
                 index.append(pictureID: picture.id, vector: picture.vector)
