@@ -23,50 +23,37 @@ nonisolated struct StatusIcon: Equatable, Sendable {
         return needsAttention ? "\(state), needs attention" : state
     }
 
-    /// The symbol of this state. Sound is recorded only while the screen is. A symbol has one
-    /// badge at most, as the system's symbols do, and the "!" that asks for the user comes
-    /// before the waveform.
+    /// The symbol of this state, from the app's asset catalog. Sound is recorded only while
+    /// the screen is.
     var symbolName: String {
         switch (isRecording, isRecordingAudio && isRecording, needsAttention) {
         case (true, false, false): "backward.fill"
         case (true, true, false): "backward.badge.waveform.fill"
-        case (true, _, true): "backward.badge.exclamationmark.fill"
+        case (true, false, true): "backward.badge.exclamationmark.fill"
+        case (true, true, true): "backward.badge.waveform.badge.exclamationmark.fill"
         case (false, _, false): "backward.slash.fill"
         case (false, _, true): "backward.badge.exclamationmark.slash.fill"
         }
     }
 
+    /// Every state's symbol spans the bounds of them all, with the base at one place in it,
+    /// so the base does not move when a badge or the slash comes or goes.
     var image: NSImage {
-        let symbol = Self.symbol(symbolName)
-        // Every state on one canvas, with the symbol's alignment rectangle at one place, so
-        // that the symbol does not move when a badge or the slash comes or goes.
-        let canvas = Self.canvas
-        let image = NSImage(size: canvas.size, flipped: false) { _ in
-            symbol.draw(in: NSRect(
-                x: -canvas.minX - symbol.alignmentRect.minX, y: -canvas.minY - symbol.alignmentRect.minY,
-                width: symbol.size.width, height: symbol.size.height
-            ))
-            return true
-        }
+        let image = Self.symbol(symbolName)
         image.isTemplate = true
         image.accessibilityDescription = accessibilityDescription
         return image
     }
 
-    private static func symbol(_ name: String) -> NSImage {
-        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        let image = NSImage(named: name) ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        return image?.withSymbolConfiguration(configuration) ?? NSImage()
+    /// The state's image in colour: the base, which is the secondary layer under a badge or
+    /// the whole symbol where there is none, in one colour and the rest in another. For tests.
+    func image(base: NSColor, rest: NSColor) -> NSImage {
+        let colors = symbolName == "backward.fill" ? [base] : [rest, base]
+        return Self.symbol(symbolName).withSymbolConfiguration(.init(paletteColors: colors)) ?? NSImage()
     }
 
-    /// The bounds of every state's symbol, measured from its alignment rectangle's origin.
-    private static let canvas: NSRect = {
-        let all = [false, true].flatMap { recording in [false, true].flatMap { sound in [false, true].map { attention in
-            StatusIcon(isRecording: recording, isRecordingAudio: sound, needsAttention: attention).symbolName
-        } } }
-        return Set(all).map { name in
-            let symbol = symbol(name)
-            return NSRect(origin: NSPoint(x: -symbol.alignmentRect.minX, y: -symbol.alignmentRect.minY), size: symbol.size)
-        }.reduce(NSRect.null) { $0.union($1) }
-    }()
+    private static func symbol(_ name: String) -> NSImage {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        return NSImage(named: name)?.withSymbolConfiguration(configuration) ?? NSImage()
+    }
 }

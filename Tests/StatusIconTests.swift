@@ -32,9 +32,52 @@ import Testing
         #expect(Set(Self.states.map { "\($0.icon.image.size)" }).count == 1)
     }
 
+    /// The base stands at one place in every state, and the image has one size: nothing
+    /// moves in the menu bar when a badge or the slash comes or goes. Measured on the pixels
+    /// of each state drawn at 1× and 2× with the base in its own colour, against the plain
+    /// symbol: nowhere does a state have more of the base than the plain symbol has (a cut-out
+    /// may take some away), so the base has not moved by as little as half a pixel.
+    @Test func theBaseDoesNotMoveBetweenStates() throws {
+        for scale in [1, 2] {
+            let plain = try Self.baseCoverage(Self.states[0].icon, scale: scale)
+            for state in Self.states.dropFirst() {
+                let coverage = try Self.baseCoverage(state.icon, scale: scale)
+                #expect(coverage.count == plain.count, "\(state.name) at \(scale)×")
+                guard coverage.count == plain.count else { continue }
+                let excess = zip(coverage, plain).map { $0 - $1 }.max() ?? 0
+                #expect(excess < 0.2, "\(state.name) at \(scale)×: \(excess) more of the base at a pixel")
+            }
+        }
+    }
+
+    /// How much of each pixel the base covers, row by row, with the image's size.
+    private static func baseCoverage(_ icon: StatusIcon, scale: Int) throws -> [CGFloat] {
+        let image = icon.image(base: .red, rest: .blue)
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(image.size.width) * scale, pixelsHigh: Int(image.size.height) * scale,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = image.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(origin: .zero, size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        var coverage: [CGFloat] = []
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let color = try #require(bitmap.colorAt(x: x, y: y))
+                // The share of the pixel's colour that is the base's red, times its coverage.
+                let total = color.redComponent + color.blueComponent
+                coverage.append(total > 0 ? color.alphaComponent * color.redComponent / total : 0)
+            }
+        }
+        return coverage
+    }
+
     /// Every state on light and dark menu bars, and with Increase Contrast, where the menu
-    /// bar is solid and the icon is drawn in full black or white, at 1× and 4×. The menu bar
-    /// draws a template image in its label colour; the preview does the same.
+    /// bar is solid and the icon is drawn in full black or white, at 1×, 2× and 4×, with a
+    /// one-pixel outline of the image's bounds, which every state shares. The menu bar draws
+    /// a template image in its label colour; the preview does the same.
     @Test func previews() throws {
         guard let directory = PreviewImage.directory else { return }
         let bars: [(name: String, background: NSColor, foreground: NSColor)] = [
@@ -43,7 +86,7 @@ import Testing
             ("light, more contrast", .white, .black),
             ("dark, more contrast", .black, .white),
         ]
-        for scale: CGFloat in [1, 4] {
+        for scale: CGFloat in [1, 2, 4] {
             try preview(bars: bars, scale: scale, to: directory.appending(path: "status-icon-\(Int(scale))x.png"))
         }
     }
@@ -79,6 +122,10 @@ import Testing
                     y: y + (rowHeight - image.size.height) / 2, width: image.size.width, height: image.size.height
                 )
                 Self.tinted(image, bar.foreground).draw(in: rect)
+                NSColor.systemRed.withAlphaComponent(0.8).setStroke()
+                let outline = NSBezierPath(rect: rect.insetBy(dx: -0.5 / scale, dy: -0.5 / scale))
+                outline.lineWidth = 1 / scale
+                outline.stroke()
             }
         }
         NSGraphicsContext.restoreGraphicsState()

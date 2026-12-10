@@ -13,10 +13,13 @@ import AppKit
 // MARK: The symbols
 
 /// The base, and the parts added to it. Each part is taken from a system symbol that has it,
-/// with its cut-out. A symbol has one badge at most, as the system's symbols do.
+/// with its cut-out. With sound recorded and something needing the user, both badges show:
+/// the "!" stands clear of the waveform's bars.
 let symbols: [String: (Part) -> [Layer]] = [
+    "backward.fill": { _ in [] },
     "backward.badge.waveform.fill": { $0.waveform },
     "backward.badge.exclamationmark.fill": { $0.exclamationMark },
+    "backward.badge.waveform.badge.exclamationmark.fill": { $0.waveform + $0.exclamationMarkBesideWaveform },
     "backward.slash.fill": { $0.slash },
     "backward.badge.exclamationmark.slash.fill": { $0.slash + $0.exclamationMark },
 ]
@@ -28,29 +31,42 @@ struct Part {
     init(weight: Int) {
         base = Glyph(named: "backward.fill", weight: weight)
         let box = base.layers[0].path.boundingBoxOfPath
-        // The waveform badge of message.badge.waveform.fill, with its cut-out, at
-        // `Self.waveformScale` times its size about the base's bottom right corner, so that
-        // its offset from the corner grows with it.
+        // The waveform badge of message.badge.waveform.fill: its bars at `Self.waveformScale`
+        // times their size about the base's bottom right corner, so that their offset from the
+        // corner grows with them, and its cut-out around them as wide as the system's, not
+        // scaled with them.
         let message = Glyph(named: "message.badge.waveform.fill", weight: weight)
         let corner = message.layers[0].path.boundingBoxOfPath
         var transform = CGAffineTransform(translationX: box.maxX, y: box.maxY)
             .scaledBy(x: Self.waveformScale, y: Self.waveformScale)
             .translatedBy(x: -corner.maxX, y: -corner.maxY)
-        let scaled = message.badge.layers.map { Layer(path: $0.path.copy(using: &transform)!, isCutOut: $0.isCutOut, level: $0.level) }
-        // Where the badge stands over the second triangle, the cut-out's outline would leave
-        // the triangle's top edge as a sliver over the bars. As a system symbol keeps whole the
-        // part of a shape a badge leaves, the triangle is cut once, along the left edge of the
-        // badge's cut-out, and its tip is kept: the badge moves right until it leaves the tip
-        // half of the triangle, overhanging the margin as badges do.
-        let triangle = base.layers[0].path.subpaths.map(\.boundingBoxOfPath).max { $0.minX < $1.minX }!
-        let shift = max(0, triangle.midX - scaled.filter(\.isCutOut).map(\.path.boundingBoxOfPath.minX).min()!)
-        let badge = scaled.moved(x: shift, y: 0)
-        let gapLeft = badge.filter(\.isCutOut).map(\.path.boundingBoxOfPath.minX).min()!
-        let cut = Layer(
-            path: CGPath(rect: CGRect(x: gapLeft, y: box.minY - 1, width: box.maxX + 1 - gapLeft, height: box.height + 2), transform: nil),
-            isCutOut: true, level: "primary"
-        )
-        waveform = [cut] + badge
+        let bars = message.badge.layers.filter { !$0.isCutOut }.map { Layer(path: $0.path.copy(using: &transform)!, isCutOut: false, level: $0.level) }
+        let gap = message.badge.layers.ink.minX - message.badge.layers.first(where: \.isCutOut)!.path.boundingBoxOfPath.minX
+        // The system's cut-out is each bar's outline grown by the gap, joined; here each grown
+        // outline is a figure of one layer, which fills as their union.
+        let cutOut = CGMutablePath()
+        for bar in bars {
+            let grown = bar.path.boundingBoxOfPath.insetBy(dx: -gap, dy: -gap)
+            cutOut.addRoundedRect(in: grown, cornerWidth: grown.width / 2, cornerHeight: grown.width / 2)
+        }
+        let badge = [Layer(path: cutOut, isCutOut: true, level: "primary")] + bars
+        // A system badge's cut-out takes at most a fifth of the figure under it (19% of
+        // bell.badge.waveform.fill's bell, 11% of message.badge.waveform.fill's bubble). The
+        // larger badge would take more of the second triangle, so it moves right, past the
+        // base's edge, as the system's badges stand past it, until it takes no more than the
+        // system's badge of the same base corner, the bell's.
+        let bell = Glyph(named: "bell.badge.waveform.fill", weight: weight)
+        let limit = removedShare(of: bell.layers[0].path.subpaths[0], by: bell.layers.filter(\.isCutOut).map(\.path))
+        let triangle = base.layers[0].path.subpaths.max { $0.boundingBoxOfPath.minX < $1.boundingBoxOfPath.minX }!
+        // The share falls as the badge moves right: the least move is found by halving.
+        func share(_ shift: CGFloat) -> CGFloat { removedShare(of: triangle, by: [badge.moved(x: shift, y: 0)[0].path]) }
+        var (low, high): (CGFloat, CGFloat) = (0, badge.ink.width)
+        if share(0) <= limit { high = 0 }
+        while high - low > 0.1 {
+            let middle = (low + high) / 2
+            if share(middle) > limit { low = middle } else { high = middle }
+        }
+        waveform = badge.moved(x: high, y: 0)
         // The "!" badge of iphone.badge.exclamationmark. It stands at the top right, where a
         // slash leaves room, as far past the top as it is past the bottom there.
         let mark = Glyph(named: "iphone.badge.exclamationmark", weight: weight).badge
@@ -58,6 +74,14 @@ struct Part {
             x: box.maxX + mark.offset.width - mark.layers.ink.maxX,
             y: box.minY - mark.offset.height - mark.layers.ink.minY
         )
+        // With the waveform, the "!" moves right, at the same height, until its cut-out leaves
+        // every bar whole: over the waveform's shorter bars at its right end. No system
+        // symbol has two badges, so this is the app's own composition of the system's parts.
+        let allBars = CGMutablePath()
+        for bar in waveform where !bar.isCutOut { allBars.addPath(bar.path) }
+        var markShift: CGFloat = 0
+        while removedShare(of: allBars, by: [exclamationMark.moved(x: markShift, y: 0)[0].path]) > 0 { markShift += 0.5 }
+        exclamationMarkBesideWaveform = exclamationMark.moved(x: markShift, y: 0)
         // The slash of video.slash.fill, centred on the base.
         let slash = Array(Glyph(named: "video.slash.fill", weight: weight).layers.dropFirst())
         self.slash = slash.moved(x: box.midX - slash.ink.midX, y: box.midY - slash.ink.midY)
@@ -65,6 +89,13 @@ struct Part {
 
     let waveform: [Layer]
     let exclamationMark: [Layer]
+    let exclamationMarkBesideWaveform: [Layer]
+
+    /// The bounds of every symbol made from the parts, cut-outs included.
+    var canvas: CGRect {
+        (base.layers + waveform + exclamationMark + exclamationMarkBesideWaveform + slash)
+            .map(\.path.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
+    }
     let slash: [Layer]
 
     /// The system draws its badges for symbols larger than the menu bar's; at 1.35 times
@@ -176,6 +207,31 @@ extension [Layer] {
     }
 }
 
+/// The share of a figure's area that cut-outs take, measured on a grid of a quarter of a unit.
+func removedShare(of figure: CGPath, by cutOuts: [CGPath]) -> CGFloat {
+    let box = figure.boundingBoxOfPath.insetBy(dx: -1, dy: -1), scale: CGFloat = 4
+    let width = Int(box.width * scale), height = Int(box.height * scale)
+    func area(cut: Bool) -> Int {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )!
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.addPath(figure)
+        context.fillPath()
+        if cut {
+            context.setFillColor(gray: 0, alpha: 1)
+            for path in cutOuts { context.addPath(path) }
+            context.fillPath()
+        }
+        let pixels = UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: width * height)
+        return pixels.reduce(0) { $0 + Int($1 >> 7) }
+    }
+    return 1 - CGFloat(area(cut: true)) / CGFloat(area(cut: false))
+}
+
 // MARK: Writing the templates
 
 /// Where each weight's symbol stands in a template, and the guides there.
@@ -200,12 +256,20 @@ func svg(_ path: CGPath) -> String {
     return data
 }
 
-func template(named name: String, parts: (Part) -> [Layer]) -> String {
+func template(named name: String, parts: (Part) -> [Layer], at weights: [Int: Part]) -> String {
     let weights = columns.map { column in
-        let part = Part(weight: column.number)
+        let part = weights[column.number]!
         // The base is secondary under a badge, as in the system's badged symbols.
-        let base = part.base.layers.map { Layer(path: $0.path, isCutOut: $0.isCutOut, level: "secondary") }
-        return (column, base + parts(part), part.base.margins)
+        let added = parts(part)
+        let base = part.base.layers.map { Layer(path: $0.path, isCutOut: $0.isCutOut, level: added.isEmpty ? "primary" : "secondary") }
+        // Every symbol spans the bounds of them all, marked by a cut-out of two specks at
+        // their corners with nothing under it to clear, so that every state's image has one
+        // size and the base one place in it, to the pixel.
+        let canvas = part.canvas, speck: CGFloat = 0.01
+        let corners = CGMutablePath()
+        corners.addRect(CGRect(x: canvas.minX, y: canvas.minY, width: speck, height: speck))
+        corners.addRect(CGRect(x: canvas.maxX - speck, y: canvas.maxY - speck, width: speck, height: speck))
+        return (column, [Layer(path: corners, isCutOut: true, level: "primary")] + base + added, part.base.margins)
     }
     let first = weights[0].1
     var lines = [
@@ -255,10 +319,11 @@ let catalogFolder = URL(filePath: "Resources/Assets.xcassets", directoryHint: .i
 guard FileManager.default.fileExists(atPath: catalogFolder.path(percentEncoded: false)) else {
     fatalError("Run this from the repository's folder.")
 }
+let weights = Dictionary(uniqueKeysWithValues: columns.map { ($0.number, Part(weight: $0.number)) })
 for (name, parts) in symbols.sorted(by: { $0.key < $1.key }) {
     let folder = catalogFolder.appending(path: "\(name).symbolset", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    try template(named: name, parts: parts).write(to: folder.appending(path: "\(name).svg"), atomically: true, encoding: .utf8)
+    try template(named: name, parts: parts, at: weights).write(to: folder.appending(path: "\(name).svg"), atomically: true, encoding: .utf8)
     let contents = #"{"info":{"author":"xcode","version":1},"symbols":[{"filename":"\#(name).svg","idiom":"universal"}]}"#
     try (contents + "\n").write(to: folder.appending(path: "Contents.json"), atomically: true, encoding: .utf8)
     print("Wrote \(name)")
