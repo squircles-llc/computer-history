@@ -9,8 +9,9 @@ nonisolated enum TimeLimit {
     /// `CancellationError` at once when the task that waits is cancelled. Work that is given
     /// up on is cancelled; work that does not heed cancellation is left to finish or not, and
     /// its result is dropped.
+    /// - Parameter clock: The clock `limit` is measured on; a test gives one it moves itself.
     static func run<Value: Sendable>(
-        _ limit: Duration, _ operation: @escaping @Sendable () async throws -> Value
+        _ limit: Duration, on clock: any Clock<Duration> = ContinuousClock(), _ operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         let waiting = OSAllocatedUnfairLock<CheckedContinuation<Value, any Error>?>(initialState: nil)
         @Sendable func finish(_ result: Result<Value, any Error>) {
@@ -34,7 +35,7 @@ nonisolated enum TimeLimit {
                 waiting.withLock { $0 = continuation }
                 timer.withLock {
                     $0 = Task {
-                        try await Task.sleep(for: limit)
+                        try await clock.sleep(for: limit)
                         stop(with: Exceeded())
                     }
                 }

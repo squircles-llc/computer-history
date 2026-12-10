@@ -1,0 +1,84 @@
+import os
+
+/// A clock whose time passes only when a test moves it, so that whether a time limit is
+/// reached does not depend on how busy the Mac is.
+nonisolated final class TestClock: Clock, Sendable {
+    struct Instant: InstantProtocol {
+        fileprivate var offset: Duration
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.offset < rhs.offset }
+    }
+
+    private struct Sleeper {
+        let id: Int
+        let deadline: Instant
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private struct State {
+        var now = Instant(offset: .zero)
+        var nextID = 0
+        var sleepers: [Sleeper] = []
+        /// Calls to `advance(by:)` that wait for something to sleep until a moment they reach.
+        var advances: [(until: Instant, continuation: CheckedContinuation<Void, Never>)] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var now: Instant { state.withLock { $0.now } }
+    var minimumResolution: Duration { .zero }
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        let id = state.withLock { state in
+            defer { state.nextID += 1 }
+            return state.nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                enum Outcome { case cancelled, due, sleeping([CheckedContinuation<Void, Never>]) }
+                let outcome = state.withLock { state -> Outcome in
+                    // Checked under the lock the cancellation handler takes, so that a
+                    // cancellation is seen whether it came before or after this point.
+                    if Task.isCancelled { return .cancelled }
+                    if deadline <= state.now { return .due }
+                    state.sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
+                    let reached = state.advances.filter { deadline <= $0.until }
+                    state.advances.removeAll { deadline <= $0.until }
+                    return .sleeping(reached.map(\.continuation))
+                }
+                switch outcome {
+                case .cancelled: continuation.resume(throwing: CancellationError())
+                case .due: continuation.resume()
+                case .sleeping(let advances): advances.forEach { $0.resume() }
+                }
+            }
+        } onCancel: {
+            let sleeper = state.withLock { state in
+                defer { state.sleepers.removeAll { $0.id == id } }
+                return state.sleepers.first { $0.id == id }
+            }
+            sleeper?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Waits until something sleeps until a moment within `duration` from now, then moves
+    /// the time on by `duration`, waking everything due by then.
+    func advance(by duration: Duration) async {
+        let until = state.withLock { $0.now.advanced(by: duration) }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let isSleeping = state.withLock { state in
+                if state.sleepers.contains(where: { $0.deadline <= until }) { return true }
+                state.advances.append((until, continuation))
+                return false
+            }
+            if isSleeping { continuation.resume() }
+        }
+        let due = state.withLock { state in
+            state.now = until
+            defer { state.sleepers.removeAll { $0.deadline <= until } }
+            return state.sleepers.filter { $0.deadline <= until }
+        }
+        due.forEach { $0.continuation.resume() }
+    }
+}

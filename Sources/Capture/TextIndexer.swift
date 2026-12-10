@@ -28,6 +28,8 @@ actor TextIndexer {
     private let library: Library
     private let queue = FrameWorkQueue<Job>(maximumCapturedCount: TextIndexer.maximumPendingJobCount)
     private let recognitionTimeLimit: Duration
+    /// Measures the time limit.
+    private let clock: any Clock<Duration>
     private var reader: any TextReader
     /// The languages setting the reader was last made ready with.
     private var preparedLanguages: Bool?
@@ -39,11 +41,12 @@ actor TextIndexer {
     /// - Parameter reader: What reads the text; Vision unless a test gives its own.
     init(
         library: Library, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
-        reader: any TextReader = TextRecognizer()
+        clock: any Clock<Duration> = ContinuousClock(), reader: any TextReader = TextRecognizer()
     ) {
         self.library = library
         self.reader = reader
         self.recognitionTimeLimit = recognitionTimeLimit
+        self.clock = clock
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
             waiting: { [weak self] limit, shouldStop in await self?.readWaitingFrames(limit: limit, shouldStop: shouldStop) ?? .finished }
@@ -189,7 +192,7 @@ actor TextIndexer {
                 try await reader.prepare()
                 preparedLanguages = reader.usesAdditionalLanguages
             }
-            return try await TimeLimit.run(recognitionTimeLimit) { try await work(reader) }
+            return try await TimeLimit.run(recognitionTimeLimit, on: clock) { try await work(reader) }
         } catch {
             throw RecognitionFailure(reason: error)
         }

@@ -128,7 +128,7 @@ import Testing
         let engines = ScriptedEngines { count, _ in
             count > rate * 2 ? "Words from the microphone." : String(repeating: "la la la ", count: 30)
         }
-        let indexer = SpeechIndexer(library: library) { _ in SpeechIndexer.Engines(finder: engines, transcriber: engines) }
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in SpeechIndexer.Engines(finder: engines, transcriber: engines) }
         indexer.setModel(location.directory)
         await indexer.drain()
 

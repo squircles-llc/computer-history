@@ -45,9 +45,11 @@ struct ScreenRecorderTests {
             }
         }
 
-        func recorder(imageTimeLimit: Duration = .seconds(60)) -> ScreenRecorder {
+        /// A recorder whose time passes only when the test moves `clock`: no time limit is
+        /// reached unless the test says it passes.
+        func recorder(imageTimeLimit: Duration = .seconds(10), clock: TestClock = TestClock()) -> ScreenRecorder {
             ScreenRecorder(
-                imageTimeLimit: imageTimeLimit, displays: { [self] in displays($0) },
+                imageTimeLimit: imageTimeLimit, clock: clock, displays: { [self] in displays($0) },
                 sink: { [state] sample in
                     let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
                     state.withLock { $0.samples.append((sample.displayID, width, height, sample.scale)) }
@@ -186,18 +188,26 @@ struct ScreenRecorderTests {
         await recorder.stop()
     }
 
-    @Test func anImageThatNeverComesIsGivenUpOnAndReported() async throws {
+    @Test(.timeLimit(.minutes(1))) func anImageThatNeverComesIsGivenUpOnAndReported() async throws {
         let screens = Screens()
-        let recorder = screens.recorder(imageTimeLimit: .milliseconds(50))
+        let clock = TestClock()
+        let limit = ScreenRecorder.imageTimeLimit
+        let recorder = screens.recorder(imageTimeLimit: limit, clock: clock)
         try await recorder.start(configuration)
         screens.state.withLock { $0.holding = [1] }
-        await turn(recorder)
+        let begun = await recorder.takeImages()
+        // The time limit passes while the image is awaited.
+        await clock.advance(by: limit)
+        for task in begun.values { await task.value }
         #expect(screens.state.withLock { $0.interruptionCount } == 1)
         // The display is not asked again until capture starts again.
         #expect(await recorder.takeImages().isEmpty)
-        // Starting again while it still does not answer fails, within the limit.
-        await #expect(throws: TimeLimit.Exceeded.self) { try await recorder.start(configuration) }
+        // Starting again while it still does not answer fails once the limit passes.
+        let starting = Task { try await recorder.start(configuration) }
+        await clock.advance(by: limit)
+        await #expect(throws: TimeLimit.Exceeded.self) { try await starting.value }
         // Once it answers, starting again works, and the image that came too late is dropped.
+        // No time passes from here on, so no limit is reached however long the images take.
         screens.release(1)
         try await recorder.start(configuration)
         await turn(recorder)

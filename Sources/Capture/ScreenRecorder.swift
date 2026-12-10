@@ -23,6 +23,8 @@ actor ScreenRecorder {
     private let onInterruption: @Sendable () -> Void
     private let displays: @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay]
     private let imageTimeLimit: Duration
+    /// Measures the capture interval and the time limit.
+    private let clock: any Clock<Duration>
     private let logger = Logger(subsystem: "Capture", category: "ScreenRecorder")
     private var converter: FrameConverter?
     private var targets: [CGDirectDisplayID: Target] = [:]
@@ -34,12 +36,14 @@ actor ScreenRecorder {
     ///   - sink: Receives every kept frame.
     ///   - onInterruption: Called when an image could not be taken, for example because a display went away.
     ///   - displays: Lists the displays to take images of.
+    ///   - clock: Measures the capture interval and the time limit; a test gives one it moves itself.
     init(
-        imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit,
+        imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration> = ContinuousClock(),
         displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay] = ScreenContent.displays(for:),
         sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void
     ) {
         self.imageTimeLimit = imageTimeLimit
+        self.clock = clock
         self.displays = displays
         self.sink = sink
         self.onInterruption = onInterruption
@@ -57,7 +61,7 @@ actor ScreenRecorder {
         do {
             for display in found {
                 targets[display.id]?.isTakingImage = true
-                let image = try await TimeLimit.run(imageTimeLimit, display.takeImage)
+                let image = try await TimeLimit.run(imageTimeLimit, on: clock, display.takeImage)
                 guard round == self.round else { return }
                 try keep(image, of: display.id)
             }
@@ -65,16 +69,21 @@ actor ScreenRecorder {
             if round == self.round { stop() }
             throw error
         }
+        let clock = clock
         timer = Task(priority: .utility) { [weak self] in
-            let clock = ContinuousClock()
-            var next = clock.now
-            while !Task.isCancelled {
-                // A Mac that slept does not owe the turns it missed.
-                next = max(next.advanced(by: .seconds(configuration.interval)), clock.now)
-                try? await clock.sleep(until: next)
-                guard !Task.isCancelled else { return }
-                await self?.takeImages()
-            }
+            await Self.takeTurns(every: .seconds(configuration.interval), on: clock) { await self?.takeImages() }
+        }
+    }
+
+    /// Calls `turn` every `interval` until the task is cancelled.
+    private static func takeTurns(every interval: Duration, on clock: some Clock<Duration>, _ turn: () async -> Void) async {
+        var next = clock.now
+        while !Task.isCancelled {
+            // A Mac that slept does not owe the turns it missed.
+            next = max(next.advanced(by: interval), clock.now)
+            try? await clock.sleep(until: next, tolerance: nil)
+            guard !Task.isCancelled else { return }
+            await turn()
         }
     }
 
@@ -94,10 +103,10 @@ actor ScreenRecorder {
         for target in targets.values where !target.isTakingImage {
             let displayID = target.display.id
             targets[displayID]?.isTakingImage = true
-            let limit = imageTimeLimit, takeImage = target.display.takeImage
+            let limit = imageTimeLimit, clock = clock, takeImage = target.display.takeImage
             begun[displayID] = Task(priority: .utility) { [weak self] in
                 let result: Result<ScreenImage, any Error>
-                do { result = .success(try await TimeLimit.run(limit, takeImage)) } catch { result = .failure(error) }
+                do { result = .success(try await TimeLimit.run(limit, on: clock, takeImage)) } catch { result = .failure(error) }
                 await self?.receive(result, of: displayID, round: round)
             }
         }

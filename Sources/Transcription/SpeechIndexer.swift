@@ -37,6 +37,8 @@ actor SpeechIndexer {
 
     private let library: Library
     private let loadEngines: EngineLoader
+    /// Measures the time limit of a piece and how long the models stay loaded.
+    private let clock: any Clock<Duration>
     private let commands: AsyncStream<Command>.Continuation
     private var directory: URL?
     private var engines: Engines?
@@ -45,8 +47,12 @@ actor SpeechIndexer {
     private var deviceID: Int64?
     private nonisolated static let logger = Logger(subsystem: "Transcription", category: "SpeechIndexer")
 
-    init(library: Library, loadEngines: @escaping EngineLoader = SpeechIndexer.loadStandardEngines) {
+    init(
+        library: Library, clock: any Clock<Duration> = ContinuousClock(),
+        loadEngines: @escaping EngineLoader = SpeechIndexer.loadStandardEngines
+    ) {
         self.library = library
+        self.clock = clock
         self.loadEngines = loadEngines
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
@@ -114,8 +120,8 @@ actor SpeechIndexer {
 
     private func scheduleLettingGo() {
         let generation = generation
-        Task { [commands] in
-            try? await Task.sleep(for: Self.idleTime)
+        Task { [commands, clock] in
+            try? await clock.sleep(for: Self.idleTime)
             commands.yield(.letGoOfModel(generation: generation))
         }
     }
@@ -150,7 +156,7 @@ actor SpeechIndexer {
         in samples: [Float], of track: SoundTrack, startingAt startDate: Date, with engines: Engines
     ) async -> ([HeardSpeech], Bool) {
         let rate = Double(SoundTrack.sampleRate)
-        let (pieces, isComplete) = await Self.transcribe(samples, with: engines)
+        let (pieces, isComplete) = await Self.transcribe(samples, with: engines, on: clock)
         let heard = pieces.map { piece, text in
             HeardSpeech(
                 track: track, startDate: startDate.addingTimeInterval(Double(piece.lowerBound) / rate),
@@ -161,9 +167,9 @@ actor SpeechIndexer {
     }
 
     /// The pieces of `samples` in which something was said, with what was said, and whether
-    /// every piece was read.
+    /// every piece was read. `clock` measures the time limit of a piece.
     nonisolated static func transcribe(
-        _ samples: [Float], with engines: Engines
+        _ samples: [Float], with engines: Engines, on clock: any Clock<Duration> = ContinuousClock()
     ) async -> (pieces: [(range: Range<Int>, text: String)], isComplete: Bool) {
         // A track that stayed silent, as the Mac's sound does while nothing plays, holds no speech.
         guard !SoundGate.isSilent(samples) else { return ([], true) }
@@ -180,11 +186,11 @@ actor SpeechIndexer {
         for piece in SpeechStretches.merge(stretches, longest: longest) {
             let audio = Array(samples[piece])
             do {
-                var text = try await TimeLimit.run(pieceTimeLimit) {
+                var text = try await TimeLimit.run(pieceTimeLimit, on: clock) {
                     try await engines.transcriber.transcribe(audio, avoidingRepetition: false)
                 }
                 if RepetitionCheck.isLooping(text) {
-                    text = try await TimeLimit.run(pieceTimeLimit) {
+                    text = try await TimeLimit.run(pieceTimeLimit, on: clock) {
                         try await engines.transcriber.transcribe(audio, avoidingRepetition: true)
                     }
                     if RepetitionCheck.isLooping(text) {
