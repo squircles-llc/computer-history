@@ -179,7 +179,13 @@ import Testing
 
     @Test func theMenuBarItemIsKnownAsTheAppsOwn() async throws {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        defer { NSStatusBar.system.removeStatusItem(item) }
+        // Removing a status item makes AppKit log faults about its scenes (`Lessons.md`), so
+        // the item is emptied to no width and kept until the test host exits.
+        Self.items.append(item)
+        defer {
+            item.button?.image = nil
+            item.length = 0
+        }
         item.button?.image = NSImage(systemSymbolName: "circle", accessibilityDescription: nil)
         // The menu bar places the item a while after it is made, longer while other tests run.
         let isPlaced = await waitUntil {
@@ -190,6 +196,9 @@ import Testing
         let window = try #require(item.button?.window)
         #expect(InputEventMonitor.isOwnWindow(at: NSPoint(x: window.frame.midX, y: window.frame.midY)))
     }
+
+    /// The status items made by the tests, kept until the test host exits.
+    private static var items: [NSStatusItem] = []
 
     /// Whether the condition came true within 10 s.
     private func waitUntil(_ condition: () -> Bool) async -> Bool {
