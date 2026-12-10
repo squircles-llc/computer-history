@@ -20,7 +20,6 @@ actor PictureIndexer {
     /// Decodes stored frames, for the ones that were passed over.
     private let imageProvider: FrameImageProvider?
     private let queue = FrameWorkQueue<Job>(maximumCapturedCount: PictureIndexer.maximumPendingJobCount)
-    private var isPrepared = false
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
     init(library: Library, encoder: PictureEncoder, imageProvider: FrameImageProvider? = nil) {
@@ -69,7 +68,6 @@ actor PictureIndexer {
         guard let imageProvider else { return .finished }
         let waiting: [FrameReference]
         do {
-            try await prepare()
             waiting = try await library.framesAwaitingPictures(limit: limit)
         } catch {
             logger.error("Could not look up the frames whose pictures are to be found: \(error.localizedDescription)")
@@ -88,13 +86,6 @@ actor PictureIndexer {
         return .continuing
     }
 
-    /// Vectors of another model cannot be compared with this one's: they go before the first is stored.
-    private func prepare() async throws {
-        guard !isPrepared else { return }
-        try await library.preparePictures(forModel: encoder.model.identifier)
-        isPrepared = true
-    }
-
     /// Stores the pictures of a frame. A failure is the models' or the library's, not the
     /// frame's: the frame stays not looked at, to be done later.
     @discardableResult
@@ -109,7 +100,6 @@ actor PictureIndexer {
     }
 
     private func storeThrowing(picturesOf screen: PixelImage, forFrame frameID: Int64) async throws {
-        try await prepare()
         let cuts = try await encoder.cuts(of: screen)
         // A picture that is already stored, from an earlier frame, is not encoded again.
         let known = try await library.knownPictures(amongHashes: cuts.map(\.hash))

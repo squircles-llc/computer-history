@@ -22,7 +22,7 @@ actor Library {
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         database = try SQLiteDatabase(url: location.databaseURL)
         try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
-        try Self.migrate(database, location: location, device: device)
+        try Self.migrate(database, device: device)
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
     }
 
@@ -344,7 +344,8 @@ actor Library {
         CREATE INDEX frame_picturesNotLookedAt ON frame(id) WHERE pictureState = 0;
         """,
         // The vectors of passages are kept in files of their own (`VectorStore`), where a
-        // search reads them without loading them. `moveVectorsToFiles` copies them first.
+        // search reads them without loading them, under their provenance. Nothing records
+        // which files made the vectors here, so they go and are made again.
         """
         DROP TABLE embedding;
         DELETE FROM property WHERE name = 'embeddingModel';
@@ -399,6 +400,9 @@ actor Library {
         UPDATE event SET value = json_set(value, '$.keys', substr(json_extract(value, '$.keys'), 1, length(json_extract(value, '$.keys')) - 1) || '␣')
         WHERE kind = 'keyPress' AND substr(json_extract(value, '$.keys'), -1) = ' ';
         """,
+        // Pictures are kept under their provenance, the files and the code that made them.
+        // Nothing records which code made the pictures here, so they are made again.
+        "DELETE FROM property WHERE name = 'pictureModel';",
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -409,33 +413,6 @@ actor Library {
     private static let dataMoves: [Int: @Sendable (SQLiteDatabase) throws -> Void] = [
         12: moveTextToReadings, 14: moveTitlesToWindowDescriptions, 23: nameModifiersByIdentifier,
     ]
-
-    /// Work that takes stored data out of the database, by the schema version whose entry
-    /// then drops it. It runs before the entry, and again from the start if the entry is not kept.
-    private static let dataExports: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [17: moveVectorsToFiles]
-
-    /// Copies the vectors of passages into the store of the model that made them.
-    private static func moveVectorsToFiles(_ database: SQLiteDatabase, location: LibraryLocation) throws {
-        guard let model = try database.query("SELECT value FROM property WHERE name = 'embeddingModel'", map: { $0.text(0) }).first else { return }
-        let directory = location.vectorsDirectory(forModel: model)
-        try? FileManager.default.removeItem(at: directory)
-        let store = try VectorStore(directory: directory, dimension: EmbeddingModel.dimension)
-        var rows: [(passageID: Int64, vector: Data)] = []
-        var failure: (any Error)?
-        func write() {
-            do { try store.append(rows) } catch { failure = failure ?? error }
-            rows.removeAll(keepingCapacity: true)
-        }
-        _ = try database.query("SELECT passageID, vector FROM embedding ORDER BY id") { row in
-            rows.append((row.integer(0), row.data(1)))
-            if rows.count == vectorExportBatchSize { write() }
-        }
-        write()
-        if let failure { throw failure }
-    }
-
-    /// How many vectors go to the store at a time when they leave the database.
-    private static let vectorExportBatchSize = 4096
 
     /// Gives key presses and clicks their modifier keys by identifier, as they are recorded
     /// now, from the symbols they were stored as. The names are written out here, as they
@@ -494,7 +471,7 @@ actor Library {
         }
     }
 
-    private static func migrate(_ database: SQLiteDatabase, location: LibraryLocation, device: DeviceIdentity) throws {
+    private static func migrate(_ database: SQLiteDatabase, device: DeviceIdentity) throws {
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
@@ -504,7 +481,6 @@ actor Library {
             if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
             defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
             try database.transaction {
-                try dataExports[index + 1]?(database, location)
                 try database.execute(migration)
                 try dataMoves[index + 1]?(database)
                 if rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
@@ -1321,15 +1297,16 @@ actor Library {
 
     // MARK: Pictures
 
-    /// Makes the stored pictures those of `model`: pictures of another model are deleted,
-    /// and every frame waits to be looked at again.
-    func preparePictures(forModel model: String) throws {
-        let current = try database.query("SELECT value FROM property WHERE name = 'pictureModel'") { $0.text(0) }.first
-        guard current != model else { return }
+    /// Makes the stored pictures those that `provenance` makes: pictures stored from other
+    /// files or by other code are deleted, and every frame waits to be looked at again.
+    func preparePictures(for provenance: Provenance) throws {
+        let name = provenance.description
+        let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
+        guard current != name else { return }
         try database.transaction {
             try database.execute("DELETE FROM picture")
             try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
-            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureModel', ?)", model)
+            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
         }
     }
 

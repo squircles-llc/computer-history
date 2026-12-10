@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The long-lived parts of the app, created once at launch and shared by the interface.
 final class AppServices {
@@ -45,20 +46,37 @@ final class AppServices {
         let semanticIndex = SemanticIndex(library: library)
         self.semanticIndex = semanticIndex
         // Each model is used from the moment its files are in the library's folder, and
-        // no longer once they are deleted.
+        // no longer once they are deleted. What is stored from a model is kept under its
+        // provenance, so new files or new code make it again.
+        let logger = Logger(subsystem: "Models", category: "AppServices")
         let embeddingModel = EmbeddingModel.standard
         searchModel = ModelStore(
             package: embeddingModel.package, location: library.location,
             onInstalled: { directory in
-                await semanticIndex.setModel(embeddingModel, directory: directory)
-                Task(priority: .utility) { await semanticIndex.indexPending() }
+                do {
+                    let provenance = try await embeddingModel.provenance(in: directory)
+                    await semanticIndex.setModel(embeddingModel, installed: (directory, provenance))
+                    Task(priority: .utility) { await semanticIndex.indexPending() }
+                } catch {
+                    logger.error("Could not read the files of the embedding model: \(error.localizedDescription)")
+                }
             },
-            onDeleted: { await semanticIndex.setModel(embeddingModel, directory: nil) }
+            onDeleted: { await semanticIndex.setModel(embeddingModel, installed: nil) }
         )
         let pictures = PictureModel.standard
         pictureModel = ModelStore(
             package: pictures.package, location: library.location,
             onInstalled: { directory in
+                // Nothing uses the old models while the pictures stored from other files or by
+                // other code go.
+                await pictureSearch.setEncoder(nil)
+                await capture.setPictureEncoder(nil)
+                do {
+                    try await library.preparePictures(for: try await pictures.provenance(in: directory))
+                } catch {
+                    logger.error("Could not prepare the pictures for the installed picture models: \(error.localizedDescription)")
+                    return
+                }
                 let encoder = PictureEncoder(model: pictures, directory: directory)
                 await pictureSearch.setEncoder(encoder)
                 await capture.setPictureEncoder(encoder)

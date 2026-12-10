@@ -4,7 +4,8 @@ import Foundation
 ///
 /// The model is not part of the app: it is compiled for this Mac and kept beside the library.
 nonisolated struct EmbeddingModel: Sendable {
-    /// Names the vector space. Vectors made under another identifier are discarded.
+    /// Names the model and its folder. Its vectors are kept under their provenance, which
+    /// begins with the identifier.
     let identifier: String
     /// The function to run, for a Core ML package that holds several.
     let functionName: String?
@@ -28,6 +29,15 @@ nonisolated struct EmbeddingModel: Sendable {
     /// The model as files on disk.
     var package: ModelPackage {
         ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], download: download)
+    }
+
+    /// What makes the vectors of passages with the files installed in `directory`: the
+    /// compiled model and the tokenizer, run by the code of `TextEmbedder.processingVersion`.
+    func provenance(in directory: URL) async throws -> Provenance {
+        try await Provenance.make(
+            identifier: identifier, products: [Self.compiledModelName, Self.tokenizerName], in: directory,
+            processingVersion: TextEmbedder.processingVersion
+        )
     }
 
     static func compiledModelURL(in directory: URL) -> URL {

@@ -20,6 +20,13 @@ actor TextEmbedder {
         let fillers: [String: MLMultiArray]
     }
 
+    /// The version of the code that makes a stored vector from a passage with the model's
+    /// files: the prefix (`EmbeddingModel.passagePrefix`), the tokenizer (`TextTokenizer`),
+    /// the tokens around and the length cut here, the normalization here, and the rounding to
+    /// bytes in `VectorStore`. Raise it with any change there that changes a stored vector:
+    /// the vectors are kept under it (`Provenance`), and a new version makes them all again.
+    static let processingVersion = 1
+
     private static let idleInterval: Duration = .seconds(60)
 
     private let directory: URL

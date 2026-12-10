@@ -37,11 +37,23 @@ actor PictureEncoder {
         let tokenizer: TextTokenizer
     }
 
+    /// The version of the code that makes the stored pictures of a frame with the models'
+    /// files: reading the frame's pixels (`PixelImage`), halving, the finders' input and
+    /// output (`Letterbox`, `RawDetector`, `SegmentFinder`, `LayoutFinder`), keeping and
+    /// joining boxes (`SizeAndColorFilter`, `RegionList`), resizing the cuts (`Resampling`),
+    /// hashing them and the vectors (here), and storing them (`PictureIndexer`,
+    /// `PictureIndex.stored`). Raise it with any change there that changes a stored picture,
+    /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
+    /// version makes them all again.
+    static let processingVersion = 1
+
     private static let idleInterval: Duration = .seconds(60)
 
     let model: PictureModel
     private let directory: URL
     private var screenModels: ScreenModels?
+    /// Whether Core ML's plan puts the whole image encoder on the Neural Engine, asked once.
+    private var encoderPlacement: Task<Void, any Error>?
     private var queryModel: QueryModel?
     private var screenUseCount = 0
     private var queryUseCount = 0
@@ -61,8 +73,8 @@ actor PictureEncoder {
     }
 
     /// The whole screen and each picture found on it, the largest first.
-    func cuts(of fullScreen: PixelImage) throws -> [Cut] {
-        let models = try loadScreenModels()
+    func cuts(of fullScreen: PixelImage) async throws -> [Cut] {
+        let models = try await loadScreenModels()
         let screen = Self.needsHalving(width: fullScreen.width, height: fullScreen.height) ? fullScreen.halved() : fullScreen
         // One input serves both finders.
         let letterbox = Letterbox(screenWidth: screen.width, screenHeight: screen.height)
@@ -84,11 +96,11 @@ actor PictureEncoder {
     }
 
     /// One vector for each input, in one call to the model.
-    func vectors(for inputs: [PixelImage]) throws -> [[Float]] {
+    func vectors(for inputs: [PixelImage]) async throws -> [[Float]] {
         guard !inputs.isEmpty else { return [] }
-        let models = try loadScreenModels()
+        let models = try await loadScreenModels()
         let batch = try MLArrayBatchProvider(array: inputs.map {
-            try MLDictionaryFeatureProvider(dictionary: [models.inputName: MLFeatureValue(pixelBuffer: $0.makePixelBuffer())])
+            try MLDictionaryFeatureProvider(dictionary: [models.inputName: MLFeatureValue(multiArray: Self.encoderInput($0))])
         })
         let results = try models.encoder.predictions(fromBatch: batch)
         return try (0..<results.count).map {
@@ -115,6 +127,24 @@ actor PictureEncoder {
         return Self.unitVector(values)
     }
 
+    /// The pixels as the image encoder takes them: planes of red, green and blue, each
+    /// value scaled from 0...255 to -1...1 in 32 bits and rounded to 16.
+    private static func encoderInput(_ image: PixelImage) throws -> MLMultiArray {
+        let planeSize = image.width * image.height
+        let array = try MLMultiArray(shape: [1, 3, NSNumber(value: image.height), NSNumber(value: image.width)], dataType: .float16)
+        array.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, strides in
+            precondition(strides == [3 * planeSize, planeSize, image.width, 1])
+            image.bytes.withUnsafeBufferPointer { bytes in
+                for pixel in 0..<planeSize {
+                    for channel in 0..<3 {
+                        values[channel * planeSize + pixel] = Float16(Float(bytes[pixel * 4 + channel]) * (1 / 127.5) - 1)
+                    }
+                }
+            }
+        }
+        return array
+    }
+
     /// Copies a model's output out of its buffer and makes its length 1: the models end in
     /// that step, but their 16-bit arithmetic leaves the length a little off.
     private static func unitVector(_ array: MLMultiArray) -> [Float] {
@@ -124,7 +154,7 @@ actor PictureEncoder {
         return vector
     }
 
-    private func loadScreenModels() throws -> ScreenModels {
+    private func loadScreenModels() async throws -> ScreenModels {
         screenUseCount += 1
         let count = screenUseCount
         Task {
@@ -132,12 +162,17 @@ actor PictureEncoder {
             if screenUseCount == count { screenModels = nil }
         }
         if let screenModels { return screenModels }
-        // Never the CPU alone for the image encoder: with 16-bit arithmetic there, its
-        // vectors come out wrong. The Neural Engine and the GPU give the right ones.
+        let encoderURL = PictureModel.imageEncoderURL(in: directory)
+        let placement = encoderPlacement ?? Task { try await Self.checkPlacement(ofEncoderAt: encoderURL) }
+        encoderPlacement = placement
+        try await placement.value
+        // Another use may have loaded the models while this one waited.
+        if let screenModels { return screenModels }
+        let encoder = try MLModel(contentsOf: encoderURL, configuration: Self.encoderConfiguration)
+        // The finders are right on every unit, so Core ML chooses.
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .all
-        let encoder = try MLModel(contentsOf: PictureModel.imageEncoderURL(in: directory), configuration: configuration)
-        guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .image })?.key,
+        guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
               let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
         else { throw CocoaError(.fileReadCorruptFile) }
         let loaded = ScreenModels(
@@ -150,6 +185,43 @@ actor PictureEncoder {
         screenModels = loaded
         logger.info("Loaded the picture models")
         return loaded
+    }
+
+    /// The image encoder runs on the Neural Engine and nowhere else: its 16-bit arithmetic
+    /// gives some pictures wrong vectors on the CPU. On the GPU it is right, but slower and
+    /// at many times the energy. No setting leaves the CPU out, so the encoder is used only
+    /// when Core ML's plan puts every operation of it on the Neural Engine.
+    private static var encoderConfiguration: MLModelConfiguration {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        return configuration
+    }
+
+    /// An image encoder that Core ML would not run on the Neural Engine alone.
+    struct PlacementError: Error, CustomStringConvertible {
+        /// The operations Core ML would run on another unit.
+        let operations: [String]
+
+        var description: String {
+            "Core ML would run \(operations.count) operations of the image encoder off the Neural Engine: "
+                + operations.prefix(5).joined(separator: ", ")
+        }
+    }
+
+    /// Throws unless Core ML's plan for the encoder puts every operation on the Neural Engine.
+    private static func checkPlacement(ofEncoderAt url: URL) async throws {
+        let plan = try await MLComputePlan.load(contentsOf: url, configuration: encoderConfiguration)
+        guard case .program(let program) = plan.modelStructure else { throw PlacementError(operations: ["the whole model"]) }
+        var elsewhere: [String] = []
+        for function in program.functions.values {
+            for operation in function.block.operations {
+                // A constant runs nowhere.
+                guard let usage = plan.deviceUsage(for: operation) else { continue }
+                if case .neuralEngine = usage.preferred { continue }
+                elsewhere.append(operation.operatorName)
+            }
+        }
+        guard elsewhere.isEmpty else { throw PlacementError(operations: elsewhere) }
     }
 
     private func loadQueryModel() throws -> QueryModel {

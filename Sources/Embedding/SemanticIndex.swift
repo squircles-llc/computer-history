@@ -7,7 +7,8 @@ import OSLog
 /// It works only while the embedding model is installed. Without it nothing is indexed and
 /// `related(to:)` finds nothing, which leaves search matching words alone.
 ///
-/// The vectors are in a `VectorStore`, in a folder named after the model that made them.
+/// The vectors are in a `VectorStore`, in a folder named by their provenance: the files
+/// and the code that made them.
 /// The store is their only record; the library says which passages there are. A passage
 /// without a vector gets one, and a vector without a passage goes.
 actor SemanticIndex {
@@ -38,21 +39,23 @@ actor SemanticIndex {
         self.library = library
     }
 
-    /// Starts using an installed model, or stops when `directory` is `nil`.
-    func setModel(_ model: EmbeddingModel, directory: URL?) async {
+    /// Starts using an installed model, or stops when `installed` is `nil`. The vectors are
+    /// kept in a folder named by their provenance: vectors made by any other files or code
+    /// cannot be traced to these, so their folders are removed, and every passage gets a
+    /// vector from these files and this code.
+    func setModel(_ model: EmbeddingModel, installed: (directory: URL, provenance: Provenance)?) async {
         forget()
         store = nil
-        guard let directory else {
+        guard let installed else {
             embedder = nil
             return
         }
         do {
-            // Vectors of another model cannot be compared with this model's.
-            let folder = library.location.vectorsDirectory(forModel: model.identifier)
+            let folder = library.location.vectorsDirectory(for: installed.provenance)
             let others = (try? FileManager.default.contentsOfDirectory(at: library.location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
-            embedder = TextEmbedder(directory: directory, functionName: model.functionName)
+            embedder = TextEmbedder(directory: installed.directory, functionName: model.functionName)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }

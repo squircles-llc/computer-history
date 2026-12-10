@@ -312,10 +312,9 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let model = PictureModel.standard
-        let encoder = PictureEncoder(
-            model: model, directory: URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
-        )
-        try await library.preparePictures(forModel: model.identifier)
+        let modelDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
+        let encoder = PictureEncoder(model: model, directory: modelDirectory)
+        try await library.preparePictures(for: try await model.provenance(in: modelDirectory))
         let query = "sailboat"
         let queryVector = try await encoder.vector(forQuery: query)
 

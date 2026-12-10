@@ -50,7 +50,7 @@ struct PictureModelTests {
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
         let model = PictureModel.standard
         let encoder = PictureEncoder(model: model, directory: directory)
-        try await library.preparePictures(forModel: model.identifier)
+        try await library.preparePictures(for: try await model.provenance(in: directory))
 
         let screens = [screen { _, _ in (220, 20, 20) }, screen { _, _ in (20, 20, 220) }]
         for (offset, screen) in screens.enumerated() {

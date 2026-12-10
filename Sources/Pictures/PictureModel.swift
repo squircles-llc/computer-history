@@ -7,8 +7,8 @@ import Foundation
 /// library's folder; without them no picture is indexed and none is found. They count as
 /// one model: one identifier, one folder, one download.
 nonisolated struct PictureModel: Sendable {
-    /// Names the vector space and the way pictures are found. Vectors made under another
-    /// identifier are discarded.
+    /// Names the models and their folder. What is stored from them is kept under its
+    /// provenance, which begins with the identifier.
     let identifier: String
     /// The length of the vectors.
     let dimension: Int
@@ -50,6 +50,17 @@ nonisolated struct PictureModel: Sendable {
             identifier: identifier,
             productNames: [Self.imageEncoderName, Self.textEncoderName, Self.segmentFinderName, Self.layoutFinderName, Self.tokenizerName],
             download: download
+        )
+    }
+
+    /// What makes the stored pictures with the files installed in `directory`: the finders,
+    /// which decide the pictures of a screen, and the image encoder, which makes their
+    /// vectors, run by the code of `PictureEncoder.processingVersion`. The text encoder and
+    /// the tokenizer make only the vectors of queries.
+    func provenance(in directory: URL) async throws -> Provenance {
+        try await Provenance.make(
+            identifier: identifier, products: [Self.imageEncoderName, Self.segmentFinderName, Self.layoutFinderName], in: directory,
+            processingVersion: PictureEncoder.processingVersion
         )
     }
 
