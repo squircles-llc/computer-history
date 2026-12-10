@@ -26,20 +26,22 @@ private enum Metrics {
 
 /// How the moment's info shows its changes. Tests give their own, to see what is asked for.
 struct MomentInfoMotion {
-    /// Runs changes that show or hide part of the info, with the popover's change of height.
-    var changeLayout: (_ changes: () -> Void) -> Void
+    /// Runs changes that show or hide part of the info, then `completion` once they are shown.
+    var changeLayout: (_ changes: () -> Void, _ completion: @escaping @MainActor () -> Void) -> Void
     /// How one page of the info replaces another: forward to a text in full, back to the info.
     var pageTransition: (_ forward: Bool) -> NSViewController.TransitionOptions
 
-    /// AppKit's own animations: views of a stack shown and hidden, and the popover's size, with
-    /// implicit animation; a page pushed and popped with AppKit's slides for a level in and back.
-    /// With Reduce Motion, changes at once and a cross-fade from page to page.
+    /// AppKit's own animation of a change of layout, implicit animation of the views' frames;
+    /// a page pushed and popped with AppKit's slides for a level in and back. With Reduce
+    /// Motion, changes at once and a cross-fade from page to page.
     static func system(reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) -> MomentInfoMotion {
         MomentInfoMotion(
-            changeLayout: { changes in
+            changeLayout: { changes, completion in
                 NSAnimationContext.runAnimationGroup { context in
                     if reducesMotion() { context.duration = 0 } else { context.allowsImplicitAnimation = true }
                     changes()
+                } completionHandler: {
+                    MainActor.assumeIsolated { completion() }
                 }
             },
             pageTransition: { forward in reducesMotion() ? .crossfade : forward ? .slideForward : .slideBackward }
@@ -140,6 +142,7 @@ final class MomentInfoViewController: NSViewController {
         let list = NSStackView(views: groups.map { group in
             let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
             view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
+            view.contents?.setOpen(view.isOpen)
             view.onToggle = { [weak self] isOpen in self?.setGroup(group.kind, isOpen: isOpen) }
             groupViews[group.kind] = view
             return view
@@ -151,7 +154,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// Shows another moment in place, as an inspector shows the next selection: the groups
-    /// stay as the user left them, and the popover keeps its place and changes its height.
+    /// stay as the user left them, and the popover keeps its place and its height.
     /// A text shown in full is the same text of the new moment, or the info when the new
     /// moment has no such text.
     func show(_ details: MomentDescription, siteIcon: NSImage?) {
@@ -166,7 +169,6 @@ final class MomentInfoViewController: NSViewController {
                 showInfo()
             }
         }
-        fitHeight()
     }
 
     /// Every text of a moment that can be read in full.
@@ -174,19 +176,24 @@ final class MomentInfoViewController: NSViewController {
         details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText) + details.texts.compactMap(\.fullText)
     }
 
-    /// The popover is as tall as the info, up to a limit beyond which the info scrolls. A
-    /// popover animates a change of its content's size itself.
+    /// The popover opens as tall as the info, up to a limit beyond which the info scrolls, and
+    /// keeps that height while it is shown. It hangs from its arrow, so a change of height
+    /// would move its top, and with it the header and the row that was clicked; opening or
+    /// closing part of the info moves only what is below that row, inside the popover, as rows
+    /// of an outline in a fixed frame do.
     private func fitHeight() {
         preferredContentSize = NSSize(width: Metrics.width, height: min(stack.fittingSize.height, Metrics.maximumHeight))
     }
 
-    /// Shows or hides part of the info, and fits the popover to it, as `motion` shows changes.
-    private func changeLayout(_ changes: () -> Void) {
-        motion.changeLayout {
-            changes()
-            fitHeight()
+    /// Opens or closes part of the info: what is below it moves, and the part is revealed or
+    /// covered from its top as its height changes, as `motion` shows changes.
+    private func reveal(_ part: RevealView, isOpen: Bool) {
+        let change = part.begin(opening: isOpen)
+        view.layoutSubtreeIfNeeded()
+        motion.changeLayout({
+            part.move(opening: isOpen)
             view.layoutSubtreeIfNeeded()
-        }
+        }, { part.end(opening: isOpen, change: change) })
     }
 
     private func addSeparator() {
@@ -297,8 +304,9 @@ final class MomentInfoViewController: NSViewController {
 
     /// Opens or closes a group, as a click on its row does, and remembers it for the next moment.
     func setGroup(_ kind: MomentDescription.Group.Kind, isOpen: Bool) {
-        guard let view = groupViews[kind], view.canOpen else { return }
-        changeLayout { view.isOpen = isOpen }
+        guard let view = groupViews[kind], view.canOpen, let contents = view.contents else { return }
+        view.isOpen = isOpen
+        reveal(contents, isOpen: isOpen)
         var open = preferences.openMomentInfoGroups
         if isOpen { open.insert(kind.rawValue) } else { open.remove(kind.rawValue) }
         preferences.openMomentInfoGroups = open
@@ -340,6 +348,8 @@ final class MomentInfoViewController: NSViewController {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = kind == .said ? 10 : kind == .windows ? 6 : Metrics.rowSpacing
+        // A run's actions keep their spacing inside what reveals them, so that closed it takes no space.
+        for case let run as RunRow in rows { column.setCustomSpacing(0, after: run) }
         return column
     }
 
@@ -419,14 +429,19 @@ final class MomentInfoViewController: NSViewController {
             case .action(let action):
                 rows.append(makeActionRow(action))
             case .run(let run):
-                // The run's row, which opens to its actions under it, one level in.
-                let actionRows = run.actions.map { makeActionRow($0, isInRun: true) }
-                actionRows.forEach { $0.isHidden = true }
+                // The run's row, which opens to its actions under it, one level in. The
+                // actions stand as the list's rows do, a row's spacing apart, below the run's row.
+                let actions = NSStackView(views: run.actions.map { makeActionRow($0, isInRun: true) })
+                actions.orientation = .vertical
+                actions.alignment = .leading
+                actions.spacing = Metrics.rowSpacing
+                actions.edgeInsets = NSEdgeInsets(top: Metrics.rowSpacing, left: 0, bottom: 0, right: 0)
+                let contents = RevealView(actions)
                 let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
                 rows.append(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self] isOpen in
-                    self?.changeLayout { actionRows.forEach { $0.isHidden = !isOpen } }
+                    self?.reveal(contents, isOpen: isOpen)
                 })
-                rows += actionRows
+                rows.append(contents)
             }
         }
         if !marked { markMoment() }
@@ -857,6 +872,70 @@ final class MomentRow: NSView {
     let level: Int
 }
 
+/// A part of the info that opens and closes under the row that opens it, as a section of
+/// Finder's Get Info window does: its contents stand at its top, and it shows as much of them
+/// as its height, which goes from nothing to all of them, so that they are revealed and
+/// covered from the top while what is below moves. Closed, its contents are hidden.
+final class RevealView: NSView {
+    private let content: NSView
+    /// Holds the height while it changes, and while closed.
+    private var height: NSLayoutConstraint!
+    /// Counts the changes begun, so that the end of one that another followed does nothing.
+    private var change = 0
+
+    init(_ content: NSView) {
+        self.content = content
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = true
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        height = heightAnchor.constraint(equalToConstant: 0)
+        // Open and still, the contents give the height.
+        let fits = bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        fits.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor), content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor), fits, height,
+        ])
+        content.isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var isOpen: Bool { !content.isHidden }
+
+    /// Opens or closes at once.
+    func setOpen(_ isOpen: Bool) {
+        change += 1
+        content.isHidden = !isOpen
+        height.isActive = !isOpen
+    }
+
+    /// Before a change: the contents are shown, and the height held where it is. Returns what
+    /// names the change, for its end.
+    func begin(opening: Bool) -> Int {
+        change += 1
+        height.constant = content.isHidden ? 0 : frame.height
+        height.isActive = true
+        content.isHidden = false
+        return change
+    }
+
+    /// The change itself, in an animation: the height goes to all of the contents, or to nothing.
+    func move(opening: Bool) {
+        height.constant = opening ? content.fittingSize.height : 0
+    }
+
+    /// After the change, unless another has begun since: open, the contents give the height
+    /// again; closed, they are hidden.
+    func end(opening: Bool, change: Int) {
+        guard change == self.change else { return }
+        if opening { height.isActive = false } else { content.isHidden = true }
+    }
+}
+
 /// The mark of the moment in What Was Done: a dot and a line that runs on from it, drawn as
 /// one shape in one colour, so that they meet without a gap or a darker overlap.
 final class MomentLine: NSView {
@@ -988,14 +1067,12 @@ private final class GroupView: NSStackView {
     let canOpen: Bool
     private let disclosure = NSButton()
     /// The group's contents, indented under the row; `nil` when the group does not open.
-    private var contentHolder: NSView?
+    private(set) var contents: RevealView?
 
+    /// Whether the triangle shows the group open; its contents follow through `contents`.
     var isOpen: Bool {
         get { disclosure.state == .on }
-        set {
-            disclosure.state = newValue ? .on : .off
-            contentHolder?.isHidden = !newValue
-        }
+        set { disclosure.state = newValue ? .on : .off }
     }
 
     init(group: MomentDescription.Group, content: NSView?, width: CGFloat, column: CGFloat, indent: CGFloat) {
@@ -1043,14 +1120,16 @@ private final class GroupView: NSStackView {
         if canOpen { row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(rowClicked))) }
         orientation = .vertical
         alignment = .leading
-        spacing = 8
+        spacing = 0
         addArrangedSubview(row)
         if let content {
+            // The space above and below the contents is part of what opens, so that closed the
+            // group takes the row's height alone.
             let indented = NSStackView(views: [content])
-            indented.edgeInsets = NSEdgeInsets(top: 0, left: indent, bottom: 6, right: 0)
-            indented.isHidden = true
-            addArrangedSubview(indented)
-            contentHolder = indented
+            indented.edgeInsets = NSEdgeInsets(top: 8, left: indent, bottom: 6, right: 0)
+            let contents = RevealView(indented)
+            addArrangedSubview(contents)
+            self.contents = contents
         }
     }
 

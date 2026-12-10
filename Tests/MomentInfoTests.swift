@@ -13,7 +13,7 @@ import Testing
     /// ends. `changesAreAnimated` checks what is asked for otherwise.
     private static func makeController(details: MomentDescription, preferences: Preferences) -> MomentInfoViewController {
         let controller = MomentInfoViewController(details: details, preferences: preferences)
-        controller.motion = MomentInfoMotion(changeLayout: { $0() }, pageTransition: { _ in [] })
+        controller.motion = MomentInfoMotion(changeLayout: { changes, completion in changes(); completion() }, pageTransition: { _ in [] })
         return controller
     }
 
@@ -281,11 +281,12 @@ import Testing
         func shownRows() -> Int { MomentInfoViewController.rows(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }.count }
         // The headline; two runs, two single actions and This Moment.
         #expect(shownRows() == 6)
-        let closedHeight = controller.preferredContentSize.height
+        func infoHeight() -> CGFloat { controller.view.subviews.compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.first ?? 0 }
+        let closedHeight = infoHeight()
         controller.setRunsOpen(true)
         window.layoutIfNeeded()
         #expect(shownRows() == 6 + 13)
-        #expect(controller.preferredContentSize.height > closedHeight)
+        #expect(infoHeight() > closedHeight)
         // A run's actions are secondary to it: one level in, each symbol under the text of the
         // run's row, their text in the secondary colour, every row on its own one baseline.
         let shown = MomentInfoViewController.rows(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }
@@ -390,7 +391,8 @@ import Testing
             ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
         }
         #expect(labels(in: controller.view).contains { $0.hasPrefix("Typed “later words") })
-        #expect(controller.preferredContentSize.height != height)
+        // The popover keeps its height while it is shown; the info scrolls inside it.
+        #expect(controller.preferredContentSize.height == height)
 
         // A typed text in full follows to the typed text of the next moment.
         let typed = try #require(later.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
@@ -610,33 +612,61 @@ import Testing
 
     /// Opening and closing a group or a run asks for an animated change of layout, and Show All
     /// and the way back ask for a page to be pushed and popped; AppKit animates both, except
-    /// with Reduce Motion.
+    /// with Reduce Motion. One thing moves: the popover keeps its height, and the header and
+    /// the row that was clicked stay where they are; only what is below the row moves, from
+    /// where it stood before the click.
     @Test func changesAreAnimated() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = MomentInfoViewController(details: details, preferences: preferences)
+        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func triangles() -> [NSButton] { views(NSButton.self, in: controller.view).filter { $0.bezelStyle == .disclosure && !$0.isHidden } }
+        /// Where each group's row stands in the window.
+        func groupRows() -> [CGFloat] { triangles().map { $0.convert($0.bounds, to: nil).midY } }
         var layoutChanges = 0
         var pages: [Bool] = []
+        var atStart: [CGFloat] = []
         controller.motion = MomentInfoMotion(
-            changeLayout: { changes in layoutChanges += 1; changes() },
+            changeLayout: { changes, completion in
+                layoutChanges += 1
+                atStart = groupRows()
+                changes()
+                completion()
+            },
             pageTransition: { forward in pages.append(forward); return [] }
         )
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
-            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-        }
-        // A click on a group's triangle.
-        let triangle = try #require(views(NSButton.self, in: controller.view).first { $0.bezelStyle == .disclosure && !$0.isHidden })
+        window.layoutIfNeeded()
+        let height = controller.preferredContentSize.height
+        let before = groupRows()
+        // A click on a group's triangle: the group's row and the ones above stay, the ones
+        // below start where they were and move down.
+        let triangle = try #require(triangles().first)
         triangle.performClick(nil)
+        window.layoutIfNeeded()
         #expect(layoutChanges == 1 && controller.isGroupOpen(.done))
-        // A press on a run's row.
+        #expect(atStart == before)
+        let after = groupRows()
+        #expect(after.first == before.first && zip(after.dropFirst(), before.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(controller.preferredContentSize.height == height)
+        // A press on a run's row: the same, inside the group.
         let run = try #require(views(NSView.self, in: controller.view).first { $0.accessibilityRole() == .disclosureTriangle && !($0 is NSButton) })
+        let runPlace = run.convert(run.bounds, to: nil).midY
         #expect(run.accessibilityPerformPress())
-        #expect(layoutChanges == 2)
+        window.layoutIfNeeded()
+        #expect(layoutChanges == 2 && run.convert(run.bounds, to: nil).midY == runPlace)
+        #expect(controller.preferredContentSize.height == height)
+        // Closed again, everything is where it was.
+        #expect(run.accessibilityPerformPress())
+        controller.setGroup(.done, isOpen: false)
+        window.layoutIfNeeded()
+        #expect(groupRows() == before)
 
         controller.showFullText(MomentDescription.FullText(title: "Typed", text: "A text in full"))
         #expect(controller.fullTextView != nil)
@@ -647,11 +677,11 @@ import Testing
         // Reduce Motion, changes at once and a cross-fade.
         var context: (allowsImplicitAnimation: Bool, duration: TimeInterval)?
         let system = MomentInfoMotion.system(reducesMotion: { false })
-        system.changeLayout { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
+        system.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
         #expect(context?.allowsImplicitAnimation == true && (context?.duration ?? 0) > 0)
         #expect(system.pageTransition(true) == .slideForward && system.pageTransition(false) == .slideBackward)
         let reduced = MomentInfoMotion.system(reducesMotion: { true })
-        reduced.changeLayout { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
+        reduced.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
         #expect(context?.allowsImplicitAnimation == false && context?.duration == 0)
         #expect(reduced.pageTransition(true) == .crossfade && reduced.pageTransition(false) == .crossfade)
     }
