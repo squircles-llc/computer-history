@@ -117,6 +117,13 @@ final class CaptureController {
         }
     }
 
+    /// Lends the newest image of a display that capture holds in memory, the screen as the
+    /// newest frame shows it, to `body`; `nil` while capture holds none (paused, not
+    /// allowed, not started yet). Nothing is copied or decoded.
+    func withNewestImage<Result: Sendable>(of displayID: CGDirectDisplayID, _ body: @Sendable (CGImage) -> Result) async -> Result? {
+        await recorder.withNewestImage(of: displayID, body)
+    }
+
     /// Makes every captured frame readable from disk, for the timeline.
     func sealForViewing() async {
         await pipeline.seal()

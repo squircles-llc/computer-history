@@ -27,13 +27,13 @@ import Testing
     @Test func aToneTurnsLightOverBrightPicturesAndKeepsItsSideInBetween() {
         var tone = BackdropTone()
         #expect(!tone.isLight)
-        tone.adapt(to: picture(top: 0, bottom: 0.9), in: bottomQuarter)
+        tone.adapt(toBrightness: BackdropTone.brightness(of: picture(top: 0, bottom: 0.9), in: bottomQuarter))
         #expect(tone.isLight)
-        tone.adapt(to: picture(top: 0, bottom: 0.5), in: bottomQuarter)
+        tone.adapt(toBrightness: BackdropTone.brightness(of: picture(top: 0, bottom: 0.5), in: bottomQuarter))
         #expect(tone.isLight)
-        tone.adapt(to: picture(top: 1, bottom: 0.1), in: bottomQuarter)
+        tone.adapt(toBrightness: BackdropTone.brightness(of: picture(top: 1, bottom: 0.1), in: bottomQuarter))
         #expect(!tone.isLight)
-        tone.adapt(to: picture(top: 1, bottom: 0.5), in: bottomQuarter)
+        tone.adapt(toBrightness: BackdropTone.brightness(of: picture(top: 1, bottom: 0.5), in: bottomQuarter))
         #expect(!tone.isLight)
     }
 }

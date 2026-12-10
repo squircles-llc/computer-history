@@ -36,7 +36,8 @@ nonisolated struct ChangeFilter {
     private let menuBarHeight: Int
     /// `largeChangeArea` in pixels of this display.
     private let largeChangePixelCount: Int
-    private var lastKept: KeptImage?
+    /// The last image kept: the display as the newest frame shows it.
+    private(set) var lastKept: KeptImage?
     /// For the latest images that were not kept, oldest first, the pixels in which each
     /// differed from the last kept image. A small change has few pixels, so this is small.
     private var recentChanges: [[ChangedPixel]] = []

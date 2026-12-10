@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 /// Shows and hides the full-screen timeline overlay.
 final class TimelineWindowController: NSObject, NSWindowDelegate {
@@ -50,6 +51,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// Closed for longer than this, the overlay starts over at the present with an empty
     /// search the next time it opens.
     private static let resetDelay: Duration = .seconds(30)
+    /// Marks how long the overlay takes from being asked to open to being on screen
+    /// (Instruments' Points of Interest, or `log stream --signpost`).
+    private let signposter = OSSignposter(subsystem: "Timeline", category: .pointsOfInterest)
 
     init(services: AppServices) {
         self.services = services
@@ -109,13 +113,15 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         // Reopened soon after closing, the overlay is as it was left; later, or when opened
         // by scrolling, it starts over.
         let isResuming = scrubPoints == nil && closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false
+        let opening = signposter.beginInterval("Open", id: signposter.makeSignpostID(), "\(isResuming ? "resuming" : "starting over")")
         Task {
             // The overlay is ordered in only once it shows the moment it opens on: its
             // fade-in is the one change the user sees.
-            await viewController.prepare(resuming: isResuming, scrubbingByPoints: scrubPoints)
+            await viewController.prepare(on: screen?.displayID, resuming: isResuming, scrubbingByPoints: scrubPoints)
             panel.alphaValue = 0
             bringApplicationForward()
             panel.makeKeyAndOrderFront(nil)
+            signposter.endInterval("Open", opening)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
             await NSAnimationContext.runAnimationGroup { context in

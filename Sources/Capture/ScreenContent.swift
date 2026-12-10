@@ -26,9 +26,9 @@ nonisolated enum ScreenContent {
     @MainActor
     private static func screens() -> [Screen] {
         NSScreen.screens.compactMap { screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            guard let displayID = screen.displayID else { return nil }
             let scale = screen.backingScaleFactor
-            return Screen(id: number.uint32Value, scale: scale, menuBarHeight: Int(((screen.frame.maxY - screen.visibleFrame.maxY) * scale).rounded()))
+            return Screen(id: displayID, scale: scale, menuBarHeight: Int(((screen.frame.maxY - screen.visibleFrame.maxY) * scale).rounded()))
         }
     }
 }

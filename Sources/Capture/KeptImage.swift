@@ -39,6 +39,23 @@ nonisolated final class KeptImage: ScreenPixels {
         return try body(UnsafeRawBufferPointer(start: CVPixelBufferGetBaseAddress(pixelBuffer), count: bytesPerRow * height))
     }
 
+    /// Lends the pixels to `body` as an image. The image is this memory, not a copy: it is
+    /// valid only inside `body`, and only while nothing keeps a new image.
+    func withImage<Result>(_ body: (CGImage) throws -> Result) rethrows -> Result? {
+        try withPixels { bytes in
+            guard let base = bytes.baseAddress,
+                  let provider = CGDataProvider(dataInfo: nil, data: base, size: bytes.count, releaseData: { _, _, _ in }),
+                  let space = colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+                  let image = CGImage(
+                      width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow, space: space,
+                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+                  )
+            else { return nil }
+            return try body(image)
+        }
+    }
+
     /// Makes this the same as `image`, which has its shape and differs from it only in `rows`,
     /// by copying those of them that differ.
     func replaceRows(with image: ScreenImage, among rows: some Sequence<Int>) {

@@ -104,6 +104,37 @@ struct ScreenRecorderTests {
         #expect(await recorder.takeImages().isEmpty)
     }
 
+    /// The newest kept image of a display is lent as it is held, without a new image being
+    /// taken, and only while capture runs.
+    @Test func theNewestKeptImageIsLentAsHeld() async throws {
+        let screens = Screens()
+        screens.state.withLock { $0.marks[1] = 1 }
+        let recorder = screens.recorder()
+        try await recorder.start(configuration)
+        // Mark 1 is a black block 10 pixels up from the bottom of a white 400 × 300 image.
+        let first = CGRect(x: 0, y: 10.0 / 300, width: 0.5, height: 10.0 / 300)
+        let second = CGRect(x: 0, y: 20.0 / 300, width: 0.5, height: 10.0 / 300)
+        func brightness() async -> [Double?]? {
+            await recorder.withNewestImage(of: 1) { image in [first, second].map { BackdropTone.brightness(of: image, in: $0) } }
+        }
+        let requests = screens.state.withLock { $0.requestCounts[1] }
+        let lent = try #require(await brightness())
+        #expect(try #require(lent[0]) < 0.05)
+        #expect(try #require(lent[1]) > 0.95)
+        #expect(screens.state.withLock { $0.requestCounts[1] } == requests)
+        #expect(await recorder.withNewestImage(of: 2) { _ in true } == nil)
+
+        // A new image kept replaces it.
+        screens.state.withLock { $0.marks[1] = 2 }
+        await turn(recorder)
+        let kept = try #require(await brightness())
+        #expect(try #require(kept[0]) > 0.95)
+        #expect(try #require(kept[1]) < 0.05)
+
+        await recorder.stop()
+        #expect(await brightness() == nil)
+    }
+
     @Test func displaysThatComeAndGoAreFollowedWhenCaptureStartsAgain() async throws {
         let screens = Screens()
         let recorder = screens.recorder()

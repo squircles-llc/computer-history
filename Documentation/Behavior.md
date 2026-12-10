@@ -27,7 +27,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Overlay and controls
 
-- Glass controls, the search panel and the time picker turn light or dark with the picture behind them. `BackdropTone` averages the brightness of the part of the frame a control covers (light above 0.62, dark below 0.42, side kept in between). Each control decides for itself; a popover takes the side of what it opens from. At "Now" the newest recorded frame stands for the desktop.
+- Glass controls, the search panel and the time picker turn light or dark with the picture behind them. `BackdropTone` averages the brightness of the part of the frame a control covers (light above 0.62, dark below 0.42, side kept in between). Each control decides for itself; a popover takes the side of what it opens from. At "Now" the image capture last kept of the overlay's display stands for the desktop; the newest recorded frame stands for it only while capture holds none (capture off, or just started).
 - The overlay cannot be moved or resized.
 - Escape always closes the overlay, also from the search field, and never beeps.
 - Opened by the scroll gesture, the overlay starts at the present, scrolled back by the gesture. Opened any other way within 30 s of closing, it resumes where it was left; later, it starts over at the present. Scrolling that comes while the overlay opens is not lost.

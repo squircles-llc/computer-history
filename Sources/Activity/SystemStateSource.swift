@@ -58,7 +58,7 @@ nonisolated struct SystemStateSource: StateSource {
                 timeZone: TimeZone.current.identifier
             ))]
             for screen in NSScreen.screens {
-                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                guard let number = screen.displayID,
                       let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue() else { continue }
                 readings.append(StateReading(
                     kind: Self.displayKind, identifier: CFUUIDCreateString(nil, uuid) as String,

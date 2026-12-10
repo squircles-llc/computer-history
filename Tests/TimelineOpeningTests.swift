@@ -77,7 +77,7 @@ import Testing
     /// Opens the overlay and moves it to the white screen 400 seconds ago, as the user would
     /// before closing it.
     private func openAtAnOldMoment(_ overlay: Overlay) async throws {
-        await overlay.controller.prepare(resuming: false)
+        await overlay.controller.prepare(on: nil, resuming: false)
         overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
         let deadline = ContinuousClock.now + .seconds(10)
         while overlay.controller.currentFrame == nil || !overlay.edge.isLight, ContinuousClock.now < deadline {
@@ -97,7 +97,7 @@ import Testing
         let oldPicture = overlay.frameView.image
         overlay.controller.willClose(animated: true)
 
-        await overlay.controller.prepare(resuming: false)
+        await overlay.controller.prepare(on: nil, resuming: false)
         #expect(overlay.controller.currentFrame == nil)
         #expect(overlay.frameView.image == nil || overlay.frameView.image !== oldPicture)
         #expect(overlay.frameView.alphaValue == 0)
@@ -115,7 +115,7 @@ import Testing
         let picture = overlay.frameView.image
         overlay.controller.willClose(animated: true)
 
-        await overlay.controller.prepare(resuming: true)
+        await overlay.controller.prepare(on: nil, resuming: true)
         #expect(overlay.controller.currentFrame?.id == frame?.id)
         #expect(overlay.frameView.image === picture)
         #expect(overlay.frameView.alphaValue == 1)
@@ -129,12 +129,12 @@ import Testing
     @Test func openingByScrollingShowsTheMomentScrolledToFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
-        await overlay.controller.prepare(resuming: false)
+        await overlay.controller.prepare(on: nil, resuming: false)
         #expect(!overlay.edge.isLight)
         overlay.controller.willClose(animated: true)
 
         // 100 seconds back from the present: the white screen of 200 seconds ago.
-        await overlay.controller.prepare(resuming: false, scrubbingByPoints: 100 * Self.pointsPerSecond)
+        await overlay.controller.prepare(on: nil, resuming: false, scrubbingByPoints: 100 * Self.pointsPerSecond)
         let frame = try #require(overlay.controller.currentFrame)
         #expect(abs(frame.date.timeIntervalSinceNow + 200) < 5)
         #expect(overlay.frameView.image != nil)

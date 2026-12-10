@@ -17,10 +17,9 @@ nonisolated struct BackdropTone {
 
     var appearanceName: NSAppearance.Name { isLight ? .aqua : .darkAqua }
 
-    /// Measures the picture in `region` and changes sides if it is clearly the other one.
-    /// - Parameter region: In unit coordinates of the picture, origin at the bottom left.
-    mutating func adapt(to image: CGImage, in region: CGRect) {
-        guard let brightness = Self.brightness(of: image, in: region) else { return }
+    /// Changes sides if the brightness behind, measured with `brightness(of:in:)`, is clearly the other one.
+    mutating func adapt(toBrightness brightness: Double?) {
+        guard let brightness else { return }
         if brightness > Self.lightThreshold {
             isLight = true
         } else if brightness < Self.darkThreshold {
