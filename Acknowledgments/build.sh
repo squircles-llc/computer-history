@@ -13,7 +13,7 @@ if ! command -v cargo-about >/dev/null; then
 fi
 
 # The Rust packages of the word index, listed by cargo-about.
-cd "$SRCROOT/WordIndex"
+cd "$SRCROOT/Packages/WordIndex"
 
 set --
 for architecture in $ARCHS; do

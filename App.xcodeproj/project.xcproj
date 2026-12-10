@@ -9,7 +9,7 @@
   },
   "files": [
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
-    { "kind": "folder", "path": "FluidAudioCohere/Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Packages/FluidAudioCohere/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
     { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
@@ -49,13 +49,13 @@
           "kind": "script",
           "name": "Build Word Index",
           "shell": "/bin/sh",
-          "script": "exec \"$SRCROOT/WordIndex/build.sh\"\n",
+          "script": "exec \"$SRCROOT/Packages/WordIndex/build.sh\"\n",
           "input-paths": [
-            "$(SRCROOT)/WordIndex/build.sh",
-            "$(SRCROOT)/WordIndex/Cargo.toml",
-            "$(SRCROOT)/WordIndex/Cargo.lock",
-            "$(SRCROOT)/WordIndex/rust-toolchain.toml",
-            "$(SRCROOT)/WordIndex/src/lib.rs"
+            "$(SRCROOT)/Packages/WordIndex/build.sh",
+            "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
+            "$(SRCROOT)/Packages/WordIndex/Cargo.lock",
+            "$(SRCROOT)/Packages/WordIndex/rust-toolchain.toml",
+            "$(SRCROOT)/Packages/WordIndex/src/lib.rs"
           ],
           "output-paths": [
             "$(TARGET_TEMP_DIR)/WordIndex/libwordindex.a"
@@ -75,9 +75,9 @@
             "$(SRCROOT)/Acknowledgments/Acknowledgments.jq",
             "$(SRCROOT)/Acknowledgments/copied-sources.sh",
             "$(SRCROOT)/Dependencies.json",
-            "$(SRCROOT)/FluidAudioCohere/LICENSE",
-            "$(SRCROOT)/WordIndex/Cargo.toml",
-            "$(SRCROOT)/WordIndex/Cargo.lock"
+            "$(SRCROOT)/Packages/FluidAudioCohere/LICENSE",
+            "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
+            "$(SRCROOT)/Packages/WordIndex/Cargo.lock"
           ],
           "output-paths": [
             "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.html"

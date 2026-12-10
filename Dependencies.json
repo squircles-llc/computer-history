@@ -3,12 +3,12 @@
     {
       "name": "The word index's Rust packages",
       "ecosystem": "cargo",
-      "directory": "/WordIndex"
+      "directory": "/Packages/WordIndex"
     },
     {
       "name": "The Rust toolchain",
       "ecosystem": "rust-toolchain",
-      "directory": "/WordIndex"
+      "directory": "/Packages/WordIndex"
     },
     {
       "name": "The workflows' actions",
@@ -20,7 +20,7 @@
     {
       "name": "FluidAudio",
       "what": "The Cohere Transcribe pipeline",
-      "folder": "FluidAudioCohere",
+      "folder": "Packages/FluidAudioCohere",
       "repository": "FluidInference/FluidAudio",
       "commit": "4f2da071b5c4d2fd948676163fb55a4a78e5de3c",
       "paths": [

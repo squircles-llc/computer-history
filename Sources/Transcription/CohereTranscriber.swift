@@ -2,11 +2,12 @@ import CoreML
 import Foundation
 
 /// Transcribes speech with Cohere Transcribe 2 Nano, run on the Neural Engine by the
-/// pipeline in `FluidAudioCohere`. The model finds the language by itself, among the fourteen it knows. It
-/// decodes as the model is published, with no penalty on repeated words, and each window
-/// stops at the model's own token budget. The model's word time heads then time each
-/// word: a CTC head aligns the text on the encoder's frames, and a boundary head moves each
-/// word's start and end to the 10 ms frame it prefers, as Cohere's processor does.
+/// pipeline in `Packages/FluidAudioCohere`. The model finds the language by itself, among
+/// the fourteen it knows. It decodes as the model is published, with no penalty on repeated
+/// words, and each window stops at the model's own token budget. The model's word time heads
+/// then time each word: a CTC head aligns the text on the encoder's frames, and a boundary
+/// head moves each word's start and end to the 10 ms frame it prefers, as Cohere's processor
+/// does.
 nonisolated final class CohereTranscriber: Transcriber {
     /// Where the encoder and the decoder run. On the Neural Engine the 8-bit encoder takes
     /// about 30 MB and a small part of the energy that the 16-bit encoder takes on the

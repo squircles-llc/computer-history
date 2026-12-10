@@ -11,7 +11,7 @@ if ! command -v cargo >/dev/null; then
     exit 1
 fi
 
-cd "$SRCROOT/WordIndex"
+cd "$SRCROOT/Packages/WordIndex"
 output="$TARGET_TEMP_DIR/WordIndex"
 export CARGO_TARGET_DIR="$output/target"
 export MACOSX_DEPLOYMENT_TARGET

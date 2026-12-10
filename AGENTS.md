@@ -38,7 +38,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 - Schema changes are new entries appended to `Library.migrations`; never edit an existing entry.
 - Comments explain why, not what. Doc comments on types and non-obvious members.
 - A change that adds a dependency adds its line to `Dependencies.json` in the same change, and one that removes a dependency removes its line: a package with a manifest (and its entry in `.github/dependabot.yml`), source files copied from another project (in a folder of their own, with their licence), or a model the app runs (its upstream and the revision the files were made from). `Documentation/Dependencies.md` says how each kind is recorded and watched.
-- The files in `FluidAudioCohere/` are another project's, under its licence. Change them as little as the task needs, do not restyle them, and say at the top of a file what was changed in it.
+- The files in `Packages/FluidAudioCohere/` are another project's, under its licence. Change them as little as the task needs, do not restyle them, and say at the top of a file what was changed in it.
 
 ## Project format
 

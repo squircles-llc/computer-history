@@ -5,11 +5,11 @@
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    directory: "/WordIndex"
+    directory: "/Packages/WordIndex"
     schedule:
       interval: "weekly"
   - package-ecosystem: "rust-toolchain"
-    directory: "/WordIndex"
+    directory: "/Packages/WordIndex"
     schedule:
       interval: "weekly"
   - package-ecosystem: "github-actions"

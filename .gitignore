@@ -5,4 +5,4 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 Configuration/Local.xcconfig
-WordIndex/target/
+Packages/WordIndex/target/

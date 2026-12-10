@@ -6,7 +6,7 @@ import OSLog
 /// query's words are found without reading every passage that holds one of them.
 ///
 /// The index is a folder beside the database, written by a search engine library
-/// (`WordIndex/` in the repository). It holds no text and is made from the passages: the
+/// (`Packages/WordIndex/` in the repository). It holds no text and is made from the passages: the
 /// database stays the only record. Before each answer the index is brought up to date with
 /// the passages, and a folder that cannot be read, or an engine that reports a failure, is
 /// answered by removing the folder and making the index again. While many passages are

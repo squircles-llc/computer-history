@@ -41,7 +41,7 @@ INFOPLIST_KEY_NSMicrophoneUsageDescription = Audio Capture records and transcrib
 INFOPLIST_FILE = Configuration/Info.plist
 INFOPLIST_KEY_NSHumanReadableCopyright =
 
-// The word index (WordIndex/) is a Rust library that a script phase builds with Cargo.
+// The word index (Packages/WordIndex/) is a Rust library that a script phase builds with Cargo.
 // Cargo reads its toolchain and its packages outside the project folder, which a
 // sandboxed script may not.
 ENABLE_USER_SCRIPT_SANDBOXING = NO
