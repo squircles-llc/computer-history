@@ -4,7 +4,8 @@ import Foundation
 import Testing
 @testable import App
 
-/// Links that name what the library holds, and the search's period.
+/// Agents' access to the library: links that name what it holds, the search's period, the
+/// protocol, the tools, and the socket the app answers on.
 @Suite(.temporaryFolder)
 struct AgentAccessTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -31,6 +32,21 @@ struct AgentAccessTests {
         try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: text)]), forFrame: id)
         return date
+    }
+
+    private func tools(_ library: Library, _ location: LibraryLocation, excluding excluded: Set<String> = []) -> AgentTools {
+        let exclusions = AgentExclusions()
+        exclusions.set(excluded)
+        return AgentTools(
+            library: library, semanticIndex: nil, pictureSearch: nil, imageProvider: FrameImageProvider(location: location),
+            exclusions: exclusions, scheme: "test-links"
+        )
+    }
+
+    /// The JSON of a tool's text answer.
+    private func answer(_ result: [String: JSONValue]) throws -> JSONValue {
+        let text = try #require(result["content"]?.array?.first?["text"]?.string)
+        return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
     // MARK: Links
@@ -150,4 +166,167 @@ struct AgentAccessTests {
         #expect(try await library.search(SearchQuery(period: late)).map(\.id) == [3, 2])
     }
 
+    // MARK: Protocol
+
+    private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {
+        var params = params
+        if let version {
+            params["_meta"] = [
+                "io.modelcontextprotocol/protocolVersion": .string(version),
+                "io.modelcontextprotocol/clientCapabilities": [:],
+            ]
+        }
+        return AgentMessage(id: .number(Double(id)), method: method, params: .object(params))
+    }
+
+    private func reply(_ handler: AgentProtocol, _ message: AgentMessage, in session: AgentSession = AgentSession()) async throws -> JSONValue {
+        let data = try #require(await handler.reply(to: message, in: session))
+        #expect(!data.contains(UInt8(ascii: "\n")))
+        return try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func requestsOfTheStatelessVersionAreAnsweredEachOnItsOwn() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+
+        let discovery = try await reply(handler, request("server/discover"))
+        #expect(discovery["result"]?["supportedVersions"] == ["2026-07-28"])
+        #expect(discovery["result"]?["resultType"] == "complete")
+        #expect(discovery["result"]?["capabilities"]?["tools"] != nil)
+        #expect(discovery["result"]?["_meta"]?["io.modelcontextprotocol/serverInfo"]?["name"]?.string != nil)
+
+        let list = try await reply(handler, request("tools/list", id: 2))
+        #expect(list["id"] == 2)
+        #expect(list["result"]?["tools"]?.array?.compactMap { $0["name"]?.string } == ["search", "timeline", "moment", "moment_image", "apps"])
+        for tool in list["result"]?["tools"]?.array ?? [] { #expect(tool["annotations"]?["readOnlyHint"] == true) }
+
+        let unsupported = try await reply(handler, request("tools/list", params: [:], version: "1900-01-01"))
+        #expect(unsupported["error"]?["code"] == .number(-32022))
+        #expect(unsupported["error"]?["data"]?["supported"] == ["2026-07-28"])
+        #expect(unsupported["error"]?["data"]?["requested"] == "1900-01-01")
+
+        let noCapabilities = AgentMessage(id: 3, method: "tools/list", params: ["_meta": ["io.modelcontextprotocol/protocolVersion": "2026-07-28"]])
+        #expect(try await reply(handler, noCapabilities)["error"]?["code"] == .number(-32602))
+        #expect(try await reply(handler, request("resources/list"))["error"]?["code"] == .number(-32601))
+        #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == .number(-32602))
+        // A notification is not answered.
+        #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession()) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func clientsOfEarlierVersionsOpenWithAHandshake() async throws {
+        let (library, location) = try await makeLibrary()
+        let handler = AgentProtocol(tools: tools(library, location))
+        let session = AgentSession()
+
+        // Without the handshake or a version, a request is refused with what to do.
+        #expect(try await reply(handler, request("tools/list", version: nil), in: session)["error"]?["code"] == .number(-32602))
+
+        let opening = try await reply(handler, request("initialize", params: ["protocolVersion": "2025-06-18"], version: nil), in: session)
+        #expect(opening["result"]?["protocolVersion"] == "2025-06-18")
+        #expect(opening["result"]?["capabilities"]?["tools"] != nil)
+        #expect(opening["result"]?["instructions"]?.string?.contains("test-links://") == true)
+        #expect(opening["result"]?["resultType"] == nil)
+
+        let list = try await reply(handler, request("tools/list", id: 2, version: nil), in: session)
+        #expect(list["result"]?["tools"]?.array?.count == 5)
+        #expect(list["result"]?["resultType"] == nil)
+
+        // A version this server does not know is answered with the newest it does.
+        let other = try await reply(handler, request("initialize", params: ["protocolVersion": "2099-01-01"], version: nil))
+        #expect(other["result"]?["protocolVersion"] == "2025-11-25")
+    }
+
+    // MARK: Tools
+
+    @Test(.timeLimit(.minutes(1))) func toolsAnswerWithLinksAndLeaveExcludedAppsOut() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, app: "editor", title: "Plan", text: "budget for the spring")
+        try await record(2, in: library, minutes: 10, app: "secret", title: "Diary", text: "budget of my own")
+        let tools = tools(library, location, excluding: ["secret"])
+
+        let search = try answer(await tools.call("search", arguments: ["query": "budget"]))
+        let results = try #require(search["results"]?.array)
+        #expect(results.count == 1)
+        #expect(results.first?["bundleID"] == "editor")
+        let passage = try #require(results.first?["passage"]?["link"]?.string)
+        #expect(passage.hasPrefix("test-links://passage/"))
+        #expect(results.first?["passage"]?["text"] == "budget for the spring")
+
+        // Following the passage's link gives its text and its moment.
+        let moment = try answer(await tools.call("moment", arguments: ["link": .string(passage)]))
+        #expect(moment["passage"]?["text"] == "budget for the spring")
+        #expect(moment["screen"]?["app"] == "Editor")
+        #expect(moment["screen"]?["text"]?["passages"]?.array?.first?["text"] == "budget for the spring")
+        #expect(moment["windows"]?.array?.first?["link"]?.string?.hasPrefix("test-links://span/") == true)
+
+        // The excluded app's moment shows nothing of it, and its own link leads nowhere.
+        let hidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
+        #expect(hidden["screen"]?["hidden"] != nil)
+        #expect(hidden["screen"]?["text"] == nil)
+        #expect(hidden["windows"] == [])
+        let app = await tools.call("moment", arguments: ["link": "test-links://app/secret"])
+        #expect(app["isError"] == true)
+        let image = await tools.call("moment_image", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))])
+        #expect(image["isError"] == true)
+
+        let timeline = try answer(await tools.call("timeline", arguments: [
+            "from": .string(LibraryLink.format(start.addingTimeInterval(-60))), "to": .string(LibraryLink.format(start.addingTimeInterval(3600))),
+        ]))
+        #expect(timeline["items"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
+
+        let apps = try answer(await tools.call("apps", arguments: [:]))
+        #expect(apps["apps"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
+        #expect(apps["apps"]?.array?.first?["link"] == "test-links://app/editor")
+
+        // An app not recorded is said to be unknown, so the agent can correct itself.
+        let unknown = await tools.call("search", arguments: ["query": "budget", "apps": ["Nowhere"]])
+        #expect(unknown["isError"] == true)
+    }
+
+    // MARK: Socket
+
+    /// Lines written to the socket are answered on it, and a connection whose agent has
+    /// closed its end is still answered before it ends.
+    @Test(.timeLimit(.minutes(1))) func theSocketAnswersEachLine() async throws {
+        let (library, location) = try await makeLibrary()
+        let path = NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))"
+        let server = AgentServer(protocolHandler: AgentProtocol(tools: tools(library, location)), path: path)
+        server.start()
+        defer { server.stop() }
+        #expect(server.isListening)
+        var status = stat()
+        #expect(stat(path, &status) == 0)
+        #expect(status.st_mode & 0o777 == 0o600)
+
+        let socket = try UnixSocket.connect(to: path)
+        defer { close(socket) }
+        let lines = [
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "not json",
+        ]
+        #expect(UnixSocket.write(Data((lines.joined(separator: "\n") + "\n").utf8), to: socket))
+        shutdown(socket, SHUT_WR)
+        let received = await Task.detached {
+            var data = Data()
+            var bytes = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let count = read(socket, &bytes, bytes.count)
+                guard count > 0 else { break }
+                data.append(contentsOf: bytes[0..<count])
+            }
+            return data
+        }.value
+        let answers = try String(decoding: received, as: UTF8.self).split(separator: "\n").map {
+            try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8))
+        }
+        #expect(answers.count == 3)
+        #expect(answers.first { $0["id"] == 1 }?["result"]?["protocolVersion"] == "2025-11-25")
+        #expect(answers.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
+        #expect(answers.first { $0["id"] == .null }?["error"]?["code"] == .number(-32700))
+
+        server.stop()
+        #expect(stat(path, &status) != 0)
+    }
 }

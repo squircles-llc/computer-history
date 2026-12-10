@@ -69,6 +69,7 @@ final class Preferences {
         static let recordsClipboard = "recordsClipboard"
         static let remindsWhenPaused = "remindsWhenPaused"
         static let openMomentInfoGroups = "openMomentInfoGroups"
+        static let allowsAgents = "allowsAgents"
     }
 
     var isCaptureEnabled: Bool {
@@ -125,6 +126,13 @@ final class Preferences {
     var recordsClipboard: Bool {
         get { defaults.bool(forKey: Key.recordsClipboard) }
         set { set(newValue, for: Key.recordsClipboard) }
+    }
+
+    /// Whether agents on this Mac may read the library through the agent server. Off until
+    /// the user turns it on.
+    var allowsAgents: Bool {
+        get { defaults.bool(forKey: Key.allowsAgents) }
+        set { set(newValue, for: Key.allowsAgents) }
     }
 
     /// Whether a notification says that recording has stayed paused for a while.

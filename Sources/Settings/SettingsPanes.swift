@@ -73,7 +73,39 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         dock.state = services.preferences.showsInDock ? .on : .off
         let reminder = NSButton(checkboxWithTitle: "Remind me after recording has been paused for an hour", target: self, action: #selector(reminderDidChange(_:)))
         reminder.state = services.preferences.remindsWhenPaused ? .on : .off
-        return makeForm([[makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminder]])
+        let agents = NSButton(checkboxWithTitle: AgentServer.allowTitle, target: self, action: #selector(agentsDidChange(_:)))
+        agents.state = services.preferences.allowsAgents ? .on : .off
+        let command = NSTextField(labelWithString: AgentServer.command())
+        command.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        command.isSelectable = true
+        command.lineBreakMode = .byTruncatingMiddle
+        command.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let copy = NSButton(title: "Copy", target: self, action: #selector(copyAgentCommand))
+        copy.controlSize = .small
+        let commandRow = NSStackView(views: [command, copy])
+        commandRow.spacing = 8
+        let agentsStack = NSStackView(views: [
+            agents,
+            makeNote("Agents on this Mac can search and read what Computer History recorded, except apps you excluded. They can’t change anything."),
+            makeNote("To connect an agent, add this command to it as an MCP server:"),
+            commandRow,
+        ])
+        agentsStack.orientation = .vertical
+        agentsStack.alignment = .leading
+        agentsStack.spacing = 6
+        commandRow.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
+        return makeForm([
+            [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminder], [makeLabel("Agents:"), agentsStack],
+        ])
+    }
+
+    @objc private func agentsDidChange(_ sender: NSButton) {
+        services.preferences.allowsAgents = sender.state == .on
+    }
+
+    @objc private func copyAgentCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(AgentServer.command(), forType: .string)
     }
 
     @objc private func reminderDidChange(_ sender: NSButton) {

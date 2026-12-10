@@ -17,6 +17,9 @@ final class AppServices {
     let transcriptionModel: ModelStore
     let permissions: PermissionMonitor
     let siteIcons: SiteIcons
+    /// Answers agents while they are allowed; nothing listens otherwise.
+    let agents: AgentServer
+    let agentExclusions = AgentExclusions()
 
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, permissions: PermissionMonitor = PermissionMonitor()) {
         self.preferences = preferences
@@ -85,6 +88,10 @@ final class AppServices {
                 await capture.setPictureEncoder(nil)
             }
         )
+        agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
+            library: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, imageProvider: imageProvider,
+            exclusions: agentExclusions
+        )))
         transcriptionModel = ModelStore(
             package: TranscriptionModel.package, location: library.location,
             onInstalled: { speechIndexer.setModel($0) }, onDeleted: { speechIndexer.setModel(nil) }

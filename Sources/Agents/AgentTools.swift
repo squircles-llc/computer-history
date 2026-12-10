@@ -1,0 +1,578 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Synchronization
+import UniformTypeIdentifiers
+
+/// The apps the user excluded from recording, as they are now. What the library still holds
+/// of them, from before they were excluded, is not given to agents.
+nonisolated final class AgentExclusions: Sendable {
+    private let bundleIDs = Mutex<Set<String>>([])
+
+    func set(_ bundleIDs: Set<String>) { self.bundleIDs.withLock { $0 = bundleIDs } }
+
+    var current: Set<String> { bundleIDs.withLock { $0 } }
+}
+
+/// The tools an agent may call: each reads the library and none writes to it.
+///
+/// Every answer is JSON in a text block, with times in ISO 8601 in this Mac's time zone and
+/// a link (`LibraryLink`) for each moment, span, passage and app it names, so that an
+/// agent can keep it and come back to it with `moment`. Whatever shows or names an app the
+/// user excluded is left out, wherever it was recorded.
+nonisolated struct AgentTools: Sendable {
+    let library: Library
+    let semanticIndex: SemanticIndex?
+    let pictureSearch: PictureSearch?
+    let imageProvider: FrameImageProvider
+    let exclusions: AgentExclusions
+    let scheme: String
+
+    init(
+        library: Library, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, imageProvider: FrameImageProvider,
+        exclusions: AgentExclusions, scheme: String = LibraryLink.scheme
+    ) {
+        self.library = library
+        self.semanticIndex = semanticIndex
+        self.pictureSearch = pictureSearch
+        self.imageProvider = imageProvider
+        self.exclusions = exclusions
+        self.scheme = scheme
+    }
+
+    /// The most characters of one text an answer holds; the rest is cut and the cut is said.
+    static let textBudget = 20_000
+    /// The most characters of a passage in a list of search results.
+    static let excerptLength = 400
+
+    /// A tool call that cannot be done as asked, with what to change.
+    struct Refusal: Error {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    // MARK: Definitions
+
+    private static let linkOrTime: JSONValue = [
+        "type": "string",
+        "description": "A link from another answer (moment, span, passage, app, site, page or file), or a time in ISO 8601.",
+    ]
+
+    private static let time: JSONValue = [
+        "type": "string",
+        "description": "ISO 8601: a time with its offset or Z, or a date alone for the start of that day on this Mac.",
+    ]
+
+    private static let readOnly: JSONValue = [
+        "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
+    ]
+
+    /// The tools, in the order an agent is likely to use them.
+    static let definitions: [JSONValue] = [
+        [
+            "name": "search",
+            "title": "Search",
+            "description": """
+            Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
+            Each result is a moment, with the passage of text that led to it and a link to that passage. \
+            Give words, apps, a period, or any of these together. Results come best first.
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "query": ["type": "string", "description": "Words, or a description of what was seen."],
+                    "apps": [
+                        "type": "array", "items": ["type": "string"],
+                        "description": "Apps to search in, by name or bundle identifier (see apps).",
+                    ],
+                    "from": time,
+                    "to": time,
+                    "starred": ["type": "boolean", "description": "Only moments the user starred."],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results; 20 when not given."],
+                ],
+                "additionalProperties": false,
+            ],
+            "annotations": readOnly,
+        ],
+        [
+            "name": "timeline",
+            "title": "Timeline",
+            "description": """
+            What happened in a period, in order: which window was in front and when, and when nothing was recorded and why. \
+            Ask for more with include: states (spans of kinds such as screenLocked, audioInputInUse, cameraInUse, noInput), \
+            events (clicks, keys, typed text, copies, apps launched and quit), speech (what was said).
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "from": time,
+                    "to": time,
+                    "include": [
+                        "type": "array",
+                        "items": ["type": "string", "enum": ["windows", "notRecorded", "states", "events", "speech"]],
+                        "description": "What to list; windows and notRecorded when not given.",
+                    ],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 2000, "description": "At most this many items; 500 when not given."],
+                ],
+                "required": ["from", "to"],
+                "additionalProperties": false,
+            ],
+            "annotations": readOnly,
+        ],
+        [
+            "name": "moment",
+            "title": "Moment",
+            "description": """
+            Everything held about one moment: the text read on screen, the windows on screen, the text of the window in front, \
+            what was said, the states that held, and the events and stars within 30 seconds. Give any link or a time. \
+            A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
+            """,
+            "inputSchema": [
+                "type": "object",
+                "properties": ["link": linkOrTime],
+                "required": ["link"],
+                "additionalProperties": false,
+            ],
+            "annotations": readOnly,
+        ],
+        [
+            "name": "moment_image",
+            "title": "Moment Image",
+            "description": "The picture of the screen recorded at a moment, at its size in points, as PNG. Give any link or a time.",
+            "inputSchema": [
+                "type": "object",
+                "properties": ["link": linkOrTime],
+                "required": ["link"],
+                "additionalProperties": false,
+            ],
+            "annotations": readOnly,
+        ],
+        [
+            "name": "apps",
+            "title": "Apps",
+            "description": "The apps recorded in front, most recently used first, with the link and the last moment of each.",
+            "inputSchema": ["type": "object", "additionalProperties": false],
+            "annotations": readOnly,
+        ],
+    ]
+
+    /// What an agent is told about the server before it calls a tool.
+    func instructions() async -> String {
+        let earliest = (try? await library.statistics())?.earliestDate
+        let zone = TimeZone.current
+        return """
+        This server reads what Computer History recorded on this Mac: the screen, the windows in front, the activity log, \
+        and speech. It never changes anything. This Mac's time zone is \(zone.identifier) (\(Self.offset(of: zone))); \
+        every time is ISO 8601. \(earliest.map { "The recordings start at \(Self.format($0))." } ?? "Nothing is recorded yet.") \
+        Answers name moments, spans, passages and apps with links such as \(scheme)://moment/2026-01-31T09:30:00.000Z. \
+        A link stays valid: keep it, give it to moment or moment_image later, or give it to the user, who can open it to see that moment. \
+        Apps the user excluded from recording are left out of every answer.
+        """
+    }
+
+    // MARK: Calls
+
+    /// The result of a call, as the protocol's `CallToolResult`.
+    func call(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
+        do {
+            switch name {
+            case "search": return Self.text(try await search(arguments))
+            case "timeline": return Self.text(try await timeline(arguments))
+            case "moment": return Self.text(try await moment(arguments))
+            case "moment_image": return try await momentImage(arguments)
+            case "apps": return Self.text(try await apps())
+            default: throw Refusal("Unknown tool: \(name)")
+            }
+        } catch let refusal as Refusal {
+            return ["content": [["type": "text", "text": .string(refusal.message)]], "isError": true]
+        } catch {
+            return ["content": [["type": "text", "text": .string("The library could not be read: \(error.localizedDescription)")]], "isError": true]
+        }
+    }
+
+    private static func text(_ value: JSONValue) -> [String: JSONValue] {
+        ["content": [["type": "text", "text": .string(String(decoding: value.encoded(), as: UTF8.self))]], "isError": false]
+    }
+
+    // MARK: search
+
+    func search(_ arguments: [String: JSONValue]) async throws -> JSONValue {
+        let text = arguments["query"]?.string ?? ""
+        let excluded = exclusions.current
+        var query = SearchQuery(text: text, isStarredOnly: arguments["starred"]?.bool ?? false)
+        if let apps = arguments["apps"]?.array, !apps.isEmpty {
+            query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
+            guard !query.bundleIDs.isEmpty else { return ["results": []] }
+        }
+        query.period = try Self.period(arguments)
+        guard !query.isEmpty else { throw Refusal("Give a query, apps, a period (from, to) or starred.") }
+        let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
+        let related: (@Sendable () async -> [RelatedPassage])? = semanticIndex.map { index in { @Sendable in await index.related(to: text) } }
+        let bundleIDs = query.bundleIDs
+        let pictures: (@Sendable () async -> [PictureMatch])? = pictureSearch.map { search in
+            { @Sendable in await search.matches(for: text, in: bundleIDs) }
+        }
+        let found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
+        var kept: [SearchResult] = []
+        for result in found where kept.count < limit {
+            guard !excluded.contains(result.frame.bundleID), try await !showsExcludedApp(at: result.frame.date, excluded) else { continue }
+            kept.append(result)
+        }
+        let hashes = try await library.passageHashes(identifiers: kept.compactMap(\.passageID))
+        let texts = Dictionary(uniqueKeysWithValues: try await library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
+        return ["results": .array(kept.map { result in
+            var item: [String: JSONValue] = [
+                "moment": link(.moment(of: result.date)),
+                "time": .string(Self.format(result.date)),
+                "app": .string(result.frame.appName),
+                "bundleID": .string(result.frame.bundleID),
+                "window": JSONValue(result.frame.windowTitle),
+                "url": JSONValue(result.frame.url),
+            ]
+            if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
+                item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
+            }
+            if result.pictureBox != nil { item["foundBy"] = "picture" }
+            return .object(item)
+        })]
+    }
+
+    /// The bundle identifiers of apps given by name or by identifier.
+    private func bundleIDs(of names: [String]) async throws -> Set<String> {
+        let recorded = try await library.applications()
+        var found = Set<String>()
+        for name in names {
+            let matches = recorded.filter { $0.bundleID == name || $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+            guard !matches.isEmpty else { throw Refusal("No app named \(name) was recorded. The apps tool lists those that were.") }
+            found.formUnion(matches.map(\.bundleID))
+        }
+        return found
+    }
+
+    // MARK: timeline
+
+    func timeline(_ arguments: [String: JSONValue]) async throws -> JSONValue {
+        guard let period = try Self.period(arguments), arguments["from"] != nil, arguments["to"] != nil else {
+            throw Refusal("Give the period as from and to.")
+        }
+        let include = Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"])
+        let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
+        let excluded = exclusions.current
+        var items: [(date: Date, item: JSONValue)] = []
+        for span in try await library.spans(from: period.start, to: period.end) where !Self.names(excluded, span.identifier, span.value) {
+            let isWindow = span.kind == SpanRecord.windowKind
+            let window = isWindow ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
+            let wanted = switch span.kind {
+            case SpanRecord.windowKind: include.contains("windows") && window?.isFront == true
+            case SpanRecord.unavailableKind: include.contains("notRecorded")
+            case SpanRecord.speechKind: include.contains("speech")
+            default: include.contains("states")
+            }
+            guard wanted else { continue }
+            items.append((span.startDate, try await describe(span, window: window)))
+        }
+        if include.contains("events") {
+            for event in try await library.events(from: period.start, to: period.end) where !Self.names(excluded, event.identifier, event.value) {
+                items.append((event.date, Self.describe(event)))
+            }
+        }
+        items.sort { $0.date < $1.date }
+        var answer: [String: JSONValue] = [
+            "from": .string(Self.format(period.start)), "to": .string(Self.format(period.end)),
+            "items": .array(items.prefix(limit).map(\.item)),
+        ]
+        if items.count > limit {
+            answer["truncated"] = .string("\(items.count - limit) more items; ask for a shorter period or a higher limit.")
+        }
+        return .object(answer)
+    }
+
+    // MARK: moment
+
+    func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
+        let link = try Self.link(arguments["link"], scheme: scheme)
+        let excluded = exclusions.current
+        var answer: [String: JSONValue] = [:]
+        // What the link names comes first, then the moment it goes to.
+        switch link {
+        case .moment:
+            break
+        case .span(let uuid):
+            guard let span = try await library.span(uuid: uuid), !Self.names(excluded, span.identifier, span.value) else {
+                throw Refusal("Nothing in the library has this link any more.")
+            }
+            let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
+            answer["span"] = try await describe(span, window: window)
+        case .passage(let hash):
+            guard let passage = try await library.passage(hash: hash) else { throw Refusal("Nothing in the library has this link any more.") }
+            answer["passage"] = [
+                "link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget),
+                "first": JSONValue(passage.firstDate.map(Self.format)), "last": JSONValue(passage.lastDate.map(Self.format)),
+            ]
+        case .app(let bundleID):
+            guard !excluded.contains(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
+        case .site, .page, .file:
+            break
+        }
+        guard let date = try await library.date(of: link) else { throw Refusal("Nothing in the library has this link any more.") }
+        let moment = try await library.moment(at: date)
+        let showsExcluded = moment.windows.contains { excluded.contains($0.value.bundleID) }
+            || moment.frame.map { excluded.contains($0.reference.bundleID) } == true
+        // What a link to anything but a time leads to could be of the excluded app.
+        if showsExcluded, link.kind != "moment" { throw Refusal("Nothing in the library has this link any more.") }
+        // A link to anything but a time leads to a frame's time, which the frame's own link keeps.
+        answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
+        answer["time"] = .string(Self.format(date))
+        if let frame = moment.frame {
+            var shown: [String: JSONValue] = [
+                "moment": self.link(.moment(of: frame.reference.date)),
+                "time": .string(Self.format(frame.reference.date)),
+            ]
+            if showsExcluded {
+                shown["hidden"] = "The screen at this moment showed an app the user excluded from recording."
+            } else {
+                shown["app"] = .string(frame.reference.appName)
+                shown["bundleID"] = .string(frame.reference.bundleID)
+                shown["window"] = JSONValue(frame.reference.windowTitle)
+                shown["url"] = JSONValue(frame.reference.url)
+                switch frame.textState {
+                case .read: shown["text"] = Self.text(of: frame.text)
+                case .notRead, .unfinished: shown["text"] = "Not read yet."
+                case .unreadable: shown["text"] = "Could not be read."
+                }
+            }
+            answer["screen"] = .object(shown)
+        } else {
+            answer["screen"] = "No screen was recorded at or near this moment."
+        }
+        answer["windows"] = .array(try await moment.windows.filter { !excluded.contains($0.value.bundleID) }.asyncMap {
+            try await describe($0.span, window: $0.value)
+        })
+        if let windowText = moment.windowText, !Self.names(excluded, windowText.span.identifier, windowText.span.value) {
+            var text = Self.text(of: windowText.text).object ?? [:]
+            if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
+            answer["windowText"] = .object(text)
+        }
+        let others = moment.spans.filter {
+            $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
+        }
+        answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil) })
+        answer["speech"] = .array(try await moment.speech.asyncMap { speech in
+            var item = try await describe(speech.span, window: nil).object ?? [:]
+            item["text"] = Self.text(of: speech.text)
+            return .object(item)
+        })
+        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map(Self.describe))
+        answer["stars"] = .array(moment.stars.map { .string(Self.format($0)) })
+        return .object(answer)
+    }
+
+    func momentImage(_ arguments: [String: JSONValue]) async throws -> [String: JSONValue] {
+        let link = try Self.link(arguments["link"], scheme: scheme)
+        let excluded = exclusions.current
+        guard let date = try await library.date(of: link), let frame = try await library.frame(at: date) else {
+            throw Refusal("No screen was recorded at or near this moment.")
+        }
+        guard !excluded.contains(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
+            throw Refusal("The screen at this moment showed an app the user excluded from recording.")
+        }
+        let image = try await imageProvider.image(for: frame)
+        guard let png = Self.png(of: image, scale: frame.scale ?? 1) else { throw Refusal("The picture could not be made.") }
+        let caption: JSONValue = [
+            "moment": self.link(.moment(of: frame.date)), "time": .string(Self.format(frame.date)),
+            "app": .string(frame.appName), "window": JSONValue(frame.windowTitle),
+        ]
+        return [
+            "content": [
+                ["type": "image", "data": .string(png.base64EncodedString()), "mimeType": "image/png"],
+                ["type": "text", "text": .string(String(decoding: caption.encoded(), as: UTF8.self))],
+            ],
+            "isError": false,
+        ]
+    }
+
+    // MARK: apps
+
+    func apps() async throws -> JSONValue {
+        let excluded = exclusions.current
+        var apps: [JSONValue] = []
+        for app in try await library.applications() where !app.bundleID.isEmpty && !excluded.contains(app.bundleID) {
+            let last = try await library.date(of: .app(bundleID: app.bundleID))
+            apps.append([
+                "app": .string(app.name), "bundleID": .string(app.bundleID), "link": link(.app(bundleID: app.bundleID)),
+                "last": JSONValue(last.map(Self.format)),
+            ])
+        }
+        return ["apps": .array(apps)]
+    }
+
+    // MARK: Describing records
+
+    private func link(_ link: LibraryLink) -> JSONValue {
+        .string(link.url(scheme: scheme).absoluteString)
+    }
+
+    private func describe(_ span: SpanRecord, window: WindowValue?) async throws -> JSONValue {
+        var item: [String: JSONValue] = [
+            "link": link(.span(span.uuid)), "kind": .string(span.kind),
+            "start": .string(Self.format(span.startDate)), "end": JSONValue(span.endDate.map(Self.format)),
+        ]
+        if span.resolution > 0 { item["within"] = .number(span.resolution) }
+        if let window {
+            item["app"] = .string(window.applicationName)
+            item["bundleID"] = .string(window.bundleID)
+            item["window"] = JSONValue(window.title)
+            item["url"] = JSONValue(window.url)
+            item["document"] = JSONValue(window.document)
+            item["front"] = .bool(window.isFront)
+        } else {
+            item["identifier"] = JSONValue(span.identifier)
+            if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(span.value.utf8)), value != [:] { item["value"] = value }
+        }
+        // An end of null says the span still holds; other empty fields are left out.
+        return .object(item.filter { $0.value != .null || $0.key == "end" })
+    }
+
+    private static func describe(_ event: EventRecord) -> JSONValue {
+        var item: [String: JSONValue] = ["kind": .string(event.kind), "time": .string(format(event.date))]
+        item["identifier"] = JSONValue(event.identifier)
+        if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(event.value.utf8)), value != [:] { item["value"] = value }
+        return .object(item.filter { $0.value != .null })
+    }
+
+    /// A reading's passages, each with its part, cut to the budget all together.
+    private static func text(of reading: TextReading?) -> JSONValue {
+        guard let reading, !reading.passages.isEmpty else { return "No text was found." }
+        var left = textBudget
+        var passages: [JSONValue] = []
+        for passage in reading.passages {
+            guard left > 0 else { break }
+            passages.append(["part": .string(name(of: passage.part)), "text": cut(passage.text, to: left)])
+            left -= passage.text.count
+        }
+        var answer: [String: JSONValue] = ["passages": .array(passages)]
+        if left < 0 { answer["cut"] = .string("The text was cut at \(textBudget) characters.") }
+        return .object(answer)
+    }
+
+    private static func name(of part: TextReading.Part) -> String {
+        switch part {
+        case .title: "title"
+        case .frontWindow: "frontWindow"
+        case .elsewhere: "elsewhere"
+        case .address: "address"
+        case .document: "document"
+        case .speech: "speech"
+        }
+    }
+
+    // MARK: Privacy
+
+    /// Whether a window of an excluded app was on screen at a moment.
+    private func showsExcludedApp(at date: Date, _ excluded: Set<String>) async throws -> Bool {
+        guard !excluded.isEmpty else { return false }
+        return try await library.spans(from: date, to: date, kinds: [SpanRecord.windowKind]).contains {
+            $0.startDate <= date && ($0.endDate ?? .distantFuture) >= date && Self.names(excluded, $0.identifier, $0.value)
+        }
+    }
+
+    /// Whether a span's or an event's identifier or value names an excluded app: as its
+    /// `bundleID`, at any depth, or as its identifier.
+    static func names(_ excluded: Set<String>, _ identifier: String?, _ value: String) -> Bool {
+        guard !excluded.isEmpty else { return false }
+        if let identifier, excluded.contains(identifier) { return true }
+        guard value.contains("bundleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
+        func holds(_ value: JSONValue) -> Bool {
+            switch value {
+            case .object(let object):
+                if let bundleID = object["bundleID"]?.string, excluded.contains(bundleID) { return true }
+                return object.values.contains(where: holds)
+            case .array(let array): return array.contains(where: holds)
+            default: return false
+            }
+        }
+        return holds(json)
+    }
+
+    // MARK: Arguments
+
+    private static func link(_ value: JSONValue?, scheme: String) throws -> LibraryLink {
+        guard let text = value?.string?.trimmingCharacters(in: .whitespaces), !text.isEmpty else {
+            throw Refusal("Give a link from another answer, or a time in ISO 8601.")
+        }
+        if let url = URL(string: text), let link = LibraryLink(url: url, scheme: scheme) { return link }
+        if let date = LibraryLink.date(from: text) { return .moment(date) }
+        throw Refusal("\(text) is neither a link of this library (\(scheme)://…) nor a time in ISO 8601.")
+    }
+
+    private static func period(_ arguments: [String: JSONValue]) throws -> DateInterval? {
+        func date(_ key: String) throws -> Date? {
+            guard let value = arguments[key] else { return nil }
+            guard let text = value.string, let date = LibraryLink.date(from: text) else {
+                throw Refusal("\(key) is not a time in ISO 8601.")
+            }
+            return date
+        }
+        let start = try date("from")
+        let end = try date("to")
+        guard start != nil || end != nil else { return nil }
+        let interval = (start ?? .distantPast, end ?? Date())
+        guard interval.0 <= interval.1 else { throw Refusal("from comes after to.") }
+        return DateInterval(start: interval.0, end: interval.1)
+    }
+
+    private static func integer(_ value: JSONValue?, default defaultValue: Int, in range: ClosedRange<Int>) -> Int {
+        value?.number.map { min(max(Int($0), range.lowerBound), range.upperBound) } ?? defaultValue
+    }
+
+    // MARK: Formats
+
+    /// A time in ISO 8601 in this Mac's time zone, to the millisecond.
+    static func format(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = .current
+        return formatter.string(from: date)
+    }
+
+    private static func offset(of zone: TimeZone) -> String {
+        let seconds = zone.secondsFromGMT()
+        return String(format: "UTC%@%02d:%02d", seconds < 0 ? "-" : "+", abs(seconds) / 3600, abs(seconds) % 3600 / 60)
+    }
+
+    private static func cut(_ text: String, to length: Int) -> JSONValue {
+        text.count <= length ? .string(text) : .string(String(text.prefix(length)) + "…")
+    }
+
+    /// The picture at its size in points, as PNG.
+    static func png(of image: CGImage, scale: Double) -> Data? {
+        let width = max(1, Int((Double(image.width) / max(scale, 1)).rounded()))
+        let height = max(1, Int((Double(image.height) / max(scale, 1)).rounded()))
+        var picture = image
+        if width != image.width || height != image.height {
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let scaled = context.makeImage() else { return nil }
+            picture = scaled
+        }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, picture, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+}
+
+nonisolated extension Sequence {
+    /// The elements mapped in order, one after another.
+    func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> [T] {
+        var results: [T] = []
+        for element in self { results.append(try await transform(element)) }
+        return results
+    }
+}

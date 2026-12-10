@@ -12,6 +12,7 @@ Search UI ──▶ SemanticIndex ──▶ TextEmbedder (Core ML) ──▶ Vec
 State sources ──▶ ActivityRecorder ──▶ Library (spans, events)
 Process tap + microphones ──▶ SoundRecorder ──▶ SoundFileWriter (AAC .m4a) + Library (sounds)
 SpeechIndexer ──▶ Cohere Transcribe (FluidAudio) ──▶ Library (readings, speech spans)
+Agent ──▶ AgentRelay (the app's executable) ──▶ AgentServer (socket) ──▶ AgentTools ──▶ Library + SemanticIndex + PictureSearch
 ```
 
 One process. Capture, encoding and recognition run on background actors at utility priority; the interface runs on the main actor.
@@ -31,6 +32,7 @@ One process. Capture, encoding and recognition run on background actors at utili
 | `Sources/Embedding` | Search by meaning: the embedding model's description, its tokenizer, the model runner, the store of the vectors with the loops that search it, and the index that ties them to the library. |
 | `Sources/Pictures` | Pictures on the screen: the models' description, the finders of pictures and the rules around them, the resizing the models expect, the encoder that runs the models, the indexer that stores a vector for each picture of each frame, the vectors in memory, and the search that compares a query with them. |
 | `Sources/Models` | What a model is on disk and where its files come from, the downloader that fetches, checks and installs a model, the store that says whether a model is on this Mac, and the view that shows it. Shared by every model. |
+| `Sources/Agents` | Agents' access: the relay that the app's executable becomes for an agent, the socket the app answers on, the Model Context Protocol, the tools, and the JSON values they pass. |
 | `Sources/Settings` | Preferences storage and the Settings window. |
 | `Sources/StatusItem` | The menu bar item, its icon and its menu. |
 | `Sources/Permissions` | The permissions the app asks for, the names System Settings gives them, the monitor that notices a change, and the log's source for the missing ones. |
@@ -145,6 +147,16 @@ The database is not encrypted; the disk's FileVault encryption is relied on.
 - `app/<bundle identifier>`, `site/<host>`, `page/<address>`, `file/<path>`: the system's own names. The name is one path segment, percent-encoded.
 
 `Library.date(of:)` gives the moment a link goes to, as search would show it: a moment's own time; a window span's last frame, or a span's end; the last moment a passage was there; the last moment a window of the app, site, page or file was in front. A link to something that is gone goes nowhere; it never goes to something that took its place. The app opens a link by opening the overlay at that moment (`TimelineViewController.Opening.moment`), or by going to it when the overlay is open.
+
+## Agents
+
+An agent reads the library through the Model Context Protocol, while the user allows it (Settings, General; off by default).
+
+- **The relay.** An agent starts a server as a program that speaks JSON-RPC on standard input and output. That program is the app's own executable with the argument `mcp`: `main.swift` sees the argument before anything else and runs `AgentRelay`, which connects to the running app's socket and passes bytes both ways until the agent closes its input; then it waits for the app to answer what was asked. When the app is not open, or does not allow agents, it says so on standard error and exits with status 1. It starts no app of its own and opens no library.
+- **The socket.** `AgentServer` listens on a Unix domain socket while agents are allowed, and removes it when they are not and when the app quits. The socket is `<bundle identifier>.agents` in the user's own folder of the system (`confstr(_CS_DARWIN_USER_DIR)`, `/var/folders/…/0/`), mode 0600; see "Lessons". Each connection is one agent's server process. Lines are read as they come, each request is answered in a task of its own as soon as its answer is ready, and a cancelled request is not answered. A line longer than 4 MB ends the connection.
+- **The protocol.** `AgentProtocol` serves both kinds of client. A request of version 2026-07-28 carries the version and the client's capabilities in `_meta` and is answered on its own, with `resultType` and the server's name in `_meta`; `server/discover` names the versions. A client of an earlier version (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) opens with `initialize`, and the version it settles is kept for its connection. A request with neither is refused with what to do.
+- **The tools.** `AgentTools`: `search` (the app's own `Library.search`, with the same closures for meaning and pictures as the search panel, and apps and a period), `timeline` (the window in front, the stretches not recorded and, when asked, other states, events and speech in a period), `moment` (the whole `MomentRecord` of a link or a time), `moment_image` (the frame at its size in points, as PNG) and `apps`. Every answer is JSON in a text block, times in ISO 8601 in the Mac's time zone, and every moment, span, passage and app in it has its link. A text is cut at 20,000 characters and the cut is said.
+- **What is private.** Agents read; nothing they call writes to the library (the word index brings itself up to date before a search, as it does for the search panel). The apps excluded now are left out of every answer, whenever their windows were recorded: a span or event whose value or identifier names one, a search result whose frame showed one, a moment's picture and text when one was on screen. What the app never stored (paused stretches, excluded windows, the secrets the redactor replaced) cannot be given.
 
 ## Interface
 

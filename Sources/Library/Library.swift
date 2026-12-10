@@ -1376,6 +1376,14 @@ actor Library {
         ) { ($0.integer(0), $0.text(1)) }
     }
 
+    /// The hash of each passage that is still there, by its row.
+    func passageHashes(identifiers: [Int64]) throws -> [Int64: Data] {
+        Dictionary(uniqueKeysWithValues: try database.query(
+            "SELECT passage.id, passage.hash FROM json_each(?) AS asked JOIN passage ON passage.id = asked.value",
+            [Self.jsonArray(identifiers)]
+        ) { ($0.integer(0), $0.data(1)) })
+    }
+
     func passageIdentifiers(after identifier: Int64, limit: Int) throws -> [Int64] {
         try database.query("SELECT id FROM passage WHERE id > ? ORDER BY id LIMIT ?", [identifier, limit]) { $0.integer(0) }
     }

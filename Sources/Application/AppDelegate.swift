@@ -92,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.timelineWindowController.starMoment()
         }
         scrollGestureMonitor.isEnabled = preferences.opensWithScrollGesture
+        services.agentExclusions.set(preferences.excludedBundleIDs)
+        if preferences.allowsAgents { services.agents.start() } else { services.agents.stop() }
         applyRetention()
     }
 
@@ -155,6 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .cancel: return .terminateCancel
             }
         }
+        // Agents are answered no more, and the socket goes with the app.
+        services.agents.stop()
         // The app's windows are closed by the system as it exits; the overlay is closed first,
         // with its popovers, whose windows only the popovers may close.
         timelineWindowController.close(animated: false)
