@@ -253,6 +253,7 @@ final class TimelineViewController: NSViewController {
             setPlayheadOffset(layout.duration)
         }
         await settle()
+        finishChanges()
     }
 
     /// Waits until what the timeline shows is the moment it is at: the frame decoded and
@@ -262,6 +263,22 @@ final class TimelineViewController: NSViewController {
         await frameRequests.finished()
         if layout.gap(containing: playheadOffset) != nil { await pausePictures?.value }
         if isAtNow { await presentAdaptation?.value }
+    }
+
+    /// Lays the closed overlay out as it will appear and puts every change made to it while
+    /// it was closed in its final state. A change can start an animation off screen, ours
+    /// (the frame's fade) or one a system view starts of its own accord at its next layout
+    /// (the search panel's glass cross-fades its contents for 0.6 s when it turns light or
+    /// dark), and that animation would play when the overlay appears. There is nothing on
+    /// screen for it to change from, so it is removed; each layer already holds its final
+    /// state.
+    private func finishChanges() {
+        view.layoutSubtreeIfNeeded()
+        func finish(_ layer: CALayer) {
+            layer.removeAllAnimations()
+            layer.sublayers?.forEach(finish)
+        }
+        if let layer = view.layer { finish(layer) }
     }
 
     override func viewDidAppear() {
@@ -567,16 +584,9 @@ final class TimelineViewController: NSViewController {
         }
     }
 
-    /// Fades the recorded frame in over the live desktop, or back out at "Now". Off screen,
-    /// as while the overlay is prepared to open, the change is made at once: a fade begun
-    /// there would still be running when the overlay appears, and show the picture it
-    /// takes away.
+    /// Fades the recorded frame in over the live desktop, or back out at "Now".
     private func setFrameVisible(_ isVisible: Bool) {
         let alpha: CGFloat = isVisible ? 1 : 0
-        guard view.window?.isVisible == true else {
-            frameView.alphaValue = alpha
-            return
-        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             frameView.animator().alphaValue = alpha

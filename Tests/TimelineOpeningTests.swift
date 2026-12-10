@@ -15,8 +15,18 @@ import Testing
         var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
         var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
 
-        /// Every layer in the overlay with an animation attached, by the class of its view.
+        /// Lays the overlay out and draws it, as its window does on screen. Some views
+        /// change only then: the search panel's glass takes a new tone at its next layout.
+        func draw() {
+            controller.view.layoutSubtreeIfNeeded()
+            controller.view.displayIfNeeded()
+        }
+
+        /// Every layer in the overlay with an animation attached, by the class of its view,
+        /// once the overlay is drawn as ordering its window in does: what is listed would
+        /// still change on screen.
         var animatedLayers: [String] {
+            draw()
             var found: [String] = []
             func visit(_ view: NSView) {
                 if let keys = view.layer?.animationKeys(), !keys.isEmpty {
@@ -75,7 +85,7 @@ import Testing
     }
 
     /// Opens the overlay and moves it to the white screen 400 seconds ago, as the user would
-    /// before closing it.
+    /// before closing it, and draws it there, as it is on screen.
     private func openAtAnOldMoment(_ overlay: Overlay) async throws {
         await overlay.controller.prepare(on: nil, resuming: false)
         overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
@@ -85,6 +95,7 @@ import Testing
         }
         try #require(overlay.controller.currentFrame != nil)
         #expect(overlay.edge.isLight)
+        overlay.draw()
     }
 
     /// Closed on an old moment and opened again after the reset delay, the overlay starts
@@ -131,6 +142,7 @@ import Testing
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, resuming: false)
         #expect(!overlay.edge.isLight)
+        overlay.draw()
         overlay.controller.willClose(animated: true)
 
         // 100 seconds back from the present: the white screen of 200 seconds ago.
