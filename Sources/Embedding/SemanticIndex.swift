@@ -217,7 +217,7 @@ actor SemanticIndex {
         var existing: [Int64] = []
         var last = isComplete ? 0 : compared?.lastIdentifier ?? 0
         while true {
-            let page = try await library.passageIdentifiers(after: last, limit: Self.identifierPageSize)
+            let page = try await library.passageIdentifiers(after: last, upTo: marks.lastIdentifier, limit: Self.identifierPageSize)
             guard let highest = page.last else { break }
             existing += page
             last = highest

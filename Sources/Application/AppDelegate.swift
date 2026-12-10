@@ -187,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await services.audio.stop()
                 await services.activity.shutDown()
                 await services.capture.finishFrameInWork()
+                // What the library gathered is committed: closing it does not wait for the interval.
+                try? await services.library.commit()
             }
             NSApp.reply(toApplicationShouldTerminate: true)
         }

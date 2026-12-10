@@ -144,7 +144,7 @@ actor WordIndex {
                 var added = 0
                 var last = marks.lastIdentifier
                 while true {
-                    let passages = try await library.passages(after: last, limit: Self.batchSize)
+                    let passages = try await library.passages(after: last, upTo: current.lastIdentifier, limit: Self.batchSize)
                     if passages.count == Self.batchSize, progress == nil {
                         progress = Progress(addedCount: added, totalCount: added + (try await library.passageCount(after: last)))
                     }
@@ -153,7 +153,7 @@ actor WordIndex {
                 }
                 lastIdentifier = max(lastIdentifier, last)
             } else {
-                lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library))
+                lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library, upTo: current.lastIdentifier))
             }
             try await run(on: engine) { index in
                 guard word_index_commit(index) == 0 else { throw Failure() }
@@ -167,14 +167,14 @@ actor WordIndex {
 
     /// Compares the identifiers in the index with the library's, removes what the library
     /// no longer has and adds what the index lacks. Returns the highest identifier seen.
-    private func reconcile(_ engine: Engine, with library: Library) async throws -> Int64 {
+    private func reconcile(_ engine: Engine, with library: Library, upTo newest: Int64) async throws -> Int64 {
         let indexed = try await identifiers(in: engine).sorted()
         var place = 0
         var extra: [UInt64] = []
         var missing: [Int64] = []
         var last: Int64 = 0
         while true {
-            let identifiers = try await library.passageIdentifiers(after: last, limit: Self.batchSize * 50)
+            let identifiers = try await library.passageIdentifiers(after: last, upTo: newest, limit: Self.batchSize * 50)
             guard let highest = identifiers.last else { break }
             for identifier in identifiers {
                 while place < indexed.count, indexed[place] < identifier {

@@ -95,6 +95,9 @@ nonisolated struct SQLiteRow {
 nonisolated final class SQLiteDatabase {
     private let handle: OpaquePointer
     private var preparedStatements: [String: OpaquePointer] = [:]
+    /// How many pages the log of writes held after the last commit. A checkpoint that moves
+    /// every page into the database file lets the next commit begin the log anew.
+    private(set) var logPageCount = 0
 
     init(url: URL) throws {
         var handle: OpaquePointer?
@@ -106,11 +109,26 @@ nonisolated final class SQLiteDatabase {
             throw SQLiteError(code: code, message: message)
         }
         self.handle = handle
+        // SQLite tells the size of the log after each commit. Taking this in place of its
+        // own checkpoint at a fixed size leaves the time of a checkpoint to the owner
+        // (`checkpoint()`), who may have other files to bring to the disk with it.
+        sqlite3_wal_hook(handle, { context, _, _, pageCount in
+            Unmanaged<SQLiteDatabase>.fromOpaque(context!).takeUnretainedValue().logPageCount = Int(pageCount)
+            return SQLITE_OK
+        }, Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit {
         for statement in preparedStatements.values { sqlite3_finalize(statement) }
         sqlite3_close(handle)
+    }
+
+    /// How many pages the connection has written out of its cache since it was opened:
+    /// what its commits put into the log of writes.
+    var writtenPageCount: Int {
+        var (current, highest): (Int32, Int32) = (0, 0)
+        sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_WRITE, &current, &highest, 0)
+        return Int(current)
     }
 
     /// Runs one or more statements that take no parameters and return no rows.
@@ -153,6 +171,15 @@ nonisolated final class SQLiteDatabase {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Moves the pages of the log of writes into the database file. The log reaches the disk
+    /// first and the database file after it, so what was committed before the call survives a
+    /// loss of power.
+    func checkpoint() throws {
+        var (logged, moved): (Int32, Int32) = (0, 0)
+        try check(sqlite3_wal_checkpoint_v2(handle, nil, SQLITE_CHECKPOINT_PASSIVE, &logged, &moved))
+        if moved == logged { logPageCount = 0 }
     }
 
     private func prepare(_ sql: String, _ bindings: [(any SQLiteBindable)?]) throws -> OpaquePointer {

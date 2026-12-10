@@ -15,10 +15,29 @@ actor Library {
     /// word index tells that it holds passages that are gone.
     private var passageRemovalCount = 0
     private let logger = Logger(subsystem: "Library", category: "Library")
+    /// How long after its first change a transaction of gathered changes is committed; `nil`
+    /// to leave every commit to the caller of `commit()`.
+    private let commitInterval: Duration?
+    /// Whether a transaction of gathered changes is open.
+    private var isGathering = false
+    private var commitTask: Task<Void, Never>?
+    /// Why the last gathered changes could not be committed, until a change reports it.
+    private var commitFailure: (any Error)?
+
+    /// The longest that a change waits for its commit: what the app loses of the last
+    /// seconds when it stops without notice. Chromium's history database commits at the
+    /// same interval.
+    static let standardCommitInterval: Duration = .seconds(10)
+    /// The log of writes is moved into the database file once it holds this many pages:
+    /// SQLite's own default.
+    private static let checkpointPageCount = 1_000
 
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
-    init(location: LibraryLocation, device: DeviceIdentity = .current) throws {
+    /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
+    ///   commit to the caller of `commit()`.
+    init(location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval) throws {
         self.location = location
+        self.commitInterval = commitInterval
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         database = try SQLiteDatabase(url: location.databaseURL)
         // Before anything is written: a library from a newer build has tables and rows in
@@ -31,8 +50,14 @@ actor Library {
         try database.execute("PRAGMA auto_vacuum = INCREMENTAL")
         // The log of writes keeps the size it reached until it is cut: a VACUUM or a large
         // deletion would leave it as large as the pages it wrote. 512 KB is Android's default.
+        // A change that is undone alone (`change`) needs the pages as they were before it.
+        // SQLite keeps them in a temporary file unless told to keep them in memory, and in a
+        // file they were a third of all the bytes the library wrote.
         try database.execute(
-            "PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 524288; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;"
+            """
+            PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 524288; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
+            PRAGMA temp_store = MEMORY;
+            """
         )
         try Self.migrate(database, from: version, device: device)
         if try database.query("PRAGMA auto_vacuum", map: { $0.integer(0) }) != [2] {
@@ -41,6 +66,14 @@ actor Library {
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
         // A migration may have deleted much.
         try Self.giveBackFreePages(of: database)
+        // What the last run and the migrations left in the log of writes goes into the file.
+        try database.checkpoint()
+    }
+
+    isolated deinit {
+        commitTask?.cancel()
+        // Closing the connection would undo the changes that wait.
+        if isGathering { try? database.run("COMMIT") }
     }
 
     /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
@@ -48,6 +81,13 @@ actor Library {
     /// the few pages that everyday writes free are used again by the next rows.
     private static func giveBackFreePages(of database: SQLiteDatabase) throws {
         try database.execute("PRAGMA incremental_vacuum")
+    }
+
+    /// Gives back the free pages after a change that deleted much, and moves what the change
+    /// wrote out of the log of writes, which it may have filled many times over.
+    private func giveBackFreePages() throws {
+        try Self.giveBackFreePages(of: database)
+        try database.checkpoint()
     }
 
     enum MigrationError: LocalizedError {
@@ -572,6 +612,85 @@ actor Library {
         }
     }
 
+    /// How many pages the library has written to its log of writes since it was opened.
+    func writtenPageCount() -> Int { database.writtenPageCount }
+
+    // MARK: Committing
+
+    /// When a change is committed.
+    private enum Commit {
+        /// With the changes that come within `commitInterval` of the first of them, in one
+        /// transaction: what the recorder writes all the time.
+        case gathered
+        /// Before the call returns, with the changes gathered so far: a change that a file
+        /// outside the database depends on, or that the user made by hand.
+        case atOnce
+    }
+
+    /// Makes one change to the database: all of what `body` writes is kept, or none of it.
+    ///
+    /// Each commit writes every page it changed to the log of writes, whole, and the pages
+    /// the recorder changes are few and the same from one change to the next: the ends of
+    /// the tables and of their indexes. So the changes are gathered into one transaction
+    /// that is committed `commitInterval` after its first change, which writes each of those
+    /// pages once for all of them. The library reads through the same connection and sees
+    /// every change at once, committed or not.
+    private func change<T>(commit: Commit = .gathered, _ body: () throws -> T) throws -> T {
+        // Changes that could not be committed are gone. The next change fails in their
+        // place, so that whoever makes it reports what its own failure would have.
+        if let failure = commitFailure {
+            commitFailure = nil
+            throw failure
+        }
+        if !isGathering {
+            try database.run("BEGIN IMMEDIATE")
+            isGathering = true
+            if let commitInterval {
+                commitTask = Task { [weak self] in
+                    guard (try? await Task.sleep(for: commitInterval)) != nil else { return }
+                    await self?.commitGathered()
+                }
+            }
+        }
+        try database.run("SAVEPOINT change")
+        let result: T
+        do {
+            result = try body()
+            try database.run("RELEASE change")
+        } catch {
+            try? database.run("ROLLBACK TO change")
+            try? database.run("RELEASE change")
+            throw error
+        }
+        if commit == .atOnce { try self.commit() }
+        return result
+    }
+
+    /// Commits the changes gathered so far. After it, nothing the library was given is lost
+    /// when the app stops without notice.
+    func commit() throws {
+        commitTask?.cancel()
+        commitTask = nil
+        guard isGathering else { return }
+        isGathering = false
+        do {
+            try database.run("COMMIT")
+        } catch {
+            try? database.run("ROLLBACK")
+            throw error
+        }
+        if database.logPageCount >= Self.checkpointPageCount { try database.checkpoint() }
+    }
+
+    private func commitGathered() {
+        do {
+            try commit()
+        } catch {
+            logger.error("Could not commit the changes gathered: \(String(describing: error))")
+            commitFailure = error
+        }
+    }
+
     // MARK: Writing
 
     func identifierSeeds() throws -> IdentifierSeeds {
@@ -582,16 +701,20 @@ actor Library {
     }
 
     func insert(_ chunk: ChunkRecord) throws {
-        try database.run(
-            "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, scale) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
-        )
+        // The chunk's file is made next. Its row is committed first, so that a file is never
+        // without the row by which it is found again after the app stopped without notice.
+        try change(commit: .atOnce) {
+            try database.run(
+                "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, scale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
+            )
+        }
     }
 
     /// Marks a chunk as finished and readable. Frame rows beyond what the file actually
     /// holds are dropped, so every remaining frame row is guaranteed to have an image.
     func sealChunk(id: Int64, frameCount: Int, byteCount: Int64) throws {
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.run("DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ?", id, frameCount)
             if frameCount == 0 {
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
@@ -608,10 +731,12 @@ actor Library {
     }
 
     func insert(_ frame: FrameRecord) throws {
-        try database.run(
-            "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
-            frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
-        )
+        try change {
+            try database.run(
+                "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
+                frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
+            )
+        }
     }
 
     /// Gives every window span the reading of its description, and takes the window's title
@@ -647,7 +772,7 @@ actor Library {
     /// Stores a reading, it and each of its passages once, and returns its row.
     @discardableResult
     func store(_ reading: TextReading) throws -> Int64 {
-        try database.transaction { try Self.store(reading, in: database) }
+        try change { try Self.store(reading, in: database) }
     }
 
     private static func store(_ reading: TextReading, in database: SQLiteDatabase) throws -> Int64 {
@@ -696,7 +821,7 @@ actor Library {
     /// Attaches the text recognized in a frame to it, and returns the reading's row.
     @discardableResult
     func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64 {
-        try database.transaction {
+        try change {
             let id = try Self.store(reading, in: database)
             try setReading(id: id, forFrame: frameID)
             return id
@@ -705,14 +830,16 @@ actor Library {
 
     /// Attaches a reading that is stored already to a frame that shows the same text.
     func setReading(id readingID: Int64, forFrame frameID: Int64) throws {
-        try database.run(
-            "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, TextState.read.rawValue, frameID
-        )
+        try change {
+            try database.run(
+                "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, TextState.read.rawValue, frameID
+            )
+        }
     }
 
     /// Notes that a frame was read and had no text, or that reading it was given up.
     func setTextState(_ state: TextState, forFrame frameID: Int64) throws {
-        try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID)
+        try change { try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID) }
     }
 
     /// Viewable frames whose text is still to be read, from one chunk, in the order the chunk
@@ -759,11 +886,11 @@ actor Library {
 
     /// Stars a moment. A star belongs to its time; what it shows is the frame found there.
     func addStar(at date: Date) throws {
-        try database.run("INSERT OR IGNORE INTO star (date) VALUES (?)", date)
+        try change(commit: .atOnce) { try database.run("INSERT OR IGNORE INTO star (date) VALUES (?)", date) }
     }
 
     func removeStars(from start: Date, to end: Date) throws {
-        try database.run("DELETE FROM star WHERE date >= ? AND date <= ?", start, end)
+        try change(commit: .atOnce) { try database.run("DELETE FROM star WHERE date >= ? AND date <= ?", start, end) }
     }
 
     /// The starred moments within a range, in order.
@@ -950,16 +1077,18 @@ actor Library {
     /// Saves how an app looks, replacing what was saved before. Nothing is written when
     /// the app looks as it did, or when it has no recordings to show it for.
     func save(_ appearance: ApplicationAppearance, forApplication bundleID: String) throws {
-        try database.run(
-            """
-            INSERT INTO application (bundleID, icon, red, green, blue)
-            SELECT ?, ?, ?, ?, ?
-            WHERE EXISTS (SELECT 1 FROM span WHERE kind = 'window' AND json_extract(value, '$.bundleID') = ?)
-            ON CONFLICT (bundleID) DO UPDATE SET icon = excluded.icon, red = excluded.red, green = excluded.green, blue = excluded.blue
-            WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green OR blue IS NOT excluded.blue
-            """,
-            bundleID, appearance.icon, appearance.red, appearance.green, appearance.blue, bundleID
-        )
+        try change {
+            try database.run(
+                """
+                INSERT INTO application (bundleID, icon, red, green, blue)
+                SELECT ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM span WHERE kind = 'window' AND json_extract(value, '$.bundleID') = ?)
+                ON CONFLICT (bundleID) DO UPDATE SET icon = excluded.icon, red = excluded.red, green = excluded.green, blue = excluded.blue
+                WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green OR blue IS NOT excluded.blue
+                """,
+                bundleID, appearance.icon, appearance.red, appearance.green, appearance.blue, bundleID
+            )
+        }
     }
 
     /// The site kept for a host; `nil` when it was not asked for its icon yet.
@@ -971,13 +1100,15 @@ actor Library {
 
     /// Keeps what a site gave when it was asked for its icon, in place of what was kept before.
     func save(_ site: SiteRecord) throws {
-        try database.run(
-            """
-            INSERT INTO site (host, icon, checkedDate) VALUES (?, ?, ?)
-            ON CONFLICT (host) DO UPDATE SET icon = excluded.icon, checkedDate = excluded.checkedDate
-            """,
-            site.host, site.icon, site.checkedDate
-        )
+        try change {
+            try database.run(
+                """
+                INSERT INTO site (host, icon, checkedDate) VALUES (?, ?, ?)
+                ON CONFLICT (host) DO UPDATE SET icon = excluded.icon, checkedDate = excluded.checkedDate
+                """,
+                site.host, site.icon, site.checkedDate
+            )
+        }
     }
 
     /// Finds moments by the words of their text, by app, or among the starred ones.
@@ -1495,13 +1626,21 @@ actor Library {
         Int(try database.query("SELECT COUNT(*) FROM passage WHERE id > ?", [identifier]) { $0.integer(0) }.first ?? 0)
     }
 
+    /// How far the passages have come, for a store made from them. The changes gathered are
+    /// committed first, and the store is given the passages up to these marks only
+    /// (`passages(after:upTo:limit:)`): a passage that is lost when the app stops without
+    /// notice gives its identifier to the next one, and a store that held it would take
+    /// its words or its vector for the other's.
     func passageMarks() throws -> WordIndex.Marks {
+        try commit()
         let last = try database.query("SELECT seq FROM sqlite_sequence WHERE name = 'passage'") { $0.integer(0) }.first ?? 0
         return WordIndex.Marks(lastIdentifier: last, removalCount: passageRemovalCount)
     }
 
-    func passages(after identifier: Int64, limit: Int) throws -> [(id: Int64, text: String)] {
-        try database.query("SELECT id, text FROM passage WHERE id > ? ORDER BY id LIMIT ?", [identifier, limit]) { ($0.integer(0), $0.text(1)) }
+    func passages(after identifier: Int64, upTo last: Int64, limit: Int) throws -> [(id: Int64, text: String)] {
+        try database.query("SELECT id, text FROM passage WHERE id > ? AND id <= ? ORDER BY id LIMIT ?", [identifier, last, limit]) {
+            ($0.integer(0), $0.text(1))
+        }
     }
 
     func passages(identifiers: [Int64]) throws -> [(id: Int64, text: String)] {
@@ -1519,8 +1658,8 @@ actor Library {
         ) { ($0.integer(0), $0.data(1)) })
     }
 
-    func passageIdentifiers(after identifier: Int64, limit: Int) throws -> [Int64] {
-        try database.query("SELECT id FROM passage WHERE id > ? ORDER BY id LIMIT ?", [identifier, limit]) { $0.integer(0) }
+    func passageIdentifiers(after identifier: Int64, upTo last: Int64, limit: Int) throws -> [Int64] {
+        try database.query("SELECT id FROM passage WHERE id > ? AND id <= ? ORDER BY id LIMIT ?", [identifier, last, limit]) { $0.integer(0) }
     }
 
     /// Deletes the passages that no reading holds any more.
@@ -1537,12 +1676,12 @@ actor Library {
         let name = provenance.description
         let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
         guard current != name else { return }
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.execute("DELETE FROM picture")
             try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
         }
-        try Self.giveBackFreePages(of: database)
+        try giveBackFreePages()
     }
 
     /// Which of the hashes belong to pictures that are stored.
@@ -1558,7 +1697,7 @@ actor Library {
     /// frame was looked at. A picture given without its vector must be stored already; one
     /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
-        try database.transaction {
+        try change {
             var state = FramePictureState.lookedAt
             try database.run("DELETE FROM framePicture WHERE frameID = ?", frameID)
             for picture in pictures {
@@ -1578,7 +1717,7 @@ actor Library {
     }
 
     func setPictureState(_ state: FramePictureState, forFrame frameID: Int64) throws {
-        try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
+        try change { try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID) }
     }
 
     /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
@@ -1643,7 +1782,7 @@ actor Library {
     /// Stores the row of a sound file that is about to be written, and returns it with the
     /// place of its file.
     func beginSound(at startDate: Date) throws -> SoundRecord {
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.run("INSERT INTO sound (relativePath, startDate) VALUES ('', ?)", startDate)
             let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
             let relativePath = location.soundRelativePath(id: id, startDate: startDate)
@@ -1654,13 +1793,15 @@ actor Library {
 
     /// Notes that a sound file is complete on disk.
     func endSound(id: Int64, at endDate: Date, byteCount: Int64) throws {
-        try database.run("UPDATE sound SET endDate = MAX(?, startDate), byteCount = ? WHERE id = ?", endDate, byteCount, id)
+        try change(commit: .atOnce) {
+            try database.run("UPDATE sound SET endDate = MAX(?, startDate), byteCount = ? WHERE id = ?", endDate, byteCount, id)
+        }
     }
 
     /// Deletes a sound and its file, for one that holds nothing.
     func deleteSound(id: Int64) throws {
         guard let path = try database.query("SELECT relativePath FROM sound WHERE id = ?", [id], map: { $0.text(0) }).first else { return }
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.run("DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", id)
             try database.run("DELETE FROM sound WHERE id = ?", id)
             try deleteOrphanedRows()
@@ -1706,7 +1847,7 @@ actor Library {
 
     /// Notes that a sound was transcribed to its end, or that its file cannot be read.
     func setTextState(_ state: TextState, forSound soundID: Int64) throws {
-        try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID)
+        try change { try database.run("UPDATE sound SET textState = ? WHERE id = ?", state.rawValue, soundID) }
     }
 
     /// Makes the stored speech that which `provenance` writes: every sound waits to be
@@ -1716,7 +1857,7 @@ actor Library {
         let name = provenance.description
         let current = try database.query("SELECT value FROM property WHERE name = 'speechProvenance'") { $0.text(0) }.first
         guard current != name else { return }
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.run("DELETE FROM soundWindow")
             try database.run("UPDATE sound SET textState = ? WHERE textState != ?", TextState.notRead.rawValue, TextState.notRead.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('speechProvenance', ?)", name)
@@ -1734,7 +1875,7 @@ actor Library {
         _ speech: [HeardSpeech], in window: TranscribedWindow, of sound: SoundRecord, deviceID: Int64, provenance: Provenance,
         source: String
     ) throws -> Bool {
-        try database.transaction {
+        try change {
             guard try isCurrent(provenance, forSound: sound.id) else { return false }
             let rate = Double(SoundTrack.sampleRate)
             let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound) / rate)
@@ -1792,7 +1933,7 @@ actor Library {
     /// speech is now from other files or code than `provenance`. Returns whether it was noted.
     @discardableResult
     func finishSpeech(forSound soundID: Int64, provenance: Provenance) throws -> Bool {
-        try database.transaction {
+        try change {
             guard try isCurrent(provenance, forSound: soundID) else { return false }
             try database.run("UPDATE sound SET textState = ? WHERE id = ?", TextState.read.rawValue, soundID)
             return true
@@ -1811,14 +1952,14 @@ actor Library {
     /// The row of a device, made on first use. A device is known by the identifier of its
     /// hardware; its name is a value that changes and is recorded in spans.
     func deviceID(identifier: String, model: String) throws -> Int64 {
-        try database.run("INSERT OR IGNORE INTO device (identifier, model) VALUES (?, ?)", identifier, model)
+        try change { try database.run("INSERT OR IGNORE INTO device (identifier, model) VALUES (?, ?)", identifier, model) }
         return try database.query("SELECT id FROM device WHERE identifier = ?", [identifier]) { $0.integer(0) }.first ?? 0
     }
 
     /// Stores a span and returns its identifier. A span that still holds has no end date.
     @discardableResult
     func insert(_ span: SpanRecord) throws -> Int64 {
-        try database.transaction {
+        try change {
             // A window's description is text like any other: it is stored as a reading,
             // which the span names, so that search finds the window by it.
             let value = span.kind == SpanRecord.windowKind ? try Self.describing(span.value, in: database) : span.value
@@ -1836,26 +1977,32 @@ actor Library {
 
     /// Ends a span. Its resolution becomes the coarser of its start's and its end's.
     func endSpan(id: Int64, at date: Date, resolution: TimeInterval) throws {
-        try database.run(
-            "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
-            date, resolution, id
-        )
+        try change {
+            try database.run(
+                "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
+                date, resolution, id
+            )
+        }
     }
 
     func insert(_ event: EventRecord) throws {
-        try database.run(
-            "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
-            event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
-        )
+        try change {
+            try database.run(
+                "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
+                event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
+            )
+        }
     }
 
     /// Notes that the activity log was writing at `checkpoint`, for `resumeActivity` to
     /// find after a launch.
     func setActivityCheckpoint(_ checkpoint: ActivityCheckpoint) throws {
-        try database.run(
-            "INSERT OR REPLACE INTO property (name, value) VALUES ('activityCheckpoint', ?)",
-            "\(checkpoint.date.timeIntervalSince1970) \(checkpoint.resolution)"
-        )
+        try change {
+            try database.run(
+                "INSERT OR REPLACE INTO property (name, value) VALUES ('activityCheckpoint', ?)",
+                "\(checkpoint.date.timeIntervalSince1970) \(checkpoint.resolution)"
+            )
+        }
     }
 
     func activityCheckpoint() throws -> ActivityCheckpoint? {
@@ -1870,7 +2017,7 @@ actor Library {
     /// the stretch from that checkpoint to `date` is stored as one during which the log
     /// was not available, so that it does not read as a stretch where nothing happened.
     func resumeActivity(at date: Date, deviceID: Int64, source: String) throws {
-        try database.transaction {
+        try change {
             guard let checkpoint = try activityCheckpoint() else {
                 try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ?", deviceID)
                 return
@@ -2113,7 +2260,7 @@ actor Library {
             [cutoff, cutoff]
         ) { ($0.integer(0), $0.text(1)) }
         let sounds = try database.query("SELECT id, relativePath FROM sound WHERE endDate < ?", [cutoff]) { ($0.integer(0), $0.text(1)) }
-        try database.transaction {
+        try change(commit: .atOnce) {
             for (id, _) in chunks {
                 try database.run("DELETE FROM frame WHERE chunkID = ?", id)
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
@@ -2138,7 +2285,7 @@ actor Library {
             )
             try deleteOrphanedRows()
         }
-        try Self.giveBackFreePages(of: database)
+        try giveBackFreePages()
         for (_, relativePath) in sounds {
             try? FileManager.default.removeItem(at: location.soundURL(relativePath: relativePath))
         }
@@ -2172,14 +2319,14 @@ actor Library {
 
     /// Removes rows left without frames after interrupted chunks were trimmed at launch.
     func cleanUpAfterRecovery() throws {
-        try database.transaction { try deleteOrphanedRows() }
-        try Self.giveBackFreePages(of: database)
+        try change(commit: .atOnce) { try deleteOrphanedRows() }
+        try giveBackFreePages()
     }
 
     /// Deletes all recordings. Capture of the screen and of sound and the activity log must
     /// be stopped first.
     func deleteAll() throws {
-        try database.transaction {
+        try change(commit: .atOnce) {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
             for table in ["frame", "reading", "passage", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
@@ -2188,6 +2335,7 @@ actor Library {
         passageRemovalCount += 1
         // Writes the file anew, so that nothing of what was deleted stays in its free pages.
         try database.execute("VACUUM")
+        try database.checkpoint()
         try? FileManager.default.removeItem(at: location.chunksDirectory)
         try? FileManager.default.removeItem(at: location.soundsDirectory)
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
