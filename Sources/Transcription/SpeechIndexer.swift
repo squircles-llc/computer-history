@@ -6,10 +6,9 @@ import OSLog
 ///
 /// It runs apart from capture: sound is recorded whether or not this keeps up, and a sound
 /// waits until it is read. Each track of a sound is cut into the windows the model reads
-/// (`TranscriptionWindows`), and the model writes each one down. Each window has a time
-/// limit, and text that repeats itself in a loop is tried once more with decoding that
-/// avoids loops, then left out. The model is loaded while there is work, and let go of a
-/// while after it is done.
+/// (`TranscriptionWindows`), and the model writes each one down, within a time limit. The
+/// text is kept as the model writes it. The model is loaded while there is work, and let go
+/// of a while after it is done.
 actor SpeechIndexer {
     typealias TranscriberLoader = @Sendable (URL) async throws -> any Transcriber
 
@@ -168,17 +167,8 @@ actor SpeechIndexer {
         for window in TranscriptionWindows.windows(of: samples) {
             let audio = Array(samples[window])
             do {
-                var text = try await TimeLimit.run(windowTimeLimit, on: clock) {
-                    try await transcriber.transcribe(audio, avoidingRepetition: false)
-                }
-                if RepetitionCheck.isLooping(text) {
-                    text = try await TimeLimit.run(windowTimeLimit, on: clock) {
-                        try await transcriber.transcribe(audio, avoidingRepetition: true)
-                    }
-                    if RepetitionCheck.isLooping(text) {
-                        Self.logger.notice("A window of sound gave text that repeats itself; it is left out")
-                        continue
-                    }
+                let text = try await TimeLimit.run(windowTimeLimit, on: clock) {
+                    try await transcriber.transcribe(audio)
                 }
                 if !text.isEmpty { written.append((window, text)) }
             } catch {

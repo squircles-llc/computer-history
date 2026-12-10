@@ -3,13 +3,10 @@ import FluidAudio
 import Foundation
 
 /// Writes down speech with Cohere Transcribe 2 Nano, run on the Neural Engine through
-/// FluidAudio. The model finds the language by itself, among the fourteen it knows.
+/// FluidAudio. The model finds the language by itself, among the fourteen it knows. It
+/// decodes as the model is published: greedy, with no penalty on repeated words, and each
+/// window stops at the model's own token budget.
 nonisolated final class CohereTranscriber: Transcriber {
-    /// What the model's decoder takes, at most, against loops, when asked to avoid them:
-    /// a light penalty on tokens it wrote already, and no three tokens twice in a row. These
-    /// are the values FluidAudio uses for the model's earlier release.
-    private static let repetitionPenalty: Float = 1.1
-    private static let noRepeatNgram = 3
     /// Where the encoder and the decoder run. On the Neural Engine the 8-bit encoder takes
     /// about 30 MB and a small part of the energy that the 16-bit encoder takes on the
     /// graphics processor (about 450 MB there), and writes the same words within a fraction
@@ -29,11 +26,9 @@ nonisolated final class CohereTranscriber: Transcriber {
         )
     }
 
-    func transcribe(_ samples: [Float], avoidingRepetition: Bool) async throws -> String {
+    func transcribe(_ samples: [Float]) async throws -> String {
         let result = try await pipeline.transcribe(
-            audio: samples, models: models, language: nil, transcriptMode: .verbatim,
-            repetitionPenalty: avoidingRepetition ? Self.repetitionPenalty : nil,
-            noRepeatNgram: avoidingRepetition ? Self.noRepeatNgram : nil
+            audio: samples, models: models, language: nil, transcriptMode: .verbatim
         )
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

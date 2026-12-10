@@ -3,7 +3,5 @@
 nonisolated protocol Transcriber: Sendable {
     /// What is said in `samples`, mono at `SoundTrack.sampleRate` and no longer than
     /// `TranscriptionWindows.length`. Empty when nothing is said.
-    /// - Parameter avoidingRepetition: Decode so that the same words cannot follow each
-    ///   other in a loop. For a second try at a stretch whose first text repeated itself.
-    func transcribe(_ samples: [Float], avoidingRepetition: Bool) async throws -> String
+    func transcribe(_ samples: [Float]) async throws -> String
 }

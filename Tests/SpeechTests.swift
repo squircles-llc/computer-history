@@ -96,13 +96,13 @@ import Testing
 
     /// A transcriber that answers from a script, to test the order of the work without models.
     private struct ScriptedTranscriber: Transcriber {
-        let texts: @Sendable (Int, Bool) -> String
-        func transcribe(_ samples: [Float], avoidingRepetition: Bool) async throws -> String {
-            texts(samples.count, avoidingRepetition)
+        let texts: @Sendable (Int) -> String
+        func transcribe(_ samples: [Float]) async throws -> String {
+            texts(samples.count)
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func theIndexerWritesDownSoundsAndLeavesOutLoops() async throws {
+    @Test(.timeLimit(.minutes(1))) func theIndexerWritesDownEachTrackInItsWindows() async throws {
         let (library, location) = try makeLibrary()
         let rate = SoundTrack.sampleRate
         func record(_ seconds: [Bool], track: SoundTrack) async throws {
@@ -117,10 +117,11 @@ import Testing
         // Two loud seconds, a pause and one more: one window, since all of it fits one. The
         // other track holds only zeros, after the file's encoding too, and is not read.
         try await record([true, true, false, true], track: .microphone)
-        // A sound whose text loops, also when decoded against loops: it is left out.
+        // A sound on the other track, whose text is kept as the model writes it, repeats too.
         try await record([false, true], track: .system)
-        let transcriber = ScriptedTranscriber { count, _ in
-            count > rate * 2 ? "Words from the microphone." : String(repeating: "la la la ", count: 30)
+        let loop = String(repeating: "la la la ", count: 30)
+        let transcriber = ScriptedTranscriber { count in
+            count > rate * 2 ? "Words from the microphone." : loop
         }
         let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in transcriber }
         indexer.setModel(location.directory)
@@ -128,11 +129,12 @@ import Testing
 
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
         let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
-        #expect(spans.count == 1)
-        let span = try #require(spans.first)
-        #expect(span.identifier == SoundTrack.microphone.rawValue)
-        #expect(abs(span.startDate.timeIntervalSince(start)) < 0.1)
-        #expect(abs((span.endDate ?? start).timeIntervalSince(start) - 4) < 0.1)
+        #expect(spans.count == 2)
+        for (track, seconds) in [(SoundTrack.microphone, 4.0), (.system, 2.0)] {
+            let span = try #require(spans.first { $0.identifier == track.rawValue })
+            #expect(abs(span.startDate.timeIntervalSince(start)) < 0.1)
+            #expect(abs((span.endDate ?? start).timeIntervalSince(start) - seconds) < 0.1)
+        }
     }
 
     /// Runs the real models over a manifest of test recordings, through the app's own path:

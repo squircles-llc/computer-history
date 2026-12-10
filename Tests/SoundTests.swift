@@ -315,13 +315,6 @@ import Testing
         print("SOUND-COST mode \(mode) sounds \(sounds.count) bytes \(bytes) seconds \(seconds)")
     }
 
-    @Test func loopingTextIsToldFromSpeech() {
-        #expect(!RepetitionCheck.isLooping("The budget for the second quarter is due on Friday, and Sam will send the slides."))
-        #expect(RepetitionCheck.isLooping(String(repeating: "thank you so much ", count: 20)))
-        #expect(!RepetitionCheck.isLooping(""))
-        #expect(!RepetitionCheck.isLooping("我们下周三在会议室讨论第二季度的预算，请大家提前准备好材料。"))
-    }
-
     @Test func aTrackIsCutInItsPauses() {
         // A track that fits one window is one window.
         #expect(TranscriptionWindows.cut([Float](repeating: 0.5, count: 10), length: 10, search: 4, step: 1) == [0..<10])
