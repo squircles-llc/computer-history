@@ -4,12 +4,11 @@ import CryptoKit
 import Foundation
 import OSLog
 
-/// Runs the picture models: finds the pictures on a screen, and turns pictures and query
-/// text into unit vectors of one space.
+/// Runs the picture models for screens: finds the pictures on a screen, and turns them into
+/// unit vectors, in the space where `PictureQueryEncoder` puts the text of queries.
 ///
 /// The models take several hundred megabytes while loaded, so they are loaded on first use
-/// and released after a minute without any. The models for screens and the model for
-/// queries are loaded apart: recording needs only the first, a search only the second.
+/// and released after a minute without any.
 actor PictureEncoder {
     /// A part of a screen ready for the image encoder.
     nonisolated struct Cut: Sendable {
@@ -31,12 +30,6 @@ actor PictureEncoder {
         let outputName: String
     }
 
-    private struct QueryModel {
-        let encoder: MLModel
-        let outputName: String
-        let tokenizer: TextTokenizer
-    }
-
     /// The version of the code that makes the stored pictures of a frame with the models'
     /// files: reading the frame's pixels (`PixelImage`), halving, the finders' input and
     /// output (`Letterbox`, `RawDetector`, `SegmentFinder`, `LayoutFinder`), keeping and
@@ -54,9 +47,7 @@ actor PictureEncoder {
     private var screenModels: ScreenModels?
     /// Whether Core ML's plan puts the whole image encoder on the Neural Engine, asked once.
     private var encoderPlacement: Task<Void, any Error>?
-    private var queryModel: QueryModel?
     private var screenUseCount = 0
-    private var queryUseCount = 0
     private let logger = Logger(subsystem: "Pictures", category: "PictureEncoder")
 
     /// - Parameter directory: The folder of the installed models.
@@ -111,22 +102,6 @@ actor PictureEncoder {
         }
     }
 
-    /// The vector of a search query, to compare with the vectors of pictures.
-    func vector(forQuery text: String) throws -> [Float] {
-        let loaded = try loadQueryModel()
-        // The model was trained on lower-case text. Its tokenizer file does not say so.
-        let tokens = loaded.tokenizer.encode(text.lowercased()).prefix(model.sequenceLength - 1) + [TextTokenizer.endToken]
-        let identifiers = try MLMultiArray(shape: [1, NSNumber(value: model.sequenceLength)], dataType: .int32)
-        identifiers.withUnsafeMutableBufferPointer(ofType: Int32.self) { buffer, _ in
-            buffer.update(repeating: TextTokenizer.paddingToken)
-            for (index, token) in tokens.enumerated() { buffer[index] = token }
-        }
-        // The model takes no mask: it reads its output at the last position, padding included.
-        let output = try loaded.encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: ["input_ids": identifiers]))
-        guard let values = output.featureValue(for: loaded.outputName)?.multiArrayValue else { throw CocoaError(.featureUnsupported) }
-        return Self.unitVector(values)
-    }
-
     /// The pixels as the image encoder takes them: planes of red, green and blue, each
     /// value scaled from 0...255 to -1...1 in 32 bits and rounded to 16.
     private static func encoderInput(_ image: PixelImage) throws -> MLMultiArray {
@@ -147,7 +122,7 @@ actor PictureEncoder {
 
     /// Copies a model's output out of its buffer and makes its length 1: the models end in
     /// that step, but their 16-bit arithmetic leaves the length a little off.
-    private static func unitVector(_ array: MLMultiArray) -> [Float] {
+    nonisolated static func unitVector(_ array: MLMultiArray) -> [Float] {
         var vector = (0..<array.count).map { array[$0].floatValue }
         let length = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
         if length > 0 { vector = vector.map { $0 / length } }
@@ -222,29 +197,5 @@ actor PictureEncoder {
             }
         }
         guard elsewhere.isEmpty else { throw PlacementError(operations: elsewhere) }
-    }
-
-    private func loadQueryModel() throws -> QueryModel {
-        queryUseCount += 1
-        let count = queryUseCount
-        Task {
-            try? await Task.sleep(for: Self.idleInterval)
-            if queryUseCount == count { queryModel = nil }
-        }
-        if let queryModel { return queryModel }
-        // The text encoder is fast and exact on the CPU, loads sooner there, and leaves
-        // the Neural Engine to the work of recording.
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuOnly
-        let encoder = try MLModel(contentsOf: PictureModel.textEncoderURL(in: directory), configuration: configuration)
-        guard let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let loaded = QueryModel(
-            encoder: encoder, outputName: outputName, tokenizer: try TextTokenizer(contentsOf: PictureModel.tokenizerURL(in: directory))
-        )
-        queryModel = loaded
-        logger.info("Loaded the picture model for queries")
-        return loaded
     }
 }

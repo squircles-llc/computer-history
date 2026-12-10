@@ -5,7 +5,12 @@ import OSLog
 /// Runs the embedding model: text in, a unit vector out.
 ///
 /// The model and its tokenizer take a few hundred megabytes while loaded, so they are
-/// loaded on first use and released after a minute without any.
+/// loaded on first use, or ahead of it by `prepare()`, and released after a minute without
+/// any.
+///
+/// Each embedder runs one prediction at a time, on the compute units it was made with. Work
+/// that must not wait behind other work has an embedder of its own: a search's query does not
+/// queue behind the passages being indexed.
 actor TextEmbedder {
     private struct Loaded {
         let model: MLModel
@@ -27,14 +32,23 @@ actor TextEmbedder {
 
     private let directory: URL
     private let functionName: String?
+    private let computeUnits: MLComputeUnits
     private var loaded: Loaded?
     private var useCount = 0
     private let logger = Logger(subsystem: "Embedding", category: "TextEmbedder")
 
-    /// - Parameter directory: The folder of an installed model.
-    init(directory: URL, functionName: String?) {
+    /// - Parameters:
+    ///   - directory: The folder of an installed model.
+    ///   - computeUnits: Where the model runs. The model gives the right vectors on every unit.
+    init(directory: URL, functionName: String?, computeUnits: MLComputeUnits) {
         self.directory = directory
         self.functionName = functionName
+        self.computeUnits = computeUnits
+    }
+
+    /// Loads the model now, so that the next `embed` does not wait for it. Counts as a use.
+    func prepare() throws {
+        _ = try use()
     }
 
     /// The vector of a query. A query longer than the model reads at once is read as far as
@@ -108,7 +122,7 @@ actor TextEmbedder {
     private func load() throws -> Loaded {
         if let loaded { return loaded }
         let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
+        configuration.computeUnits = computeUnits
         if let functionName { configuration.functionName = functionName }
         let model = try MLModel(contentsOf: EmbeddingModel.compiledModelURL(in: directory), configuration: configuration)
         let tokenizer = try TextTokenizer(contentsOf: EmbeddingModel.tokenizerURL(in: directory))

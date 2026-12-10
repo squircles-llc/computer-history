@@ -7,24 +7,40 @@ import OSLog
 /// It works only while the picture models are installed. Without them it finds nothing.
 actor PictureSearch {
     private let library: Library
-    private var encoder: PictureEncoder?
+    private var encoder: PictureQueryEncoder?
     private var index: PictureIndex?
+    private var updating: Task<PictureIndex, any Error>?
     private let logger = Logger(subsystem: "Pictures", category: "PictureSearch")
+    private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
-    init(library: Library, encoder: PictureEncoder? = nil) {
+    init(library: Library, encoder: PictureQueryEncoder? = nil) {
         self.library = library
         self.encoder = encoder
     }
 
     /// Starts using installed models, or stops when `encoder` is `nil`.
-    func setEncoder(_ encoder: PictureEncoder?) {
+    func setEncoder(_ encoder: PictureQueryEncoder?) {
         self.encoder = encoder
         index = nil
+        updating = nil
+    }
+
+    /// Loads the model for queries and the pictures' vectors, so that the first query typed
+    /// waits for neither.
+    func prepare() async {
+        guard let encoder else { return }
+        do {
+            try await encoder.prepare()
+            _ = try await currentIndex(dimension: encoder.model.dimension)
+        } catch {
+            logger.error("Could not prepare picture search: \(error.localizedDescription)")
+        }
     }
 
     /// Forgets the vectors in memory, after the library's were deleted.
     func reset() {
         index = nil
+        updating = nil
     }
 
     /// The pictures most like what `text` describes, best first, each with where it was seen.
@@ -41,6 +57,8 @@ actor PictureSearch {
     ) async throws -> [PictureMatch] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let encoder, !text.isEmpty else { return [] }
+        let signpost = Self.signposter.beginInterval("Pictures")
+        defer { Self.signposter.endInterval("Pictures", signpost) }
         let query: [Float]
         do {
             query = try await encoder.vector(forQuery: text)
@@ -50,16 +68,7 @@ actor PictureSearch {
         }
         let scope = try await scope()
         do {
-            var index = self.index ?? PictureIndex(dimension: encoder.model.dimension)
-            for picture in try await library.pictureVectors(after: index.lastPictureID) {
-                index.append(pictureID: picture.id, vector: picture.vector)
-            }
-            // Fewer pictures in the library than in memory: some were deleted with their frames.
-            if try await library.pictureCount() < index.count {
-                index = PictureIndex(dimension: encoder.model.dimension)
-                for picture in try await library.pictureVectors(after: 0) { index.append(pictureID: picture.id, vector: picture.vector) }
-            }
-            self.index = index
+            let index = try await currentIndex(dimension: encoder.model.dimension)
             let nearest = index.nearest(to: query, limit: limit, among: scope?.pictures)
             let appearances = try await library.appearances(
                 ofPictures: nearest.map(\.pictureID), bundleIDs: scope?.bundleIDs ?? [], period: scope?.period, limit: appearanceLimit
@@ -75,5 +84,29 @@ actor PictureSearch {
             logger.error("Picture search failed: \(error.localizedDescription)")
             return []
         }
+    }
+
+    /// The index with every picture the library holds. Queries that come while it is being
+    /// brought up to date wait for that one update.
+    private func currentIndex(dimension: Int) async throws -> PictureIndex {
+        if let updating { return try await updating.value }
+        let task = Task { try await updatedIndex(dimension: dimension) }
+        updating = task
+        defer { if updating == task { updating = nil } }
+        return try await task.value
+    }
+
+    private func updatedIndex(dimension: Int) async throws -> PictureIndex {
+        var index = self.index ?? PictureIndex(dimension: dimension)
+        for picture in try await library.pictureVectors(after: index.lastPictureID) {
+            index.append(pictureID: picture.id, vector: picture.vector)
+        }
+        // Fewer pictures in the library than in memory: some were deleted with their frames.
+        if try await library.pictureCount() < index.count {
+            index = PictureIndex(dimension: dimension)
+            for picture in try await library.pictureVectors(after: 0) { index.append(pictureID: picture.id, vector: picture.vector) }
+        }
+        self.index = index
+        return index
     }
 }

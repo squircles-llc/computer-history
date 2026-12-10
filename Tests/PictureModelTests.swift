@@ -69,7 +69,7 @@ struct PictureModelTests {
             try await library.setPictures(zip(cuts, vectors).map { FramePicture(hash: $0.hash, vector: PictureIndex.stored($1), box: $0.box) }, forFrame: id)
         }
 
-        let search = PictureSearch(library: library, encoder: encoder)
+        let search = PictureSearch(library: library, encoder: PictureQueryEncoder(model: model, directory: directory))
         let red = try await search.matches(for: "a red screen", limit: 100)
         let blue = try await search.matches(for: "a blue screen", limit: 100)
         #expect(red.first?.appearances.first?.frame.id == 1)

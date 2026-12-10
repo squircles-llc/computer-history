@@ -80,9 +80,8 @@ final class AppServices {
                     logger.error("Could not prepare the pictures for the installed picture models: \(error.localizedDescription)")
                     return
                 }
-                let encoder = PictureEncoder(model: pictures, directory: directory)
-                await pictureSearch.setEncoder(encoder)
-                await capture.setPictureEncoder(encoder)
+                await pictureSearch.setEncoder(PictureQueryEncoder(model: pictures, directory: directory))
+                await capture.setPictureEncoder(PictureEncoder(model: pictures, directory: directory))
             },
             onDeleted: {
                 await pictureSearch.setEncoder(nil)

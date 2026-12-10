@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreML
 import CryptoKit
 import Foundation
 import Testing
@@ -56,11 +57,14 @@ struct SemanticSearchTests {
     }
 
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
-    /// an installed one; the model is too large to keep with the tests.
+    /// an installed one; the model is too large to keep with the tests. Passages and queries
+    /// are embedded on the units the app uses for each: passages where Core ML chooses, queries
+    /// on the processor.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
     func theModelPlacesTextNearQueriesAboutIt() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
-        let embedder = TextEmbedder(directory: directory, functionName: nil)
+        let embedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .all)
+        let queryEmbedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .cpuOnly)
         let passages = [
             "Editor — Recipes\nFeed the sourdough starter twice a day and keep it warm",
             "Terminal — zsh\ngit rebase --interactive origin/main",
@@ -74,8 +78,13 @@ struct SemanticSearchTests {
             try index.append([(Int64(offset + 1), VectorStore.quantized(vectors[0]))])
         }
         for (query, expected) in [("how do I bake bread", 1), ("version control command", 2), ("when does my plane leave", 3)] {
-            let hits = index.nearest(to: try await embedder.embed(query: query), limit: 3)
+            let vector = try await queryEmbedder.embed(query: query)
+            let hits = index.nearest(to: vector, limit: 3)
             #expect(hits.first?.passageID == Int64(expected), "\(query): \(hits)")
+            // The processor gives the vector the other units give.
+            let elsewhere = try await embedder.embed(query: query)
+            let cosine = zip(vector, elsewhere).reduce(0) { $0 + $1.0 * $1.1 }
+            #expect(cosine > 0.999, "\(query): \(cosine)")
         }
         // A passage longer than the model reads at once is read in windows, and what stands
         // at its end is found as well as what stands at its start.
@@ -85,7 +94,7 @@ struct SemanticSearchTests {
         #expect(windows.count > 1)
         let store = try VectorStore(directory: folder.appending(path: "long"), dimension: EmbeddingModel.dimension)
         try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler)[0]))])
-        let plane = store.nearest(to: try await embedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
+        let plane = store.nearest(to: try await queryEmbedder.embed(query: "when does my plane leave Lisbon"), limit: 2)
         #expect(plane.first?.passageID == 9)
     }
 }

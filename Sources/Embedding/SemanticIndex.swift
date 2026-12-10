@@ -17,7 +17,14 @@ actor SemanticIndex {
     private static let identifierPageSize = 100_000
 
     private let library: Library
-    private var embedder: TextEmbedder?
+    /// Makes the vectors of passages, in the background, on the units Core ML chooses: the
+    /// Neural Engine for this model, where many vectors cost the least energy.
+    private var passageEmbedder: TextEmbedder?
+    /// Makes the vector of a search's query, on the processor. On the Neural Engine a query
+    /// waited for whatever other work held it, this app's indexing or other processes'
+    /// models: 0.1 to 0.85 s a query on a busy Mac, against about 65 ms on the processor at
+    /// any load. A query has an embedder of its own, so it never waits for a passage.
+    private var queryEmbedder: TextEmbedder?
     private var store: VectorStore?
     /// The passages that have no vector yet, the newest first.
     private var waiting: [Int64] = []
@@ -28,6 +35,7 @@ actor SemanticIndex {
     private var isVerified = false
     private var isIndexing = false
     private let logger = Logger(subsystem: "Embedding", category: "SemanticIndex")
+    private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
     init(library: Library) {
         self.library = library
@@ -41,7 +49,8 @@ actor SemanticIndex {
         forget()
         store = nil
         guard let installed else {
-            embedder = nil
+            passageEmbedder = nil
+            queryEmbedder = nil
             return
         }
         do {
@@ -49,7 +58,8 @@ actor SemanticIndex {
             let others = (try? FileManager.default.contentsOfDirectory(at: library.location.vectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, dimension: EmbeddingModel.dimension)
-            embedder = TextEmbedder(directory: installed.directory, functionName: model.functionName)
+            passageEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .all)
+            queryEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }
@@ -76,6 +86,15 @@ actor SemanticIndex {
         isVerified = false
     }
 
+    /// Loads the model for queries, so that the first query typed does not wait for it.
+    func prepareForQueries() async {
+        do {
+            try await queryEmbedder?.prepare()
+        } catch {
+            logger.error("Could not load the model for queries: \(error.localizedDescription)")
+        }
+    }
+
     /// The passages closest in meaning to `text`, best first. Nothing is left out by how
     /// close it is: the nearest `limit` are given, and the order says how related each is.
     /// - Parameter among: Gives the passages to rank, or `nil` for all. It is asked once the
@@ -84,10 +103,12 @@ actor SemanticIndex {
         to text: String, limit: Int, among: @Sendable () async throws -> IdentifierSet? = { nil }
     ) async throws -> [RelatedPassage] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let embedder, !text.isEmpty else { return [] }
+        guard let queryEmbedder, !text.isEmpty else { return [] }
+        let signpost = Self.signposter.beginInterval("Meaning")
+        defer { Self.signposter.endInterval("Meaning", signpost) }
         let query: [Float]
         do {
-            query = try await embedder.embed(query: text)
+            query = try await queryEmbedder.embed(query: text)
         } catch {
             logger.error("Semantic search failed: \(error.localizedDescription)")
             return []
@@ -100,7 +121,7 @@ actor SemanticIndex {
     /// compared with the vectors, which the first pass of `indexPending` does; passages
     /// that came after that comparison have none yet.
     func stage() async throws -> IndexingProgress.Stage {
-        guard embedder != nil, store != nil else { return .needsModel }
+        guard passageEmbedder != nil, store != nil else { return .needsModel }
         guard let compared else { return .checking }
         let total = try await library.passageCount(after: 0)
         let newer = try await library.passageCount(after: compared.lastIdentifier)
@@ -110,7 +131,7 @@ actor SemanticIndex {
     /// Makes a vector for each passage that has none, newest first, until none are left,
     /// and removes the vectors of passages that are gone.
     func indexPending() async {
-        guard let embedder, let store, !isIndexing else { return }
+        guard let passageEmbedder, let store, !isIndexing else { return }
         isIndexing = true
         defer { isIndexing = false }
         do {
@@ -121,13 +142,13 @@ actor SemanticIndex {
                 compared = nil
             }
             try await compare(store)
-            while self.embedder === embedder, self.store === store, !waiting.isEmpty {
+            while self.passageEmbedder === passageEmbedder, self.store === store, !waiting.isEmpty {
                 let batch = Array(waiting.prefix(Self.batchSize))
                 // A passage deleted since it was listed is not among those returned.
                 let passages = try await library.passages(identifiers: batch).sorted { $0.id > $1.id }
                 var rows: [(passageID: Int64, vector: Data)] = []
                 for passage in passages {
-                    for vector in try await embedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
+                    for vector in try await passageEmbedder.embed(passage: passage.text) { rows.append((passage.id, VectorStore.quantized(vector))) }
                 }
                 guard self.store === store else { return }
                 try store.append(rows)

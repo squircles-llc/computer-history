@@ -21,7 +21,7 @@ import Testing
         window.close()
     }
 
-    private func makePanel(library: Library, pictureEncoder: PictureEncoder?) throws -> (SearchPanelView, NSWindow) {
+    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?) throws -> (SearchPanelView, NSWindow) {
         let location = library.location
         let index = SemanticIndex(library: library)
         let panel = SearchPanelView(
@@ -317,7 +317,7 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let model = PictureModel.standard
         let modelDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
-        let encoder = PictureEncoder(model: model, directory: modelDirectory)
+        let encoder = PictureQueryEncoder(model: model, directory: modelDirectory)
         try await library.preparePictures(for: try await model.provenance(in: modelDirectory))
         let query = "sailboat"
         let queryVector = try await encoder.vector(forQuery: query)
