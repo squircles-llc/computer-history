@@ -381,6 +381,10 @@ actor Library {
             checkedDate REAL NOT NULL
         ) WITHOUT ROWID;
         """,
+        // A frame is given up on only once reading it from its chunk failed too. The frames
+        // given up on before, many of them only because Vision was not ready yet, get that
+        // reading.
+        "UPDATE frame SET textState = 0 WHERE textState = 2;",
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.

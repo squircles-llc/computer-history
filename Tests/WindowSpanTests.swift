@@ -257,6 +257,27 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
     }
 
+    /// A frame not read in time as it was captured stays not read; one not read in time from
+    /// its chunk is given up on. The models are made ready before the clock starts, so a
+    /// limit far shorter than their loading still gives each frame its try.
+    @Test func framesNotReadInTimeAreReadLaterOnce() async throws {
+        try await TextRecognizer().prepare()
+        let (library, location) = try makeLibrary()
+        let indexer = TextIndexer(library: library, recognitionTimeLimit: .nanoseconds(1))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Slow reading"]), displayID: 1, date: date(0)))
+        await pipeline.seal()
+        await indexer.drain()
+        #expect(try await library.framesAwaitingText(limit: 10).count == 1)
+
+        let later = TextIndexer(library: library, imageProvider: FrameImageProvider(location: location), recognitionTimeLimit: .nanoseconds(1))
+        later.readWaitingFrames(limit: 10)
+        await later.drain()
+        #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+        #expect(try await library.search(SearchQuery(text: "slow")).isEmpty)
+    }
+
     /// Frames that wait are given up without being read, so that what waits cannot hold up
     /// quitting; they stay not read, and are read when asked for again.
     @Test func framesThatWaitCanBeGivenUp() async throws {

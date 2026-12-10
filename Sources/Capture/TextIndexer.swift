@@ -7,7 +7,9 @@ import Synchronization
 /// Recognition is the most expensive step of capture, so it runs at low priority, one frame
 /// at a time. When frames arrive faster than they can be read, new ones are skipped and
 /// stay without text for the time being: the library keeps them as not read, and they are
-/// read later from their chunks, a few at a time, while nothing new is waiting.
+/// read later from their chunks, a few at a time, while nothing new is waiting. So is a
+/// frame whose reading as it was captured failed or took too long. A frame whose reading
+/// from its chunk fails too is given up on.
 actor TextIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -24,9 +26,11 @@ actor TextIndexer {
 
     /// Frames waiting beyond this are skipped rather than queued without bound.
     private static let maximumPendingJobCount = 3
-    /// A frame whose text takes longer than this to read stays without text, so one
-    /// pathological image cannot hold up the frames behind it.
-    private static let maximumRecognitionDuration: Duration = .seconds(10)
+    /// A frame whose text takes longer than this to read is given up on for the time
+    /// being, so that one pathological image or a busy Neural Engine cannot hold up the
+    /// frames behind it. Recognition normally takes a tenth of a second. The time Vision
+    /// takes to get its models ready is not counted: that is done before the first frame.
+    static let recognitionTimeLimit: Duration = .seconds(10)
 
     private let library: Library
     /// Decodes stored frames, for reading the ones that were passed over.
@@ -35,15 +39,19 @@ actor TextIndexer {
     private let pendingJobCount = Atomic<Int>(0)
     /// Raised when the frames that wait are given up: work asked for in an earlier round is not begun.
     private let round = Atomic<Int>(0)
+    private let recognitionTimeLimit: Duration
     private var recognizer = TextRecognizer()
+    /// The recognizer as it was last made ready, with the same languages.
+    private var preparedRecognizer: TextRecognizer?
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
-    init(library: Library, imageProvider: FrameImageProvider? = nil) {
+    init(library: Library, imageProvider: FrameImageProvider? = nil, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit) {
         self.library = library
         self.imageProvider = imageProvider
+        self.recognitionTimeLimit = recognitionTimeLimit
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
         Task(priority: .utility) { [weak self] in
@@ -102,10 +110,7 @@ actor TextIndexer {
         defer { pendingJobCount.subtract(1, ordering: .relaxed) }
         guard round == self.round.load(ordering: .relaxed) else { return }
         do {
-            guard let recognized = try await recognize({ try await $0.recognize(job.pixelBuffer) }) else {
-                try await library.setTextState(.unreadable, forFrame: job.frameID)
-                return
-            }
+            let recognized = try await recognize { try await $0.recognize(job.pixelBuffer) }
             guard !recognized.lines.isEmpty else {
                 try await library.setTextState(.read, forFrame: job.frameID)
                 return
@@ -118,8 +123,8 @@ actor TextIndexer {
                 latestContent[job.displayID] = (id, content)
             }
         } catch {
-            logger.error("Text recognition failed: \(error.localizedDescription)")
-            try? await library.setTextState(.unreadable, forFrame: job.frameID)
+            // The frame stays not read, and is read later from its chunk.
+            logger.notice("Could not read the text of a captured frame now: \(Self.describe(error))")
         }
     }
 
@@ -130,10 +135,7 @@ actor TextIndexer {
             guard pendingJobCount.load(ordering: .relaxed) == 0, round == self.round.load(ordering: .relaxed) else { return }
             do {
                 let image = try await imageProvider.image(for: item.frame)
-                guard let recognized = try await recognize({ try await $0.recognize(image) }) else {
-                    try await library.setTextState(.unreadable, forFrame: item.frame.id)
-                    continue
-                }
+                let recognized = try await recognize { try await $0.recognize(image) }
                 guard !recognized.lines.isEmpty else {
                     try await library.setTextState(.read, forFrame: item.frame.id)
                     continue
@@ -146,28 +148,31 @@ actor TextIndexer {
                     recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
                 )
             } catch {
-                logger.error("Could not read a stored frame: \(error.localizedDescription)")
+                logger.error("Could not read the text of a stored frame, which is given up on: \(Self.describe(error))")
                 try? await library.setTextState(.unreadable, forFrame: item.frame.id)
             }
         }
     }
 
-    /// Recognizes the text of a frame, or returns `nil` when that takes too long.
+    /// Recognizes the text of a frame within the time limit, once the recognizer is ready.
     private func recognize(
         _ work: @escaping @Sendable (TextRecognizer) async throws -> FrameContent
-    ) async throws -> FrameContent? {
-        let recognition = Task(priority: .utility) { [recognizer] in try await work(recognizer) }
-        let timeLimit = Task {
-            try await Task.sleep(for: Self.maximumRecognitionDuration)
-            recognition.cancel()
+    ) async throws -> FrameContent {
+        let recognizer = recognizer
+        if preparedRecognizer != recognizer {
+            do {
+                try await recognizer.prepare()
+                preparedRecognizer = recognizer
+            } catch {
+                // Recognition is tried all the same; it is made ready again before the next.
+                logger.error("Vision could not get text recognition ready: \(error.localizedDescription)")
+            }
         }
-        defer { timeLimit.cancel() }
-        do {
-            return try await recognition.value
-        } catch where recognition.isCancelled {
-            logger.notice("Text recognition exceeded its time limit; the frame stays without text")
-            return nil
-        }
+        return try await TimeLimit.run(recognitionTimeLimit) { try await work(recognizer) }
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        error is TimeLimit.Exceeded ? "it took longer than the time limit" : error.localizedDescription
     }
 }
 

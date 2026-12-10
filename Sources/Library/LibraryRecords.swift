@@ -27,11 +27,13 @@ nonisolated struct FrameRecord: Sendable {
 
 /// What is known about the text of a frame or of a sound.
 nonisolated enum TextState: Int64, Sendable {
-    /// Nobody has read it yet: it waits, or it was passed over while others were read.
+    /// Nobody has read it yet: it waits, it was passed over while others were read, or
+    /// reading it as it was captured failed or took too long.
     case notRead = 0
     /// It was read. It has the text that was found, or none because none was found.
     case read = 1
-    /// Reading was tried and given up: it took too long, or it cannot be decoded.
+    /// Reading was given up: reading a frame from its chunk failed or took too long, or a
+    /// sound could not be written down.
     case unreadable = 2
 }
 
