@@ -9,6 +9,7 @@ nonisolated final class WindowContentSource: StateSource {
     static let kind = "windowContent"
 
     let kinds: Set<String> = [kind]
+    let readsScreen = true
 
     private struct LastRead {
         var pid: pid_t

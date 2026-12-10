@@ -16,6 +16,23 @@ import Testing
         func read() async -> [StateReading] { readings }
     }
 
+    /// A source of what the screen shows, which counts its reads.
+    private final class ScreenSource: StateSource, @unchecked Sendable {
+        let kinds: Set<String> = ["window"]
+        let readsScreen = true
+        var readings: [StateReading] = []
+        private(set) var readCount = 0
+        func read() async -> [StateReading] {
+            readCount += 1
+            return readings
+        }
+    }
+
+    /// Whether the displays sleep, as the test sets it.
+    private final class Displays: @unchecked Sendable {
+        var areAsleep = false
+    }
+
     private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
         let directory = TemporaryFolder.current.appending(path: "ActivityTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
@@ -101,6 +118,41 @@ import Testing
         #expect(pause.value == #"{"reason":"paused"}"# && pause.endDate != nil && pause.resolution == 0)
         // Nothing is recorded during a pause or about an excluded app.
         #expect(try await library.events(from: .distantPast, to: .distantFuture).map(\.identifier) == ["com.example.other"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func nothingOnTheScreenIsReadWhileEveryDisplaySleeps() async throws {
+        let (library, _) = try makeLibrary()
+        let screen = ScreenSource()
+        screen.readings = [StateReading(kind: "window", identifier: "1", value: Value(name: "Safari"))]
+        let other = Source()
+        other.readings = [StateReading(kind: "test", value: Value(name: "AC"))]
+        let displays = Displays()
+        let recorder = ActivityRecorder(library: library, sources: [screen, other], device: device) { displays.areAsleep }
+
+        recorder.start()
+        await recorder.drain()
+        displays.areAsleep = true
+        recorder.refresh(announcing: [SessionStateSource.displaysAsleepKind])
+        await recorder.drain()
+        let readsBeforeSleep = screen.readCount
+        recorder.refresh()
+        // Capture asks for the window in front by reading the source alone.
+        #expect(await recorder.read(screen, at: Date()).isEmpty)
+        #expect(screen.readCount == readsBeforeSleep)
+        displays.areAsleep = false
+        recorder.refresh(announcing: [SessionStateSource.displaysAsleepKind])
+        await recorder.stop()
+        #expect(screen.readCount > readsBeforeSleep)
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        // The window's span ends when the displays sleep and a new one begins when they
+        // wake, both on the announcement; the other source is read throughout.
+        let windows = spans.filter { $0.kind == "window" }.sorted { $0.startDate < $1.startDate }
+        #expect(windows.count == 2)
+        let (before, after) = (try #require(windows.first), try #require(windows.last))
+        #expect(try #require(before.endDate) <= after.startDate)
+        #expect(after.resolution == 0)
+        #expect(spans.filter { $0.kind == "test" }.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func captureThatFailedSaysTheScreenIsNotRecorded() async throws {

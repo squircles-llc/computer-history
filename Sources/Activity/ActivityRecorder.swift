@@ -42,6 +42,7 @@ actor ActivityRecorder {
     private let library: Library
     private let sources: [any StateSource]
     private let device: DeviceIdentity
+    private let displaysAreAsleep: @Sendable () -> Bool
     private let commands: AsyncStream<Command>.Continuation
     private let logger = Logger(subsystem: "Activity", category: "ActivityRecorder")
 
@@ -52,12 +53,20 @@ actor ActivityRecorder {
     private var isPaused = false
     private var excludedBundleIDs: Set<String> = []
     private var lastCheckpoint = Date.distantPast
+    /// Whether every display slept at the last read of the sources.
+    private var isScreenDark = false
     private var pollingTask: Task<Void, Never>?
 
-    init(library: Library, sources: [any StateSource], device: DeviceIdentity = .current) {
+    /// - Parameter displaysAreAsleep: Whether every display sleeps, the test that screen
+    ///   capture also waits on.
+    init(
+        library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
+        displaysAreAsleep: @escaping @Sendable () -> Bool = { SessionStateSource.areDisplaysAsleep }
+    ) {
         self.library = library
         self.sources = sources
         self.device = device
+        self.displaysAreAsleep = displaysAreAsleep
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
         Task(priority: .utility) { [weak self] in
@@ -105,7 +114,8 @@ actor ActivityRecorder {
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with
-    /// the spans that stand for it. Empty while the log is not being written.
+    /// the spans that stand for it. Empty while the log is not being written, and for a
+    /// source of what the screen shows while every display sleeps.
     nonisolated func read(_ source: any StateSource, at date: Date) async -> [RecordedReading] {
         await withCheckedContinuation { commands.yield(.read(source, date: date, $0)) }
     }
@@ -115,7 +125,7 @@ actor ActivityRecorder {
         if case .read(let source, let date, let continuation) = command {
             var recorded: [RecordedReading] = []
             do {
-                if isRunning, !isPaused {
+                if isRunning, !isPaused, !(source.readsScreen && displaysAreAsleep()) {
                     try await record(await source.read(), of: source.kinds, announcedKinds: [], at: date)
                     recorded = spanIDs.filter { source.kinds.contains($0.key.kind) }
                         .map { RecordedReading(reading: $0.key, spanID: $0.value) }
@@ -183,9 +193,18 @@ actor ActivityRecorder {
         guard deviceID != nil else { return }
         var kinds: Set<String> = [SpanRecord.unavailableKind]
         var readings: [StateReading] = []
+        var announcedKinds = announcedKinds
+        // While every display sleeps the screen shows nothing, so nothing on it is read
+        // and the states of what it showed end. When the system announces that the
+        // displays slept or woke, they end or begin again at that very moment.
+        let wasScreenDark = isScreenDark
+        isScreenDark = displaysAreAsleep()
+        if isScreenDark != wasScreenDark, announcedKinds.contains(SessionStateSource.displaysAsleepKind) {
+            announcedKinds.formUnion(sources.filter(\.readsScreen).flatMap(\.kinds))
+        }
         for source in sources {
             kinds.formUnion(source.kinds)
-            if !isPaused { readings += await source.read() }
+            if !isPaused, !(isScreenDark && source.readsScreen) { readings += await source.read() }
         }
         if isPaused {
             readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: "paused"))]

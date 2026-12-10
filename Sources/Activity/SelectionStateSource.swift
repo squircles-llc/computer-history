@@ -11,6 +11,7 @@ nonisolated struct SelectionStateSource: StateSource {
     static let maximumLength = 20_000
 
     let kinds: Set<String> = [kind]
+    let readsScreen = true
 
     struct Value: Codable, Equatable {
         var text: String

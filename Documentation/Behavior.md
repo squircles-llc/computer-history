@@ -102,6 +102,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Excluded apps do not appear in the log.
 - Deleting recordings deletes the log for the same time, and the stars that marked it.
 - Every window on screen is recorded, not only the one in front: its app, title, display and frame.
+- While every display sleeps the screen shows nothing, and nothing on it is read: no windows, no window text, no selection. What was on screen ends when the displays sleep and is read again when they wake.
 - No source needs another source. A source that cannot work leaves the others working.
 - A permission that is missing is recorded as a stretch in which its source was not available.
 
