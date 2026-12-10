@@ -41,6 +41,8 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private let panel: OverlayPanel
     private let viewController: TimelineViewController
     private var isOpening = false
+    /// Scrolling of the open gesture that came after the overlay began to open.
+    private var scrubPointsWhileOpening: CGFloat = 0
     /// The app that was frontmost when the overlay opened, made frontmost again when it closes.
     private var previousApplication: NSRunningApplication?
     /// When the overlay was last closed.
@@ -91,8 +93,13 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             if let scrubPoints { viewController.scrub(byPoints: scrubPoints) }
             return
         }
-        guard !isOpening else { return }
+        guard !isOpening else {
+            // The gesture goes on while the overlay is prepared; none of it is lost.
+            if let scrubPoints { scrubPointsWhileOpening += scrubPoints }
+            return
+        }
         isOpening = true
+        scrubPointsWhileOpening = 0
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let frame = screen?.frame ?? .zero
         // The overlay has exactly one size, its screen's, so no edge can be dragged.
@@ -103,11 +110,13 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         // by scrolling, it starts over.
         let isResuming = scrubPoints == nil && closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false
         Task {
-            await viewController.prepare(resuming: isResuming)
+            // The overlay is ordered in only once it shows the moment it opens on: its
+            // fade-in is the one change the user sees.
+            await viewController.prepare(resuming: isResuming, scrubbingByPoints: scrubPoints)
             panel.alphaValue = 0
             bringApplicationForward()
             panel.makeKeyAndOrderFront(nil)
-            if let scrubPoints { viewController.scrub(byPoints: scrubPoints) }
+            if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
             await NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.15

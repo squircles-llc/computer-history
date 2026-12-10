@@ -30,7 +30,8 @@ What the app is required to do, where the code alone would not tell a requiremen
 - Glass controls, the search panel and the time picker turn light or dark with the picture behind them. `BackdropTone` averages the brightness of the part of the frame a control covers (light above 0.62, dark below 0.42, side kept in between). Each control decides for itself; a popover takes the side of what it opens from. At "Now" the newest recorded frame stands for the desktop.
 - The overlay cannot be moved or resized.
 - Escape always closes the overlay, also from the search field, and never beeps.
-- Opened by the scroll gesture, the overlay starts at the present. Opened any other way within 30 s of closing, it resumes where it was left.
+- Opened by the scroll gesture, the overlay starts at the present, scrolled back by the gesture. Opened any other way within 30 s of closing, it resumes where it was left; later, it starts over at the present. Scrolling that comes while the overlay opens is not lost.
+- The overlay appears already showing the moment it opens on, complete: that moment's picture (none at the present), the timeline at it, the time and the controls matched to the picture behind them. Its fade-in is the only change seen; nothing of the moment it was left on shows first.
 - The zoom control is the leftmost of its group. Clicked, it expands leftward into a glass platter with the slider on the left and the icon on the right; the icon stays in the same place in both states.
 - The overlay has its own "Highlight Text" toggle for selectable text. The text of the picture shown is read for selecting once the picture has settled, once for each picture, and only while the overlay is open; only the reading of text is asked for.
 - The date and time picker is this app's own: a month calendar beside an hour list, with only days and hours that have recordings enabled.

@@ -30,4 +30,25 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
         #expect(done == [1, 10, 1])
     }
+
+    /// `finished()` returns once the latest request's work is done, also when the latest
+    /// came while earlier work ran.
+    @Test func finishedWaitsForTheLatestRequest() async {
+        var done: [Int] = []
+        let requests = LatestRequests<Int> { value in
+            for _ in 0..<5 { await Task.yield() }
+            done.append(value)
+        }
+        await requests.finished()
+        #expect(done.isEmpty)
+        requests.request(1)
+        requests.request(2)
+        await requests.finished()
+        #expect(done == [2])
+        requests.request(3)
+        await Task.yield()
+        requests.request(4)
+        await requests.finished()
+        #expect(done.last == 4)
+    }
 }

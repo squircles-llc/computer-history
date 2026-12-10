@@ -2,7 +2,7 @@ import AppKit
 import VisionKit
 
 /// Shows a recorded frame, lets its text be selected, and highlights search matches.
-final class FrameView: NSView {
+final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let imageLayer = CALayer()
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
@@ -45,6 +45,13 @@ final class FrameView: NSView {
         // No Live Text button in the corner, where it would sit under the timeline controls.
         // The overlay has its own button for what it does (`isSelectableTextHighlighted`).
         textOverlay.isSupplementaryInterfaceHidden = true
+        // The text layer covers the whole view and is told where the picture lies in it
+        // (`contentsRect(for:)`), as it is for an image view that fits its image. Resized
+        // to each picture instead, it shrinks past the parts VisionKit places inside it
+        // and their constraints conflict.
+        textOverlay.frame = bounds
+        textOverlay.autoresizingMask = [.width, .height]
+        textOverlay.delegate = self
         addSubview(textOverlay)
     }
 
@@ -127,8 +134,19 @@ final class FrameView: NSView {
         imageLayer.frame = imageRect
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
-        textOverlay.frame = imageRect
+        textOverlay.setContentsRectNeedsUpdate()
         updateHighlights()
+    }
+
+    /// Where the picture lies in the view, in unit coordinates. The picture is centred, so
+    /// the rectangle is the same whether its origin is at the top or the bottom.
+    func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let rect = imageRect
+        return CGRect(
+            x: rect.minX / bounds.width, y: rect.minY / bounds.height,
+            width: rect.width / bounds.width, height: rect.height / bounds.height
+        )
     }
 
     private func updateHighlights() {

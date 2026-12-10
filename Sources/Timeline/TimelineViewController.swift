@@ -19,6 +19,8 @@ final class TimelineViewController: NSViewController {
     private var hasLoadFailed = false
     /// The pause whose picture `pauseView` holds or is being given.
     private var shownPause: ClosedRange<TimeInterval>?
+    /// The loading of the pictures for `shownPause`.
+    private var pausePictures: Task<Void, Never>?
     private var isAdaptedToPause = false
     private let stripView = TimelineStripView()
     /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
@@ -26,6 +28,8 @@ final class TimelineViewController: NSViewController {
     /// Whether the edge and controls were last matched to the present rather than to a
     /// recorded frame.
     private var isAdaptedToPresent = false
+    /// The latest matching of the edge and controls to the present.
+    private var presentAdaptation: Task<Void, Never>?
     private var edgeTone = BackdropTone()
     private var searchTone = BackdropTone()
     /// The light or dark side each glass control is on.
@@ -199,13 +203,21 @@ final class TimelineViewController: NSViewController {
 
     // MARK: Opening
 
-    /// Loads the timeline up to this moment. Called each time the overlay is about to appear.
-    /// - Parameter isResuming: Whether the overlay comes back as it was left (the moment
-    ///   shown, the search) instead of starting over at the present with an empty search.
-    func prepare(resuming isResuming: Bool) async {
+    /// Loads the timeline up to this moment and puts the overlay at the moment it opens on.
+    /// Called each time the overlay is about to appear. It returns once the overlay shows
+    /// that moment completely, the picture and the controls matched to it, so that it
+    /// appears as it is meant to be and nothing changes in front of the user.
+    /// - Parameters:
+    ///   - isResuming: Whether the overlay comes back as it was left (the moment shown, the
+    ///     search) instead of starting over at the present with an empty search.
+    ///   - scrubPoints: Scrolling back from the present that opened the overlay.
+    func prepare(resuming isResuming: Bool, scrubbingByPoints scrubPoints: CGFloat? = nil) async {
         await services.capture.sealForViewing()
         isAdaptedToPresent = false
         let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
+        // Opening at the present, the newest frame is read for the controls while the
+        // timeline loads.
+        if resumedDate == nil, scrubPoints == nil { adaptToPresent() }
         now = Date()
         if !isResuming {
             loadedStart = now.addingTimeInterval(-Self.loadingInterval)
@@ -215,7 +227,10 @@ final class TimelineViewController: NSViewController {
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
         zoomControl.setExpanded(false, animated: false)
         if !isResuming {
+            // The picture held is of the moment the overlay was left on, which it does not
+            // come back to.
             currentFrame = nil
+            frameView.show(nil)
             frameView.highlights = []
             searchPanel.clear()
             isSearchExpanded = true
@@ -226,7 +241,23 @@ final class TimelineViewController: NSViewController {
         // The keyboard goes to the search field when it is showing, to the timeline otherwise.
         if isSearchExpanded { searchPanel.focus() } else { view.window?.makeFirstResponder(self) }
         frameView.resumeAnalysis()
-        setPlayheadOffset(resumedDate.map { layout.offset(for: $0) } ?? layout.duration, showing: resumedDate == nil ? nil : currentFrame)
+        if let resumedDate {
+            setPlayheadOffset(layout.offset(for: resumedDate), showing: currentFrame)
+        } else if let scrubPoints {
+            setPlayheadOffset(layout.skippingGaps(from: layout.duration, to: layout.duration - TimeInterval(scrubPoints / pointsPerSecond)))
+        } else {
+            setPlayheadOffset(layout.duration)
+        }
+        await settle()
+    }
+
+    /// Waits until what the timeline shows is the moment it is at: the frame decoded and
+    /// shown, the picture of a pause it is in, and at "Now" the controls matched to the
+    /// newest frame.
+    private func settle() async {
+        await frameRequests.finished()
+        if layout.gap(containing: playheadOffset) != nil { await pausePictures?.value }
+        if isAtNow { await presentAdaptation?.value }
     }
 
     override func viewDidAppear() {
@@ -440,7 +471,7 @@ final class TimelineViewController: NSViewController {
         shownPause = pause
         pauseView.show(before: nil, after: nil, duration: pause.upperBound - pause.lowerBound)
         let before = layout.date(at: pause.lowerBound), after = layout.date(at: pause.upperBound)
-        Task {
+        pausePictures = Task {
             func picture(at date: Date) async -> CGImage? {
                 guard let frame = try? await services.library.frame(at: date),
                       let image = try? await services.imageProvider.image(for: frame)
@@ -503,19 +534,28 @@ final class TimelineViewController: NSViewController {
     /// closest picture of it there is.
     private func adaptToPresent() {
         isAdaptedToPresent = true
-        Task {
+        presentAdaptation = Task {
+            // A frame or a pause shown meanwhile has matched the controls to itself.
             guard let frame = try? await services.library.frame(at: Date()),
-                  let image = try? await services.imageProvider.image(for: frame), isAtNow
+                  let image = try? await services.imageProvider.image(for: frame), isAdaptedToPresent, !isAdaptedToPause
             else { return }
             adaptToBackdrop(image)
         }
     }
 
-    /// Fades the recorded frame in over the live desktop, or back out at "Now".
+    /// Fades the recorded frame in over the live desktop, or back out at "Now". Off screen,
+    /// as while the overlay is prepared to open, the change is made at once: a fade begun
+    /// there would still be running when the overlay appears, and show the picture it
+    /// takes away.
     private func setFrameVisible(_ isVisible: Bool) {
+        let alpha: CGFloat = isVisible ? 1 : 0
+        guard view.window?.isVisible == true else {
+            frameView.alphaValue = alpha
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
-            frameView.animator().alphaValue = isVisible ? 1 : 0
+            frameView.animator().alphaValue = alpha
         }
     }
 
@@ -563,7 +603,8 @@ final class TimelineViewController: NSViewController {
         return true
     }
 
-    /// Scrolls the timeline by an amount received before the overlay was key, from the open gesture.
+    /// Scrolls the timeline by an amount of the open gesture that came while the overlay
+    /// was not yet key.
     func scrub(byPoints points: CGFloat) {
         let destination = playheadOffset - TimeInterval(points / pointsPerSecond)
         setPlayheadOffset(layout.skippingGaps(from: playheadOffset, to: destination))

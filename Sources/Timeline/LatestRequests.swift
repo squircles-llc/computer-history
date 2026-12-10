@@ -7,7 +7,8 @@ import Foundation
 @MainActor final class LatestRequests<Request> {
     private let work: (Request) async -> Void
     private var waiting: Request?
-    private var isWorking = false
+    /// Does the work while there is a request; `nil` while there is none.
+    private var worker: Task<Void, Never>?
 
     init(work: @escaping (Request) async -> Void) {
         self.work = work
@@ -15,15 +16,20 @@ import Foundation
 
     func request(_ request: Request) {
         waiting = request
-        guard !isWorking else { return }
-        isWorking = true
-        Task {
+        guard worker == nil else { return }
+        worker = Task {
             while let request = waiting {
                 waiting = nil
                 await work(request)
             }
-            isWorking = false
+            worker = nil
         }
+    }
+
+    /// Returns once the work for the latest request is done, or once nothing is left
+    /// after a request was dropped.
+    func finished() async {
+        while let worker { await worker.value }
     }
 
     /// Drops the request that waits, if any; work that was started is finished.
