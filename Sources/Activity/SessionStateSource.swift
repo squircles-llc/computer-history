@@ -11,7 +11,15 @@ nonisolated final class SessionStateSource: StateSource {
 
     let kinds: Set<String> = [screenLockedKind, displaysAsleepKind, asleepKind]
 
-    static var areDisplaysAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    /// Whether the displays are asleep. They sleep and wake as one, so this asks whether
+    /// every online display is, whichever of them is the main display.
+    static var areDisplaysAsleep: Bool {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return false }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).allSatisfy { CGDisplayIsAsleep($0) != 0 }
+    }
 
     /// Sleep cannot be read while it lasts, so it is kept from the system's announcements.
     private let sleepStart = Mutex<Date?>(nil)

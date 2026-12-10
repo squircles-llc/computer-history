@@ -6,9 +6,10 @@ import OSLog
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
-/// is shared. ScreenCaptureKit's single images do not, but each shows the screen-capture
-/// indicator in the menu bar for a moment, so at one image every capture interval the
-/// indicator blinks and moves the menu bar. The window server shows the indicator for an
+/// is shared, and so does a single ScreenCaptureKit image taken as a sample buffer, for a
+/// few milliseconds. A single image taken as a `CGImage` does not, but each shows the
+/// screen-capture indicator in the menu bar for a moment, so at one image every capture
+/// interval the indicator blinks and moves the menu bar. The window server shows the indicator for an
 /// image it composes too, and keeps it for some seconds after, so it stays on steadily while
 /// capture runs, without the display being treated as shared.
 ///

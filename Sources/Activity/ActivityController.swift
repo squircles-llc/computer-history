@@ -34,8 +34,10 @@ final class ActivityController {
     private let inputMonitor: InputEventMonitor
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
-    /// - Parameter soundStatus: What sound capture records, for the log to keep.
-    init(library: Library, preferences: Preferences, soundStatus: SoundCaptureStatusBox) {
+    /// - Parameters:
+    ///   - soundStatus: What sound capture records, for the log to keep.
+    ///   - captureState: The state of screen capture, for the log to keep.
+    init(library: Library, preferences: Preferences, soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox) {
         self.preferences = preferences
         let windowContent = WindowContentSource { [library] reading in try? await library.store(reading) }
         self.windowContent = windowContent
@@ -43,7 +45,7 @@ final class ActivityController {
             library: library,
             sources: [
                 session, windows, windowContent, PermissionStateSource(), SelectionStateSource(), InputIdleSource(), AudioStateSource(), CameraStateSource(),
-                SystemStateSource(), SoundStateSource(status: soundStatus),
+                SystemStateSource(), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ]
         )
         input = InputEventRecorder(log: recorder) {
@@ -81,6 +83,7 @@ final class ActivityController {
         observe(distributed, Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.inputSourceKind])
         }
+        observe(.default, .captureStateDidChange) { [recorder] _ in recorder.refresh(announcing: [SpanRecord.unavailableKind]) }
         observe(.default, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.displayKind])
         }

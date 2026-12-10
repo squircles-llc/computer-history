@@ -9,7 +9,7 @@ extension Notification.Name {
 
 /// Starts and stops screen capture in response to the user, preferences, and the system.
 final class CaptureController {
-    enum State: Equatable {
+    nonisolated enum State: Equatable, Sendable {
         case paused
         case capturing
         /// Capture is wanted but macOS has not granted screen recording access.
@@ -24,10 +24,12 @@ final class CaptureController {
     private(set) var state: State = .paused {
         didSet {
             guard state != oldValue else { return }
+            stateBox.set(state)
             NotificationCenter.default.post(name: .captureStateDidChange, object: self)
         }
     }
 
+    private let stateBox: CaptureStateBox
     private let preferences: Preferences
     private let pipeline: CapturePipeline
     private let indexer: TextIndexer
@@ -43,11 +45,14 @@ final class CaptureController {
     private static let retryDelay: Duration = .seconds(30)
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
 
-    /// - Parameter frontWindow: Reports the window in front at the time a frame was taken.
+    /// - Parameters:
+    ///   - stateBox: Where the state is kept for the activity log to read.
+    ///   - frontWindow: Reports the window in front at the time a frame was taken.
     init(
-        library: Library, seeds: IdentifierSeeds, preferences: Preferences, imageProvider: FrameImageProvider,
+        library: Library, seeds: IdentifierSeeds, preferences: Preferences, imageProvider: FrameImageProvider, stateBox: CaptureStateBox,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
+        self.stateBox = stateBox
         self.preferences = preferences
         self.library = library
         self.imageProvider = imageProvider
@@ -173,7 +178,8 @@ final class CaptureController {
             return
         }
         // Displays that sleep show nothing and the window server lends no image of them, so
-        // capture waits for them to wake instead of failing and trying again.
+        // while every display sleeps capture waits for them to wake instead of failing and
+        // trying again.
         guard !SessionStateSource.areDisplaysAsleep else {
             await recorder.stop()
             await pipeline.seal()

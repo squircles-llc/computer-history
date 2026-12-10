@@ -103,6 +103,25 @@ import Testing
         #expect(try await library.events(from: .distantPast, to: .distantFuture).map(\.identifier) == ["com.example.other"])
     }
 
+    @Test func captureThatFailedSaysTheScreenIsNotRecorded() async throws {
+        let state = CaptureStateBox()
+        // A pause, a missing permission and sleeping displays are reported by other sources.
+        for quiet in [CaptureController.State.paused, .capturing, .needsPermission, .displaysAsleep] {
+            state.set(quiet)
+            #expect(await CaptureStateSource(state: state).read().isEmpty)
+        }
+        state.set(.failed)
+        let reading = try #require(await CaptureStateSource(state: state).read().first)
+        #expect(reading.kind == SpanRecord.unavailableKind)
+        #expect(reading.identifier == Permission.screenRecording.identifier)
+        #expect(reading.value == #"{"reason":"captureFailed"}"#)
+        let span = SpanRecord(
+            kind: reading.kind, deviceID: 1, startDate: Date(), endDate: nil, resolution: 0, identifier: reading.identifier,
+            value: reading.value, source: "test"
+        )
+        #expect(ActivityController.isUnrecorded(span))
+    }
+
     @Test func theSystemSourcesAnswer() async {
         // Reads the real state of this Mac. What it is cannot be asserted; that every
         // source answers with readings of its own kinds can.

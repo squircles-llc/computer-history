@@ -383,6 +383,7 @@ struct MomentDescription: Equatable {
         case "turnedOff": "Audio Capture was off"
         case "excludedApp": "An excluded app was using a microphone"
         case "noInputDevice": "No microphone"
+        case "captureFailed": "Could not be captured"
         case let reason?: reason
         case nil: "Reason unknown"
         }

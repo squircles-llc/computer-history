@@ -23,7 +23,8 @@ final class AppServices {
         self.library = library
         siteIcons = SiteIcons(library: library)
         let soundStatus = SoundCaptureStatusBox()
-        let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus)
+        let captureState = CaptureStateBox()
+        let activity = ActivityController(library: library, preferences: preferences, soundStatus: soundStatus, captureState: captureState)
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library)
         self.speechIndexer = speechIndexer
@@ -35,7 +36,9 @@ final class AppServices {
         self.imageProvider = imageProvider
         let pictureSearch = PictureSearch(library: library)
         self.pictureSearch = pictureSearch
-        let capture = CaptureController(library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider) {
+        let capture = CaptureController(
+            library: library, seeds: seeds, preferences: preferences, imageProvider: imageProvider, stateBox: captureState
+        ) {
             await activity.frontWindow(at: $0)
         }
         self.capture = capture
