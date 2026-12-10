@@ -135,7 +135,7 @@ import Testing
 
     /// Reads the windows really on screen. What they are depends on the Mac; the reading
     /// must be well formed and have at most one window in front.
-    @Test(.timeLimit(.minutes(1))) func theSystemListsWindows() async throws {
+    @Test(.timeLimit(.minutes(1)), .liveSystem) func theSystemListsWindows() async throws {
         let readings = await WindowStateSource().read()
         let windows = try readings.map { try JSONDecoder().decode(WindowValue.self, from: Data($0.value.utf8)) }
         #expect(windows.filter(\.isFront).count <= 1)

@@ -8,8 +8,8 @@ import Testing
 @Suite(.temporaryFolder)
 @MainActor
 struct AcknowledgmentsTests {
-    @Test func theNoticesNameThePackagesAndCarryTheirTexts() {
-        let text = Acknowledgments.credits().string
+    @Test func theNoticesNameThePackagesAndCarryTheirTexts() throws {
+        let text = try String(contentsOf: Acknowledgments.url(), encoding: .utf8)
         #expect(text.contains("tantivy"))
         #expect(text.contains("Permission is hereby granted, free of charge"))
         #expect(text.contains("Apache License"))
@@ -133,8 +133,11 @@ struct AcknowledgmentsTests {
         #expect(result.error.contains("does not accept"))
     }
 
-    @Test func theNoticesReadInLightAndDarkAppearance() {
+    /// The About panel's credits are the page read as HTML, which AppKit does in the system's
+    /// web processes.
+    @Test(.liveSystem) func theNoticesReadInLightAndDarkAppearance() {
         let credits = Acknowledgments.credits()
+        #expect(credits.string.contains("tantivy"))
         var colors: [NSColor] = []
         credits.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: credits.length)) { value, _, _ in
             colors.append(value as? NSColor ?? .black)

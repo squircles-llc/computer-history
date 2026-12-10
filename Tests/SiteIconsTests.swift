@@ -81,7 +81,7 @@ import Testing
     /// What is asked of a site, seen by a server on this Mac, printed for the record of what
     /// leaves the Mac. LinkPresentation loads the page in WebKit, which also asks for the
     /// touch icons, the preview image and the favicon, and sends back what the site set.
-    @Test(.timeLimit(.minutes(1))) func whatTheSiteIsAskedFor() async throws {
+    @Test(.timeLimit(.minutes(1)), .liveSystem) func whatTheSiteIsAskedFor() async throws {
         let server = try PageServer()
         defer { server.stop() }
         let port = try await server.start()

@@ -174,7 +174,7 @@ import Testing
         #expect(ActivityController.isUnrecorded(span))
     }
 
-    @Test(.timeLimit(.minutes(1))) func theSystemSourcesAnswer() async {
+    @Test(.timeLimit(.minutes(1)), .liveSystem) func theSystemSourcesAnswer() async {
         // Reads the real state of this Mac. What it is cannot be asserted; that every
         // source answers with readings of its own kinds can.
         let sources: [any StateSource] = [
