@@ -40,8 +40,6 @@ import Testing
         var gate = SoundGate()
         // Noise that is loud but steady stays at its own floor.
         for _ in 0..<10 { #expect(gate.decide(second(noise: 0.08)) == .skip) }
-        #expect(SoundGate.isSilent([0, 0.00005, -0.00002]))
-        #expect(!SoundGate.isSilent([0, 0.01]))
     }
 
     @Test func aTimelineKeepsEachSampleAtItsTime() {
@@ -324,10 +322,25 @@ import Testing
         #expect(!RepetitionCheck.isLooping("我们下周三在会议室讨论第二季度的预算，请大家提前准备好材料。"))
     }
 
-    @Test func stretchesAreJoinedWhileTheyFitAWindow() {
-        let merged = SpeechStretches.merge([0..<100, 150..<300, 320..<900, 950..<1000, 1500..<1600], longest: 1000)
-        #expect(merged == [0..<1000, 1500..<1600])
-        #expect(SpeechStretches.merge([0..<1200], longest: 1000) == [0..<1200])
-        #expect(SpeechStretches.merge([], longest: 1000).isEmpty)
+    @Test func aTrackIsCutInItsPauses() {
+        // A track that fits one window is one window.
+        #expect(TranscriptionWindows.cut([Float](repeating: 0.5, count: 10), length: 10, search: 4, step: 1) == [0..<10])
+        #expect(TranscriptionWindows.cut([], length: 10, search: 4, step: 1).isEmpty)
+        // A longer one ends each window at the quietest step of the last `search` before its
+        // longest end, and the windows follow each other without a gap.
+        var samples = [Float](repeating: 0.5, count: 25)
+        samples[7] = 0.01
+        samples[15] = 0.02
+        #expect(TranscriptionWindows.cut(samples, length: 10, search: 4, step: 1) == [0..<7, 7..<15, 15..<25])
+    }
+
+    @Test func onlyDigitalSilenceIsLeftUnread() {
+        var samples = [Float](repeating: 0, count: TranscriptionWindows.length * 2)
+        #expect(TranscriptionWindows.windows(of: samples).isEmpty)
+        // A single quiet sample is not digital silence: the window that holds it is read.
+        samples[TranscriptionWindows.length + 100] = 0.000_01
+        let windows = TranscriptionWindows.windows(of: samples)
+        #expect(windows.count == 1)
+        #expect(windows.first?.contains(TranscriptionWindows.length + 100) == true)
     }
 }

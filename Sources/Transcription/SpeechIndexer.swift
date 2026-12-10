@@ -5,19 +5,13 @@ import OSLog
 /// oldest first, and stores it in the library.
 ///
 /// It runs apart from capture: sound is recorded whether or not this keeps up, and a sound
-/// waits until it is read. In each track of a sound the speech finder finds the stretches
-/// of speech; stretches that follow each other are joined into pieces the model writes
-/// down at once. Each piece has a time limit, and text that repeats itself in a loop is
-/// tried once more with decoding that avoids loops, then left out. The models are loaded
-/// while there is work, and let go of a while after it is done.
+/// waits until it is read. Each track of a sound is cut into the windows the model reads
+/// (`TranscriptionWindows`), and the model writes each one down. Each window has a time
+/// limit, and text that repeats itself in a loop is tried once more with decoding that
+/// avoids loops, then left out. The model is loaded while there is work, and let go of a
+/// while after it is done.
 actor SpeechIndexer {
-    /// The engines that do the work, loaded from the model's folder.
-    struct Engines: Sendable {
-        let finder: any SpeechFinder
-        let transcriber: any Transcriber
-    }
-
-    typealias EngineLoader = @Sendable (URL) async throws -> Engines
+    typealias TranscriberLoader = @Sendable (URL) async throws -> any Transcriber
 
     private enum Command: Sendable {
         case setModel(URL?)
@@ -26,34 +20,34 @@ actor SpeechIndexer {
         case drain(CheckedContinuation<Void, Never>)
     }
 
-    /// The longest a piece may take before it is given up. A piece of 30 seconds takes about
-    /// a second on the Neural Engine; this allows for a busy Mac.
-    static let pieceTimeLimit: Duration = .seconds(60)
-    /// How long the models stay loaded after the last work.
+    /// The longest a window may take before it is given up. A window of 35 seconds takes
+    /// about a second on the Neural Engine; this allows for a busy Mac.
+    static let windowTimeLimit: Duration = .seconds(60)
+    /// How long the model stays loaded after the last work.
     static let idleTime: Duration = .seconds(120)
     /// How many sounds are looked up at a time.
     private static let batchSize = 10
     private static let sourceName = "SpeechIndexer"
 
     private let library: Library
-    private let loadEngines: EngineLoader
-    /// Measures the time limit of a piece and how long the models stay loaded.
+    private let loadTranscriber: TranscriberLoader
+    /// Measures the time limit of a window and how long the model stays loaded.
     private let clock: any Clock<Duration>
     private let commands: AsyncStream<Command>.Continuation
     private var directory: URL?
-    private var engines: Engines?
-    /// Raised by each piece of work, so that a later one keeps the models loaded.
+    private var transcriber: (any Transcriber)?
+    /// Raised by each piece of work, so that a later one keeps the model loaded.
     private var generation = 0
     private var deviceID: Int64?
     private nonisolated static let logger = Logger(subsystem: "Transcription", category: "SpeechIndexer")
 
     init(
         library: Library, clock: any Clock<Duration> = ContinuousClock(),
-        loadEngines: @escaping EngineLoader = SpeechIndexer.loadStandardEngines
+        loadTranscriber: @escaping TranscriberLoader = SpeechIndexer.loadStandardTranscriber
     ) {
         self.library = library
         self.clock = clock
-        self.loadEngines = loadEngines
+        self.loadTranscriber = loadTranscriber
         let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
         commands = continuation
         Task(priority: .utility) { [weak self] in
@@ -80,21 +74,19 @@ actor SpeechIndexer {
         await withCheckedContinuation { commands.yield(.drain($0)) }
     }
 
-    nonisolated static func loadStandardEngines(_ directory: URL) async throws -> Engines {
-        async let finder = SileroSpeechFinder(modelURL: directory.appending(path: TranscriptionModel.speechFinderName))
-        async let transcriber = CohereTranscriber(directory: directory)
-        return Engines(finder: try await finder, transcriber: try await transcriber)
+    nonisolated static func loadStandardTranscriber(_ directory: URL) async throws -> any Transcriber {
+        try await CohereTranscriber(directory: directory)
     }
 
     private func perform(_ command: Command) async {
         switch command {
         case .setModel(let directory):
             self.directory = directory
-            engines = nil
+            transcriber = nil
         case .readWaitingSounds:
             await readWaitingSounds()
         case .letGoOfModel(let generation):
-            if generation == self.generation { engines = nil }
+            if generation == self.generation { transcriber = nil }
         case .drain(let continuation):
             continuation.resume()
         }
@@ -105,16 +97,16 @@ actor SpeechIndexer {
         generation += 1
         defer { scheduleLettingGo() }
         while let sounds = try? await library.soundsAwaitingText(limit: Self.batchSize), !sounds.isEmpty {
-            if engines == nil {
+            if transcriber == nil {
                 do {
-                    engines = try await loadEngines(directory)
+                    transcriber = try await loadTranscriber(directory)
                 } catch {
                     Self.logger.error("Could not load the transcription model: \(error.localizedDescription)")
                     return
                 }
             }
-            guard let engines else { return }
-            for sound in sounds { await read(sound, with: engines) }
+            guard let transcriber else { return }
+            for sound in sounds { await read(sound, with: transcriber) }
         }
     }
 
@@ -126,14 +118,14 @@ actor SpeechIndexer {
         }
     }
 
-    private func read(_ sound: SoundRecord, with engines: Engines) async {
+    private func read(_ sound: SoundRecord, with transcriber: any Transcriber) async {
         let url = library.location.soundURL(relativePath: sound.relativePath)
         var heard: [HeardSpeech] = []
         var isComplete = true
         do {
             for track in SoundTrack.allCases {
                 let samples = try await SoundFileReader.samples(of: track, in: url)
-                let (speech, complete) = await speech(in: samples, of: track, startingAt: sound.startDate, with: engines)
+                let (speech, complete) = await speech(in: samples, of: track, startingAt: sound.startDate, with: transcriber)
                 heard += speech
                 isComplete = isComplete && complete
             }
@@ -151,59 +143,49 @@ actor SpeechIndexer {
         }
     }
 
-    /// What was said on one track, and whether every piece of it was read.
+    /// What was said on one track, and whether every window of it was read.
     private func speech(
-        in samples: [Float], of track: SoundTrack, startingAt startDate: Date, with engines: Engines
+        in samples: [Float], of track: SoundTrack, startingAt startDate: Date, with transcriber: any Transcriber
     ) async -> ([HeardSpeech], Bool) {
         let rate = Double(SoundTrack.sampleRate)
-        let (pieces, isComplete) = await Self.transcribe(samples, with: engines, on: clock)
-        let heard = pieces.map { piece, text in
+        let (windows, isComplete) = await Self.transcribe(samples, with: transcriber, on: clock)
+        let heard = windows.map { window, text in
             HeardSpeech(
-                track: track, startDate: startDate.addingTimeInterval(Double(piece.lowerBound) / rate),
-                endDate: startDate.addingTimeInterval(Double(piece.upperBound) / rate), text: text
+                track: track, startDate: startDate.addingTimeInterval(Double(window.lowerBound) / rate),
+                endDate: startDate.addingTimeInterval(Double(window.upperBound) / rate), text: text
             )
         }
         return (heard, isComplete)
     }
 
-    /// The pieces of `samples` in which something was said, with what was said, and whether
-    /// every piece was read. `clock` measures the time limit of a piece.
+    /// The windows of `samples` in which something was said, with what was said, and whether
+    /// every window was read. `clock` measures the time limit of a window.
     nonisolated static func transcribe(
-        _ samples: [Float], with engines: Engines, on clock: any Clock<Duration> = ContinuousClock()
-    ) async -> (pieces: [(range: Range<Int>, text: String)], isComplete: Bool) {
-        // A track that stayed silent, as the Mac's sound does while nothing plays, holds no speech.
-        guard !SoundGate.isSilent(samples) else { return ([], true) }
-        let longest = Int(TranscriptionModel.longestStretch * Double(SoundTrack.sampleRate))
-        let stretches: [Range<Int>]
-        do {
-            stretches = try await engines.finder.speech(in: samples, longest: longest)
-        } catch {
-            Self.logger.error("Could not find speech: \(error.localizedDescription)")
-            return ([], false)
-        }
-        var pieces: [(range: Range<Int>, text: String)] = []
+        _ samples: [Float], with transcriber: any Transcriber, on clock: any Clock<Duration> = ContinuousClock()
+    ) async -> (windows: [(range: Range<Int>, text: String)], isComplete: Bool) {
+        var written: [(range: Range<Int>, text: String)] = []
         var isComplete = true
-        for piece in SpeechStretches.merge(stretches, longest: longest) {
-            let audio = Array(samples[piece])
+        for window in TranscriptionWindows.windows(of: samples) {
+            let audio = Array(samples[window])
             do {
-                var text = try await TimeLimit.run(pieceTimeLimit, on: clock) {
-                    try await engines.transcriber.transcribe(audio, avoidingRepetition: false)
+                var text = try await TimeLimit.run(windowTimeLimit, on: clock) {
+                    try await transcriber.transcribe(audio, avoidingRepetition: false)
                 }
                 if RepetitionCheck.isLooping(text) {
-                    text = try await TimeLimit.run(pieceTimeLimit, on: clock) {
-                        try await engines.transcriber.transcribe(audio, avoidingRepetition: true)
+                    text = try await TimeLimit.run(windowTimeLimit, on: clock) {
+                        try await transcriber.transcribe(audio, avoidingRepetition: true)
                     }
                     if RepetitionCheck.isLooping(text) {
-                        Self.logger.notice("A piece of speech gave text that repeats itself; it is left out")
+                        Self.logger.notice("A window of sound gave text that repeats itself; it is left out")
                         continue
                     }
                 }
-                if !text.isEmpty { pieces.append((piece, text)) }
+                if !text.isEmpty { written.append((window, text)) }
             } catch {
-                Self.logger.notice("A piece of speech was not written down: \(String(describing: error))")
+                Self.logger.notice("A window of sound was not written down: \(String(describing: error))")
                 isComplete = false
             }
         }
-        return (pieces, isComplete)
+        return (written, isComplete)
     }
 }

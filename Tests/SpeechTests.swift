@@ -94,16 +94,9 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: location.soundsDirectory.path))
     }
 
-    /// Engines that answer from a script, to test the order of the work without models.
-    private struct ScriptedEngines: SpeechFinder, Transcriber {
+    /// A transcriber that answers from a script, to test the order of the work without models.
+    private struct ScriptedTranscriber: Transcriber {
         let texts: @Sendable (Int, Bool) -> String
-        func speech(in samples: [Float], longest: Int) async throws -> [Range<Int>] {
-            // Speech wherever the sound is loud, one stretch per loud second.
-            stride(from: 0, to: samples.count, by: SoundTrack.sampleRate).compactMap { second in
-                let range = second..<min(second + SoundTrack.sampleRate, samples.count)
-                return (samples[range].map(abs).max() ?? 0) > 0.1 ? range : nil
-            }
-        }
         func transcribe(_ samples: [Float], avoidingRepetition: Bool) async throws -> String {
             texts(samples.count, avoidingRepetition)
         }
@@ -121,14 +114,15 @@ import Testing
             }
             try await library.endSound(id: sound.id, at: start.addingTimeInterval(Double(seconds.count)), byteCount: await writer.finish())
         }
-        // Two loud seconds, a pause and one more: one piece, since all of it fits a window.
+        // Two loud seconds, a pause and one more: one window, since all of it fits one. The
+        // other track holds only zeros, after the file's encoding too, and is not read.
         try await record([true, true, false, true], track: .microphone)
         // A sound whose text loops, also when decoded against loops: it is left out.
         try await record([false, true], track: .system)
-        let engines = ScriptedEngines { count, _ in
+        let transcriber = ScriptedTranscriber { count, _ in
             count > rate * 2 ? "Words from the microphone." : String(repeating: "la la la ", count: 30)
         }
-        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in SpeechIndexer.Engines(finder: engines, transcriber: engines) }
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in transcriber }
         indexer.setModel(location.directory)
         await indexer.drain()
 
@@ -142,8 +136,8 @@ import Testing
     }
 
     /// Runs the real models over a manifest of test recordings, through the app's own path:
-    /// each recording is encoded as the recorder stores it, read back, split by the speech
-    /// finder and written down. Each line of the manifest names a WAV file (`path`) and an
+    /// each recording is encoded as the recorder stores it, read back, cut into the model's
+    /// windows and written down. Each line of the manifest names a WAV file (`path`) and an
     /// `id`; each line of the output gives the `id`, the `text` and the seconds `taken`.
     /// Set `TEST_RUNNER_TRANSCRIPTION_MODEL_DIRECTORY` to the folder that holds the models,
     /// `TEST_RUNNER_TRANSCRIPTION_MANIFEST` and `TEST_RUNNER_TRANSCRIPTION_OUTPUT`; the
@@ -155,7 +149,7 @@ import Testing
         let manifest = try String(contentsOf: URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MANIFEST"])), encoding: .utf8)
         let output = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_OUTPUT"]))
         let folder = TemporaryFolder.current.appending(path: "SpeechTests-\(UUID().uuidString)")
-        let engines = try await SpeechIndexer.loadStandardEngines(directory)
+        let transcriber = try await SpeechIndexer.loadStandardTranscriber(directory)
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let results = try FileHandle(forWritingTo: output)
         defer { try? results.close() }
@@ -171,12 +165,12 @@ import Testing
             _ = await writer.finish()
             let samples = try await SoundFileReader.samples(of: .microphone, in: url)
             let clock = ContinuousClock.now
-            let (pieces, isComplete) = await SpeechIndexer.transcribe(samples, with: engines)
+            let (windows, isComplete) = await SpeechIndexer.transcribe(samples, with: transcriber)
             let taken = ContinuousClock.now - clock
             let result: [String: Any] = [
                 "id": id, "set": item["set"] ?? "", "seconds": item["seconds"] ?? 0, "complete": isComplete,
                 "taken": Double(taken.components.seconds) + Double(taken.components.attoseconds) / 1e18,
-                "text": pieces.map(\.text).joined(separator: " "),
+                "text": windows.map(\.text).joined(separator: " "),
             ]
             // Each result is written as it comes, so that a long run can be read while it goes.
             try results.write(contentsOf: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) + Data("\n".utf8))

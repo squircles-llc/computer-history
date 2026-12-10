@@ -77,9 +77,4 @@ nonisolated struct SoundGate {
             vDSP.rootMeanSquare(samples[$0..<($0 + frameLength)])
         }
     }
-
-    /// Whether `samples` are silence throughout: nothing reached `silenceLevel`.
-    static func isSilent(_ samples: [Float]) -> Bool {
-        vDSP.maximumMagnitude(samples) <= silenceLevel
-    }
 }
