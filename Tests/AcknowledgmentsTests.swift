@@ -82,7 +82,7 @@ struct AcknowledgmentsTests {
 
     /// The listing script, beside the tests in the source folder.
     nonisolated static let script = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Acknowledgments/copied-sources.sh")
+        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Scripts/Acknowledgments/copied-sources.sh")
 
     @Test func sourcesThatWereReadAreListedWithTheirText() throws {
         let fixture = Fixture()

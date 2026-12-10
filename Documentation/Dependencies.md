@@ -22,7 +22,7 @@ Not in the inventory, because they are not fixed to a version: Xcode and the mac
 
 ## The watch
 
-`.github/workflows/dependencies.yml` runs `Tools/dependencies.sh` once a week and when started by hand. The script asks public interfaces only (GitHub's and Hugging Face's) and needs no secret.
+`.github/workflows/dependencies.yml` runs `Scripts/dependencies.sh` once a week and when started by hand. The script asks public interfaces only (GitHub's and Hugging Face's) and needs no secret.
 
 - For copied sources it lists the commits to the copied paths after the commit copied.
 - For a model it reads the newest revision of the upstream repository, and the publisher's models that match the family's search.

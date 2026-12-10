@@ -29,7 +29,7 @@ done
 listing="$TARGET_TEMP_DIR/Acknowledgments.json"
 cargo fetch --locked
 cargo about generate --offline --locked --fail "$@" --format json \
-    --config "$SRCROOT/Acknowledgments/about.toml" --output-file "$listing"
+    --config "$SRCROOT/Scripts/Acknowledgments/about.toml" --output-file "$listing"
 
 # The Apache License asks for a package's NOTICE file to be passed on with it; cargo-about
 # does not read those files.
@@ -46,10 +46,10 @@ done < "$TARGET_TEMP_DIR/Notices.tsv"
 
 # The source files copied into the app's sources from other projects.
 copied="$TARGET_TEMP_DIR/CopiedSources.json"
-"$SRCROOT/Acknowledgments/copied-sources.sh" "$SRCROOT" "$SRCROOT/Dependencies.json" \
-    "$SRCROOT/Acknowledgments/about.toml" > "$copied"
+"$SRCROOT/Scripts/Acknowledgments/copied-sources.sh" "$SRCROOT" "$SRCROOT/Dependencies.json" \
+    "$SRCROOT/Scripts/Acknowledgments/about.toml" > "$copied"
 jq --slurpfile copied "$copied" '.licenses += $copied[0].licenses' "$listing" > "$listing.all"
 notices=$(printf '%s' "$notices" | jq --slurpfile copied "$copied" '. + $copied[0].notices')
 
-jq -r --argjson notices "$notices" -f "$SRCROOT/Acknowledgments/Acknowledgments.jq" "$listing.all" \
+jq -r --argjson notices "$notices" -f "$SRCROOT/Scripts/Acknowledgments/Acknowledgments.jq" "$listing.all" \
     > "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Acknowledgments.html"

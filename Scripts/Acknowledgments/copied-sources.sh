@@ -55,7 +55,7 @@ FILES
         fi
         license=$(printf '%s' "$item" | jq -r '.license')
         printf '%s\n' "$accepted" | grep -qx "$license" ||
-            fail "$name's $path is under $license, which Acknowledgments/about.toml does not accept."
+            fail "$name's $path is under $license, which Scripts/Acknowledgments/about.toml does not accept."
         title=$(jq -r --arg license "$license" '.licenseNames[$license] // empty' "$config")
         [ -n "$title" ] || fail "Dependencies.json gives no name for the licence $license."
         result=$(printf '%s' "$result" | jq --arg id "$license" --arg title "$title" --arg label "$name" --arg version "$version" \

@@ -4,8 +4,8 @@ import AppKit
 /// to be passed on with it.
 ///
 /// The build writes them into the app's resources from the packages it links
-/// (`Acknowledgments/build.sh`), and fails when a package has no licence it can show, so the
-/// page is always there and complete.
+/// (`Scripts/Acknowledgments/build.sh`), and fails when a package has no licence it can show,
+/// so the page is always there and complete.
 enum Acknowledgments {
     /// The page in the app's resources.
     static func url(in bundle: Bundle = .main) -> URL {

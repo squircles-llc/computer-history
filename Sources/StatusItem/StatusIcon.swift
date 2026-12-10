@@ -2,7 +2,7 @@ import AppKit
 
 /// The menu bar icon: the app's symbol, crossed out while the screen is not recorded, with a
 /// waveform badge while sound is recorded, and a badge with "!" when something needs the
-/// user. Each state is one symbol in the asset catalog (`Tools/MakeStatusSymbols.swift`
+/// user. Each state is one symbol in the asset catalog (`Scripts/MakeStatusSymbols.swift`
 /// makes them). It is a template image, so the menu bar gives it its colour in light and
 /// dark, with Increase Contrast and with a tinted menu bar.
 nonisolated struct StatusIcon: Equatable, Sendable {

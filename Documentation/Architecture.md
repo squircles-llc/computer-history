@@ -46,11 +46,11 @@ One process. Capture and encoding run on background actors at utility priority; 
 | `Sources/Shortcuts` | Global shortcuts and the scroll gesture. |
 | `Sources/Interface` | Shared interface pieces (glass buttons, app icons and colors, light or dark from the backdrop, confirmations, trackpad taps, date formatting). |
 | `Packages/WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that builds it for the app target. |
-| `Acknowledgments` | The script that writes the notices of the open-source software in the app into its resources, from the Rust packages and the source files copied from other projects (`Dependencies.json` lists their licence files); the licences it accepts; and the page it makes of them. |
 | `Dependencies.json` | The inventory of what the app depends on: packages, copied sources and models, each with its upstream and the version in use (`Dependencies.md`). |
 | `Configuration` | Build settings (`.xcconfig`) and entitlements. |
 | `Resources` | Asset catalog: the app icon, and the menu bar icon's symbols. |
-| `Tools` | `MakeStatusSymbols.swift`, which makes the menu bar icon's symbols from the system's own: the outlines of `backward.fill`, the waveform badge of `message.badge.waveform.fill` at 1.35 times its size, the "!" badge of `iphone.badge.exclamationmark` and the slash of `video.slash.fill`, with their cut-outs, read through CoreUI (a private framework, as nothing public gives a symbol's outlines). Run it from the repository's folder with `xcrun swift Tools/MakeStatusSymbols.swift`. `dependencies.sh`, which asks the upstreams of copied sources and models whether they have moved (`Dependencies.md`). |
+| `Scripts` | The scripts run by hand or by a workflow. `MakeStatusSymbols.swift`, which makes the menu bar icon's symbols from the system's own: the outlines of `backward.fill`, the waveform badge of `message.badge.waveform.fill` at 1.35 times its size, the "!" badge of `iphone.badge.exclamationmark` and the slash of `video.slash.fill`, with their cut-outs, read through CoreUI (a private framework, as nothing public gives a symbol's outlines). Run it from the repository's folder with `xcrun swift Scripts/MakeStatusSymbols.swift`. `dependencies.sh`, which asks the upstreams of copied sources and models whether they have moved (`Dependencies.md`). |
+| `Scripts/Acknowledgments` | The script that writes the notices of the open-source software in the app into its resources, from the Rust packages and the source files copied from other projects (`Dependencies.json` lists their licence files); the licences it accepts; and the page it makes of them. |
 
 ## Concurrency model
 

@@ -1,6 +1,6 @@
 # Tells when something the app depends on, and no package manager updates, has moved upstream:
 # the source files copied from other projects and the models the app runs (Dependencies.json).
-# Once a week Tools/dependencies.sh asks the upstreams. When one has moved past what the
+# Once a week Scripts/dependencies.sh asks the upstreams. When one has moved past what the
 # inventory has seen, the workflow opens one pull request, or brings the open one up to date,
 # from the branch dependency-watch: it changes only what the inventory has seen, and its
 # description lists what moved, with links. Merging it says that the changes were read; it
@@ -38,11 +38,11 @@ jobs:
         with:
           sparse-checkout: |
             Dependencies.json
-            Tools/dependencies.sh
+            Scripts/dependencies.sh
             .github/dependabot.yml
           sparse-checkout-cone-mode: false
       - name: Ask the upstreams
-        run: sh Tools/dependencies.sh Dependencies.json .github/dependabot.yml "$RUNNER_TEMP/report.md"
+        run: sh Scripts/dependencies.sh Dependencies.json .github/dependabot.yml "$RUNNER_TEMP/report.md"
       - name: Open, update or close the pull request
         run: |
           set -eu

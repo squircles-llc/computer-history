@@ -3,7 +3,7 @@
 // outlines, layers and cut-outs, at the weights Ultralight, Regular and Black, from which the
 // system makes the others.
 //
-// Run it from the repository's folder: `xcrun swift Tools/MakeStatusSymbols.swift`
+// Run it from the repository's folder: `xcrun swift Scripts/MakeStatusSymbols.swift`
 //
 // The outlines are read through CoreUI, a private framework, because no public interface
 // gives them: a symbol drawn into a PDF is drawn as a bitmap.
