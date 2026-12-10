@@ -23,6 +23,11 @@ actor SoundRecorder {
     /// placed by those times again.
     private static let driftTolerance = SoundTrack.sampleRate / 20
     private static let sourceName = "SoundRecorder"
+    /// How many seconds before the first second with sound a recording keeps: the soft start
+    /// of a sentence may stay under the gate's margin in the second before. Endpointers pad
+    /// their onsets for the same reason (by 30 ms in Silero VAD, 300 ms in py-webrtcvad's
+    /// example); at the gate's resolution of a second, one second covers it.
+    static let secondsBeforeSound = 1
 
     private enum Command: Sendable {
         case start(hostTime: UInt64, date: Date)
@@ -56,6 +61,9 @@ actor SoundRecorder {
     /// The next second to close, counted from the origin.
     private var nextSecond = 0
     private var gate = SoundGate()
+    /// The last seconds closed without sound, kept to begin a recording with
+    /// (`secondsBeforeSound`), oldest first.
+    private var secondsBefore: [[SoundTrack: [Float]]] = []
     /// The stretches of each track that are silence whatever was heard, in positions; the
     /// last may be open (`Int.max`).
     private var leftOut: [SoundTrack: [Range<Int>]] = [:]
@@ -152,6 +160,7 @@ actor SoundRecorder {
             leftOut = [:]
             // The next start may hear other devices in another room.
             gate = SoundGate()
+            secondsBefore = []
             continuation.resume()
         }
     }
@@ -212,6 +221,7 @@ actor SoundRecorder {
         if closable - nextSecond > Self.longestGap {
             await finishFile()
             gate.reset()
+            secondsBefore = []
             for source in inputs.keys { inputs[source]?.timeline.skip(to: closable * SoundTrack.sampleRate) }
             nextSecond = closable
             return
@@ -224,28 +234,40 @@ actor SoundRecorder {
 
     private func closeSecond() async {
         let end = (nextSecond + 1) * SoundTrack.sampleRate
+        let start = nextSecond * SoundTrack.sampleRate
         var tracks: [SoundTrack: [Float]] = [:]
-        for track in SoundTrack.allCases { tracks[track] = [Float](repeating: 0, count: SoundTrack.sampleRate) }
+        // Where in the second each track's samples came from a source.
+        var heard: [SoundTrack: [Range<Int>]] = [:]
+        for track in SoundTrack.allCases {
+            tracks[track] = [Float](repeating: 0, count: SoundTrack.sampleRate)
+            heard[track] = []
+        }
         for source in inputs.keys {
-            guard let samples = inputs[source]?.timeline.take(upTo: end) else { continue }
-            tracks[source.track] = vDSP.add(tracks[source.track]!, samples)
+            guard let taken = inputs[source]?.timeline.take(upTo: end) else { continue }
+            tracks[source.track] = vDSP.add(tracks[source.track]!, taken.samples)
+            heard[source.track]! += taken.heard.map { ($0.lowerBound - start)..<($0.upperBound - start) }
         }
         inputs = inputs.filter { !$0.value.isRemoved || $0.value.timeline.end > end }
         // Microphones added together may go past the loudest a sample can be.
         tracks[.microphone] = vDSP.clip(tracks[.microphone]!, to: -1...1)
-        let start = nextSecond * SoundTrack.sampleRate
         for (track, stretches) in leftOut {
             for stretch in stretches where stretch.overlaps(start..<end) {
-                let cut = stretch.clamped(to: start..<end)
-                tracks[track]!.replaceSubrange((cut.lowerBound - start)..<(cut.upperBound - start), with: repeatElement(0, count: cut.count))
+                let cut = (stretch.lowerBound - start)..<(stretch.upperBound - start)
+                let within = cut.clamped(to: 0..<SoundTrack.sampleRate)
+                tracks[track]!.replaceSubrange(within, with: repeatElement(0, count: within.count))
+                heard[track] = heard[track]!.flatMap { Self.subtract(within, from: $0) }
             }
             leftOut[track] = stretches.filter { $0.upperBound > end }
         }
-        switch gate.decide(tracks) {
+        switch gate.decide(tracks, heard: heard) {
         case .skip:
+            secondsBefore.append(tracks)
+            if secondsBefore.count > Self.secondsBeforeSound { secondsBefore.removeFirst() }
             return
         case .begin:
-            await beginFile(at: origin!.date.addingTimeInterval(TimeInterval(nextSecond)))
+            await beginFile(at: origin!.date.addingTimeInterval(TimeInterval(nextSecond - secondsBefore.count)))
+            for before in secondsBefore { await write(before) }
+            secondsBefore = []
             await write(tracks)
         case .keep:
             await write(tracks)
@@ -253,6 +275,14 @@ actor SoundRecorder {
             await write(tracks)
             await finishFile()
         }
+    }
+
+    /// The parts of `range` outside `cut`.
+    private static func subtract(_ cut: Range<Int>, from range: Range<Int>) -> [Range<Int>] {
+        [
+            range.lowerBound..<max(range.lowerBound, min(range.upperBound, cut.lowerBound)),
+            min(range.upperBound, max(range.lowerBound, cut.upperBound))..<range.upperBound,
+        ].filter { !$0.isEmpty }
     }
 
     private func beginFile(at date: Date) async {

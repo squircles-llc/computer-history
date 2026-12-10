@@ -36,6 +36,35 @@ import Testing
         #expect(!gate.isRecording)
     }
 
+    @Test func aMicrophoneThatStartsWithinASecondDoesNotOpenTheGate() {
+        var gate = SoundGate()
+        let rate = SoundTrack.sampleRate
+        // The microphone starts half way through the second: before it, nothing came, held as
+        // zeros. Those are not the room's level, so room noise after it is not sound.
+        var first = second(noise: 0.003)
+        first[.microphone]!.replaceSubrange(0..<(rate / 2), with: repeatElement(0, count: rate / 2))
+        #expect(gate.decide(first, heard: [.microphone: [(rate / 2)..<rate], .system: [0..<rate]]) == .skip)
+        for _ in 0..<5 { #expect(gate.decide(second(noise: 0.003)) == .skip) }
+        // A track that nothing was heard on is not measured at all.
+        #expect(gate.decide([.microphone: [Float](repeating: 0, count: rate)], heard: [.microphone: []]) == .skip)
+        #expect(gate.decide(second(noise: 0.003)) == .skip)
+        #expect(gate.decide(second(noise: 0.003, burst: 0.02)) == .begin)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRecordingKeepsTheSecondBeforeItsSound() async throws {
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = SoundRecorder(library: library) {}
+        let start = mach_absolute_time()
+        recorder.start()
+        // Three seconds of a quiet room, then sound.
+        _ = try await Self.feed(recorder, seconds: 6, from: start) { _, time in time < 3 ? 0.002 : Self.syllables(at: time) }
+        await recorder.stop()
+        let sound = try #require(try await library.soundsAwaitingText(limit: 10).first)
+        let duration = (sound.endDate ?? sound.startDate).timeIntervalSince(sound.startDate)
+        #expect(duration >= 3.9 && duration <= 4.1)
+    }
+
     @Test func louderNoiseIsNotSound() {
         var gate = SoundGate()
         // Noise that is loud but steady stays at its own floor.
@@ -49,13 +78,16 @@ import Testing
         timeline.place([4, 5], at: 105)
         timeline.place([9, 6], at: 106)
         #expect(timeline.end == 108)
-        #expect(timeline.take(upTo: 104) == [1, 2, 3, 0])
-        // Taking past what came gives silence for the rest.
-        #expect(timeline.take(upTo: 110) == [0, 4, 5, 6, 0, 0])
+        let first = timeline.take(upTo: 104)
+        #expect(first.samples == [1, 2, 3, 0] && first.heard == [100..<103])
+        // Taking past what came gives silence for the rest, and says where samples came.
+        let second = timeline.take(upTo: 110)
+        #expect(second.samples == [0, 4, 5, 6, 0, 0] && second.heard == [105..<108])
         #expect(timeline.start == 110)
         timeline.place([7], at: 115)
         timeline.skip(to: 113)
-        #expect(timeline.take(upTo: 116) == [0, 0, 7])
+        let third = timeline.take(upTo: 116)
+        #expect(third.samples == [0, 0, 7] && third.heard == [115..<116])
     }
 
     @Test(arguments: [48_000.0, 44_100.0])
