@@ -30,6 +30,8 @@ struct Part {
 
     init(weight: Int) {
         base = Glyph(named: "backward.fill", weight: weight)
+        let drawn = systemGlyph(named: "backward.fill", weight: weight, scale: .medium, pointSize: 13).rect("alignmentRectUnrounded")
+        pointsPerUnit = drawn.width / base.layers.ink.width
         let box = base.layers[0].path.boundingBoxOfPath
         // The waveform badge of message.badge.waveform.fill: its bars at `Self.waveformScale`
         // times their size about the base's bottom right corner, so that their offset from the
@@ -50,23 +52,8 @@ struct Part {
             cutOut.addRoundedRect(in: grown, cornerWidth: grown.width / 2, cornerHeight: grown.width / 2)
         }
         let badge = [Layer(path: cutOut, isCutOut: true, level: "primary")] + bars
-        // A system badge's cut-out takes at most a fifth of the figure under it (19% of
-        // bell.badge.waveform.fill's bell, 11% of message.badge.waveform.fill's bubble). The
-        // larger badge would take more of the second triangle, so it moves right, past the
-        // base's edge, as the system's badges stand past it, until it takes no more than the
-        // system's badge of the same base corner, the bell's.
-        let bell = Glyph(named: "bell.badge.waveform.fill", weight: weight)
-        let limit = removedShare(of: bell.layers[0].path.subpaths[0], by: bell.layers.filter(\.isCutOut).map(\.path))
-        let triangle = base.layers[0].path.subpaths.max { $0.boundingBoxOfPath.minX < $1.boundingBoxOfPath.minX }!
-        // The share falls as the badge moves right: the least move is found by halving.
-        func share(_ shift: CGFloat) -> CGFloat { removedShare(of: triangle, by: [badge.moved(x: shift, y: 0)[0].path]) }
-        var (low, high): (CGFloat, CGFloat) = (0, badge.ink.width)
-        if share(0) <= limit { high = 0 }
-        while high - low > 0.1 {
-            let middle = (low + high) / 2
-            if share(middle) > limit { low = middle } else { high = middle }
-        }
-        waveform = badge.moved(x: high, y: 0)
+        // The middle of the bars stands on the base's right edge.
+        waveform = badge.moved(x: box.maxX - badge.filter { !$0.isCutOut }.ink.midX, y: 0)
         // The "!" badge of iphone.badge.exclamationmark. It stands at the top right, where a
         // slash leaves room, as far past the top as it is past the bottom there.
         let mark = Glyph(named: "iphone.badge.exclamationmark", weight: weight).badge
@@ -91,11 +78,28 @@ struct Part {
     let exclamationMark: [Layer]
     let exclamationMarkBesideWaveform: [Layer]
 
-    /// The bounds of every symbol made from the parts, cut-outs included.
+    /// The bounds of every symbol made from the parts, cut-outs included, so that every state
+    /// has one canvas and the base one place in it.
+    ///
+    /// The menu bar centres the image in the item. Across, the canvas is centred on the mean
+    /// of the optical centres (see `massCentre`) of the states shown most, the plain base and
+    /// the base with the waveform, and is just wide enough for every part. AppKit gives a
+    /// symbol's image a whole number of points across, so the width is made a whole number
+    /// of points at the size the menu bar draws it, and nothing is rounded.
+    /// Up and down, the canvas is as far from the base's centre on each side as on the other.
     var canvas: CGRect {
-        (base.layers + waveform + exclamationMark + exclamationMarkBesideWaveform + slash)
+        let all = (base.layers + waveform + exclamationMark + exclamationMarkBesideWaveform + slash)
             .map(\.path.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
+        let middle = [base.layers, base.layers + waveform].map { massCentre(of: $0).x }.reduce(0, +) / 2
+        let width = (2 * max(middle - all.minX, all.maxX - middle) * pointsPerUnit).rounded(.up) / pointsPerUnit
+        let middleY = base.layers.ink.midY
+        let half = max(all.maxY - middleY, middleY - all.minY)
+        return CGRect(x: middle - width / 2, y: middleY - half, width: width, height: 2 * half)
     }
+
+    /// The menu bar's size of the symbol, in points per unit of the template: `StatusIcon`
+    /// draws it at 13 points, at the medium scale, which is larger than the template's small one.
+    let pointsPerUnit: CGFloat
     let slash: [Layer]
 
     /// The system draws its badges for symbols larger than the menu bar's; at 1.35 times
@@ -121,10 +125,7 @@ struct Glyph {
     var margins: (left: CGFloat, right: CGFloat)
 
     init(named name: String, weight: Int) {
-        let lookup = NSSelectorFromString("namedVectorGlyphWithName:scaleFactor:deviceIdiom:layoutDirection:glyphSize:glyphWeight:glyphPointSize:appearanceName:")
-        typealias Lookup = @convention(c) (AnyObject, Selector, NSString, CGFloat, Int, Int, Int, Int, CGFloat, NSString?) -> AnyObject?
-        let glyph = unsafeBitCast(catalog.method(for: lookup), to: Lookup.self)(catalog, lookup, name as NSString, 1, 0, 0, 1, weight, 100, nil)
-        guard let glyph = glyph as? NSObject else { fatalError("The system has no symbol \(name).") }
+        let glyph = systemGlyph(named: name, weight: weight, scale: .small, pointSize: 100)
         let alignment = glyph.rect("alignmentRectUnrounded")
         let content = glyph.rect("contentBoundsUnrounded")
         let baselineOffset = glyph.number("baselineOffsetUnrounded")
@@ -153,6 +154,17 @@ struct Glyph {
     }
 }
 
+enum SymbolScale: Int { case small = 1, medium = 2 }
+
+/// A system symbol as CoreUI gives it: its outlines and measures at one scale, weight and size.
+func systemGlyph(named name: String, weight: Int, scale: SymbolScale, pointSize: CGFloat) -> NSObject {
+    let lookup = NSSelectorFromString("namedVectorGlyphWithName:scaleFactor:deviceIdiom:layoutDirection:glyphSize:glyphWeight:glyphPointSize:appearanceName:")
+    typealias Lookup = @convention(c) (AnyObject, Selector, NSString, CGFloat, Int, Int, Int, Int, CGFloat, NSString?) -> AnyObject?
+    let glyph = unsafeBitCast(catalog.method(for: lookup), to: Lookup.self)(catalog, lookup, name as NSString, 1, 0, 0, scale.rawValue, weight, pointSize, nil)
+    guard let glyph = glyph as? NSObject else { fatalError("The system has no symbol \(name).") }
+    return glyph
+}
+
 let catalog: NSObject = {
     guard dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_NOW) != nil,
           let type = NSClassFromString("CUICatalog") as AnyObject?,
@@ -173,25 +185,6 @@ extension NSObject {
         typealias Getter = @convention(c) (AnyObject, Selector) -> CGFloat
         let selector = NSSelectorFromString(key)
         return unsafeBitCast(method(for: selector), to: Getter.self)(self, selector)
-    }
-}
-
-extension CGPath {
-    /// Each closed figure of the path on its own.
-    var subpaths: [CGPath] {
-        var result: [CGMutablePath] = []
-        applyWithBlock { element in
-            let points = element.pointee.points
-            switch element.pointee.type {
-            case .moveToPoint: result.append(CGMutablePath()); result[result.count - 1].move(to: points[0])
-            case .addLineToPoint: result[result.count - 1].addLine(to: points[0])
-            case .addQuadCurveToPoint: result[result.count - 1].addQuadCurve(to: points[1], control: points[0])
-            case .addCurveToPoint: result[result.count - 1].addCurve(to: points[2], control1: points[0], control2: points[1])
-            case .closeSubpath: result[result.count - 1].closeSubpath()
-            @unknown default: break
-            }
-        }
-        return result
     }
 }
 
@@ -230,6 +223,40 @@ func removedShare(of figure: CGPath, by cutOuts: [CGPath]) -> CGFloat {
         return pixels.reduce(0) { $0 + Int($1 >> 7) }
     }
     return 1 - CGFloat(area(cut: true)) / CGFloat(area(cut: false))
+}
+
+/// The optical centre of what the layers draw: the centre of the blob they become when
+/// blurred, which is to be centred in its container. It is the mean position of what they
+/// draw, cut-outs cleared, weighted by how much each spot is covered: a Gaussian blur moves
+/// no image's centre of mass, so the centre is found on the sharp outlines, on a grid of a
+/// quarter of a unit.
+func massCentre(of layers: [Layer]) -> CGPoint {
+    let box = layers.ink.insetBy(dx: -1, dy: -1), scale: CGFloat = 4
+    let width = Int(box.width * scale), height = Int(box.height * scale)
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+    )!
+    context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: -box.minX, y: -box.minY)
+    // In order, as the symbol is drawn: a cut-out clears what the layers before it drew.
+    for layer in layers {
+        context.setFillColor(gray: layer.isCutOut ? 0 : 1, alpha: 1)
+        context.addPath(layer.path)
+        context.fillPath()
+    }
+    let pixels = UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: width * height)
+    var mass: CGFloat = 0, sum = CGPoint.zero
+    for row in 0..<height {
+        for column in 0..<width {
+            let coverage = CGFloat(pixels[row * width + column])
+            mass += coverage
+            sum.x += coverage * (CGFloat(column) + 0.5)
+            // A bitmap context's first row is its top: its largest y.
+            sum.y += coverage * (CGFloat(height - row) - 0.5)
+        }
+    }
+    return CGPoint(x: box.minX + sum.x / mass / scale, y: box.minY + sum.y / mass / scale)
 }
 
 // MARK: Writing the templates

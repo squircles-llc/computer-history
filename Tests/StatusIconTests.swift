@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Testing
 @testable import App
 
@@ -50,6 +51,58 @@ import Testing
         }
     }
 
+    /// The menu bar centres the image in the item. Each state's optical centre is the centre
+    /// of the blob its image becomes when blurred; the image's left edge is placed so that the
+    /// two states shown most, recording and recording with sound, have their optical centres
+    /// as far on either side of the item's centre. Measured on the outlines as drawn at 8×:
+    /// at 1× and 2× AppKit aligns a symbol's drawing to the pixels, which moves it by up to a
+    /// fifth of a point.
+    @Test func theStatesShownMostAreOpticallyCentred() throws {
+        let offsets = try Self.states[0...1].map { try Self.blobOffset($0.icon, scale: 8).x }
+        #expect(abs(offsets.reduce(0, +) / 2) <= 0.05, "\(offsets)")
+    }
+
+    /// The centre of the blob a state's image becomes when blurred, as the menu bar draws it
+    /// at the scale given: its pixels' mean position weighted by their opacity, in points from
+    /// the image's centre, x to the right and y up.
+    private static func blobOffset(_ icon: StatusIcon, scale: Int, blur: CGFloat = 2) throws -> CGPoint {
+        let image = icon.image
+        // Room around the image for the blur to spread into, so that none of it is cut off.
+        let margin = Int((4 * blur * CGFloat(scale)).rounded(.up))
+        let width = Int(image.size.width) * scale + 2 * margin, height = Int(image.size.height) * scale + 2 * margin
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = NSSize(width: CGFloat(width) / CGFloat(scale), height: CGFloat(height) / CGFloat(scale))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        let inset = CGFloat(margin) / CGFloat(scale)
+        image.draw(in: NSRect(origin: NSPoint(x: inset, y: inset), size: image.size))
+        NSGraphicsContext.restoreGraphicsState()
+        let sharp = try #require(CIImage(bitmapImageRep: bitmap))
+        let blurred = sharp.clampedToExtent().applyingGaussianBlur(sigma: Double(blur) * Double(scale)).cropped(to: sharp.extent)
+        let output = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: output)
+        NSGraphicsContext.current?.ciContext?.draw(blurred, in: CGRect(x: 0, y: 0, width: width, height: height), from: sharp.extent)
+        NSGraphicsContext.restoreGraphicsState()
+        var mass: CGFloat = 0, sum = CGPoint.zero
+        for row in 0..<height {
+            for column in 0..<width {
+                let alpha = try #require(output.colorAt(x: column, y: row)).alphaComponent
+                mass += alpha
+                sum.x += alpha * (CGFloat(column) + 0.5)
+                // The bitmap's first row is its top.
+                sum.y += alpha * (CGFloat(height - row) - 0.5)
+            }
+        }
+        return CGPoint(x: (sum.x / mass - CGFloat(width) / 2) / CGFloat(scale), y: (sum.y / mass - CGFloat(height) / 2) / CGFloat(scale))
+    }
+
     /// How much of each pixel the base covers, row by row, with the image's size.
     private static func baseCoverage(_ icon: StatusIcon, scale: Int) throws -> [CGFloat] {
         let image = icon.image(base: .red, rest: .blue)
@@ -76,8 +129,11 @@ import Testing
 
     /// Every state on light and dark menu bars, and with Increase Contrast, where the menu
     /// bar is solid and the icon is drawn in full black or white, at 1×, 2× and 4×, with a
-    /// one-pixel outline of the image's bounds, which every state shares. The menu bar draws
-    /// a template image in its label colour; the preview does the same.
+    /// one-pixel outline of the image's bounds, which every state shares, ticks at the
+    /// image's centre and a cross at the state's optical centre. The menu bar draws a
+    /// template image in its label colour; the preview does the same. Each state's optical
+    /// centre, as offsets from the image's centre in points at 1×, 2× and 8× (the outlines as
+    /// they are), goes to `status-icon-centres.txt`.
     @Test func previews() throws {
         guard let directory = PreviewImage.directory else { return }
         let bars: [(name: String, background: NSColor, foreground: NSColor)] = [
@@ -89,6 +145,15 @@ import Testing
         for scale: CGFloat in [1, 2, 4] {
             try preview(bars: bars, scale: scale, to: directory.appending(path: "status-icon-\(Int(scale))x.png"))
         }
+        var lines = ["Optical centre of each state, in points from the image's centre (x to the right, y up)"]
+        for state in Self.states {
+            let offsets = try [1, 2, 8].map { scale in
+                let offset = try Self.blobOffset(state.icon, scale: scale)
+                return String(format: "%d×: x %+.2f, y %+.2f", scale, offset.x, offset.y)
+            }
+            lines.append("\(state.name): " + offsets.joined(separator: "; "))
+        }
+        try (lines.joined(separator: "\n") + "\n").write(to: directory.appending(path: "status-icon-centres.txt"), atomically: true, encoding: .utf8)
     }
 
     private func preview(bars: [(name: String, background: NSColor, foreground: NSColor)], scale: CGFloat, to file: URL) throws {
@@ -116,6 +181,7 @@ import Testing
             NSAttributedString(string: state.name, attributes: [.font: font])
                 .draw(at: NSPoint(x: 6, y: y + (rowHeight - font.capHeight) / 2 - 3))
             let image = state.icon.image
+            let centre = try Self.blobOffset(state.icon, scale: Int(scale))
             for (column, bar) in bars.enumerated() {
                 let rect = NSRect(
                     x: labelWidth + CGFloat(column) * columnWidth + (columnWidth - image.size.width) / 2,
@@ -126,6 +192,23 @@ import Testing
                 let outline = NSBezierPath(rect: rect.insetBy(dx: -0.5 / scale, dy: -0.5 / scale))
                 outline.lineWidth = 1 / scale
                 outline.stroke()
+                // Ticks above and below at the image's centre, and a cross at the optical centre.
+                let marks = NSBezierPath()
+                for (from, to) in [(rect.maxY + 1, rect.maxY + 3), (rect.minY - 3, rect.minY - 1)] {
+                    marks.move(to: NSPoint(x: rect.midX, y: from))
+                    marks.line(to: NSPoint(x: rect.midX, y: to))
+                }
+                marks.lineWidth = 1 / scale
+                marks.stroke()
+                let cross = NSPoint(x: rect.midX + centre.x, y: rect.midY + centre.y), arm: CGFloat = 2
+                let mark = NSBezierPath()
+                mark.move(to: NSPoint(x: cross.x - arm, y: cross.y))
+                mark.line(to: NSPoint(x: cross.x + arm, y: cross.y))
+                mark.move(to: NSPoint(x: cross.x, y: cross.y - arm))
+                mark.line(to: NSPoint(x: cross.x, y: cross.y + arm))
+                mark.lineWidth = 1 / scale
+                NSColor.systemBlue.setStroke()
+                mark.stroke()
             }
         }
         NSGraphicsContext.restoreGraphicsState()

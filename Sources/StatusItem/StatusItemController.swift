@@ -17,7 +17,9 @@ final class StatusItemController: NSObject {
     /// - Parameter statusBar: Where the item goes; tests give none, so that nothing shows.
     init(services: AppServices, statusBar: NSStatusBar? = .system) {
         self.services = services
-        statusItem = statusBar?.statusItem(withLength: NSStatusItem.squareLength)
+        // As wide as the icon, which is wider than the menu bar is tall: the badges stand past
+        // the base's right edge, and the image is placed so that it looks centred in the item.
+        statusItem = statusBar?.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         // Each item says itself whether it can be chosen: Audio Capture cannot while Screen
         // Capture is off, though it has an action.
