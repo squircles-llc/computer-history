@@ -6,7 +6,7 @@ import Testing
 /// about them. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder) struct SearchReadinessTests {
-    @Test func theCountsComeFromTheLibrary() async throws {
+    @Test(.timeLimit(.minutes(1))) func theCountsComeFromTheLibrary() async throws {
         let directory = TemporaryFolder.current.appending(path: "SearchReadinessTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)

@@ -24,7 +24,7 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
     }
 
-    @Test func heardSpeechIsFoundAndReplaced() async throws {
+    @Test(.timeLimit(.minutes(1))) func heardSpeechIsFoundAndReplaced() async throws {
         let (library, _) = try makeLibrary()
         try await insertFrame(in: library)
         let sound = try await library.beginSound(at: start.addingTimeInterval(10))
@@ -61,7 +61,7 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
     }
 
-    @Test func soundsGoWithTheRecordingsTheyBelongTo() async throws {
+    @Test(.timeLimit(.minutes(1))) func soundsGoWithTheRecordingsTheyBelongTo() async throws {
         let (library, location) = try makeLibrary()
         let old = try await library.beginSound(at: start)
         let oldURL = location.soundURL(relativePath: old.relativePath)
@@ -109,7 +109,7 @@ import Testing
         }
     }
 
-    @Test func theIndexerWritesDownSoundsAndLeavesOutLoops() async throws {
+    @Test(.timeLimit(.minutes(1))) func theIndexerWritesDownSoundsAndLeavesOutLoops() async throws {
         let (library, location) = try makeLibrary()
         let rate = SoundTrack.sampleRate
         func record(_ seconds: [Bool], track: SoundTrack) async throws {
@@ -148,7 +148,7 @@ import Testing
     /// Set `TEST_RUNNER_TRANSCRIPTION_MODEL_DIRECTORY` to the folder that holds the models,
     /// `TEST_RUNNER_TRANSCRIPTION_MANIFEST` and `TEST_RUNNER_TRANSCRIPTION_OUTPUT`; the
     /// models and recordings are too large to keep with the tests.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["TRANSCRIPTION_MODEL_DIRECTORY"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["TRANSCRIPTION_MODEL_DIRECTORY"] != nil))
     func theModelWritesDownRecordings() async throws {
         let environment = ProcessInfo.processInfo.environment
         let directory = URL(fileURLWithPath: try #require(environment["TRANSCRIPTION_MODEL_DIRECTORY"]))

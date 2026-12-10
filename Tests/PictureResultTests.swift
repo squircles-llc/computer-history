@@ -86,7 +86,7 @@ struct PictureResultTests {
         return (library, directory)
     }
 
-    @Test func surePicturesJoinTheResultsAndUncertainOnesFollow() async throws {
+    @Test(.timeLimit(.minutes(1))) func surePicturesJoinTheResultsAndUncertainOnesFollow() async throws {
         let (library, _) = try await makeLibrary()
         func match(_ id: Int64, frame frameID: Int64, probability: Float) async throws -> PictureMatch {
             let frame = try #require(try await library.frame(id: frameID))

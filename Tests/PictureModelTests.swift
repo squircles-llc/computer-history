@@ -42,7 +42,7 @@ struct PictureModelTests {
         }
     }
 
-    @Test func aScreenIsFoundByWordsForWhatItShows() async throws {
+    @Test(.timeLimit(.minutes(60))) func aScreenIsFoundByWordsForWhatItShows() async throws {
         let libraryDirectory = TemporaryFolder.current.appending(path: "PictureModelTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: libraryDirectory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)

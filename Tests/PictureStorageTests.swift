@@ -33,7 +33,7 @@ struct PictureStorageTests {
         Provenance(identifier: "pictures", digest: digest, processingVersion: processingVersion)
     }
 
-    @Test func aPictureIsStoredOnceForTheFramesThatShowIt() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPictureIsStoredOnceForTheFramesThatShowIt() async throws {
         let (library, _) = try await makeLibrary()
         try await library.preparePictures(for: files("a"))
         for id in [Int64(1), 2] { try await insertFrame(id, chunk: 1, in: library) }
@@ -73,7 +73,7 @@ struct PictureStorageTests {
         #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [3])
     }
 
-    @Test func picturesGoWithTheirLastFrameAndWithTheFilesAndCodeThatMadeThem() async throws {
+    @Test(.timeLimit(.minutes(1))) func picturesGoWithTheirLastFrameAndWithTheFilesAndCodeThatMadeThem() async throws {
         let (library, _) = try await makeLibrary()
         try await library.preparePictures(for: files("a"))
         try await insertFrame(1, chunk: 1, in: library)

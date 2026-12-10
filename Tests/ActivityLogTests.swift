@@ -38,7 +38,7 @@ import Testing
         #expect(tracker.open == [other])
     }
 
-    @Test func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
+    @Test(.timeLimit(.minutes(1))) func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
         let recorder = ActivityRecorder(library: library, sources: [source], device: device)
@@ -59,7 +59,7 @@ import Testing
         #expect(spans.map(\.resolution) == [ActivityRecorder.pollingInterval, 0])
     }
 
-    @Test func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
+    @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
         let (library, _) = try makeLibrary()
         let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
         let start = Date(timeIntervalSince1970: 1_000_000)
@@ -80,7 +80,7 @@ import Testing
         #expect(gap.value == #"{"reason":"notRunning"}"#)
     }
 
-    @Test func aPauseEndsEverySpanAndIsStoredAsOne() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPauseEndsEverySpanAndIsStoredAsOne() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
         source.readings = [StateReading(kind: "test", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")]
@@ -103,7 +103,7 @@ import Testing
         #expect(try await library.events(from: .distantPast, to: .distantFuture).map(\.identifier) == ["com.example.other"])
     }
 
-    @Test func captureThatFailedSaysTheScreenIsNotRecorded() async throws {
+    @Test(.timeLimit(.minutes(1))) func captureThatFailedSaysTheScreenIsNotRecorded() async throws {
         let state = CaptureStateBox()
         // A pause, a missing permission and sleeping displays are reported by other sources.
         for quiet in [CaptureController.State.paused, .capturing, .needsPermission, .displaysAsleep] {
@@ -122,7 +122,7 @@ import Testing
         #expect(ActivityController.isUnrecorded(span))
     }
 
-    @Test func theSystemSourcesAnswer() async {
+    @Test(.timeLimit(.minutes(1))) func theSystemSourcesAnswer() async {
         // Reads the real state of this Mac. What it is cannot be asserted; that every
         // source answers with readings of its own kinds can.
         let sources: [any StateSource] = [

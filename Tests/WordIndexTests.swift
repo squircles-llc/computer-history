@@ -34,7 +34,7 @@ struct WordIndexTests {
         try await library.search(SearchQuery(text: text)).map(\.frame.id)
     }
 
-    @Test func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
+    @Test(.timeLimit(.minutes(1))) func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let library = try await makeLibrary(in: directory)
         try await record(1, in: library, minutes: 0, lines: ["Three zeppelins were moored", "over the harbour"])
@@ -62,7 +62,7 @@ struct WordIndexTests {
         #expect(some.first?.matches.isEmpty == true)
     }
 
-    @Test func textWithoutSpacesAndPartsOfIdentifiersAreFound() async throws {
+    @Test(.timeLimit(.minutes(1))) func textWithoutSpacesAndPartsOfIdentifiersAreFound() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let library = try await makeLibrary(in: directory)
         try await record(1, in: library, minutes: 0, lines: ["天鹅座分子云复合体是银河系中的巨大分子云"])
@@ -104,7 +104,7 @@ struct WordIndexTests {
         #expect(marked.first?.matches.count == 1)
     }
 
-    @Test func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
+    @Test(.timeLimit(.minutes(1))) func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         do {
@@ -155,7 +155,7 @@ struct WordIndexTests {
         #expect(try await found("lighthouse", in: library) == [9])
     }
 
-    @Test func aLongAdditionDoesNotHoldSearchesAndEndsComplete() async throws {
+    @Test(.timeLimit(.minutes(1))) func aLongAdditionDoesNotHoldSearchesAndEndsComplete() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         do {
             let library = try await makeLibrary(in: directory)

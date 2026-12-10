@@ -48,7 +48,7 @@ struct SearchRankingTests {
         #expect(recognized.partitioned(byFrontWindow: nil).frontText.isEmpty)
     }
 
-    @Test func aWindowIsFoundByItsTitleAndTextInFrontComesBeforeTextBehind() async throws {
+    @Test(.timeLimit(.minutes(1))) func aWindowIsFoundByItsTitleAndTextInFrontComesBeforeTextBehind() async throws {
         let (library, _) = try await makeLibrary()
         let filler = "lorem ipsum dolor sit amet"
         // Oldest first, so recency would give the opposite order. Sizes differ so that no
@@ -70,7 +70,7 @@ struct SearchRankingTests {
         #expect(results[1].matches.count == 1)
     }
 
-    @Test func lookAlikesAreDroppedFromTextResultsOnly() async throws {
+    @Test(.timeLimit(.minutes(1))) func lookAlikesAreDroppedFromTextResultsOnly() async throws {
         let (library, _) = try await makeLibrary()
         let window = CGRect(x: 0, y: 0, width: 1, height: 1)
         // The same line at another place, an hour later in another window: same size.
@@ -99,7 +99,7 @@ struct SearchRankingTests {
     }
 
     /// A star marks a time. Its result is that time, showing the frame on screen then.
-    @Test func aStarIsAMomentShownByTheFrameOfItsTime() async throws {
+    @Test(.timeLimit(.minutes(1))) func aStarIsAMomentShownByTheFrameOfItsTime() async throws {
         let (library, _) = try await makeLibrary()
         try await record(1, in: library, minutes: 1, title: "One", content: FrameContent(lines: [line("first", y: 0.1, width: 0.2)]))
         try await record(2, in: library, minutes: 2, title: "Two", content: FrameContent(lines: [line("second", y: 0.1, width: 0.2)]))

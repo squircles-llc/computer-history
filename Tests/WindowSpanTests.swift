@@ -28,7 +28,7 @@ import Testing
         return (try Library(location: location), location)
     }
 
-    @Test func aReadReturnsTheSpansOfWhatHolds() async throws {
+    @Test(.timeLimit(.minutes(1))) func aReadReturnsTheSpansOfWhatHolds() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
         let recorder = ActivityRecorder(
@@ -66,7 +66,7 @@ import Testing
         await recorder.stop()
     }
 
-    @Test func deletingOldRecordingsKeepsWhatRemainingFramesNeed() async throws {
+    @Test(.timeLimit(.minutes(1))) func deletingOldRecordingsKeepsWhatRemainingFramesNeed() async throws {
         let (library, _) = try makeLibrary()
         func date(_ day: Double) -> Date { Date(timeIntervalSince1970: day * 86_400) }
         // A window in front from day 1 to day 2, with a frame in an old chunk and one in a
@@ -99,7 +99,7 @@ import Testing
 
     /// The apps recorded in front, the one used last first, each by the name of its latest
     /// window in front. An app whose windows were only ever behind another is not one of them.
-    @Test func recordedAppsAreListedByTheirLatestWindowInFront() async throws {
+    @Test(.timeLimit(.minutes(1))) func recordedAppsAreListedByTheirLatestWindowInFront() async throws {
         let (library, _) = try makeLibrary()
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         func record(_ id: Int64, app: String, name: String, minutes: Double, isFront: Bool) async throws {
@@ -124,7 +124,7 @@ import Testing
         #expect(applications.map(\.name) == ["A 2", "B"])
     }
 
-    @Test func diskUsageCountsEveryFileOfTheLibrary() async throws {
+    @Test(.timeLimit(.minutes(1))) func diskUsageCountsEveryFileOfTheLibrary() async throws {
         let (library, location) = try makeLibrary()
         let before = try await library.statistics().byteCount
         let model = location.directory.appending(path: "Models/test/weights.bin")
@@ -135,7 +135,7 @@ import Testing
 
     /// Reads the windows really on screen. What they are depends on the Mac; the reading
     /// must be well formed and have at most one window in front.
-    @Test func theSystemListsWindows() async throws {
+    @Test(.timeLimit(.minutes(1))) func theSystemListsWindows() async throws {
         let readings = await WindowStateSource().read()
         let windows = try readings.map { try JSONDecoder().decode(WindowValue.self, from: Data($0.value.utf8)) }
         #expect(windows.filter(\.isFront).count <= 1)
@@ -144,7 +144,7 @@ import Testing
 
     /// Opens a copy of a real library when `TEST_RUNNER_LIBRARY_COPY_DIRECTORY` names its
     /// folder, which migrates it, and checks that what was recorded is all still there.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))
     func aRealLibraryMigrates() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"]!)
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -191,7 +191,7 @@ import Testing
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
 
     /// Two displays. Display 2 last changed long before the user's window moved to it.
-    @Test func theFrameShownIsTheActiveDisplaysLatest() async throws {
+    @Test(.timeLimit(.minutes(1))) func theFrameShownIsTheActiveDisplaysLatest() async throws {
         let (library, _) = try makeLibrary()
         for display in [Int64(1), 2] {
             try await library.insert(ChunkRecord(
@@ -221,7 +221,7 @@ import Testing
         #expect(neighbors.before.isEmpty && neighbors.after.map(\.id) == [3])
     }
 
-    @Test func aFrameSaysWhetherItsTextWasRead() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFrameSaysWhetherItsTextWasRead() async throws {
         let (library, _) = try makeLibrary()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
         for id in [Int64(1), 2, 3, 4, 5] {
@@ -250,7 +250,7 @@ import Testing
     }
 
     /// A frame that was passed over when it was captured is read later from its chunk.
-    @Test func framesPassedOverAreReadLater() async throws {
+    @Test(.timeLimit(.minutes(1))) func framesPassedOverAreReadLater() async throws {
         let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
@@ -272,7 +272,7 @@ import Testing
 
     /// A frame not read in time is unfinished, whether it was read as it was captured or
     /// from its chunk, and is read again once reading is quick enough.
-    @Test func framesNotReadInTimeAreReadAgain() async throws {
+    @Test(.timeLimit(.minutes(1))) func framesNotReadInTimeAreReadAgain() async throws {
         let (library, _) = try makeLibrary()
         let slow = TestReader(duration: .seconds(3600))
         let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), reader: slow)
@@ -299,7 +299,7 @@ import Testing
 
     /// Frames that wait are given up without being read, so that what waits cannot hold up
     /// quitting; they stay not read, and are read when asked for again.
-    @Test func framesThatWaitCanBeGivenUp() async throws {
+    @Test(.timeLimit(.minutes(1))) func framesThatWaitCanBeGivenUp() async throws {
         let (library, _) = try makeLibrary()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())

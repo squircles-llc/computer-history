@@ -296,8 +296,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 completion()
                 self.runningAnimationCount -= 1
                 guard self.runningAnimationCount == 0 else { return }
-                let waiting = self.waitingForRest
-                self.waitingForRest = []
+                let waiting = self.waitingForRest.values
+                self.waitingForRest = [:]
                 waiting.forEach { $0.resume() }
             }
         })
@@ -305,7 +305,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     /// The animations under way, and what waits for them all to end.
     private var runningAnimationCount = 0
-    private var waitingForRest: [CheckedContinuation<Void, Never>] = []
+    private var waitingForRest: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     // The glass always fills the panel. It keeps a capsule shape while the panel is small
     // and settles at the panel's radius as it grows, so it can start and end as the
@@ -578,12 +578,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     /// Returns once the panel is at rest: the search in progress has shown its results, the
-    /// line about the index of words has caught up with it, and every animation has ended.
+    /// line about the index of words has caught up with it, and every animation has ended;
+    /// or once the task that waits is cancelled.
     func settled() async {
         await searchTask?.value
         await indexingTask?.value
         guard runningAnimationCount > 0 else { return }
-        await withCheckedContinuation { waitingForRest.append($0) }
+        // An animation ends with the displays' frames: while they sleep it does not end, so
+        // a wait that is cancelled stops waiting.
+        let waiter = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { waitingForRest[waiter] = $0 }
+        } onCancel: {
+            Task { @MainActor in self.waitingForRest.removeValue(forKey: waiter)?.resume() }
+        }
     }
 
     /// Shows how far the index of words has come while a search is answered without part

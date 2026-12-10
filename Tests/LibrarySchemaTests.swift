@@ -73,7 +73,7 @@ struct LibrarySchemaTests {
     }
 
     /// Deleting old recordings gives their space back to the disk, not only to the library.
-    @Test func deletingRecordingsGivesBackTheirSpace() async throws {
+    @Test(.timeLimit(.minutes(1))) func deletingRecordingsGivesBackTheirSpace() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
         let library = try Library(location: location)
         let database = try SQLiteDatabase(url: location.databaseURL)

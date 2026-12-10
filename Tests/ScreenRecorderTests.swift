@@ -78,7 +78,7 @@ struct ScreenRecorderTests {
     /// The interval is long: the tests take the turns themselves.
     private let configuration = CaptureConfiguration(interval: 3600)
 
-    @Test func everyDisplayGivesItsOwnFramesAndOnlyWhenItChanged() async throws {
+    @Test(.timeLimit(.minutes(1))) func everyDisplayGivesItsOwnFramesAndOnlyWhenItChanged() async throws {
         let screens = Screens()
         screens.state.withLock {
             $0.displayIDs = [1, 2]
@@ -108,7 +108,7 @@ struct ScreenRecorderTests {
 
     /// The newest kept image of a display is lent as it is held, without a new image being
     /// taken, and only while capture runs.
-    @Test func theNewestKeptImageIsLentAsHeld() async throws {
+    @Test(.timeLimit(.minutes(1))) func theNewestKeptImageIsLentAsHeld() async throws {
         let screens = Screens()
         screens.state.withLock { $0.marks[1] = 1 }
         let recorder = screens.recorder()
@@ -137,7 +137,7 @@ struct ScreenRecorderTests {
         #expect(await brightness() == nil)
     }
 
-    @Test func displaysThatComeAndGoAreFollowedWhenCaptureStartsAgain() async throws {
+    @Test(.timeLimit(.minutes(1))) func displaysThatComeAndGoAreFollowedWhenCaptureStartsAgain() async throws {
         let screens = Screens()
         let recorder = screens.recorder()
         try await recorder.start(configuration)
@@ -157,7 +157,7 @@ struct ScreenRecorderTests {
         await recorder.stop()
     }
 
-    @Test func aSlowImageIsNotAskedForAgainAndHoldsUpNoOtherDisplay() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSlowImageIsNotAskedForAgainAndHoldsUpNoOtherDisplay() async throws {
         let screens = Screens()
         screens.state.withLock { $0.displayIDs = [1, 2] }
         let recorder = screens.recorder()
@@ -215,7 +215,7 @@ struct ScreenRecorderTests {
         await recorder.stop()
     }
 
-    @Test func anImageThatFailsIsReported() async throws {
+    @Test(.timeLimit(.minutes(1))) func anImageThatFailsIsReported() async throws {
         let screens = Screens()
         let recorder = screens.recorder()
         try await recorder.start(configuration)

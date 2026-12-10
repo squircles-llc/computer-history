@@ -31,7 +31,7 @@ import Testing
 
     /// An installed app is shown with its own icon, and that look ends up in the library,
     /// but only for apps that have recordings.
-    @Test func theLookOfAnInstalledAppIsSaved() async throws {
+    @Test(.timeLimit(.minutes(1))) func theLookOfAnInstalledAppIsSaved() async throws {
         let library = try await makeLibrary(recording: ["com.apple.finder"])
         let catalog = AppCatalog()
         await catalog.restore(from: library)
@@ -61,7 +61,7 @@ import Testing
 
     /// An app that is not installed is shown with the look saved for it; without one, with
     /// the generic app icon.
-    @Test func anAppThatIsGoneIsShownWithItsSavedLook() async throws {
+    @Test(.timeLimit(.minutes(1))) func anAppThatIsGoneIsShownWithItsSavedLook() async throws {
         let library = try await makeLibrary(recording: ["com.example.gone", "com.example.unknown"])
         try await library.save(
             ApplicationAppearance(icon: try redSquare(), red: 0.9, green: 0.2, blue: 0.1), forApplication: "com.example.gone"
@@ -77,7 +77,7 @@ import Testing
     }
 
     /// A look is kept for as long as the app has recordings, and a changed one replaces it.
-    @Test func savedLooksFollowTheRecordings() async throws {
+    @Test(.timeLimit(.minutes(1))) func savedLooksFollowTheRecordings() async throws {
         let library = try await makeLibrary(recording: ["com.example.gone"])
         let first = ApplicationAppearance(icon: try redSquare(), red: 0.9, green: 0.2, blue: 0.1)
         try await library.save(first, forApplication: "com.example.gone")

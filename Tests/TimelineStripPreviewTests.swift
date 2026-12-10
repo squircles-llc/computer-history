@@ -6,7 +6,7 @@ import Testing
 /// the app. Does nothing unless `PREVIEW_DIRECTORY` names a folder to write into
 /// (pass it to `xcodebuild` as `TEST_RUNNER_PREVIEW_DIRECTORY`).
 @Suite @MainActor struct TimelineStripPreviewTests {
-    @Test func renderPreviews() async throws {
+    @Test(.timeLimit(.minutes(1))) func renderPreviews() async throws {
         guard let directory = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] else { return }
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let apps = ["com.apple.Safari", "com.apple.finder", "com.apple.mail", "com.apple.Notes", "com.apple.dt.Xcode"]

@@ -25,14 +25,14 @@ import Testing
         }
     }
 
-    @Test func theLogNamesWhatIsMissing() async {
+    @Test(.timeLimit(.minutes(1))) func theLogNamesWhatIsMissing() async {
         let missing = Set(await PermissionStateSource().read().map(\.identifier))
         // The permissions for sound are the sound source's to report, with its reasons.
         #expect(missing == Set(Permission.allCases.filter { !$0.isForSound && !$0.isGranted }.map(\.identifier)))
         #expect(Permission.screenRecording.identifier == "screen" && Permission.accessibility.identifier == "accessibility")
     }
 
-    @Test func aChangeIsAnnouncedOnce() async {
+    @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
         var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio]
         let monitor = PermissionMonitor { granted.contains($0) }
         #expect(monitor.missing == [.accessibility])
@@ -57,7 +57,7 @@ import Testing
         #expect(monitor.missing == Set(Permission.allCases))
     }
 
-    @Test func thePaneSaysWhatIsAllowed() async throws {
+    @Test(.timeLimit(.minutes(1))) func thePaneSaysWhatIsAllowed() async throws {
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))

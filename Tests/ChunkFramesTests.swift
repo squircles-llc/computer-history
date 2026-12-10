@@ -6,7 +6,7 @@ import Testing
 @Suite(.temporaryFolder) struct ChunkFramesTests {
     /// The frames asked for come in the order the chunk holds them, captured size and pixel
     /// format; those the file does not hold are named once the file has no more.
-    @Test func theFramesAskedForComeInOrder() async throws {
+    @Test(.timeLimit(.minutes(1))) func theFramesAskedForComeInOrder() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkFramesTests-\(UUID().uuidString)/chunk.mov")
         let writer = try ChunkWriter(url: url, width: 640, height: 360)
         for index in 0..<40 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360)) }
@@ -26,7 +26,7 @@ import Testing
     }
 
     /// A file that is not a movie cannot be read: nothing is given.
-    @Test func aFileThatIsNotAMovieIsNotRead() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFileThatIsNotAMovieIsNotRead() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkFramesTests-\(UUID().uuidString)/chunk.mov")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not a movie".utf8).write(to: url)

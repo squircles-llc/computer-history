@@ -32,7 +32,7 @@ import VisionKit
         while !view.isTextRead, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
     }
 
-    @Test func textIsReadOnlyWhileTheOverlayIsOpen() async throws {
+    @Test(.timeLimit(.minutes(1))) func textIsReadOnlyWhileTheOverlayIsOpen() async throws {
         let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
         let reader = Reader()
         view.readText = { reader.read($0) }

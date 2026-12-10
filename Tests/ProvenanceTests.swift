@@ -20,7 +20,7 @@ struct ProvenanceTests {
 
     private func hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-    @Test func theDigestIsTheOneShasumGivesForTheFiles() async throws {
+    @Test(.timeLimit(.minutes(1))) func theDigestIsTheOneShasumGivesForTheFiles() async throws {
         let directory = try makeModel()
         let provenance = try await EmbeddingModel.standard.provenance(in: directory)
         // `find Model.mlmodelc tokenizer.json -type f ! -name coremldata.bin | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256`
@@ -31,7 +31,7 @@ struct ProvenanceTests {
         #expect(provenance.description == "embeddinggemma-2-text-\(provenance.digest)-processing\(version)")
     }
 
-    @Test func onlyWhatTheModelComputesCounts() async throws {
+    @Test(.timeLimit(.minutes(1))) func onlyWhatTheModelComputesCounts() async throws {
         let directory = try makeModel()
         let first = try await EmbeddingModel.standard.provenance(in: directory)
         // Core ML writes other bytes into this file each time it compiles the same package.
@@ -51,13 +51,13 @@ struct ProvenanceTests {
         #expect(try await EmbeddingModel.standard.provenance(in: directory) == second)
     }
 
-    @Test func aMissingFileIsAnError() async throws {
+    @Test(.timeLimit(.minutes(1))) func aMissingFileIsAnError() async throws {
         let directory = try makeModel()
         try FileManager.default.removeItem(at: directory.appending(path: "tokenizer.json"))
         await #expect(throws: (any Error).self) { try await EmbeddingModel.standard.provenance(in: directory) }
     }
 
-    @Test func vectorsOfOtherFilesOrCodeGoWhenAModelIsSet() async throws {
+    @Test(.timeLimit(.minutes(1))) func vectorsOfOtherFilesOrCodeGoWhenAModelIsSet() async throws {
         let model = try makeModel()
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
         let index = SemanticIndex(library: library)

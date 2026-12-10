@@ -33,7 +33,7 @@ import Testing
     /// input must deliver sound the whole time without stopping by itself: opening a device
     /// may not change its configuration and so interrupt the recording it began. Needs a
     /// microphone and the permission to record it.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
     @MainActor func theInputDeviceIsHeardWithoutInterruption() async throws {
         let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
         var address = AudioObjectProperty.address(kAudioHardwarePropertyDefaultInputDevice)
@@ -60,7 +60,7 @@ import Testing
 
     /// Records what the Mac plays for the same time through the tap's aggregate device,
     /// heard the same way. Silence counts: the tap delivers it while nothing plays.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
     @MainActor func theMacsSoundIsHeardWithoutInterruption() async throws {
         let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
         let frames = Mutex(0)

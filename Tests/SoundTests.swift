@@ -99,7 +99,7 @@ import Testing
         #expect(MicrophoneChoice.choose(listeners: [listener("desk"), listener("headset", excluded: true)], systemInput: system) == .leftOut)
     }
 
-    @Test func aSoundFileHoldsBothTracksAtTheirLength() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSoundFileHoldsBothTracksAtTheirLength() async throws {
         let folder = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let url = folder.appending(path: "sound.m4a")
         let writer = try SoundFileWriter(url: url)
@@ -124,7 +124,7 @@ import Testing
         #expect((microphone[(rate * 2)...].map(abs).max() ?? 0) > 0.3)
     }
 
-    @Test func aFileCutShortCanStillBeRead() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFileCutShortCanStillBeRead() async throws {
         let folder = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let url = folder.appending(path: "sound.m4a")
         let rate = SoundTrack.sampleRate
@@ -181,7 +181,7 @@ import Testing
         let count = Mutex(0)
     }
 
-    @Test func theRecorderWritesWhatItHears() async throws {
+    @Test(.timeLimit(.minutes(1))) func theRecorderWritesWhatItHears() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let ended = EndCount()
@@ -209,7 +209,7 @@ import Testing
         }
     }
 
-    @Test func aDeviceThatChangesItsRateKeepsWhatItSent() async throws {
+    @Test(.timeLimit(.minutes(1))) func aDeviceThatChangesItsRateKeepsWhatItSent() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = SoundRecorder(library: library) {}
@@ -237,7 +237,7 @@ import Testing
         #expect(loudest(from: 1.05, to: 1.95) > 0.2)
     }
 
-    @Test func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
+    @Test(.timeLimit(.minutes(1))) func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = SoundRecorder(library: library) {}
@@ -266,7 +266,7 @@ import Testing
         #expect(loudest(microphone, from: 2.05, to: 2.95) > 0.2)
     }
 
-    @Test func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() async {
+    @Test(.timeLimit(.minutes(1))) func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() async {
         let status = SoundCaptureStatusBox()
         let since = Date(timeIntervalSince1970: 1_000)
         _ = status.set(SoundCaptureStatus(
@@ -292,7 +292,7 @@ import Testing
     /// syllables, all of it written), `quiet` (devices that deliver silence: nothing
     /// written), `feed` (the samples are made and not recorded, for the cost of making them)
     /// or `off` (nothing, for the cost of the test process itself).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["SOUND_COST_SECONDS"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["SOUND_COST_SECONDS"] != nil))
     func recordingForAWhile() async throws {
         let environment = ProcessInfo.processInfo.environment
         let seconds = try #require(Double(environment["SOUND_COST_SECONDS"] ?? ""))

@@ -4,7 +4,7 @@ import Testing
 /// Requests that come faster than their work: the work started is finished, and of those
 /// that came meanwhile only the latest is done.
 @MainActor struct LatestRequestsTests {
-    @Test func onlyTheLatestWaitingRequestIsDone() async {
+    @Test(.timeLimit(.minutes(1))) func onlyTheLatestWaitingRequestIsDone() async {
         var done: [Int] = []
         var release: CheckedContinuation<Void, Never>?
         let requests = LatestRequests<Int> { value in
@@ -33,7 +33,7 @@ import Testing
 
     /// `finished()` returns once the latest request's work is done, also when the latest
     /// came while earlier work ran.
-    @Test func finishedWaitsForTheLatestRequest() async {
+    @Test(.timeLimit(.minutes(1))) func finishedWaitsForTheLatestRequest() async {
         var done: [Int] = []
         let requests = LatestRequests<Int> { value in
             for _ in 0..<5 { await Task.yield() }

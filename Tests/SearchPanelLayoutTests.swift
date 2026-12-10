@@ -12,6 +12,10 @@ import Testing
 
     /// Takes the window's views out, then closes it. AppKit keeps a closed window that held
     /// a button for minutes, and with it whatever its views hold, the library among them.
+    /// An animation steps with the displays' frames, also in a window not shown, so it ends
+    /// only while the displays are awake. A test that awaits its end needs them awake.
+    nonisolated static var displaysAreAwake: Bool { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+
     private func close(_ window: NSWindow) {
         window.contentView = NSView()
         window.close()
@@ -75,7 +79,7 @@ import Testing
 
     /// Reopening the overlay while the panel is still shrinking into the search button must
     /// show the panel whole, and the abandoned transition must not hide it afterwards.
-    @Test func showingAtRestAbandonsATransitionInProgress() async throws {
+    @Test(.timeLimit(.minutes(1))) func showingAtRestAbandonsATransitionInProgress() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
         let restingSize = panel.frame.size
@@ -114,7 +118,7 @@ import Testing
     /// its glass at its size, however transitions interrupt one another. (Off screen the
     /// frame still steps to its end over the animation's duration; how the display draws
     /// the steps is in the UI tests.)
-    @Test func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
         let resting = panel.frame
@@ -148,7 +152,7 @@ import Testing
 
     /// A change of filter resizes the panel about its top edge and its centre, with its
     /// glass at its size. (The steps between, as the display draws them, are in the UI tests.)
-    @Test func thePanelAndItsGlassResizeAsOne() async throws {
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func thePanelAndItsGlassResizeAsOne() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
         let compact = panel.frame
@@ -225,7 +229,7 @@ import Testing
     /// While the index of words lacks passages, a line along the panel's bottom edge says
     /// so and the results end above it. An image goes to the preview folder when one is
     /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-    @Test func theIndexingLineStandsBelowTheResults() async throws {
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theIndexingLineStandsBelowTheResults() async throws {
         let (panel, window) = try makePanel()
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
@@ -307,7 +311,7 @@ import Testing
     /// and pictures it is less sure of at the end. It needs the picture models for the
     /// query (`TEST_RUNNER_PICTURE_MODEL_DIRECTORY`); the screens and how well each
     /// picture fits the query are made here. Images go to the preview folder when one is given.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] != nil))
     func picturesThatMatchStandAmongTheResults() async throws {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))

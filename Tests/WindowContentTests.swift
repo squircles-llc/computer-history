@@ -45,7 +45,7 @@ import Testing
         #expect(pieces.dropFirst().joined() == long)
     }
 
-    @Test func aReadingAndItsPassagesAreStoredOnceAndGoWithTheirSpan() async throws {
+    @Test(.timeLimit(.minutes(1))) func aReadingAndItsPassagesAreStoredOnceAndGoWithTheirSpan() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowContentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         func reading(_ texts: [String]) -> TextReading {
@@ -94,7 +94,7 @@ import Testing
 
     /// A window is found by its title, by the address of its page and by its document,
     /// at the last frame it was in front, whatever the frame's own text says.
-    @Test func aWindowIsFoundByItsAddressAndItsDocument() async throws {
+    @Test(.timeLimit(.minutes(1))) func aWindowIsFoundByItsAddressAndItsDocument() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
@@ -135,7 +135,7 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).isEmpty)
     }
 
-    @Test func textOfAWindowLeadsToTheMomentItWasThere() async throws {
+    @Test(.timeLimit(.minutes(1))) func textOfAWindowLeadsToTheMomentItWasThere() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTextSearchTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))

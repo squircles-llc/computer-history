@@ -33,7 +33,7 @@ struct SemanticSearchTests {
         return (library, directory)
     }
 
-    @Test func relatedPassagesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
+    @Test(.timeLimit(.minutes(1))) func relatedPassagesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
         let (library, _) = try await makeLibrary()
         let query = SearchQuery(text: "budget")
         #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
@@ -56,7 +56,7 @@ struct SemanticSearchTests {
 
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
     /// an installed one; the model is too large to keep with the tests.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
     func theModelPlacesTextNearQueriesAboutIt() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
         let embedder = TextEmbedder(directory: directory, functionName: nil)

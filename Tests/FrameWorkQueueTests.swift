@@ -30,7 +30,7 @@ struct FrameWorkQueueTests {
         }
     }
 
-    @Test func waitingFramesAreDoneUntilNoneIsLeft() async {
+    @Test(.timeLimit(.minutes(1))) func waitingFramesAreDoneUntilNoneIsLeft() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(captured: { _ in }, waiting: { limit, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
@@ -39,7 +39,7 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0.count } == 150)
     }
 
-    @Test func framesJustCapturedComeFirst() async {
+    @Test(.timeLimit(.minutes(1))) func framesJustCapturedComeFirst() async {
         let work = Work(waitingCount: 5)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         let isCaptureDone = Mutex(false)
@@ -59,7 +59,7 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0 } == ["waiting", "captured", "waiting", "waiting", "waiting", "waiting"])
     }
 
-    @Test func workStopsWhenTheSystemAsks() async {
+    @Test(.timeLimit(.minutes(1))) func workStopsWhenTheSystemAsks() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(captured: { _ in }, waiting: { limit, shouldStop in work.doBatch(limit: limit, shouldStop: shouldStop) })
@@ -67,7 +67,7 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0.count } == 70)
     }
 
-    @Test func workStopsWhenItFails() async {
+    @Test(.timeLimit(.minutes(1))) func workStopsWhenItFails() async {
         let calls = Mutex(0)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(captured: { _ in }, waiting: { _, _ in
@@ -78,7 +78,7 @@ struct FrameWorkQueueTests {
         #expect(calls.withLock { $0 } == 1)
     }
 
-    @Test func waitingWorkCanBeGivenUp() async {
+    @Test(.timeLimit(.minutes(1))) func waitingWorkCanBeGivenUp() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(captured: { _ in }, waiting: { limit, shouldStop in

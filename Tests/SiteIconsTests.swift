@@ -26,7 +26,7 @@ import Testing
         return bitmap.representation(using: .png, properties: [:])!
     }()
 
-    @Test func aSiteIsAskedOnceAndKept() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSiteIsAskedOnceAndKept() async throws {
         let library = try makeLibrary()
         let calls = Calls()
         let icons = SiteIcons(library: library, isOnline: true) { host in
@@ -53,7 +53,7 @@ import Testing
         #expect(try await library.site(host: "down.example") == nil)
     }
 
-    @Test func nothingIsAskedWhileOffline() async throws {
+    @Test(.timeLimit(.minutes(1))) func nothingIsAskedWhileOffline() async throws {
         let library = try makeLibrary()
         let calls = Calls()
         let icons = SiteIcons(library: library, isOnline: false) { host in
@@ -81,7 +81,7 @@ import Testing
     /// What is asked of a site, seen by a server on this Mac, printed for the record of what
     /// leaves the Mac. LinkPresentation loads the page in WebKit, which also asks for the
     /// touch icons, the preview image and the favicon, and sends back what the site set.
-    @Test func whatTheSiteIsAskedFor() async throws {
+    @Test(.timeLimit(.minutes(1))) func whatTheSiteIsAskedFor() async throws {
         let server = try PageServer()
         defer { server.stop() }
         let port = try await server.start()

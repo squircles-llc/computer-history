@@ -49,7 +49,7 @@ import Testing
 /// The setting in Settings, General. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder) struct GeneralSettingsPreviewTests {
-    @Test func preview() async throws {
+    @Test(.timeLimit(.minutes(1))) func preview() async throws {
         guard PreviewImage.directory != nil else { return }
         let directory = TemporaryFolder.current.appending(path: "GeneralSettingsPreviewTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))

@@ -8,7 +8,7 @@ import Testing
     /// Captured frames are surfaces of the capture stream, which has only a few and stops
     /// delivering when none is free. So the writer must let go of earlier frames without
     /// waiting for later ones.
-    @Test func earlierFramesAreReleasedWithoutWaitingForLaterOnes() async throws {
+    @Test(.timeLimit(.minutes(1))) func earlierFramesAreReleasedWithoutWaitingForLaterOnes() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
         let writer = try ChunkWriter(url: url, width: 5120, height: 2880)
         var surfaces: [IOSurfaceRef] = []

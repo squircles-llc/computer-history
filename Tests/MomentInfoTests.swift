@@ -94,7 +94,7 @@ import Testing
         ))
     }
 
-    @Test func theLibraryGivesEverythingHeldAboutAMoment() async throws {
+    @Test(.timeLimit(.minutes(1))) func theLibraryGivesEverythingHeldAboutAMoment() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
 
@@ -125,7 +125,7 @@ import Testing
         #expect(nothing.frame == nil && nothing.spans.isEmpty && nothing.events.isEmpty)
     }
 
-    @Test func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
+    @Test(.timeLimit(.minutes(1))) func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
@@ -182,7 +182,7 @@ import Testing
 
     /// A state that says by itself what was happening is the headline; otherwise the nearest of
     /// what was said and done, said first when both are as near.
-    @Test func theHeadlineSaysWhatWasHappening() async throws {
+    @Test(.timeLimit(.minutes(1))) func theHeadlineSaysWhatWasHappening() async throws {
         let library = try makeLibrary()
         try await library.insert(span(SessionStateSource.screenLockedKind, from: 0, to: nil))
         try await library.insert(span(AudioStateSource.inputUseKind, from: 0, to: nil, identifier: "us.zoom.xos", value: #"{"processName":"zoom.us"}"#))
@@ -210,7 +210,7 @@ import Testing
     /// The groups the user opened are open again for the next moment; the rest start closed.
     /// What was not recorded is a group of its own, after the states of the Mac; when nothing
     /// at all was recorded the first line says so and no group repeats it.
-    @Test func whatWasNotRecordedIsAGroup() async throws {
+    @Test(.timeLimit(.minutes(1))) func whatWasNotRecordedIsAGroup() async throws {
         let library = try makeLibrary()
         try await library.insert(span(
             SpanRecord.unavailableKind, from: 0, to: nil, identifier: Permission.accessibility.identifier, value: #"{"reason":"permissionMissing"}"#
@@ -249,7 +249,7 @@ import Testing
 
     /// Actions of one kind one after another are one row that counts them and opens to them;
     /// the moment splits a run; the group's summary counts actions, not rows.
-    @Test func runsOfActionsAreFolded() async throws {
+    @Test(.timeLimit(.minutes(1))) func runsOfActionsAreFolded() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
@@ -324,7 +324,7 @@ import Testing
 
     /// This Moment is a dot with a line running on from it to "This Moment" at the trailing
     /// edge: in the drawing, every pixel from the dot's centre to the line's end is covered.
-    @Test func theMomentsDotAndLineMeet() async throws {
+    @Test(.timeLimit(.minutes(1))) func theMomentsDotAndLineMeet() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
         let controller = Self.makeController(
@@ -362,7 +362,7 @@ import Testing
     /// The info follows the moment: another moment is shown in place, with the groups as the
     /// user left them; a text shown in full is the same text of the new moment, or the info
     /// when the new moment has none.
-    @Test func theInfoFollowsTheMoment() async throws {
+    @Test(.timeLimit(.minutes(1))) func theInfoFollowsTheMoment() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         // Typed texts long enough to be read in full: one near each moment.
@@ -408,7 +408,7 @@ import Testing
     /// A text in full is as tall as its text up to the info's limit, and Back gives the info
     /// back its own height. The back button is a toolbar item's glass circle around a chevron placed
     /// by its optical centre.
-    @Test func aTextInFullFitsItsText() async throws {
+    @Test(.timeLimit(.minutes(1))) func aTextInFullFitsItsText() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         let short = String(repeating: "a few words ", count: 20)
@@ -448,7 +448,7 @@ import Testing
     /// How long the info takes to follow the moment on a copy of a real library, when
     /// `TEST_RUNNER_LIBRARY_COPY_DIRECTORY` names its folder: reading the moment, putting it in
     /// words and showing it, at moments spread over the whole recording.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))
+    @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))
     func followingARealLibraryIsQuick() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"]!)
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -481,7 +481,7 @@ import Testing
         print("Following the moment: reading \(summary(reading)); showing, every group open, \(summary(showing))")
     }
 
-    @Test func openGroupsAreRemembered() async throws {
+    @Test(.timeLimit(.minutes(1))) func openGroupsAreRemembered() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
@@ -517,7 +517,7 @@ import Testing
         row.symbol.superview!.convert(NSPoint(x: row.symbol.alignmentRect(forFrame: row.symbol.frame).midX, y: 0), to: nil).x
     }
 
-    @Test func everyRowStandsOnOneBaseline() async throws {
+    @Test(.timeLimit(.minutes(1))) func everyRowStandsOnOneBaseline() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
@@ -578,7 +578,7 @@ import Testing
     /// Every "Show All" opens a page that shows its whole text: the quotes, typed and copied
     /// text, the selection, the window's text and the picture's, each through the button's
     /// own action in a window of the popover's size, measured on the text view's layout.
-    @Test func everyShowAllShowsItsText() async throws {
+    @Test(.timeLimit(.minutes(1))) func everyShowAllShowsItsText() async throws {
         let long = (1...60).map { "Line \($0) of a long text that goes on past the excerpt." }.joined(separator: "\n")
         let library = try makeLibrary()
         let front = WindowValue(
@@ -654,7 +654,7 @@ import Testing
     /// animates except with Reduce Motion; Show All and the way back are not animated. One thing moves: the popover keeps its height, and the header and
     /// the row that was clicked stay where they are; only what is below the row moves, from
     /// where it stood before the click.
-    @Test func changesAreAnimated() async throws {
+    @Test(.timeLimit(.minutes(1))) func changesAreAnimated() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
@@ -726,7 +726,7 @@ import Testing
         #expect(context?.allowsImplicitAnimation == false && context?.duration == 0)
     }
 
-    @Test func previews() async throws {
+    @Test(.timeLimit(.minutes(1))) func previews() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
         // A sparse moment: one window, with no title, a document, and nothing else.

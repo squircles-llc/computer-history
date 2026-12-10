@@ -12,7 +12,7 @@ import Testing
 
     /// What the row in Settings says in each state a store can be in. Images go to the
     /// preview folder when one is given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-    @Test func theRowSaysWhatIsTrueOfTheModel() async throws {
+    @Test(.timeLimit(.minutes(1))) func theRowSaysWhatIsTrueOfTheModel() async throws {
         let directory = TemporaryFolder.current.appending(path: "ModelStatusViewTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let server = try await TestHTTPServer()

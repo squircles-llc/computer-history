@@ -101,7 +101,7 @@ import Testing
     /// Closed on an old moment and opened again after the reset delay, the overlay starts
     /// over at the present. When it is ordered in, the old picture is neither shown nor
     /// fading out, and the controls are already matched to the present.
-    @Test func openingAfterTheResetDelayShowsThePresentFromTheFirstFrame() async throws {
+    @Test(.timeLimit(.minutes(1))) func openingAfterTheResetDelayShowsThePresentFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         try await openAtAnOldMoment(overlay)
@@ -118,7 +118,7 @@ import Testing
     }
 
     /// Opened again within the reset delay, the overlay is as it was left, at once.
-    @Test func resumingShowsTheMomentLeftFromTheFirstFrame() async throws {
+    @Test(.timeLimit(.minutes(1))) func resumingShowsTheMomentLeftFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         try await openAtAnOldMoment(overlay)
@@ -137,7 +137,7 @@ import Testing
     /// Opened by the scroll gesture, the overlay starts at the present and has already
     /// scrolled back by the gesture's distance, with that moment's picture shown, when it
     /// is ordered in.
-    @Test func openingByScrollingShowsTheMomentScrolledToFromTheFirstFrame() async throws {
+    @Test(.timeLimit(.minutes(1))) func openingByScrollingShowsTheMomentScrolledToFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, resuming: false)

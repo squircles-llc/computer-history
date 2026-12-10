@@ -47,14 +47,14 @@ import Testing
         (try JSONSerialization.jsonObject(with: Data(event.value.utf8)) as? [String: Any])?["text"] as? String
     }
 
-    @Test func nothingTypedIsKeptWhileEntryIsSecure() async throws {
+    @Test(.timeLimit(.minutes(1))) func nothingTypedIsKeptWhileEntryIsSecure() async throws {
         let log = try await makeLog(isSecureEntry: true)
         await type("hunter2", into: log.input)
         await log.input.finishTyping()
         #expect(try await log.events().isEmpty)
     }
 
-    @Test func typingIsOneEventWithDeletionsApplied() async throws {
+    @Test(.timeLimit(.minutes(1))) func typingIsOneEventWithDeletionsApplied() async throws {
         let log = try await makeLog()
         // A delete with nothing typed yet removes something that was there before.
         await log.input.handle(key("\u{7F}", code: kVK_Delete), at: start)
@@ -78,7 +78,7 @@ import Testing
 
     /// A key press keeps the key and the modifiers by their identifiers beside how the
     /// system's menus show them.
-    @Test func aKeyPressIsNamedAsTheMenusNameIt() async throws {
+    @Test(.timeLimit(.minutes(1))) func aKeyPressIsNamedAsTheMenusNameIt() async throws {
         let log = try await makeLog()
         await log.input.handle(.keyDown(characters: "\u{F702}", name: "\u{F702}", keyCode: UInt16(kVK_LeftArrow), modifiers: [.command], isRepeat: false), at: start)
         await log.input.handle(.keyDown(characters: "\u{7F}", name: "\u{7F}", keyCode: UInt16(kVK_Delete), modifiers: [.command], isRepeat: false), at: start)
@@ -95,7 +95,7 @@ import Testing
 
     /// Key presses and clicks stored before keys had names and modifiers had identifiers get
     /// both when the library is opened.
-    @Test func keysStoredBeforeGetTheirNames() async throws {
+    @Test(.timeLimit(.minutes(1))) func keysStoredBeforeGetTheirNames() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)"))
         _ = try Library(location: location)
         do {
@@ -123,7 +123,7 @@ import Testing
 
     /// A copy of files keeps each file's path beside its name; the description names the files,
     /// or the kind of what was copied in the system's words, never a type identifier.
-    @Test @MainActor func aCopyIsDescribedInPlainWords() async throws {
+    @Test(.timeLimit(.minutes(1))) @MainActor func aCopyIsDescribedInPlainWords() async throws {
         let log = try await makeLog()
         let files = [URL(filePath: "/Users/me/Report.pdf"), URL(filePath: "/Users/me/Notes.txt")]
         await log.input.handle(.clipboard(types: ["public.file-url", "public.utf8-plain-text"], text: nil, files: files), at: start)
@@ -137,7 +137,7 @@ import Testing
         #expect(!description.actions.contains { ($0.detail ?? "").contains("public.") || $0.text.contains("public.") })
     }
 
-    @Test func secretsAreReplacedBeforeStoring() async throws {
+    @Test(.timeLimit(.minutes(1))) func secretsAreReplacedBeforeStoring() async throws {
         let log = try await makeLog()
         await type("card 4242 4242 4242 4242 ok", into: log.input)
         await log.input.finishTyping()
@@ -159,7 +159,7 @@ import Testing
         #expect(SecretRedactor.redact("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----") == "[redacted]")
     }
 
-    @Test func switchesAndExclusionsAreRespected() async throws {
+    @Test(.timeLimit(.minutes(1))) func switchesAndExclusionsAreRespected() async throws {
         let log = try await makeLog(frontBundleID: "com.example.secret")
         // Typed text and the clipboard can each be switched off.
         await log.input.configure(recordsTypedText: false, recordsClipboard: false)
@@ -177,7 +177,7 @@ import Testing
         #expect(try await log.events().isEmpty)
     }
 
-    @Test func aPressThatMovesIsADrag() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPressThatMovesIsADrag() async throws {
         let log = try await makeLog()
         // Far outside any display, so that nothing is under the pointer.
         let origin = CGPoint(x: -5000, y: -5000)

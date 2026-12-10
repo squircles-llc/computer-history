@@ -10,7 +10,7 @@ import Testing
         return (try Library(location: location), location)
     }
 
-    @Test func recordedFramesAreSearchableAndDecodable() async throws {
+    @Test(.timeLimit(.minutes(1))) func recordedFramesAreSearchableAndDecodable() async throws {
         let (library, location) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
@@ -53,7 +53,7 @@ import Testing
         #expect(frame.id == result.frame.id)
     }
 
-    @Test func identicalScreensShareOneContentRow() async throws {
+    @Test(.timeLimit(.minutes(1))) func identicalScreensShareOneContentRow() async throws {
         let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
@@ -79,7 +79,7 @@ import Testing
         #expect(try await library.identifierSeeds().frame == 3)
     }
 
-    @Test func purgeRemovesOldChunksAndTheirRows() async throws {
+    @Test(.timeLimit(.minutes(1))) func purgeRemovesOldChunksAndTheirRows() async throws {
         let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
@@ -99,7 +99,7 @@ import Testing
 
 @Suite(.temporaryFolder) struct FrontWindowTests {
     /// Frames point to the span of the window that was in front, however far apart they are.
-    @Test func framesPointToTheWindowInFront() async throws {
+    @Test(.timeLimit(.minutes(1))) func framesPointToTheWindowInFront() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
@@ -121,7 +121,7 @@ import Testing
     }
 
     /// A frame recorded with no window on record is still shown.
-    @Test func aFrameWithoutAWindowIsShown() async throws {
+    @Test(.timeLimit(.minutes(1))) func aFrameWithoutAWindowIsShown() async throws {
         let directory = TemporaryFolder.current.appending(path: "WindowTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
@@ -199,7 +199,7 @@ import Testing
 }
 
 @Suite(.temporaryFolder) struct LibraryDateQueryTests {
-    @Test func activeHoursAreLocalHourStartsThatHaveFrames() async throws {
+    @Test(.timeLimit(.minutes(1))) func activeHoursAreLocalHourStartsThatHaveFrames() async throws {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         // A zone that is not a whole number of hours from UTC, where naive bucketing fails.
