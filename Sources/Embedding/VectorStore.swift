@@ -31,16 +31,10 @@ nonisolated final class VectorStore {
         /// Each component times 127, rounded to a signed byte. A search of many rows picks
         /// its candidates by these or by the rows of bits made from them.
         case signedBytes
-        /// Each component as a 16-bit floating-point number, little-endian. A search
-        /// compares the query with every row, which is exact.
-        case halfFloats
-
-        var componentSize: Int {
-            switch self {
-            case .signedBytes: 1
-            case .halfFloats: 2
-            }
-        }
+        /// Each component as its place in its dimension's range (`VectorRanges`), an
+        /// unsigned byte. A search compares the query with every row, which is exact for
+        /// the vectors as read back.
+        case rangedBytes
     }
 
     struct Failure: Error, CustomStringConvertible {
@@ -123,6 +117,8 @@ nonisolated final class VectorStore {
         var version = VectorStore.version
         var format: Format
         var dimension: Int
+        /// The ranges that rows of `rangedBytes` are coded with.
+        var ranges: VectorRanges?
         /// How many rows are known to be on the disk.
         var count = 0
         /// Rows are being moved; if the store is found so, the change did not end.
@@ -136,6 +132,8 @@ nonisolated final class VectorStore {
 
     let format: Format
     let dimension: Int
+    /// The ranges that rows of `rangedBytes` are coded with.
+    let ranges: VectorRanges?
     private let directory: URL
     private let wordCount: Int
     /// The most bytes of vectors that a search reads through. A larger store is searched
@@ -161,31 +159,35 @@ nonisolated final class VectorStore {
 
     var count: Int { state.count }
 
-    /// Opens the store in `directory`, or begins an empty one there.
+    /// Opens the store in `directory`, or begins an empty one there. A store whose rows were
+    /// written in another format, dimension or ranges is begun again, empty.
     /// - Parameters:
+    ///   - ranges: The ranges that rows of `rangedBytes` are coded with, and only for them.
     ///   - scanBudget: The most bytes of vectors that a search reads through.
     ///   - scanCandidateCount: How many things the scan of bytes passes on for the exact score.
     ///   - bitCandidateCount: How many things the scan of bits passes on for the exact score.
     ///   - rowsPerThread: How many rows a thread should have before another is started.
     init(
-        directory: URL, format: Format, dimension: Int, scanBudget: Int = 1 << 30, scanCandidateCount: Int = 200, bitCandidateCount: Int = 20_000,
-        rowsPerThread: Int = 16_384
+        directory: URL, format: Format, dimension: Int, ranges: VectorRanges? = nil, scanBudget: Int = 1 << 30, scanCandidateCount: Int = 200,
+        bitCandidateCount: Int = 20_000, rowsPerThread: Int = 16_384
     ) throws {
+        precondition((format == .rangedBytes) == (ranges != nil) && ranges.map { $0.dimension == dimension } != false)
         self.directory = directory
         self.format = format
         self.dimension = dimension
+        self.ranges = ranges
         self.scanBudget = scanBudget
         self.scanCandidateCount = scanCandidateCount
         self.bitCandidateCount = bitCandidateCount
         self.rowsPerThread = rowsPerThread
         wordCount = (dimension + 63) / 64
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        vectors = try RowFile(url: directory.appending(path: "vectors"), rowSize: dimension * format.componentSize)
+        vectors = try RowFile(url: directory.appending(path: "vectors"), rowSize: dimension)
         identifiers = try RowFile(url: directory.appending(path: "identifiers"), rowSize: Self.identifierRowSize)
         bits = format == .signedBytes ? try RowFile(url: directory.appending(path: "bits"), rowSize: wordCount * MemoryLayout<UInt64>.size) : nil
         let stored = (try? Data(contentsOf: directory.appending(path: "state"))).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
-        let known = stored.flatMap { $0.version == Self.version && $0.format == format && $0.dimension == dimension ? $0 : nil }
-        state = known ?? State(format: format, dimension: dimension)
+        let known = stored.flatMap { $0.version == Self.version && $0.format == format && $0.dimension == dimension && $0.ranges == ranges ? $0 : nil }
+        state = known ?? State(format: format, dimension: dimension, ranges: ranges)
         // Rows that the files do not hold in full are not there, whatever was counted.
         let whole = known == nil ? 0 : min(try vectors.rowCount(), try identifiers.rowCount())
         let isShort = whole < state.count
@@ -213,12 +215,6 @@ nonisolated final class VectorStore {
     /// quality is the same as with the full floating-point values at a quarter of the size.
     static func quantized(_ vector: [Float]) -> Data {
         Data(vector.map { UInt8(bitPattern: Int8(max(-127, min(127, ($0 * 127).rounded())))) })
-    }
-
-    /// A unit vector as stored in half floats. At this precision a cosine moves by less
-    /// than 0.0001.
-    static func halfFloats(_ vector: [Float]) -> Data {
-        vector.map { Float16($0).bitPattern.littleEndian }.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
     // MARK: Reading
@@ -267,7 +263,7 @@ nonisolated final class VectorStore {
     /// With `among`, only those things are ranked: the rows of others are passed over in
     /// the first pass, so the nearest of them are found however few they are.
     ///
-    /// Half floats are compared with the query one by one. For signed bytes a first pass
+    /// Ranged bytes are compared with the query one by one. For signed bytes a first pass
     /// picks the nearest rows by a cheap measure, and those get the exact score. While the
     /// vectors fit the scan budget the first pass is the dot product of the bytes with the
     /// query rounded to bytes; beyond it, the number of bits that differ (binary
@@ -285,8 +281,8 @@ nonisolated final class VectorStore {
             if score > best[identifier]?.score ?? -2 { best[identifier] = (score, row) }
         }
         switch format {
-        case .halfFloats:
-            for found in allowed.withOptionalBuffer({ nearestByHalfDot(to: query, limit: limit, allowed: $0) }) {
+        case .rangedBytes:
+            for found in allowed.withOptionalBuffer({ nearestByRangedDot(to: query, limit: limit, allowed: $0) }) {
                 consider(row: found.row, score: found.score)
             }
         case .signedBytes:
@@ -313,8 +309,10 @@ nonisolated final class VectorStore {
             .map { ($0.key, $0.value.score) }
     }
 
-    /// The `limit` rows of half floats with the highest dot product with `query`, with it.
-    private func nearestByHalfDot(to query: [Float], limit: Int, allowed: UnsafePointer<UInt8>?) -> [(row: Int, score: Float)] {
+    /// The `limit` rows of ranged bytes whose vectors, as read back, have the highest dot
+    /// product with `query`, with it.
+    private func nearestByRangedDot(to query: [Float], limit: Int, allowed: UnsafePointer<UInt8>?) -> [(row: Int, score: Float)] {
+        let (weights, offset) = ranges!.scoring(query)
         let threads = threadCount
         let limit = rowCount(holdingNearest: limit)
         let indices = UnsafeMutablePointer<UInt32>.allocate(capacity: threads * limit)
@@ -325,16 +323,17 @@ nonisolated final class VectorStore {
             scores.deallocate()
             found.deallocate()
         }
-        let rows = vectors.row(0).assumingMemoryBound(to: UInt16.self)
+        let rows = vectors.row(0).assumingMemoryBound(to: UInt8.self)
         let (count, dimension) = (count, dimension)
-        query.withUnsafeBufferPointer { query in
+        weights.withUnsafeBufferPointer { weights in
             // Each thread writes only its own part of the buffers.
-            nonisolated(unsafe) let (indices, scores, found, rows, query, allowed) = (indices, scores, found, rows, query.baseAddress!, allowed)
+            nonisolated(unsafe) let (indices, scores, found, rows, weights, allowed) = (indices, scores, found, rows, weights.baseAddress!, allowed)
             DispatchQueue.concurrentPerform(iterations: threads) { thread in
                 let first = count * thread / threads
                 let last = count * (thread + 1) / threads
-                found[thread] = vector_scan_nearest_by_half_dot(
-                    rows + first * dimension, first, last - first, dimension, query, allowed, limit, indices + thread * limit, scores + thread * limit
+                found[thread] = vector_scan_nearest_by_ranged_dot(
+                    rows + first * dimension, first, last - first, dimension, weights, offset, allowed, limit, indices + thread * limit,
+                    scores + thread * limit
                 )
             }
         }

@@ -106,10 +106,10 @@ struct HashIndexTests {
         let location = makeLocation()
         let library = try Library(location: location, commitInterval: nil)
         let database = try SQLiteDatabase(url: location.databaseURL)
-        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), dimension: 2)
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: .exact(dimension: 2))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
-        let picture = FramePicture(hash: Data([7]), vector: VectorStore.halfFloats([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let picture = FramePicture(hash: Data([7]), vector: VectorRanges.exact(dimension: 2).coded([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))
         // No frame 9: the picture's row is stored, then undone with the change.
         await #expect(throws: (any Error).self) { try await library.setPictures([picture], forFrame: 9) }
         try await library.setPictures([picture], forFrame: 1)

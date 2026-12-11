@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import zlib
 import Testing
 @testable import App
 
@@ -103,8 +104,9 @@ struct LibrarySchemaTests {
         try database.query("PRAGMA freelist_count") { $0.integer(0) }.first ?? -1
     }
 
-    /// The vectors of pictures stored in their rows move into a store of their own, the stores
-    /// of the passages' vectors move into the folder of their kind, and nothing is made again.
+    /// The vectors of pictures stored in their rows move into a store of their own, in half
+    /// floats as at that version, and the stores of the passages' vectors move into the folder
+    /// of their kind.
     @Test(.timeLimit(.minutes(1))) func vectorsStoredBeforeMoveToFoldersByKind() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
@@ -121,7 +123,8 @@ struct LibrarySchemaTests {
             try database.run("INSERT INTO frame (id, date, chunkID, chunkIndex, pictureState) VALUES (1, ?, 1, 0, 1)", start)
             // Three pictures, of which the last was deleted: its identifier is not given again.
             for (hash, vector) in [(Data([1]), [Float(1), 0]), (Data([2]), [0, 1]), (Data([3]), [0, 1])] {
-                try database.run("INSERT INTO picture (hash, vector) VALUES (?, ?)", hash, VectorStore.halfFloats(vector))
+                let halfFloats = vector.map { Float16($0).bitPattern.littleEndian }.withUnsafeBufferPointer { Data(buffer: $0) }
+                try database.run("INSERT INTO picture (hash, vector) VALUES (?, ?)", hash, halfFloats)
             }
             try database.execute("DELETE FROM picture WHERE id = 3")
             for id in [1, 2] { try database.run("INSERT INTO framePicture (frameID, pictureID, box) VALUES (1, ?, ?)", id, Data(count: 8)) }
@@ -158,12 +161,31 @@ struct LibrarySchemaTests {
         #expect(try database.query("SELECT pictureID FROM framePicture ORDER BY pictureID") { $0.integer(0) } == [1, 2])
         #expect(try database.query("SELECT pictureState FROM frame") { $0.integer(0) } == [1])
 
-        // The same files and code make the pictures: none is made again, and each has its vector.
-        try await library.preparePictures(for: pictures, dimension: 2)
-        #expect(try await library.framesAwaitingPictures(limit: 10).isEmpty)
-        #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.pictureID) == [1, 2])
-        #expect(try await library.pictures(nearestTo: [0, 1], limit: 10).map(\.cosine) == [1, 0])
-        try await library.setPictures([FramePicture(hash: Data([4]), vector: VectorStore.halfFloats([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))], forFrame: 1)
-        #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.pictureID).sorted() == [1, 2, 4])
+        // The pictures' store as the entry wrote it: the two pictures' rows, each with its checksum.
+        let pictureVectors = location.pictureVectorsDirectory.appending(path: pictures.description)
+        let state = try JSONSerialization.jsonObject(with: Data(contentsOf: pictureVectors.appending(path: "state"))) as? [String: Any]
+        #expect(state?["format"] as? String == "halfFloats" && state?["count"] as? Int == 2 && state?["dimension"] as? Int == 2)
+        let identifiers = try Data(contentsOf: pictureVectors.appending(path: "identifiers"))
+        let rows = try Data(contentsOf: pictureVectors.appending(path: "vectors"))
+        #expect(identifiers.count == 32 && rows.count == 8)
+        for row in 0..<2 {
+            let identifier = identifiers.subdata(in: row * 16..<row * 16 + 8)
+            let checksum = identifiers.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: row * 16 + 8, as: UInt32.self)) }
+            #expect(identifier.withUnsafeBytes { Int64(littleEndian: $0.loadUnaligned(as: Int64.self)) } == Int64(row + 1))
+            #expect(checksum == UInt32(truncatingIfNeeded: crc32(crc32(0, identifier), rows.subdata(in: row * 4..<row * 4 + 4))))
+        }
+
+        // Pictures are now stored in ranged bytes: a store of half floats is not read, so its
+        // pictures are made again, as a new processing version makes them.
+        try await library.preparePictures(for: pictures, ranges: .exact(dimension: 2))
+        #expect(try database.query("SELECT pictureState FROM frame") { $0.integer(0) } == [0])
+        #expect(try database.query("SELECT COUNT(*) FROM picture") { $0.integer(0) } == [0])
+        try await library.setPictures([FramePicture(hash: Data([4]), vector: VectorRanges.exact(dimension: 2).coded([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))], forFrame: 1)
+        #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.cosine) == [1])
     }
+}
+
+/// The CRC-32 of `data` after `value`, as zlib computes it.
+private func crc32(_ value: UInt, _ data: Data) -> UInt {
+    data.withUnsafeBytes { UInt(zlib.crc32(uLong(value), $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count))) }
 }

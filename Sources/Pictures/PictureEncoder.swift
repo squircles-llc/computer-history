@@ -32,10 +32,10 @@ actor PictureEncoder {
     /// files: reading the frame's pixels (`PixelImage`), the finder's input and output
     /// (`Resampling.cubic`, `LayoutFinder`), keeping boxes (`RegionList`), resizing the cuts
     /// (`Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
-    /// `VectorStore.halfFloats`). Raise it with any change there that changes a stored picture,
+    /// with `PictureModel.vectorRanges`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
-    static let processingVersion = 2
+    static let processingVersion = 3
 
     private static let idleInterval: Duration = .seconds(60)
 

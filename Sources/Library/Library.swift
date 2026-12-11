@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import OSLog
+import zlib
 
 /// The on-disk record of everything captured: chunks of video, the frames inside them,
 /// their searchable text, and the activity log.
@@ -806,20 +807,35 @@ actor Library {
         let provenance = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
         let length = try database.query("SELECT length(vector) FROM picture LIMIT 1") { Int($0.integer(0)) }.first
         if let provenance, let length {
-            let store = try VectorStore(
-                directory: location.pictureVectorsDirectory.appending(path: provenance, directoryHint: .isDirectory), format: .halfFloats,
-                dimension: length / 2
-            )
+            // A store of half floats, as `VectorStore` wrote one at this version: the rows' bytes
+            // as they are, each identifier with a CRC-32 of identifier and vector, and the count.
+            let folder = location.pictureVectorsDirectory.appending(path: provenance, directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            var vectors = Data()
+            var identifiers = Data()
+            var count = 0
             var last: Int64 = 0
             while true {
                 let rows = try database.query("SELECT id, vector FROM picture WHERE id > ? ORDER BY id LIMIT 4096", [last]) {
                     (identifier: $0.integer(0), vector: $0.data(1))
                 }
                 guard let newest = rows.last else { break }
-                try store.append(rows)
+                for row in rows where row.vector.count == length {
+                    vectors.append(row.vector)
+                    let identifier = withUnsafeBytes(of: row.identifier.littleEndian) { Data($0) }
+                    var checksum = identifier.withUnsafeBytes { crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count)) }
+                    checksum = row.vector.withUnsafeBytes { crc32(checksum, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count)) }
+                    identifiers.append(identifier)
+                    withUnsafeBytes(of: UInt32(truncatingIfNeeded: checksum).littleEndian) { identifiers.append(contentsOf: $0) }
+                    identifiers.append(contentsOf: [0, 0, 0, 0])
+                    count += 1
+                }
                 last = newest.identifier
             }
-            try store.synchronize()
+            try vectors.write(to: folder.appending(path: "vectors"))
+            try identifiers.write(to: folder.appending(path: "identifiers"))
+            try Data(#"{"version":2,"format":"halfFloats","dimension":\#(length / 2),"count":\#(count),"isChanging":false}"#.utf8)
+                .write(to: folder.appending(path: "state"), options: .atomic)
         }
         // An identifier is still never given twice: the new table counts on from where the old one was.
         try database.execute(
@@ -2402,9 +2418,10 @@ actor Library {
 
     // MARK: Pictures
 
-    /// Makes the stored pictures those that `provenance` makes: pictures stored from other
-    /// files or by other code are deleted, and every frame waits to be looked at again.
-    func preparePictures(for provenance: Provenance, dimension: Int) throws {
+    /// Makes the stored pictures those that `provenance` makes, their vectors coded by `ranges`:
+    /// pictures stored from other files or by other code are deleted, and every frame waits
+    /// to be looked at again.
+    func preparePictures(for provenance: Provenance, ranges: VectorRanges) throws {
         let name = provenance.description
         let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
         if current != name {
@@ -2419,9 +2436,10 @@ actor Library {
         }
         let others = (try? FileManager.default.contentsOfDirectory(at: location.pictureVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
         for other in others where other.lastPathComponent != name { try? FileManager.default.removeItem(at: other) }
-        if pictureVectors?.dimension != dimension {
+        if pictureVectors?.ranges != ranges {
             pictureVectors = try VectorStore(
-                directory: location.pictureVectorsDirectory.appending(path: name, directoryHint: .isDirectory), format: .halfFloats, dimension: dimension
+                directory: location.pictureVectorsDirectory.appending(path: name, directoryHint: .isDirectory), format: .rangedBytes,
+                dimension: ranges.dimension, ranges: ranges
             )
         }
         try reconcilePictureVectors()
@@ -2465,7 +2483,7 @@ actor Library {
     /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
         guard let pictureVectors else { throw PictureStorageError.notPrepared }
-        let vectorSize = pictureVectors.dimension * pictureVectors.format.componentSize
+        let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
         try change {
             var state = FramePictureState.lookedAt

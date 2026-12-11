@@ -128,7 +128,7 @@ final class AppServices {
                 await pictureSearch.setEncoder(nil)
                 await capture.setPictureEncoder(nil)
                 do {
-                    try await library.preparePictures(for: try await pictures.provenance(in: directory), dimension: pictures.dimension)
+                    try await library.preparePictures(for: try await pictures.provenance(in: directory), ranges: pictures.vectorRanges)
                 } catch {
                     logger.error("Could not prepare the pictures for the installed picture models: \(error.localizedDescription)")
                     return

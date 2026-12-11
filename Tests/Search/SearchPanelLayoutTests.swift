@@ -514,7 +514,7 @@ import Testing
         let model = PictureModel.standard
         let modelDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICTURE_MODEL_DIRECTORY"] ?? "")
         let encoder = PictureQueryEncoder(model: model, directory: modelDirectory)
-        try await library.preparePictures(for: try await model.provenance(in: modelDirectory), dimension: model.dimension)
+        try await library.preparePictures(for: try await model.provenance(in: modelDirectory), ranges: model.vectorRanges)
         let query = "sailboat"
         let queryVector = try await encoder.vector(forQuery: query)
 
@@ -550,7 +550,7 @@ import Testing
             if let cosine = screen.cosine {
                 let vector = PreviewScene.unitVector(at: cosine, to: queryVector, seed: UInt64(id))
                 try await library.setPictures(
-                    [FramePicture(hash: Data(repeating: UInt8(id), count: 32), vector: VectorStore.halfFloats(vector), box: pictureBox)], forFrame: id
+                    [FramePicture(hash: Data(repeating: UInt8(id), count: 32), vector: model.vectorRanges.coded(vector), box: pictureBox)], forFrame: id
                 )
             }
         }

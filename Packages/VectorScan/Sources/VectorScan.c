@@ -58,20 +58,22 @@ size_t vector_scan_nearest_by_dot(const int8_t *rows, size_t first, size_t count
     return size;
 }
 
-// The dot product of a row of halves with floats: each four halves are widened to floats
-// and multiplied and added in one step.
-static inline float half_dot(const uint16_t *a, const float *b, size_t dimension) {
-    float32x4_t first = vdupq_n_f32(0), second = vdupq_n_f32(0);
+// The dot product of a row of unsigned bytes with floats: each sixteen bytes are widened to
+// 16 and then 32 bits, made floats, and multiplied and added in one step into four sums, so
+// that no addition waits for the one before it.
+static inline float ranged_dot(const uint8_t *a, const float *b, size_t dimension) {
+    float32x4_t sums[4] = {vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0)};
     size_t i = 0;
-    for (; i + 8 <= dimension; i += 8) {
-        first = vfmaq_f32(first, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(a + i))), vld1q_f32(b + i));
-        second = vfmaq_f32(second, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(a + i + 4))), vld1q_f32(b + i + 4));
+    for (; i + 16 <= dimension; i += 16) {
+        uint8x16_t bytes = vld1q_u8(a + i);
+        uint16x8_t low = vmovl_u8(vget_low_u8(bytes)), high = vmovl_high_u8(bytes);
+        sums[0] = vfmaq_f32(sums[0], vcvtq_f32_u32(vmovl_u16(vget_low_u16(low))), vld1q_f32(b + i));
+        sums[1] = vfmaq_f32(sums[1], vcvtq_f32_u32(vmovl_high_u16(low)), vld1q_f32(b + i + 4));
+        sums[2] = vfmaq_f32(sums[2], vcvtq_f32_u32(vmovl_u16(vget_low_u16(high))), vld1q_f32(b + i + 8));
+        sums[3] = vfmaq_f32(sums[3], vcvtq_f32_u32(vmovl_high_u16(high)), vld1q_f32(b + i + 12));
     }
-    float sum = vaddvq_f32(vaddq_f32(first, second));
-    for (; i < dimension; i++) {
-        uint16_t bits[4] = {a[i], 0, 0, 0};
-        sum += vgetq_lane_f32(vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(bits))), 0) * b[i];
-    }
+    float sum = vaddvq_f32(vaddq_f32(vaddq_f32(sums[0], sums[1]), vaddq_f32(sums[2], sums[3])));
+    for (; i < dimension; i++) sum += (float)a[i] * b[i];
     return sum;
 }
 
@@ -88,13 +90,13 @@ static inline void sink_float(uint32_t *indices, float *scores, size_t size, siz
     }
 }
 
-size_t vector_scan_nearest_by_half_dot(const uint16_t *rows, size_t first, size_t count, size_t dimension, const float *query,
-                                       const uint8_t *allowed, size_t limit, uint32_t *indices, float *scores) {
+size_t vector_scan_nearest_by_ranged_dot(const uint8_t *rows, size_t first, size_t count, size_t dimension, const float *weights,
+                                         float offset, const uint8_t *allowed, size_t limit, uint32_t *indices, float *scores) {
     if (limit == 0) return 0;
     size_t size = 0;
     for (size_t row = 0; row < count; row++) {
         if (allowed != NULL && !allowed[first + row]) continue;
-        float score = half_dot(rows + row * dimension, query, dimension);
+        float score = offset + ranged_dot(rows + row * dimension, weights, dimension);
         if (size < limit) {
             indices[size] = (uint32_t)(first + row);
             scores[size] = score;

@@ -5,34 +5,52 @@ import Testing
 /// A store of vectors: what a search finds in it, and what it keeps.
 @Suite(.temporaryFolder)
 struct VectorStoreTests {
-    /// Vectors of half floats are compared with the query one by one: the order and the
-    /// cosines are exact to the precision of the stored numbers.
-    @Test func halfFloatsAreSearchedExactly() throws {
+    /// Vectors of ranged bytes are compared with the query one by one: the order and the
+    /// cosines are those of the vectors as read back.
+    @Test func rangedBytesAreSearchedExactly() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0x2545_F491_4F6C_DD1D)
         let dimension = 96
         let vectors = (1...2_000).map { _ in unitVector(dimension: dimension, using: &generator) }
-        let store = try VectorStore(directory: folder, format: .halfFloats, dimension: dimension, rowsPerThread: 300)
-        try store.append(vectors.enumerated().map { (identifier: Int64($0.offset + 1), vector: VectorStore.halfFloats($0.element)) })
+        let ranges = VectorRanges(
+            lower: (0..<dimension).map { index in vectors.map { $0[index] }.min()! }, upper: (0..<dimension).map { index in vectors.map { $0[index] }.max()! }
+        )
+        let store = try VectorStore(directory: folder, format: .rangedBytes, dimension: dimension, ranges: ranges, rowsPerThread: 300)
+        try store.append(vectors.enumerated().map { (identifier: Int64($0.offset + 1), vector: ranges.coded($0.element)) })
         // A vector of another size is left out.
         try store.append([(identifier: 9_999, vector: Data([1, 2, 3]))])
         #expect(store.count == 2_000)
+        func readBack(_ vector: [Float]) -> [Float] {
+            zip(ranges.coded(vector), zip(ranges.lower, ranges.upper)).map { code, range in range.0 + (Float(code) + 0.5) / 255 * (range.1 - range.0) }
+        }
         func cosine(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }
         for _ in 0..<5 {
             let query = unitVector(dimension: dimension, using: &generator)
-            let expected = vectors.enumerated().map { (identifier: Int64($0.offset + 1), score: cosine($0.element, query)) }
+            let expected = vectors.enumerated().map { (identifier: Int64($0.offset + 1), score: cosine(readBack($0.element), query)) }
                 .sorted { $0.score > $1.score }
             let found = store.nearest(to: query, limit: 10)
             #expect(found.map(\.identifier) == expected.prefix(10).map(\.identifier))
-            #expect(zip(found, expected).allSatisfy { abs($0.score - $1.score) < 1e-3 })
+            #expect(zip(found, expected).allSatisfy { abs($0.score - $1.score) < 1e-4 })
+            // Read back, a vector is within half a step of each of its components.
+            #expect(zip(found, expected).allSatisfy { abs($0.score - cosine(vectors[Int($1.identifier) - 1], query)) < 0.02 })
             let allowed = IdentifierSet(expected.suffix(3).map(\.identifier))
             #expect(store.nearest(to: query, limit: 10, among: allowed).map(\.identifier) == expected.suffix(3).map(\.identifier))
         }
         try store.remove(identifiers: [1, 2_000])
         #expect(store.count == 1_998 && !store.storedIdentifiers.contains(1))
         #expect(try store.verify() == 0)
-        // A store of half floats has no rows of bits.
+        // A store of ranged bytes has no rows of bits.
         #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "bits").path))
+        // Rows coded with other ranges are not these vectors: the store begins empty.
+        let other = VectorRanges(lower: [Float](repeating: -1, count: dimension), upper: [Float](repeating: 1, count: dimension))
+        #expect(try VectorStore(directory: folder, format: .rangedBytes, dimension: dimension, ranges: other).count == 0)
+    }
+
+    /// A value outside its dimension's range is stored as the end of the range it is beyond.
+    @Test func valuesOutsideTheirRangeAreKeptToIt() {
+        let ranges = VectorRanges(lower: [-0.5, 0], upper: [0.5, 1])
+        #expect(ranges.coded([-0.9, 1.5]) == Data([0, 255]))
+        #expect(ranges.coded([0, 0.5]) == Data([127, 127]))
     }
 
     /// Rows are counted in `state` when they are brought to the disk; rows written before the
@@ -40,19 +58,20 @@ struct VectorStoreTests {
     @Test func rowsWrittenAreKeptWhetherOrNotTheyWereCounted() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
-        let vectors = (1...12).map { (identifier: Int64($0), vector: VectorStore.halfFloats(unitVector(dimension: 16, using: &generator))) }
+        let ranges = VectorRanges(lower: [Float](repeating: -1, count: 16), upper: [Float](repeating: 1, count: 16))
+        let vectors = (1...12).map { (identifier: Int64($0), vector: ranges.coded(unitVector(dimension: 16, using: &generator))) }
         do {
-            let store = try VectorStore(directory: folder, format: .halfFloats, dimension: 16)
+            let store = try VectorStore(directory: folder, format: .rangedBytes, dimension: 16, ranges: ranges)
             try store.append(Array(vectors.prefix(8)))
             try store.synchronize()
             try store.append(Array(vectors.suffix(4)))
         }
         // The last of the rows that were not counted was half written.
         let file = try FileHandle(forWritingTo: folder.appending(path: "vectors"))
-        try file.seek(toOffset: 32 * 11 + 4)
+        try file.seek(toOffset: 16 * 11 + 4)
         try file.write(contentsOf: Data(repeating: 7, count: 8))
         try file.close()
-        let store = try VectorStore(directory: folder, format: .halfFloats, dimension: 16)
+        let store = try VectorStore(directory: folder, format: .rangedBytes, dimension: 16, ranges: ranges)
         #expect(store.storedIdentifiers == Set(1...11))
         #expect(try store.verify() == 0)
         // A store of another format or size in the folder is not these vectors: it begins empty.

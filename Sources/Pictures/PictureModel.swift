@@ -11,7 +11,10 @@ nonisolated struct PictureModel: Sendable {
     /// provenance, which begins with the identifier.
     let identifier: String
     /// The length of the vectors.
-    let dimension: Int
+    var dimension: Int { vectorRanges.dimension }
+    /// The range of each dimension of the image encoder's vectors, by which they are stored
+    /// in a byte a component (`VectorRanges`).
+    let vectorRanges: VectorRanges
     /// The side of the square picture the image encoder takes.
     let side: Int
     /// How many tokens the text encoder takes.
@@ -25,7 +28,7 @@ nonisolated struct PictureModel: Sendable {
 
     /// SigLIP 2 (base, patch 16, 256 pixels) with PP-DocLayoutV4 as the finder of pictures.
     static let standard = PictureModel(
-        identifier: "siglip2-base-patch16-256", dimension: 768, side: 256, sequenceLength: 64,
+        identifier: "siglip2-base-patch16-256", vectorRanges: VectorRanges(resource: "PictureVectorRanges"), side: 256, sequenceLength: 64,
         logitScale: 112.90117645263672, logitBias: -16.77180290222168, download: nil
     )
 

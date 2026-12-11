@@ -167,23 +167,22 @@ import Testing
         }
         // The vectors of its entries and of its pictures are in their stores, each as it was written.
         let location = LibraryLocation(directory: directory)
-        let kinds: [(folder: URL, format: VectorStore.Format, dimension: Int)] = [
-            (location.entryVectorsDirectory, .signedBytes, EmbeddingModel.dimension),
-            (location.pictureVectorsDirectory, .halfFloats, PictureModel.standard.dimension),
-        ]
-        for kind in kinds {
-            let folders = (try? FileManager.default.contentsOfDirectory(at: kind.folder, includingPropertiesForKeys: nil)) ?? []
-            for folder in folders {
-                let store = try VectorStore(directory: folder, format: kind.format, dimension: kind.dimension)
-                #expect(store.count > 0)
-                #expect(try store.verify() == 0)
-                #expect(store.storedIdentifiers.count <= store.count)
-                print("Vectors of \(kind.folder.lastPathComponent)/\(folder.lastPathComponent): \(store.count)")
-            }
+        let folders = (try? FileManager.default.contentsOfDirectory(at: location.entryVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
+            #expect(store.count > 0)
+            #expect(try store.verify() == 0)
+            #expect(store.storedIdentifiers.count <= store.count)
+            print("Vectors of entries/\(folder.lastPathComponent): \(store.count)")
         }
-        // Every picture has its vector, and no vector is without its picture.
+        // Every picture has its vector, and no vector is without its picture. The pictures' store is
+        // in the format their provenance wrote it in, which a later preparation replaces; whatever
+        // the format, a row of `identifiers` begins with the identifier, in 16 bytes.
         if let folder = try? FileManager.default.contentsOfDirectory(at: location.pictureVectorsDirectory, includingPropertiesForKeys: nil).first {
-            let stored = try VectorStore(directory: folder, format: .halfFloats, dimension: PictureModel.standard.dimension).storedIdentifiers
+            let rows = try Data(contentsOf: folder.appending(path: "identifiers"))
+            let stored = Set(stride(from: 0, to: rows.count, by: 16).map { offset in
+                rows.withUnsafeBytes { Int64(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: Int64.self)) }
+            })
             let database = try SQLiteDatabase(url: location.databaseURL)
             #expect(stored == Set(try database.query("SELECT id FROM picture") { $0.integer(0) }))
             print("Pictures: \(stored.count)")

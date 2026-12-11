@@ -50,7 +50,7 @@ struct PictureModelTests {
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
         let model = PictureModel.standard
         let encoder = PictureEncoder(model: model, directory: directory)
-        try await library.preparePictures(for: try await model.provenance(in: directory), dimension: model.dimension)
+        try await library.preparePictures(for: try await model.provenance(in: directory), ranges: model.vectorRanges)
 
         let screens = [screen { _, _ in (220, 20, 20) }, screen { _, _ in (20, 20, 220) }]
         for (offset, screen) in screens.enumerated() {
@@ -66,7 +66,7 @@ struct PictureModelTests {
                 #expect(vector.count == model.dimension)
                 #expect(abs(vector.reduce(0) { $0 + $1 * $1 } - 1) < 0.001)
             }
-            try await library.setPictures(zip(cuts, vectors).map { FramePicture(hash: $0.hash, vector: VectorStore.halfFloats($1), box: $0.box) }, forFrame: id)
+            try await library.setPictures(zip(cuts, vectors).map { FramePicture(hash: $0.hash, vector: model.vectorRanges.coded($1), box: $0.box) }, forFrame: id)
         }
 
         let search = PictureSearch(library: library, encoder: PictureQueryEncoder(model: model, directory: directory))
