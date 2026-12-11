@@ -1069,8 +1069,9 @@ final class TimelineViewController: NSViewController {
     @objc private func showMoreMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, shortcut: Shortcut? = nil, isEnabled: Bool = true) {
+        func add(_ title: String, _ action: Selector, shortcut: Shortcut? = nil, isEnabled: Bool = true, image: NSImage? = nil) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
+            item.image = image
             item.target = self
             item.isEnabled = isEnabled
             item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
@@ -1080,7 +1081,7 @@ final class TimelineViewController: NSViewController {
         // As Final Cut Pro names its items.
         add(hasMarker ? "Delete Marker" : "Add Marker", #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
-            shortcut: services.preferences.markerShortcut)
+            shortcut: services.preferences.markerShortcut, image: (hasMarker ? MarkerSymbol.delete : MarkerSymbol.add).image)
         add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
         add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
         add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)

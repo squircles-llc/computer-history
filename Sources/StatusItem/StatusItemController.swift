@@ -151,7 +151,7 @@ final class StatusItemController: NSObject {
         }
         if !missing.isEmpty { items.append(.separator()) }
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
-        add("Add Marker", #selector(toggleMarker), shortcut: preferences.markerShortcut)
+        add("Add Marker", #selector(toggleMarker), shortcut: preferences.markerShortcut).image = MarkerSymbol.add.image
         items.append(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         items.append(.separator())
