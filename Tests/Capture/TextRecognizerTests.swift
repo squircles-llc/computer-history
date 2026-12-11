@@ -10,8 +10,7 @@ import Testing
 /// leaves the frame unfinished and reads it again later, and these tests do the same, every
 /// 5 s for up to a minute, saying why each try failed.
 @Suite(.temporaryFolder) struct TextRecognizerTests {
-    /// A user whose languages are English, then Simplified Chinese.
-    private let recognizer = TextRecognizer { ["en-US", "zh-Hans-US"] }
+    private let recognizer = TextRecognizer()
 
     /// Runs `body` until it does not throw, for up to a minute.
     private func retrying<T>(_ body: () async throws -> T) async throws -> T? {
@@ -34,7 +33,7 @@ import Testing
         let drawn = try #require(TestImages.lines(of: buffer))
         guard let read = try await retrying({
             try await recognizer.prepare()
-            return try await recognizer.recognize(buffer).lines
+            return try await recognizer.read(buffer, after: nil, noise: 0).content.lines
         }) else { return }
         #expect(read.map(\.text) == lines)
         for (line, place) in zip(read, drawn) {
@@ -85,7 +84,7 @@ import Testing
         text.precomposedStringWithCompatibilityMapping.filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Every script is read on a 5K frame: the user's languages, scripts outside them, a line
+    /// Every script is read on a 5K frame, whatever languages the user has set: a line
     /// of English that holds a bold Chinese phrase in quotes, and a line longer than a tile,
     /// which no tile reads whole and two tiles read in parts.
     @Test(.timeLimit(.minutes(3))) func visionReadsEveryScriptOfAScreen() async throws {
@@ -105,7 +104,7 @@ import Testing
         let frame = darkFrame(lines)
         guard let read = try await retrying({
             try await recognizer.prepare()
-            return try await recognizer.recognize(frame).lines
+            return try await recognizer.read(frame, after: nil, noise: 0).content.lines
         }) else { return }
         for line in lines {
             #expect(read.contains { folded($0.text) == folded(line.text) }, "\(line.text) was not read; read: \(read.map(\.text))")
@@ -115,23 +114,38 @@ import Testing
         #expect(crossing.box.minX < 0.45 && crossing.box.maxX > 0.55)
     }
 
-    /// A user without Chinese or Japanese among their languages gets lines in Korean and
-    /// Arabic read too. (With Chinese first among the languages, Vision reads a Korean line
-    /// as Chinese at times.)
-    @Test(.timeLimit(.minutes(3))) func visionReadsKoreanAndArabicForAnEnglishUser() async throws {
-        let recognizer = TextRecognizer { ["en-GB"] }
+    /// Lines of Korean are read, also a lone one that Vision, with Chinese first, reads as
+    /// Chinese characters (found on a 5K page with nothing else on it), and Arabic.
+    @Test(.timeLimit(.minutes(3))) func visionReadsKoreanAndArabic() async throws {
         let lines = [
-            ScreenLine(text: "내일 회의는 오후 세 시에 시작합니다", language: "ko", x: 40, y: 40),
-            ScreenLine(text: "عفوًا، أين تقع أقرب محطة قطار؟", language: "ar", x: 40, y: 120),
+            ScreenLine(text: "오늘 오후 세 시에 회의실에서 회의가 있습니다.", language: "ko", x: 300, y: 200, size: 11),
+            ScreenLine(text: "내일 회의는 오후 세 시에 시작합니다", language: "ko", x: 1800, y: 1100),
+            ScreenLine(text: "عفوًا، أين تقع أقرب محطة قطار؟", language: "ar", x: 1800, y: 1200),
         ]
         let frame = darkFrame(lines)
         guard let read = try await retrying({
             try await recognizer.prepare()
-            return try await recognizer.recognize(frame).lines
+            return try await recognizer.read(frame, after: nil, noise: 0).content.lines
         }) else { return }
         for line in lines {
             #expect(read.contains { folded($0.text) == folded(line.text) }, "\(line.text) was not read; read: \(read.map(\.text))")
         }
+    }
+
+    /// A frame read after another of the same display is read as a whole: the tiles that did
+    /// not change keep their lines, a line added in one tile is read, and the lines are those
+    /// of the frame read alone.
+    @Test(.timeLimit(.minutes(3))) func aFrameReadAfterAnotherIsReadWhole() async throws {
+        let kept = ScreenLine(text: "Searched for the meeting notes from last Tuesday", language: "en", x: 40, y: 40)
+        let added = ScreenLine(text: "Flight confirmation ZX81 leaves at noon", language: "en", x: 1900, y: 1200)
+        let before = darkFrame([kept]), after = darkFrame([kept, added])
+        guard let (alone, following) = try await retrying({
+            try await recognizer.prepare()
+            let earlier = try await recognizer.read(before, after: nil, noise: 0)
+            return (try await recognizer.read(after, after: nil, noise: 0), try await recognizer.read(after, after: earlier, noise: 0))
+        }) else { return }
+        #expect(following.content == alone.content)
+        #expect(following.content.lines.map { folded($0.text) }.sorted() == [folded(kept.text), folded(added.text)].sorted())
     }
 
     /// Chinese read from a frame is found by a search for a word of it, which the word index

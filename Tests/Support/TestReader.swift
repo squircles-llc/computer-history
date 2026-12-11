@@ -18,7 +18,11 @@ nonisolated struct TestReader: TextReader {
 
     func prepare() async throws {}
 
-    func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8) async throws -> FrameText {
+        FrameText(content: try await lines(of: pixelBuffer), record: nil)
+    }
+
+    private func lines(of pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
         started?.yield()
         try await Task.sleep(for: duration)
         // A frame decoded from its chunk carries no record of the lines drawn on it.

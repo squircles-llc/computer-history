@@ -10,6 +10,13 @@ import CoreMedia
 /// reading the frames of a chunk in order sets it up once. On recorded chunks that took
 /// about a fifteenth of the energy and an eighth of the processor time per frame.
 nonisolated final class ChunkFrames {
+    /// How far a value of a decoded pixel can be from the same pixel of the frame before it
+    /// where the screen did not change there: the encoder's error, which differs from frame
+    /// to frame. Measured on 2,077 pairs of recorded 5K frames, the largest difference in a
+    /// region of a tile was 15 or less in most regions and 24 or more where something on
+    /// screen changed, with few between.
+    static let decodingNoise: UInt8 = 16
+
     private let wanted: [Int]
     private var position = 0
     /// Frames asked for that the file went past without holding.

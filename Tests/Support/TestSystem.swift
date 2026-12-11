@@ -36,7 +36,6 @@ extension SystemSources {
             // A socket's path holds about 100 characters, so it is kept short.
             agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
             biomeStore: BiomeStore(directory: nil),
-            preferredLanguages: { ["en-US"] },
             modelDownloads: .test(network: .none)
         )
     }

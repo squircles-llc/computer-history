@@ -135,7 +135,7 @@ final class TimelineViewController: NSViewController {
 
     init(services: AppServices) {
         self.services = services
-        frameView = FrameView(readText: FrameView.systemReader(preferredLanguages: services.preferredLanguages))
+        frameView = FrameView(readText: FrameView.systemReader())
         super.init(nibName: nil, bundle: nil)
     }
 

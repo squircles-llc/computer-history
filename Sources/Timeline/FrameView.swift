@@ -15,7 +15,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// does, so a frame of a 5K display is read in six parts.
     private var textParts: [CGRect] = []
     /// Reads the text of a picture for selecting; `nil` when it could not. The app's is
-    /// `systemReader(preferredLanguages:)`.
+    /// `systemReader()`.
     private let readText: @MainActor (CGImage) async -> ImageAnalysis?
     private var analysisTask: Task<Void, Never>?
     /// The image whose analysis was finished, whether or not it found text.
@@ -83,21 +83,30 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The system's analyzer, asked for text with the languages the user prefers at the time
-    /// of each picture (`textConfiguration(preferredLanguages:)`).
-    static func systemReader(preferredLanguages: @escaping @Sendable () -> [String]) -> @MainActor (CGImage) async -> ImageAnalysis? {
+    /// The system's analyzer, asked for text as the frames' text is read, the same for every
+    /// user: with Chinese first (`TextRecognizer.firstLanguages`), and where that finds no
+    /// text or a letter outside the Latin script, again with English first
+    /// (`TextRecognizer.secondLanguages`). An analysis cannot be joined from two, so of the two
+    /// the one is kept whose model reads the script found: the second where it holds more
+    /// hangul, else the first where it holds more Chinese characters and kana, else the second.
+    /// Without languages the analyzer reads a line of English that holds a Chinese phrase as
+    /// Latin letters.
+    static func systemReader() -> @MainActor (CGImage) async -> ImageAnalysis? {
         let analyzer = ImageAnalyzer()
         return { image in
-            try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(preferredLanguages: preferredLanguages()))
+            guard let first = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.firstLanguages)) else { return nil }
+            guard first.transcript.isEmpty || first.transcript.unicodeScalars.contains(where: Script.isLetterOutsideLatin),
+                  let second = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.secondLanguages))
+            else { return first }
+            func count(_ analysis: ImageAnalysis, _ script: (Unicode.Scalar) -> Bool) -> Int { analysis.transcript.unicodeScalars.filter(script).count }
+            if count(second, Script.isHangul) > count(first, Script.isHangul) { return second }
+            return count(first, Script.isHanOrKana) > count(second, Script.isHanOrKana) ? first : second
         }
     }
 
-    /// What the analyzer is asked for: text, with the languages it reads that the user
-    /// prefers, in the order the frames' text is read with (`RecognitionLanguages`). Without
-    /// languages it reads a line of English that holds a Chinese phrase as Latin letters.
-    nonisolated static func textConfiguration(preferredLanguages: [String]) -> ImageAnalyzer.Configuration {
+    /// What the analyzer is asked for: text, with those of `languages` it reads, in their order.
+    nonisolated static func textConfiguration(languages: [Locale.Language]) -> ImageAnalyzer.Configuration {
         let supported = ImageAnalyzer.supportedTextRecognitionLanguages
-        let languages = RecognitionLanguages.ordered(preferred: preferredLanguages, supported: supported.map(Locale.Language.init(identifier:)))
         var configuration = ImageAnalyzer.Configuration(.text)
         configuration.locales = languages.compactMap { language in supported.first { Locale.Language(identifier: $0) == language } }
         return configuration

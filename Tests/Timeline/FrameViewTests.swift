@@ -112,13 +112,11 @@ import VisionKit
         #expect(try #require(view.brightness(behind: rect)) > 0.95)
     }
 
-    /// The text of a picture is read for selecting with the languages the user prefers, a
-    /// language written in Chinese characters, kana or hangul first, as the frames' text is.
-    @Test func textIsSelectedWithTheUsersLanguages() {
-        #expect(FrameView.textConfiguration(preferredLanguages: ["en-US", "zh-Hans-US"]).locales == ["zh-Hans", "en-US"])
-        #expect(FrameView.textConfiguration(preferredLanguages: ["ko-KR", "fr-CA"]).locales == ["ko-KR", "fr-FR"])
-        #expect(FrameView.textConfiguration(preferredLanguages: ["en-GB"]).locales == ["en-US"])
-        #expect(FrameView.textConfiguration(preferredLanguages: ["el-GR"]).locales.isEmpty)
+    /// The text of a picture is read for selecting with the languages the frames' text is
+    /// read with, the same for every user.
+    @Test func textIsSelectedWithTheReadersLanguages() {
+        #expect(FrameView.textConfiguration(languages: TextRecognizer.firstLanguages).locales == ["zh-Hans", "en-US"])
+        #expect(FrameView.textConfiguration(languages: TextRecognizer.secondLanguages).locales == ["en-US"])
     }
 
     /// A picture larger than the system reads well whole is read in the zones of the tiles

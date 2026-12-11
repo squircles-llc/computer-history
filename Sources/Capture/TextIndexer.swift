@@ -36,6 +36,9 @@ actor TextIndexer {
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
+    /// What was read of the last captured frame of each display, from which the next is read:
+    /// only what changed since is read again.
+    private var latestReading: [CGDirectDisplayID: FrameText] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
@@ -101,7 +104,11 @@ actor TextIndexer {
 
     private func index(_ job: Job) async {
         do {
-            let recognized = try await recognize { try await $0.recognize(job.pixelBuffer) }
+            let reading = try await recognize { [earlier = latestReading[job.displayID]] in
+                try await $0.read(job.pixelBuffer, after: earlier, noise: 0)
+            }
+            latestReading[job.displayID] = reading
+            let recognized = reading.content
             guard !recognized.lines.isEmpty else {
                 try await library.setNoText(forFrame: job.frameID)
                 return
@@ -161,6 +168,8 @@ actor TextIndexer {
             for item in waiting { try? await library.setTextState(.unreadable, forFrame: item.frame.id) }
             return .continuing
         }
+        // The frames of a chunk are of one display, in the order they were captured.
+        var earlier: FrameText?
         while !shouldStop() {
             let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
@@ -176,7 +185,11 @@ actor TextIndexer {
                 return .continuing
             }
             do {
-                let recognized = try await recognize { try await $0.recognize(next.pixelBuffer) }
+                let reading = try await recognize { [earlier] in
+                    try await $0.read(next.pixelBuffer, after: earlier, noise: ChunkFrames.decodingNoise)
+                }
+                earlier = reading
+                let recognized = reading.content
                 guard !recognized.lines.isEmpty else {
                     try await library.setNoText(forFrame: item.frame.id)
                     continue
@@ -223,8 +236,8 @@ actor TextIndexer {
 
     /// Recognizes the text of a frame within the time limit, once the reader is ready.
     private func recognize(
-        _ work: @escaping @Sendable (any TextReader) async throws -> FrameContent
-    ) async throws(RecognitionFailure) -> FrameContent {
+        _ work: @escaping @Sendable (any TextReader) async throws -> FrameText
+    ) async throws(RecognitionFailure) -> FrameText {
         let reader = reader
         do {
             try await prepare()

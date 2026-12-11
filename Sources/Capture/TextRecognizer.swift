@@ -11,7 +11,23 @@ nonisolated protocol TextReader: Sendable {
     /// Gets ready to read, before the first frame.
     func prepare() async throws
     /// Reads a frame, captured just now or decoded from its chunk.
-    func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent
+    /// - Parameters:
+    ///   - earlier: What this reader gave for the frame of the same display that was read just
+    ///     before this one, in the order they were captured: what did not change since is
+    ///     taken from it instead of being read again.
+    ///   - noise: How far a pixel value may be from the same pixel of the earlier frame where
+    ///     the screen did not change: 0 for frames just captured, the encoder's error for
+    ///     frames decoded from their chunk (`ChunkFrames.decodingNoise`).
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8) async throws -> FrameText
+}
+
+/// The text a reader read in a frame, and what it keeps of the frame to read the next one of
+/// the same display.
+nonisolated struct FrameText: Sendable {
+    /// The lines of the whole frame, whatever part of it was read again.
+    let content: FrameContent
+    /// The reader's own record of the frame, given back to it with the next frame.
+    let record: (any Sendable)?
 }
 
 /// Finds the text in a captured frame, with Vision, in every script Vision has a model for.
@@ -20,31 +36,32 @@ nonisolated protocol TextReader: Sendable {
 ///   (`automaticallyDetectsLanguage`). Without that it reads every line with the model of
 ///   the first language in its list, English when none is given, and text in another
 ///   script comes back as Latin letters.
-/// - It is given the languages the user prefers that it has a model for, ordered by
-///   `RecognitionLanguages`. With a language written in Chinese characters or kana first,
-///   more of the lines of Latin letters that hold a phrase in that script are read with it.
+/// - It reads the same way for every user, whatever languages the user has set: each tile
+///   once with Chinese first and, where that can have misread, again with English first
+///   (`Passes`).
 /// - It looks for text of any height (`minimumTextHeightFraction` of 0): Vision then reads
 ///   the picture at its full resolution. With the default, 1/32 of the picture's height,
 ///   it scales a frame down, and small text is misread or missed.
 /// - A frame wider or taller than Vision reads well whole is read in tiles, all at once
-///   (`RecognitionTiles`).
+///   (`RecognitionTiles`), and of a frame read after another of the same display only the
+///   tiles that changed are read again (`read(_:with:after:noise:)`).
 /// - No language correction: it pulls what was read towards words of a dictionary, and a
 ///   screen is full of names, paths, code and numbers that are in none.
 nonisolated struct TextRecognizer: TextReader {
-    /// The languages the user prefers, most preferred first, as the system names them
-    /// (`Locale.preferredLanguages`). Asked for each frame, so that a change in System
-    /// Settings applies from the next frame on.
-    let preferredLanguages: @Sendable () -> [String]
+    /// The languages of the first reading of a tile, the same for every user: Chinese first,
+    /// so that a Latin line that holds a phrase in Chinese characters or kana is read with
+    /// the model that reads both.
+    static let firstLanguages = [Locale.Language(identifier: "zh-Hans"), Locale.Language(identifier: "en-US")]
+    /// The languages of the second reading, of a tile whose first reading found no line or a
+    /// letter outside the Latin script: English first, with which Vision reads every other
+    /// script with that script's own model.
+    static let secondLanguages = [Locale.Language(identifier: "en-US")]
 
     /// The version of how frames are read here, in `provenance`. A change to how the request
     /// is set, to the tiles or to how their lines are joined raises it.
-    static let processingVersion = 1
+    static let processingVersion = 2
 
-    /// The languages Vision has a model for at the accurate level.
-    static let supportedLanguages = RecognizeTextRequest().supportedRecognitionLanguages
-
-    /// The revision of Vision's reader and the version of how it is set. The languages are
-    /// not in it: a frame is read with the languages the user had when it was captured.
+    /// The revision of Vision's reader and the version of how it is set.
     var provenance: String {
         "vision-recognizetext-\(RecognizeTextRequest().revision)-processing\(Self.processingVersion)"
     }
@@ -86,13 +103,36 @@ nonisolated struct TextRecognizer: TextReader {
         return context.makeImage()!
     }()
 
-    func recognize(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
-        try await Self.content(of: pixelBuffer, with: request)
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8) async throws -> FrameText {
+        try await Self.read(pixelBuffer, with: Self.passes, after: earlier?.record as? Record, noise: noise)
     }
 
-    /// The request a frame is read with now.
+    /// The request of the first reading, also used to get ready.
     var request: RecognizeTextRequest {
-        Self.request(languages: RecognitionLanguages.ordered(preferred: preferredLanguages(), supported: Self.supportedLanguages))
+        Self.request(languages: Self.firstLanguages)
+    }
+
+    /// How a tile is read.
+    static let passes = Passes(first: request(languages: firstLanguages), second: request(languages: secondLanguages))
+
+    /// The readings of a tile: a first with one request, and a second with another where the
+    /// first could have misread.
+    ///
+    /// Vision reads a whole line with the model of one language, and its first language
+    /// decides which for a line it is not sure of. Measured on drawn pages of every script:
+    /// with Chinese first, a Chinese phrase inside a Latin line is read whole, but some lines
+    /// of Korean are read as Chinese characters or not found at all, and Russian and Hindi
+    /// are read a little worse; with English first, all of these are read, but the Chinese
+    /// phrase comes back as Latin letters. So, as a reader with models for several languages
+    /// reads a word with each and keeps one (Tesseract's recognition with several languages),
+    /// a tile is read with both where they can differ, and of each line the reading of the
+    /// model that reads its script is kept (`chosen(first:second:)`). A tile whose first
+    /// reading found lines of Latin letters only is read once: there the two read alike. One
+    /// whose first reading found nothing is read again, since a lone line of Korean can be
+    /// missed with Chinese first; a tile without text costs little to read.
+    struct Passes: Sendable {
+        let first: RecognizeTextRequest
+        let second: RecognizeTextRequest?
     }
 
     /// A request to read every script, with `languages` as the languages to expect.
@@ -102,36 +142,87 @@ nonisolated struct TextRecognizer: TextReader {
         request.usesLanguageCorrection = false
         request.automaticallyDetectsLanguage = true
         request.minimumTextHeightFraction = 0
-        // Vision's own default, English, stands when it has a model for none of the user's languages.
-        if !languages.isEmpty { request.recognitionLanguages = languages }
+        request.recognitionLanguages = languages
         return request
     }
 
-    /// The lines of a picture, read with `request`, in tiles where it is larger than Vision
-    /// reads well whole. The tiles are read at once, at the priority of the task that asks:
-    /// a request costs about as much processor time either way, and the frame is read in
-    /// about a quarter of the time, so the queue of frames keeps up with a busy hour.
-    static func content(of pixelBuffer: CVReadOnlyPixelBuffer, with request: RecognizeTextRequest) async throws -> FrameContent {
+    /// What is kept of a frame to read the next one: its pixels and what each tile read.
+    struct Record: @unchecked Sendable {
+        /// Only ever read, as the frame it was captured as.
+        let pixels: CVPixelBuffer
+        let tiles: RecognitionTiles
+        let readings: [[RecognitionTiles.Reading]]
+    }
+
+    /// The lines of a picture, read with `passes`, in tiles where it is larger than Vision
+    /// reads well whole (`RecognitionTiles`). A tile whose pixels are those of the same tile of
+    /// `earlier`, within `noise`, keeps what was read in it there: Vision reads a tile from its
+    /// own pixels alone, so it would read the same. The others are read at once, at the
+    /// priority of the task that asks: a request costs about as much processor time either
+    /// way, and the frame is read in a fraction of the time.
+    static func read(
+        _ pixelBuffer: CVReadOnlyPixelBuffer, with passes: Passes, after earlier: Record?, noise: UInt8
+    ) async throws -> FrameText {
         // Vision only reads the buffer, which nothing mutates once it has been captured.
         let buffer = pixelBuffer.withUnsafeBuffer { UnsafeBuffer(value: $0) }
         let tiles = RecognitionTiles(pixelWidth: CVPixelBufferGetWidth(buffer.value), pixelHeight: CVPixelBufferGetHeight(buffer.value))
-        guard tiles.tiles.count > 1 else {
-            return FrameContent(lines: tiles.lines(from: [try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: tiles.tiles[0].rect) }]))
+        var readings = [[RecognitionTiles.Reading]?](repeating: nil, count: tiles.tiles.count)
+        if let earlier, earlier.tiles == tiles {
+            let changed = PixelChanges.changed(tiles.tiles.map(\.rect), from: earlier.pixels, to: buffer.value, tolerance: noise)
+            for index in readings.indices where !changed[index] { readings[index] = earlier.readings[index] }
         }
-        let readings = try await withThrowingTaskGroup(of: (Int, [RecognitionTiles.Reading]).self) { group in
-            for (index, tile) in tiles.tiles.enumerated() {
-                var request = request
+        let read = try await withThrowingTaskGroup(of: (Int, [RecognitionTiles.Reading]).self) { group in
+            for (index, tile) in tiles.tiles.enumerated() where readings[index] == nil {
                 // Vision's origin is the bottom-left corner.
-                request.regionOfInterest = NormalizedRect(
-                    x: tile.rect.minX, y: 1 - tile.rect.maxY, width: tile.rect.width, height: tile.rect.height
-                )
-                group.addTask { (index, try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: tile.rect) }) }
+                let region = tiles.tiles.count > 1 ? NormalizedRect(x: tile.rect.minX, y: 1 - tile.rect.maxY, width: tile.rect.width, height: tile.rect.height) : nil
+                group.addTask { (index, try await read(tile.rect, region: region, of: buffer, with: passes)) }
             }
-            var readings = [[RecognitionTiles.Reading]](repeating: [], count: tiles.tiles.count)
-            for try await (index, read) in group { readings[index] = read }
-            return readings
+            var read: [(Int, [RecognitionTiles.Reading])] = []
+            for try await result in group { read.append(result) }
+            return read
         }
-        return FrameContent(lines: tiles.lines(from: readings))
+        for (index, tileReadings) in read { readings[index] = tileReadings }
+        let all = readings.map { $0 ?? [] }
+        return FrameText(content: FrameContent(lines: tiles.lines(from: all)), record: Record(pixels: buffer.value, tiles: tiles, readings: all))
+    }
+
+    /// The lines of one tile, read once or twice (`Passes`).
+    private static func read(_ rect: CGRect, region: NormalizedRect?, of buffer: UnsafeBuffer, with passes: Passes) async throws -> [RecognitionTiles.Reading] {
+        func perform(_ request: RecognizeTextRequest) async throws -> [RecognitionTiles.Reading] {
+            var request = request
+            if let region { request.regionOfInterest = region }
+            return try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: rect) }
+        }
+        let first = try await perform(passes.first)
+        guard let second = passes.second, first.isEmpty || first.contains(where: { $0.text.unicodeScalars.contains(where: Script.isLetterOutsideLatin) }) else {
+            return first
+        }
+        return chosen(first: first, second: try await perform(second))
+    }
+
+    /// Of two readings of a tile, each line once. Of a line both read, the first's where it
+    /// holds Chinese characters or kana and the second's holds no hangul: the second reads a
+    /// Chinese phrase in a Latin line as Latin or Cyrillic letters, and the first reads Korean
+    /// as Chinese characters. Otherwise the second's, which reads the other scripts better. A
+    /// line only one of them read is kept from that one. Two readings are of one line when
+    /// they share more than half of the smaller box: a line misread can be found shorter.
+    static func chosen(first: [RecognitionTiles.Reading], second: [RecognitionTiles.Reading]) -> [RecognitionTiles.Reading] {
+        func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
+        func isSameLine(_ a: CGRect, _ b: CGRect) -> Bool { area(a.intersection(b)) > min(area(a), area(b)) / 2 }
+        func hasHanOrKana(_ reading: RecognitionTiles.Reading) -> Bool { reading.text.unicodeScalars.contains(where: Script.isHanOrKana) }
+        var kept: [RecognitionTiles.Reading] = []
+        var taken = Set<Int>()
+        for line in second {
+            let same = first.indices.filter { !taken.contains($0) && isSameLine(first[$0].box, line.box) }
+            taken.formUnion(same)
+            if let chinese = same.first(where: { hasHanOrKana(first[$0]) }), !line.text.unicodeScalars.contains(where: Script.isHangul) {
+                kept.append(first[chinese])
+            } else {
+                kept.append(line)
+            }
+        }
+        kept += first.indices.filter { !taken.contains($0) }.map { first[$0] }
+        return kept
     }
 
     private static func content(of observations: [RecognizedTextObservation]) -> FrameContent {
@@ -194,6 +285,28 @@ nonisolated struct TextRecognizer: TextReader {
             followsSpace = false
         }
         return pieces.isEmpty ? nil : pieces
+    }
+}
+
+/// The scripts of characters, as far as reading needs to tell them apart.
+nonisolated enum Script {
+    /// Chinese characters (the unified ideographs and their extension A, the compatibility
+    /// ideographs) and the two kana.
+    static func isHanOrKana(_ scalar: Unicode.Scalar) -> Bool {
+        (0x3040...0x30FF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value)
+            || (0x4E00...0x9FFF).contains(scalar.value) || (0xF900...0xFAFF).contains(scalar.value)
+    }
+
+    static func isHangul(_ scalar: Unicode.Scalar) -> Bool {
+        (0x1100...0x11FF).contains(scalar.value) || (0x3130...0x318F).contains(scalar.value) || (0xAC00...0xD7AF).contains(scalar.value)
+    }
+
+    /// A letter of any script but Latin (the blocks from Basic Latin to IPA Extensions,
+    /// Latin Extended Additional, C, D and E, and the fullwidth forms).
+    static func isLetterOutsideLatin(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.properties.isAlphabetic else { return false }
+        let latin: [ClosedRange<UInt32>] = [0x0000...0x02AF, 0x1E00...0x1EFF, 0x2C60...0x2C7F, 0xA720...0xA7FF, 0xAB30...0xAB6F, 0xFF00...0xFFEF]
+        return !latin.contains { $0.contains(scalar.value) }
     }
 }
 
