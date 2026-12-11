@@ -1,0 +1,440 @@
+#if DEBUG
+import AppKit
+import OSLog
+
+/// The stage: a Debug build's way to be looked at and worked without the user's screen,
+/// pointer or keyboard. Launched with `-stage <path of a socket>`, the app makes a display
+/// of its own (`StageDisplay`), opens every window there without becoming the active app,
+/// and does what the lines written to the socket say: open a window, press a control, move
+/// over a point, press a key. A picture of the display, taken by whoever writes the lines,
+/// is the window server's own picture of the app.
+///
+/// One line is one command, and the answer is text; `help` lists the commands. Points are
+/// counted from the top left of the stage's display.
+///
+/// Nothing here moves the pointer or takes the keyboard: events are made in the app and
+/// given to its own windows, and a window gets the look of the key window from AppKit's
+/// `acquireKeyAppearance` (not in the SDK), not by becoming key.
+final class Stage {
+    /// The launch argument that names the socket, and so asks for the stage.
+    static let argument = "stage"
+
+    /// What the stage opens, given by the app once it has launched.
+    struct Actions {
+        var openTimeline: () -> Void
+        var openSettings: () -> Void
+        var statusMenu: () -> NSMenu
+    }
+
+    var actions: Actions?
+    private let display: StageDisplay
+    private let logger = Logger(subsystem: "Stage", category: "Stage")
+    /// The tracking areas the last `hover` was inside, each with its window.
+    private var hovered: [(area: NSTrackingArea, window: NSWindow)] = []
+    /// Whether a menu is open: it runs the main run loop itself, in the mode for tracking
+    /// events, and reads its events from the queue.
+    private var isMenuOpen: Bool { RunLoop.main.currentMode == .eventTracking }
+
+    /// The stage, when the launch arguments ask for one. Without the display there is no
+    /// stage, and the app must not open its windows on the user's screen instead: it exits.
+    static func requested() -> Stage? {
+        guard let path = UserDefaults.standard.string(forKey: argument) else { return nil }
+        guard let display = StageDisplay() else { exit(EXIT_FAILURE) }
+        return Stage(display: display, socketPath: path)
+    }
+
+    private init(display: StageDisplay, socketPath: String) {
+        self.display = display
+        installKeyAppearanceAnswers()
+        do {
+            let listener = try UnixSocket.listen(at: socketPath)
+            let thread = Thread { [self] in Self.serve(listener) { line in self.answer(line) } }
+            thread.name = "Stage"
+            thread.start()
+        } catch {
+            logger.fault("The stage could not listen: \(error)")
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    var screen: NSScreen? { display.screen }
+
+    // MARK: - Windows
+
+    /// How the app's windows come in on the stage: on its display, in front, with the look
+    /// of the key window, and with the app and the keyboard left where they are.
+    var foregroundSystem: Foreground.System {
+        var system = Foreground.System.real
+        system.requestActivation = {}
+        system.makeFrontmost = { true }
+        system.setActivationPolicy = { _ in }
+        system.pointerScreen = { [self] in screen }
+        system.orderIn = { [self] in bringIn($0) }
+        // An alert, the save panel and the About panel are placed by AppKit, on the user's
+        // screen. The stage does not show them; each is answered as if it were cancelled.
+        system.runModal = { [logger] _ in
+            logger.error("The stage does not show alerts")
+            return .cancel
+        }
+        system.beginSavePanel = { [logger] _, completion in
+            logger.error("The stage does not show the save panel")
+            completion(.cancel)
+        }
+        system.orderInAboutPanel = { [logger] _ in
+            logger.error("The stage does not show the About panel")
+            return nil
+        }
+        return system
+    }
+
+    private func bringIn(_ window: NSWindow) {
+        guard let screen else { return logger.fault("AppKit does not know the stage's display") }
+        if !screen.frame.contains(window.frame) {
+            let area = screen.visibleFrame
+            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2))
+        }
+        window.orderFrontRegardless()
+        // AppKit may move a window it orders in to the main screen.
+        if !screen.frame.intersects(window.frame) {
+            let area = screen.visibleFrame
+            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2, y: area.midY - window.frame.height / 2))
+        }
+        giveKeyAppearance(to: window)
+    }
+
+    /// The four questions AppKit asks a window about the key look (macOS 27.3).
+    private static let keyAppearanceQuestions = ["hasKeyAppearance", "_hasKeyAppearance", "_hasActiveAppearance", "_hasActiveAppearanceIgnoringKeyFocus"]
+    /// The windows that have the key look for as long as they live.
+    private nonisolated(unsafe) static let keyLookWindows = NSHashTable<NSWindow>.weakObjects()
+
+    /// Makes `NSWindow` answer yes to each question about the key look for the windows in
+    /// `keyLookWindows`, and as before for every other window.
+    private func installKeyAppearanceAnswers() {
+        for question in Self.keyAppearanceQuestions {
+            let selector = NSSelectorFromString(question)
+            guard let method = class_getInstanceMethod(NSWindow.self, selector) else {
+                logger.fault("-[NSWindow \(question, privacy: .public)] is missing: windows on the stage may look inactive")
+                continue
+            }
+            typealias Answer = @convention(c) (NSWindow, Selector) -> Bool
+            let original = unsafeBitCast(method_getImplementation(method), to: Answer.self)
+            let answer: @convention(block) (NSWindow) -> Bool = { window in
+                Self.keyLookWindows.contains(window) || original(window, selector)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+    }
+
+    /// Gives `window` the look of the key window for as long as it lives. AppKit's
+    /// `acquireKeyAppearance` gives the look and tells the views; AppKit takes it back from
+    /// a window that is not key whenever it looks again (a first showing, a change of size),
+    /// which is why the window's answers are fixed as well.
+    private func giveKeyAppearance(to window: NSWindow) {
+        guard !Self.keyLookWindows.contains(window) else { return }
+        let acquire = NSSelectorFromString("acquireKeyAppearance")
+        guard window.responds(to: acquire) else {
+            return logger.fault("-[NSWindow acquireKeyAppearance] is missing: windows on the stage look inactive")
+        }
+        window.perform(acquire)
+        Self.keyLookWindows.add(window)
+    }
+
+    /// The app's windows on the stage, the front one first.
+    private var windows: [NSWindow] {
+        guard let screen else { return [] }
+        return (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+            .filter { $0.isVisible && screen.frame.intersects($0.frame) }
+    }
+
+    /// The window that keys go to: the front one that takes keys. A popover takes them once
+    /// it is key, which on the stage it never is, so it is taken as it would be.
+    private var keyWindow: NSWindow? { windows.first { $0.canBecomeKey || $0.className.contains("Popover") } }
+
+    private func screenPoint(_ x: Double, _ y: Double) -> NSPoint? {
+        guard let frame = screen?.frame else { return nil }
+        return NSPoint(x: frame.minX + x, y: frame.maxY - y)
+    }
+
+    private func window(at point: NSPoint) -> NSWindow? {
+        windows.first { $0.frame.contains(point) && !$0.ignoresMouseEvents }
+    }
+
+    // MARK: - Commands
+
+    private static let help = """
+    place                 the display's rectangle for `screencapture -R`
+    timeline              open the overlay
+    settings              open Settings
+    menu                  open the menu bar item's menu on the stage
+    windows               the app's windows on the stage
+    tree                  the accessibility elements of those windows
+    press <name>          press the element with this label, title or identifier
+    click <x> <y>         press and release the mouse button at a point
+    hover <x> <y>         move over a point
+    scroll <dx> <dy>      scroll the front window by points
+    key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
+    type <text>           insert text where the insertion point is
+    quit                  quit the app
+    """
+
+    private func run(_ line: String) -> String {
+        let words = line.split(separator: " ", maxSplits: 1).map(String.init)
+        let rest = words.count > 1 ? words[1] : ""
+        let numbers = rest.split(separator: " ").compactMap { Double($0) }
+        switch words.first {
+        case "help":
+            return Self.help
+        case "place":
+            let bounds = CGDisplayBounds(display.id)
+            return "\(Int(bounds.minX)),\(Int(bounds.minY)),\(Int(bounds.width)),\(Int(bounds.height))"
+        case "timeline":
+            actions?.openTimeline()
+        case "settings":
+            actions?.openSettings()
+        case "menu":
+            guard let menu = actions?.statusMenu(), let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
+            // The menu's loop runs until the menu closes; the answer does not wait for it.
+            later { menu.popUp(positioning: nil, at: point, in: nil) }
+        case "windows":
+            return windows.map { window in
+                let responder = window.firstResponder.map { " first responder \(type(of: $0))" } ?? ""
+                return "\(window.className) \(describe(window.frame)) \(window.title)\(responder)"
+            }.joined(separator: "\n")
+        case "tree":
+            var lines: [String] = []
+            for window in windows { list(window, depth: 0, into: &lines) }
+            return lines.joined(separator: "\n")
+        case "press":
+            for window in windows {
+                if let element = find(rest, in: window, depth: 0) {
+                    // A control is clicked as a whole, in a later turn: one that opens a menu
+                    // returns only when the menu closes.
+                    if let control = ((element as? NSCell)?.controlView ?? element as? NSView) as? NSControl {
+                        later { control.performClick(nil) }
+                        return "ok"
+                    }
+                    if element.accessibilityPerformPress() { return "ok" }
+                    let frame = element.accessibilityFrame()
+                    return click(at: NSPoint(x: frame.midX, y: frame.midY))
+                }
+            }
+            return "no element named \(rest)"
+        case "click":
+            guard numbers.count == 2, let point = screenPoint(numbers[0], numbers[1]) else { return "click <x> <y>" }
+            return click(at: point)
+        case "hover":
+            guard numbers.count == 2, let point = screenPoint(numbers[0], numbers[1]) else { return "hover <x> <y>" }
+            return hover(at: point)
+        case "scroll":
+            guard numbers.count == 2, let window = keyWindow,
+                  let source = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(numbers[1]), wheel2: Int32(numbers[0]), wheel3: 0),
+                  let event = NSEvent(cgEvent: source)
+            else { return "scroll <dx> <dy>, with a window open" }
+            window.sendEvent(event)
+        case "key":
+            return key(rest)
+        case "type":
+            guard let text = keyWindow?.firstResponder as? NSTextView else { return "no insertion point" }
+            text.insertText(rest, replacementRange: text.selectedRange())
+        case "quit":
+            later { NSApp.terminate(nil) }
+        default:
+            return "unknown command; try help"
+        }
+        return "ok"
+    }
+
+    private func describe(_ frame: NSRect) -> String {
+        guard let screen = screen?.frame else { return "\(frame)" }
+        return "\(Int(frame.minX - screen.minX)),\(Int(screen.maxY - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))"
+    }
+
+    // MARK: - The pointer
+
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type, location: window.convertPoint(fromScreen: point), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0
+        )
+    }
+
+    private func click(at point: NSPoint) -> String {
+        guard let window = window(at: point), let down = mouseEvent(.leftMouseDown, at: point, in: window), let up = mouseEvent(.leftMouseUp, at: point, in: window) else {
+            return "no window there"
+        }
+        // A control follows the button in a loop of its own, which reads the release from
+        // the queue.
+        NSApp.postEvent(down, atStart: false)
+        NSApp.postEvent(up, atStart: false)
+        return "ok"
+    }
+
+    /// Tells the tracking areas under `point` that the pointer came in, and those it was in
+    /// before that it left, as the window server does when the pointer moves.
+    private func hover(at point: NSPoint) -> String {
+        guard let window = window(at: point) else { return "no window there" }
+        let location = window.convertPoint(fromScreen: point)
+        var inside: [(area: NSTrackingArea, window: NSWindow)] = []
+        func visit(_ view: NSView) {
+            guard !view.isHidden else { return }
+            for area in view.trackingAreas {
+                let rect = view.convert(area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect, to: nil)
+                if rect.contains(location) { inside.append((area, window)) }
+            }
+            view.subviews.forEach(visit)
+        }
+        if let root = window.contentView?.superview ?? window.contentView { visit(root) }
+        for old in hovered where !inside.contains(where: { $0.area === old.area }) {
+            send(.mouseExited, for: old.area, in: old.window, at: old.window.convertPoint(fromScreen: point))
+        }
+        for new in inside where !hovered.contains(where: { $0.area === new.area }) {
+            send(.mouseEntered, for: new.area, in: window, at: location)
+        }
+        hovered = inside
+        if let moved = mouseEvent(.mouseMoved, at: point, in: window) {
+            // An open menu reads moves from the queue; a window takes them directly.
+            if isMenuOpen { NSApp.postEvent(moved, atStart: false) } else { window.sendEvent(moved) }
+        }
+        return "over \(inside.count) tracking areas"
+    }
+
+    private func send(_ type: NSEvent.EventType, for area: NSTrackingArea, in window: NSWindow, at location: NSPoint) {
+        typealias Number = @convention(c) (AnyObject, Selector, AnyObject) -> Int
+        let selector = NSSelectorFromString("_trackingAreaIDForTrackingArea:")
+        guard window.responds(to: selector) else { return logger.fault("-[NSWindow _trackingAreaIDForTrackingArea:] is missing: the stage cannot hover") }
+        let number = unsafeBitCast(window.method(for: selector), to: Number.self)(window, selector, area)
+        guard let event = NSEvent.enterExitEvent(
+            with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: number, userData: nil
+        ) else { return }
+        NSApp.sendEvent(event)
+    }
+
+    // MARK: - The keyboard
+
+    private static let keys: [String: (code: UInt16, characters: String)] = [
+        "escape": (53, "\u{1B}"), "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7F}"),
+        "left": (123, "\u{F702}"), "right": (124, "\u{F703}"), "down": (125, "\u{F701}"), "up": (126, "\u{F700}"),
+    ]
+    /// The key codes of the characters on the ANSI keyboard, which shortcuts are matched by.
+    private static let characterKeyCodes: [Character: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33,
+        "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+    ]
+
+    private func key(_ name: String) -> String {
+        var parts = name.split(separator: "+").map(String.init)
+        guard let last = parts.popLast() else { return "key <name>" }
+        var flags: NSEvent.ModifierFlags = []
+        for part in parts {
+            switch part {
+            case "cmd": flags.insert(.command)
+            case "shift": flags.insert(.shift)
+            case "option": flags.insert(.option)
+            case "control": flags.insert(.control)
+            default: return "unknown modifier \(part)"
+            }
+        }
+        let key = Self.keys[last] ?? last.first.flatMap { character in last.count == 1 ? Self.characterKeyCodes[character].map { ($0, last) } : nil }
+        guard let key else { return "unknown key \(last)" }
+        if key.code >= 123 { flags.insert([.function, .numericPad]) }
+        guard let window = isMenuOpen ? NSApp.windows.first(where: \.isVisible) : keyWindow else { return "no window takes keys" }
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.code
+            )
+        }
+        guard let down = event(.keyDown), let up = event(.keyUp) else { return "no event" }
+        if isMenuOpen {
+            NSApp.postEvent(down, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+        } else if !(flags.contains(.command) && window.performKeyEquivalent(with: down)) {
+            // The application gives keys to its key window, and on the stage it has none.
+            window.sendEvent(down)
+            window.sendEvent(up)
+        }
+        return "ok"
+    }
+
+    // MARK: - Accessibility
+
+    /// What an element is called. A control's cell is the element, and the control holds
+    /// the label the app gave it, so a cell is asked through its control.
+    private func name(of element: any NSAccessibilityProtocol) -> [String] {
+        let named: any NSAccessibilityProtocol = (element as? NSCell)?.controlView ?? element
+        var names: [String] = []
+        for name in [named.accessibilityLabel(), named.accessibilityTitle(), named.accessibilityIdentifier()] {
+            if let name, !name.isEmpty, !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    private func list(_ element: any NSAccessibilityProtocol, depth: Int, into lines: inout [String]) {
+        guard depth < 40, lines.count < 2000 else { return }
+        let role = element.accessibilityRole()?.rawValue ?? "-"
+        let value = (element.accessibilityValue() as? any CustomStringConvertible).map { String($0.description.prefix(60)) }
+        lines.append(String(repeating: "  ", count: depth) + ([role] + name(of: element).map { "\"\($0)\"" } + [value.map { "= \($0)" }, describe(element.accessibilityFrame())].compactMap { $0 }).joined(separator: " "))
+        for child in element.accessibilityChildren() ?? [] {
+            if let child = child as? any NSAccessibilityProtocol { list(child, depth: depth + 1, into: &lines) }
+        }
+    }
+
+    private func find(_ wanted: String, in element: any NSAccessibilityProtocol, depth: Int) -> (any NSAccessibilityProtocol)? {
+        guard depth < 40 else { return nil }
+        if name(of: element).contains(wanted), !(element is NSWindow) { return element }
+        for child in element.accessibilityChildren() ?? [] {
+            if let child = child as? any NSAccessibilityProtocol, let found = find(wanted, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    // MARK: - The socket
+
+    /// Runs `work` on the main thread in a later turn of its run loop, also while a menu or
+    /// a modal window runs the loop.
+    private func later(_ work: @escaping () -> Void) {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated(work) }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    private nonisolated final class Answer: @unchecked Sendable {
+        var text = ""
+    }
+
+    /// Runs a command on the main thread and waits for its answer; called on the socket's thread.
+    private nonisolated func answer(_ line: String) -> String {
+        let answer = Answer()
+        let done = DispatchSemaphore(value: 0)
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { answer.text = self.run(line) }
+            done.signal()
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        done.wait()
+        return answer.text
+    }
+
+    /// Takes connections one at a time; each gives lines and gets an answer to each.
+    private nonisolated static func serve(_ listener: Int32, answer: (String) -> String) {
+        while true {
+            let connection = accept(listener, nil, nil)
+            guard connection >= 0 else { continue }
+            var pending = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(connection, &buffer, buffer.count)
+                guard count > 0 else { break }
+                pending.append(buffer, count: count)
+                while let newline = pending.firstIndex(of: 0x0A) {
+                    let line = String(decoding: pending[pending.startIndex..<newline], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                    pending.removeSubrange(pending.startIndex...newline)
+                    if !line.isEmpty { UnixSocket.write(Data((answer(line) + "\n").utf8), to: connection) }
+                }
+            }
+            close(connection)
+        }
+    }
+}
+#endif

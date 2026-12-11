@@ -71,19 +71,27 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 
 ## Verifying the interface
 
-Build, then drive the app with the UI tests in `UITests/` and look at the screenshots they attach:
+Look at every interface change on the stage before calling it done. The stage is the Debug build on a display of its own that no one looks at: the app's real windows, drawn by the window server with real glass, and worked by commands instead of the pointer and keyboard. It takes nothing from whoever uses the Mac.
+
+```bash
+Scripts/stage.sh Scripts/stage-overview.txt /path/to/pictures /path/to/a/library
+```
+
+- The script builds Debug, launches it on a copy of the library with recording off, runs the scenes file and saves a picture for each `shot` and a movie for each `film`. Its head lists what a scenes file may hold; the stage's `help` command lists the commands (`timeline`, `settings`, `menu`, `tree`, `press`, `click`, `hover`, `scroll`, `key`, `type`). `tree` gives the names to press and the points to click. `STAGE_APPEARANCE=Dark` shows the dark appearance.
+- Write a scenes file that reaches the state you changed, then review the pictures for spacing, alignment, legibility and motion. Look in the light and in the dark appearance.
+- Pictures show recorded screens and the Mac's wallpaper and menu bar. Keep them in a scratch folder, never in the repository.
+- What the stage shows truly: layout, text, symbols, glass over what is behind it, popovers, menus, the selection in a menu, hover, the look of controls in a key window, and motion.
+- What it cannot show: how the app takes real input. The windows have the look of the key window without being key, the app is not active, and clicks, keys and hover are made inside the app. So focus, the first responder after a real click, what closes when a window stops being key, global shortcuts, the scroll gesture, drags and the pointer's shape are not tested. Alerts, the save panel and the About panel are not shown (each is answered as cancelled), nor the menu bar icon being pressed, nor anything that needs recording on. `Documentation/Lessons.md`, "The stage", has the reasons.
+- A change to input handling, or to one of the things the stage cannot show, also needs the UI tests in `UITests/`:
 
 ```bash
 xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:UITests -resultBundlePath /path/to/result.xcresult
 xcrun xcresulttool export attachments --path /path/to/result.xcresult --output-path /path/to/shots
 ```
 
-- What the UI tests do to the Mac is in `README.md` under "Tests". Each launch records into a fresh library of its own (`LIBRARY_DIRECTORY`), so a walkthrough that needs recorded content records it first. Do not run them while the user is using the Mac (it may be in use remotely): they take over the pointer and keyboard. Ask first, or rely on unit tests until they say it is free.
-- Add a walkthrough step and a `capture("name")` for every interface change, then review the screenshot for spacing, alignment and legibility before calling the change done.
-- Screenshots show the whole screen, including the user's other windows. Keep them in a scratch folder, never in the repository.
-- Custom-drawn views can be reviewed through unit tests: set `TEST_RUNNER_PREVIEW_DIRECTORY=/some/folder` and `TimelineStripPreviewTests` writes images of the timeline strip there.
+- What the UI tests do to the Mac is in `README.md` under "Tests". Do not run them while the user is using the Mac (it may be in use remotely): they take over the pointer and keyboard. Ask first. Their screenshots show the whole screen, including the user's other windows.
+- Custom-drawn views can also be reviewed through unit tests: set `TEST_RUNNER_PREVIEW_DIRECTORY=/some/folder` and `TimelineStripPreviewTests` writes images of the timeline strip there. An image made off screen has no glass and is not a picture of the app.
 - Before writing interface code or a test of it, read "AppKit and glass" and "Tests and tools" in `Documentation/Lessons.md`.
-- The overlay covers the whole screen and closes on Escape or when it loses focus; do not leave it open on the user's screen.
 
 ## Documents
 

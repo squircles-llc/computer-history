@@ -39,6 +39,8 @@ final class Foreground {
         /// This app's key window.
         var keyWindow: () -> NSWindow?
         var setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
+        /// The screen the pointer is on.
+        var pointerScreen: () -> NSScreen?
         /// Orders a window in as the key window.
         var orderIn: (NSWindow) -> Void
         var runModal: (NSAlert) -> NSApplication.ModalResponse
@@ -64,6 +66,7 @@ final class Foreground {
                 isActive: { NSApp.isActive },
                 keyWindow: { NSApp.keyWindow },
                 setActivationPolicy: { NSApp.setActivationPolicy($0) },
+                pointerScreen: { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main },
                 orderIn: { $0.makeKeyAndOrderFront(nil) },
                 runModal: { $0.runModal() },
                 beginSavePanel: { panel, completion in panel.begin(completionHandler: completion) },
@@ -153,6 +156,9 @@ final class Foreground {
             applyPolicy()
         }
     }
+
+    /// The screen the overlay opens on: the one the pointer is on.
+    var overlayScreen: NSScreen? { system.pointerScreen() }
 
     /// Brings the overlay in front. It is not one of the app's windows: the app stays as it
     /// is in the menu bar and the Dock.

@@ -124,7 +124,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private func open(_ place: TimelineViewController.Opening) {
         isOpening = true
         scrubPointsWhileOpening = 0
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        let screen = foreground.overlayScreen
         let frame = screen?.frame ?? .zero
         // The overlay has exactly one size, its screen's, so no edge can be dragged.
         panel.minSize = frame.size

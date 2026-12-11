@@ -9,7 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let scrollGestureMonitor = ScrollGestureMonitor()
     /// How every window the app opens comes in front of the user, and the app's place in
     /// the menu bar and the Dock.
+    #if DEBUG
+    /// The display and the commands that stand in for the user's screen and hands, when the
+    /// launch arguments ask for them (`Stage`).
+    private let stage = Stage.requested()
+    private lazy var foreground = Foreground(system: stage?.foregroundSystem ?? .real)
+    #else
     private let foreground = Foreground(system: .real)
+    #endif
     private var pauseReminder: PauseReminder?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
@@ -55,6 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }
         statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
         scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
+        #if DEBUG
+        stage?.actions = Stage.Actions(
+            openTimeline: { [weak self] in self?.timelineWindowController.show() },
+            openSettings: { [weak self] in self?.openSettings() },
+            statusMenu: { [statusItemController] in statusItemController!.menu }
+        )
+        #endif
 
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyPreferences() }
@@ -66,7 +80,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.activity.start()
         services.capture.restart(after: .zero)
         services.scheduleWaitingWork()
+        #if DEBUG
+        // The stage's library is made for one look at the interface; it gets no models.
+        if stage == nil { services.downloadModels() }
+        #else
         services.downloadModels()
+        #endif
         services.audio.synchronize()
         Task { [importer = services.importer] in await importer.start() }
         Task { await services.askForContactsOnceThereArePeople() }
@@ -93,6 +112,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyPreferences() {
         let preferences = services.preferences
         foreground.showsInDock = preferences.showsInDock
+        #if DEBUG
+        // On the stage the user's shortcuts and scrolling are the user's own: they open nothing.
+        if stage == nil { applyShortcuts() }
+        #else
+        applyShortcuts()
+        #endif
+        services.agentExclusions.set(preferences.excludedBundleIDs)
+        if preferences.allowsAgents { services.agents.start() } else { services.agents.stop() }
+        applyRetention()
+    }
+
+    /// Brings the global shortcuts and the scroll gesture in line with the preferences.
+    private func applyShortcuts() {
+        let preferences = services.preferences
         GlobalShortcutCenter.shared.set(preferences.timelineShortcut, for: .toggleTimeline) { [weak self] in
             self?.timelineWindowController.toggle()
         }
@@ -100,9 +133,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.timelineWindowController.toggleMarker()
         }
         scrollGestureMonitor.isEnabled = preferences.opensWithScrollGesture
-        services.agentExclusions.set(preferences.excludedBundleIDs)
-        if preferences.allowsAgents { services.agents.start() } else { services.agents.stop() }
-        applyRetention()
     }
 
     /// Has the words and the meaning of text recorded since the last pass indexed, at

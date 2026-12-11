@@ -1,0 +1,36 @@
+# The windows the app has, each once. Give a library with recordings to see the overlay on one.
+settings
+wait 1.5
+shot settings-general
+press Permissions
+wait 1
+shot settings-permissions
+menu
+wait 1
+key down
+key down
+key down
+wait 0.5
+shot menu-bar-menu
+key escape
+wait 0.5
+timeline
+wait 2.5
+shot overlay-now
+press Back to the End of the Previous Recording
+wait 2
+shot overlay-recording
+press Get Info
+wait 1.5
+shot overlay-info
+press Get Info
+wait 0.8
+press More
+wait 1
+shot overlay-more
+key escape
+wait 0.5
+film search-expand 3
+wait 1
+press Search
+wait 2.5

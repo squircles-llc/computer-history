@@ -27,6 +27,7 @@ import Testing
             isActive: { self.isActive },
             keyWindow: { self.keyWindow },
             setActivationPolicy: { self.calls.append($0 == .regular ? "regular" : "accessory") },
+            pointerScreen: { nil },
             orderIn: { self.calls.append("order in \($0.title)") },
             runModal: { _ in self.calls.append("run"); return self.modalResponse },
             beginSavePanel: { _, completion in self.calls.append("begin"); self.answerSavePanel = completion },
