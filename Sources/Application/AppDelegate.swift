@@ -14,7 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var linkAtLaunch: LibraryLink?
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
     /// How long quitting may take. Longer than the time a frame's text may take to read.
-    private static let terminationTimeLimit: Duration = .seconds(15)
+    private static let terminationTimeLimit: DispatchTimeInterval = .seconds(15)
+    /// Whether the system has been told that the app may exit.
+    private var hasRepliedToTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings))
@@ -159,6 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Tells the system, once, that the app may exit.
+    private func replyToTermination() {
+        guard !hasRepliedToTermination else { return }
+        hasRepliedToTermination = true
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
         // Quitting stops recording, so the user who quits from the app is asked first.
@@ -180,17 +189,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so nothing recorded is lost. The frames that wait for their text or pictures are
         // given up, the frame in work too, and stay waiting; and the whole of it has a time limit:
         // what is not on disk by then is found and put right at the next launch, and
-        // nothing may keep the app from quitting.
+        // nothing may keep the app from quitting. The limit is timed on the main thread's
+        // own queue, not by a task: tasks share threads, and work that holds them all
+        // would hold the limit's task as well.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.terminationTimeLimit) { [weak self] in
+            MainActor.assumeIsolated { self?.replyToTermination() }
+        }
         Task {
-            _ = try? await TimeLimit.run(Self.terminationTimeLimit) { @MainActor in
-                await services.capture.endCapture()
-                await services.audio.stop()
-                await services.activity.shutDown()
-                await services.capture.finishFrameInWork()
-                // What the library gathered is committed: closing it does not wait for the interval.
-                try? await services.library.prepareToClose()
-            }
-            NSApp.reply(toApplicationShouldTerminate: true)
+            await services.capture.endCapture()
+            await services.audio.stop()
+            await services.activity.shutDown()
+            await services.capture.finishFrameInWork()
+            // What the library gathered is committed: closing it does not wait for the interval.
+            try? await services.library.prepareToClose()
+            replyToTermination()
         }
         return .terminateLater
     }

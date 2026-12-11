@@ -3,16 +3,20 @@ import Synchronization
 import Testing
 @testable import App
 
-/// The overlay's Play button: what it asks of the player, and the timeline that follows
-/// the sound. The output is a clock that hears what it is given at the speed of sound and
+/// The overlay's Play button: what it asks of the player, the timeline that follows the
+/// sound, and the silence while the user moves the timeline. The output is a clock that hears what it is given at the speed of sound and
 /// plays nothing.
-@MainActor @Suite(.temporaryFolder) struct TimelinePlaybackTests {
+///
+/// The tests run one after another: each makes an overlay on the main actor, and a test's
+/// time limit counts from its start.
+@MainActor @Suite(.temporaryFolder, .serialized) struct TimelinePlaybackTests {
     /// An output that hears 16,000 samples a second from its start on and makes no sound.
     private final class ClockOutput: SoundOutput {
         private struct State {
             var start: ContinuousClock.Instant?
             var givenSampleCount = 0
             var startCount = 0
+            var flushCount = 0
         }
 
         private let state = Mutex(State())
@@ -27,6 +31,15 @@ import Testing
 
         func stop() { state.withLock { $0.start = nil } }
 
+        func flush() {
+            state.withLock {
+                guard $0.start != nil else { return }
+                $0.start = .now
+                $0.givenSampleCount = 0
+                $0.flushCount += 1
+            }
+        }
+
         func enqueue(_ samples: [Float]) { state.withLock { $0.givenSampleCount += samples.count } }
 
         var waitingSampleCount: Int {
@@ -40,6 +53,7 @@ import Testing
 
         var isStarted: Bool { state.withLock { $0.start != nil } }
         var startCount: Int { state.withLock { $0.startCount } }
+        var flushCount: Int { state.withLock { $0.flushCount } }
     }
 
     @MainActor private struct Overlay {
@@ -167,5 +181,64 @@ import Testing
         try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
         let offset = overlay.strip.playheadOffset
         #expect(offset - landed >= 0.5 && offset - landed < 3)
+    }
+
+    /// Moves the timeline as a scroll does: the scroll view's own position changes.
+    private func scroll(_ strip: TimelineStripView, bySeconds seconds: TimeInterval) {
+        let clip = strip.scrollView.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX + seconds * 8, y: 0))
+        strip.scrollView.reflectScrolledClipView(clip)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func nothingPlaysDuringAScrollAndTheSoundGoesOnWhereTheScrollViewSaysItEnded() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        try #require(overlay.playButton).performClick(nil)
+        try await wait { overlay.output.isStarted }
+        let origin = overlay.strip.playheadOffset
+        try await wait { overlay.strip.playheadOffset - origin >= 0.3 }
+
+        // A gesture: the scroll view says when it begins and, after its momentum, when it has ended.
+        let scrollView = overlay.strip.scrollView
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        for _ in 0..<10 {
+            scroll(overlay.strip, bySeconds: -10)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let landed = overlay.strip.playheadOffset
+        #expect(abs((origin - landed) - 100) < 3)
+        // What waited in the output was let go of, once, and the output stays open.
+        try await wait { overlay.output.flushCount >= 1 }
+        #expect(overlay.output.flushCount == 1)
+        #expect(overlay.output.isStarted)
+        // While the gesture goes on, however long, the sound does not move the timeline.
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(overlay.strip.playheadOffset == landed)
+        #expect(overlay.output.flushCount == 1)
+
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
+        let offset = overlay.strip.playheadOffset
+        #expect(offset - landed >= 0.5 && offset - landed < 3)
+        #expect(overlay.output.startCount == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMovementWhoseEndNothingAnnouncesIsOverWhenNoneFollows() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        try #require(overlay.playButton).performClick(nil)
+        try await wait { overlay.output.isStarted }
+        let origin = overlay.strip.playheadOffset
+        // A wheel that turns in steps: positions change, and no gesture is announced.
+        for _ in 0..<5 {
+            scroll(overlay.strip, bySeconds: -10)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let landed = overlay.strip.playheadOffset
+        #expect(abs((origin - landed) - 50) < 3)
+        try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
+        let offset = overlay.strip.playheadOffset
+        #expect(offset - landed >= 0.5 && offset - landed < 3)
+        #expect(overlay.output.startCount == 1)
     }
 }

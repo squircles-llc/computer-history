@@ -1,4 +1,5 @@
 import AVFAudio
+import OSLog
 import Synchronization
 
 /// The Mac's sound output, through `AVAudioEngine`: a player node that is given the sound
@@ -32,6 +33,7 @@ nonisolated final class EngineSoundOutput: SoundOutput {
     }
 
     private let state = Mutex(State())
+    private let logger = Logger(subsystem: "Playback", category: "EngineSoundOutput")
     private let format = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: Double(SoundTrack.sampleRate), channels: 1, interleaved: false
     )
@@ -72,6 +74,16 @@ nonisolated final class EngineSoundOutput: SoundOutput {
         }
     }
 
+    func flush() {
+        state.withLock { state in
+            guard let player = state.player else { return }
+            // Stopping the node lets go of its buffers and starts its count of samples over.
+            player.stop()
+            state.givenSampleCount = 0
+            do { try player.playAudio() } catch { logger.error("Could not start the player again: \(error.localizedDescription)") }
+        }
+    }
+
     func enqueue(_ samples: [Float]) {
         guard !samples.isEmpty, let format,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
@@ -80,23 +92,28 @@ nonisolated final class EngineSoundOutput: SoundOutput {
         samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
         state.withLock { state in
             guard let player = state.player else { return }
-            state.givenSampleCount += samples.count
+            state.givenSampleCount = max(state.givenSampleCount, Self.playedSampleCount(of: player)) + samples.count
             player.scheduleBuffer(buffer, completionHandler: nil)
         }
     }
 
-    /// What the player was given less what the engine has taken from it, by the player's
-    /// own count of the samples it has played.
+    /// The player's own count of the samples it has played since it was started. The
+    /// count goes on while the player has nothing to play.
+    private static func playedSampleCount(of player: AVAudioPlayerNode) -> Int {
+        // Until the engine has rendered, the node has no time to count from.
+        let rendered = player.lastRenderTime.flatMap { $0.isSampleTimeValid ? player.playerTime(forNodeTime: $0) : nil }
+        return rendered.flatMap { $0.isSampleTimeValid ? Int($0.sampleTime) : nil } ?? 0
+    }
+
+    /// What the player was given less what the engine has taken from it. Time the player
+    /// passed with nothing to play was silence: it counts as given, here and when more is
+    /// given, or what is given next would seem heard before it is.
     var waitingSampleCount: Int {
         state.withLock { state in
             guard let player = state.player else { return .max }
-            // Until the engine has rendered, the node has no time to count from.
-            let rendered = player.lastRenderTime.flatMap { $0.isSampleTimeValid ? player.playerTime(forNodeTime: $0) : nil }
-            let played = rendered.flatMap { $0.isSampleTimeValid ? $0.sampleTime : nil } ?? 0
-            // The player's count goes on while it has nothing to play. That time was silence:
-            // it counts as given, or what is given next would seem heard before it is.
-            state.givenSampleCount = max(state.givenSampleCount, Int(played))
-            return state.givenSampleCount - Int(played)
+            let played = Self.playedSampleCount(of: player)
+            state.givenSampleCount = max(state.givenSampleCount, played)
+            return state.givenSampleCount - played
         }
     }
 

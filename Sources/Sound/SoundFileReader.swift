@@ -9,11 +9,13 @@ nonisolated enum SoundFileReader {
 
     /// The samples of one track from the sample `start` on, at most `limit` of them. A file
     /// that is still being written gives what of it is on disk: its finished fragments.
+    /// Cancelling the task that asks ends the reading at once, with `CancellationError`.
     static func samples(of track: SoundTrack, in url: URL, from start: Int = 0, limit: Int = .max) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard let index = SoundTrack.allCases.firstIndex(of: track), index < tracks.count else { throw ReadError.missingTrack }
-        let reader = try AVAssetReader(asset: asset)
+        // Cancelling is the one thing a reader takes from another thread than its own.
+        nonisolated(unsafe) let reader = try AVAssetReader(asset: asset)
         let rate = CMTimeScale(SoundTrack.sampleRate)
         reader.timeRange = CMTimeRange(
             start: CMTime(value: CMTimeValue(start), timescale: rate),
@@ -29,21 +31,29 @@ nonisolated enum SoundFileReader {
             AVLinearPCMIsBigEndianKey: false,
         ])
         let provider = reader.outputProvider(for: output)
-        try reader.start()
-        var samples: [Float] = []
-        while samples.count < limit, let buffer = try await provider.next() {
-            guard case .dataBuffer(let data) = buffer.content else { continue }
-            let start = samples.count
-            samples.append(contentsOf: repeatElement(0, count: data.count / MemoryLayout<Float>.size))
-            samples.withUnsafeMutableBytes { bytes in _ = data.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: bytes[(start * 4)...])) }
-        }
-        if samples.count >= limit {
+        return try await withTaskCancellationHandler {
+            try await AssetReading.run {
+                try Task.checkCancellation()
+                try reader.start()
+                var samples: [Float] = []
+                while samples.count < limit, let buffer = try await provider.next() {
+                    guard case .dataBuffer(let data) = buffer.content else { continue }
+                    let start = samples.count
+                    samples.append(contentsOf: repeatElement(0, count: data.count / MemoryLayout<Float>.size))
+                    samples.withUnsafeMutableBytes { bytes in _ = data.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: bytes[(start * 4)...])) }
+                }
+                if samples.count >= limit {
+                    reader.cancelReading()
+                    samples.removeLast(samples.count - limit)
+                } else if reader.status != .completed {
+                    try Task.checkCancellation()
+                    throw ReadError.failed(reader.error)
+                }
+                return samples
+            }
+        } onCancel: {
             reader.cancelReading()
-            samples.removeLast(samples.count - limit)
-        } else if reader.status != .completed {
-            throw ReadError.failed(reader.error)
         }
-        return samples
     }
 
     /// How long the file's sound lasts, in seconds; zero when it cannot be read.

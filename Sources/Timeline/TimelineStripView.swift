@@ -73,12 +73,26 @@ final class TimelineStripView: NSView {
     /// can lie outside the timeline.
     var onScroll: ((TimeInterval, Movement) -> Void)?
 
+    /// Called when a movement of the timeline by the user has come to rest and the system
+    /// says so: the scroll view's live scroll has ended, with its momentum, or the user
+    /// has let go of a drag.
+    var onRest: (() -> Void)?
+
+    /// Whether the movement under way is one whose end `onRest` tells. A wheel that turns
+    /// in steps, and input that comes without the phases of a gesture, have no end that
+    /// the system announces.
+    var announcesRest: Bool { isLiveScrolling || isDraggingTrack }
+
     /// The standard scroll view that does all the scrolling.
     let scrollView = NSScrollView()
     private let extent = ExtentView()
     private let track = TimelineTrackView()
     private var isScrollingProgrammatically = false
     private var isDragging = false
+    /// Whether the scroll view is in a live scroll: between its two notifications.
+    private var isLiveScrolling = false
+    /// Whether the user holds the timeline in a drag.
+    private var isDraggingTrack = false
     /// Whether the scroll under way is a step made with a key.
     private var isStepping = false
     /// The glide across a pause in progress: how far the drawing was behind the scroll
@@ -106,7 +120,14 @@ final class TimelineStripView: NSView {
         addSubview(scrollView)
         track.frame = bounds
         track.autoresizingMask = [.width, .height]
-        track.onDrag = { [weak self] in self?.drag(toScrollX: $0) }
+        track.onDrag = { [weak self] in
+            self?.isDraggingTrack = true
+            self?.drag(toScrollX: $0)
+        }
+        track.onDragEnd = { [weak self] in
+            self?.isDraggingTrack = false
+            self?.onRest?()
+        }
         // A click goes to the moment clicked, or from a pause, where there is nothing to
         // show, to the nearest recording. The timeline glides there.
         track.onSelectOffset = { [weak self] in
@@ -124,12 +145,19 @@ final class TimelineStripView: NSView {
         NotificationCenter.default.addObserver(
             forName: NSScrollView.willStartLiveScrollNotification, object: scrollView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.liveScrollOrigin = self?.playheadOffset }
+            MainActor.assumeIsolated {
+                self?.isLiveScrolling = true
+                self?.liveScrollOrigin = self?.playheadOffset
+            }
         }
         NotificationCenter.default.addObserver(
             forName: NSScrollView.didEndLiveScrollNotification, object: scrollView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.settleOutOfPause(scrolledFrom: self?.liveScrollOrigin) }
+            MainActor.assumeIsolated {
+                self?.isLiveScrolling = false
+                self?.settleOutOfPause(scrolledFrom: self?.liveScrollOrigin)
+                self?.onRest?()
+            }
         }
         // The scroll view's delegate is asked where momentum should end. The property is
         // not public; without it, a scroll that stops in a pause still settles afterwards.

@@ -43,13 +43,23 @@ final class TimelineViewController: NSViewController {
     private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
     /// Plays the recording from the moment shown on, or pauses it.
     private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: "Play", shape: .circle, target: self, action: #selector(togglePlayback))
-    /// Whether the recording plays: its sound is heard, and the timeline moves with it
-    /// while the user does not move it.
+    /// Whether the recording plays: its sound is heard and the timeline moves with it,
+    /// except while the user moves or zooms the timeline.
     private var isPlaying = false
     /// Moves the timeline with the sound while it plays.
     private var playbackFollowing: Task<Void, Never>?
-    /// When the user last moved the playhead while the recording played.
-    private var lastPlayheadMovement: ContinuousClock.Instant?
+    /// Whether the user is moving or zooming the timeline while the recording plays:
+    /// nothing is heard until the timeline rests.
+    private var isHoldingSound = false
+    /// Counts the times the player was asked to play from a moment, so that what it says
+    /// is heard can be told from what was heard before the last time.
+    private var playbackTurn = 0
+    /// Takes the timeline as come to rest after a movement whose end nothing announces.
+    private var unannouncedRest: Task<Void, Never>?
+    /// How long after the last movement of a kind whose end the system does not announce
+    /// (a wheel that turns in steps, input without the phases of a gesture, the zoom
+    /// slider) the timeline is taken to rest.
+    private static let unannouncedRestDelay: Duration = .milliseconds(150)
     /// Opens what was recorded about the moment shown.
     private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: "Get Info", shape: .circle, target: self, action: #selector(showMomentInfo))
     private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
@@ -148,11 +158,18 @@ final class TimelineViewController: NSViewController {
             frameView.highlights = []
             collapseSearchIfIdle()
             playheadDidMove(to: offset)
-            playheadDidMoveWhilePlaying(movement)
+            switch movement {
+            case .continuous: timelineIsMoving(restIsAnnounced: stripView.announcesRest)
+            case .jump: playheadDidJumpWhilePlaying()
+            }
         }
+        stripView.onRest = { [weak self] in self?.timelineDidRest() }
 
         if let zoom = services.preferences.timelineZoom { zoomControl.value = zoom }
-        zoomControl.onChange = { [weak self] _ in self?.zoomDidChange() }
+        zoomControl.onChange = { [weak self] _ in
+            self?.zoomDidChange()
+            self?.timelineIsMoving(restIsAnnounced: false)
+        }
         timePill.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(scale: .small))
         timePill.imagePosition = .imageTrailing
@@ -394,7 +411,7 @@ final class TimelineViewController: NSViewController {
     private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
         stripView.playheadOffset = min(max(offset, 0), layout.duration)
         playheadDidMove(to: offset, showing: exactFrame)
-        playheadDidMoveWhilePlaying(.jump)
+        playheadDidJumpWhilePlaying()
     }
 
     /// Shows what was recorded at an offset the timeline has already been moved to,
@@ -660,20 +677,26 @@ final class TimelineViewController: NSViewController {
         let location = view.convert(event.locationInWindow, from: nil)
         if isSearchExpanded, searchPanel.frame.contains(location) { return false }
         if event.type == .magnify {
+            timelineIsMoving(restIsAnnounced: !event.phase.isEmpty)
             zoom(byMagnification: event.magnification, around: location)
             // Zooming around the pointer can bring a pause under the playhead.
-            if event.phase == .ended || event.phase == .cancelled { stripView.settleOutOfPause() }
+            if event.phase == .ended || event.phase == .cancelled {
+                stripView.settleOutOfPause()
+                timelineDidRest()
+            }
             return true
         }
         // Option-scrolling zooms the timeline. It is the pinch for input that cannot pinch:
         // a mouse, or a remote session that does not forward trackpad gestures.
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.option] {
             let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            timelineIsMoving(restIsAnnounced: !event.phase.isEmpty || !event.momentumPhase.isEmpty)
             // One event changes the scale by at most a quarter, whatever the device reports.
             if delta != 0 { zoom(byMagnification: min(max(delta / 100, -0.25), 0.25), around: location) }
             // A trackpad's scroll ends with its momentum, or with the fingers when there is none.
             if event.momentumPhase == .ended || event.momentumPhase == .cancelled || event.phase == .ended {
                 stripView.settleOutOfPause()
+                timelineDidRest()
             }
             return true
         }
@@ -722,13 +745,44 @@ final class TimelineViewController: NSViewController {
         return layout.date(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
     }
 
-    /// Tells the player where the user moved the playhead: the sound passes as the
-    /// playhead does, and where the playhead goes at once, so does the sound.
-    private func playheadDidMoveWhilePlaying(_ movement: TimelineStripView.Movement) {
+    /// Has the recording played from the moment under the playhead on.
+    private func play() {
+        playbackTurn += 1
+        services.playback.send(.play(from: layout.date(at: playheadOffset), until: playbackLimit, turn: playbackTurn))
+    }
+
+    /// The user moves or zooms the timeline while the recording plays: nothing is heard
+    /// until the timeline rests.
+    /// - Parameter restIsAnnounced: Whether the system will say when the movement has
+    ///   ended, as it does for a gesture and a drag. A movement of another kind is taken
+    ///   as ended when none has followed it for a moment.
+    private func timelineIsMoving(restIsAnnounced: Bool) {
         guard isPlaying else { return }
-        lastPlayheadMovement = .now
-        let date = layout.date(at: playheadOffset)
-        services.playback.send(movement == .continuous ? .scrub(to: date, limit: playbackLimit) : .seek(to: date, limit: playbackLimit))
+        if !isHoldingSound {
+            isHoldingSound = true
+            services.playback.send(.pause)
+        }
+        unannouncedRest?.cancel()
+        unannouncedRest = restIsAnnounced ? nil : Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.unannouncedRestDelay)) != nil else { return }
+            self?.timelineDidRest()
+        }
+    }
+
+    /// The timeline has come to rest: the recording plays on from the moment under the playhead.
+    private func timelineDidRest() {
+        unannouncedRest?.cancel()
+        unannouncedRest = nil
+        guard isPlaying, isHoldingSound else { return }
+        isHoldingSound = false
+        play()
+    }
+
+    /// The playhead went to a moment at once while the recording plays: it plays on from
+    /// there, unless the jump is part of a movement that has not come to rest.
+    private func playheadDidJumpWhilePlaying() {
+        guard isPlaying, !isHoldingSound else { return }
+        play()
     }
 
     @objc private func togglePlayback() {
@@ -746,31 +800,31 @@ final class TimelineViewController: NSViewController {
         playButton.toolTip = title
         playbackFollowing?.cancel()
         playbackFollowing = nil
-        lastPlayheadMovement = nil
+        unannouncedRest?.cancel()
+        unannouncedRest = nil
+        isHoldingSound = false
         let player = services.playback
         guard isPlaying else { return player.send(.stop) }
-        player.send(.start(at: layout.date(at: playheadOffset), limit: playbackLimit))
+        play()
         playbackFollowing = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.playbackFollowingInterval)
-                guard let date = await player.playingDate, !Task.isCancelled else { continue }
-                self?.followPlayback(to: date)
+                guard let playing = await player.playing, !Task.isCancelled else { continue }
+                self?.followPlayback(playing)
             }
         }
     }
 
     /// Moves the timeline to the moment being heard, once it is drawn elsewhere or shows
-    /// another second. The player hears of a movement of the playhead a little after it
-    /// was made, so for as long as the player takes to go on by itself after one, where
-    /// it says the sound is does not move the timeline.
-    private func followPlayback(to date: Date) {
-        if let lastPlayheadMovement, ContinuousClock.now - lastPlayheadMovement < SoundPlayer.restDelay { return }
-        let offset = layout.offset(for: date)
-        guard isPlaying, abs(offset - playheadOffset) * TimeInterval(pointsPerSecond) >= 0.5 || abs(offset - playheadOffset) >= 1 else { return }
+    /// another second. What the player says of the sound it played before it was last
+    /// asked to play from a moment does not move the timeline.
+    private func followPlayback(_ playing: SoundPlayer.Playing) {
+        guard isPlaying, !isHoldingSound, playing.turn == playbackTurn else { return }
+        let offset = layout.offset(for: playing.date)
+        guard abs(offset - playheadOffset) * TimeInterval(pointsPerSecond) >= 0.5 || abs(offset - playheadOffset) >= 1 else { return }
         stripView.playheadOffset = offset
         playheadDidMove(to: offset)
     }
-
 
     // MARK: Search
 

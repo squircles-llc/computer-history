@@ -76,6 +76,7 @@ struct NoStates: StateSource {
 nonisolated final class NoSoundOutput: SoundOutput {
     func start() throws {}
     func stop() {}
+    func flush() {}
     func enqueue(_ samples: [Float]) {}
     var waitingSampleCount: Int { .max }
 }

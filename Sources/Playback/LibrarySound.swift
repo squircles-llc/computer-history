@@ -27,6 +27,8 @@ nonisolated struct LibrarySound: PlaybackSource {
             guard offset < length else { continue }
             let url = library.location.soundURL(relativePath: sound.relativePath)
             for track in SoundTrack.allCases {
+                // Whoever asked no longer wants the block: nothing more of it is read.
+                guard !Task.isCancelled else { return nil }
                 guard let samples = try? await SoundFileReader.samples(of: track, in: url, from: from, limit: length - offset), !samples.isEmpty else { continue }
                 let range = offset..<(offset + samples.count)
                 block.replaceSubrange(range, with: vDSP.add(samples, block[range]))

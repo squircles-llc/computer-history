@@ -1,50 +1,73 @@
 import Foundation
 import OSLog
 
-/// Plays the recorded sound under the timeline's playhead: at its own speed while the
-/// timeline rests, and as fast as the playhead passes over it, forward or backward, while
-/// the user moves the timeline, without a change of pitch (`TimeStretcher`).
+/// Plays the recorded sound from a moment on, at its own speed, as the timeline asks:
+/// from the moment under the playhead while the timeline rests, and nothing while the
+/// user moves it.
 ///
 /// The player makes the sound a little ahead of where it is heard (`lead`) and gives it to
-/// its output in pieces of one hop. The sound's blocks are read as the playhead nears them
-/// and a few are kept.
+/// its output in pieces of one hop. It reads the sound a block at a time, one block at
+/// once: the block the sound is in, then the block it comes to next. A block that is no
+/// longer wanted when another is, is given up, and its reading ends before the next begins.
 actor SoundPlayer {
     /// How much sound waits in the output: enough to outlast a late turn of the loop, and
-    /// no more, since a movement of the timeline is heard only after it.
+    /// no more, since a pause is heard only after it.
     static let lead: TimeInterval = 0.1
-    /// How long after the user's last movement of the playhead the sound goes on by itself.
-    static let restDelay: Duration = .milliseconds(150)
-    /// The blocks kept on either side of the one played.
-    private static let keptBlocks = 2
+    /// The sound given to the output at a time: 10 ms.
+    static let hop = SoundTrack.sampleRate / 100
+    /// How long before the sound comes to a block the block is read.
+    private static let readAhead = 2 * SoundTrack.sampleRate
 
-    private let source: any PlaybackSource
-    private let output: any SoundOutput
-    private var stretcher = TimeStretcher(sampleRate: SoundTrack.sampleRate)
-    private var follower: PlayheadFollower?
-    /// The blocks read; `nil` inside for a block with nothing to hear.
-    private var blocks: [Int: [Float]?] = [:]
-    /// The blocks being read ahead of the sound.
-    private var blocksInReading: Set<Int> = []
-    private var lastScrub: ContinuousClock.Instant?
-    private var isFilling = false
-    private var loop: Task<Void, Never>?
-    private let commands: AsyncStream<Command>.Continuation
-    private let logger = Logger(subsystem: "Playback", category: "SoundPlayer")
-
-    /// What the timeline asks of the player. Each carries the moment under the playhead
-    /// and the moment at which playing stops: the end of the recording the playhead is in.
+    /// What the timeline asks of the player.
     enum Command: Sendable {
-        /// Play from a moment on, at the sound's own speed.
-        case start(at: Date, limit: Date)
-        /// The user moved the playhead to a moment by scrolling or dragging: the sound
-        /// passes as the playhead does, then goes on from where it is left.
-        case scrub(to: Date, limit: Date)
-        /// The playhead went to a moment at once: the sound goes on from there.
-        case seek(to: Date, limit: Date)
+        /// Play from a moment on, until the moment at which playing stops: the end of the
+        /// recording the playhead is in. What played before is no longer heard. `turn`
+        /// names this command in what the player says is heard (`playing`).
+        case play(from: Date, until: Date, turn: Int)
+        /// Nothing is heard until the next `play`; the output stays open.
+        case pause
+        /// Nothing is heard, and nothing is kept open.
         case stop
         /// What the source gives has changed (the apps excluded): what was read is read again.
         case sourceDidChange
     }
+
+    /// The moment being heard, and the `play` command it follows from.
+    struct Playing: Sendable, Equatable {
+        let date: Date
+        let turn: Int
+    }
+
+    /// Where the sound is.
+    private struct Place {
+        /// The sample given to the output next.
+        var position: Int
+        /// The sample at which playing stops.
+        let limit: Int
+        let turn: Int
+        /// Whether nothing of this place was given to the output yet: the first hop fades in.
+        var isBeginning = true
+    }
+
+    /// A block being read.
+    private struct Reading {
+        let index: Int
+        let task: Task<Void, Never>
+    }
+
+    private let source: any PlaybackSource
+    private let output: any SoundOutput
+    private var place: Place?
+    private var isOutputStarted = false
+    /// The blocks read; `nil` inside for a block with nothing to hear.
+    private var blocks: [Int: [Float]?] = [:]
+    /// The block wanted that is being read, if any.
+    private var reading: Reading?
+    /// The reading begun last, wanted or given up: the next begins when it has ended.
+    private var lastReading: Task<Void, Never>?
+    private var loop: Task<Void, Never>?
+    private let commands: AsyncStream<Command>.Continuation
+    private let logger = Logger(subsystem: "Playback", category: "SoundPlayer")
 
     init(source: any PlaybackSource, output: any SoundOutput) {
         self.source = source
@@ -58,6 +81,12 @@ actor SoundPlayer {
         }
     }
 
+    deinit {
+        commands.finish()
+        loop?.cancel()
+        reading?.task.cancel()
+    }
+
     /// Has a command performed after those sent before.
     nonisolated func send(_ command: Command) {
         commands.yield(command)
@@ -65,120 +94,117 @@ actor SoundPlayer {
 
     func perform(_ command: Command) {
         switch command {
-        case .start(let date, let limit): start(at: date, limit: limit)
-        case .scrub(let date, let limit):
-            follower?.limit = PlaybackTime.sample(at: limit)
-            follower?.scrub(to: PlaybackTime.sample(at: date))
-            lastScrub = .now
-        case .seek(let date, let limit):
-            follower?.limit = PlaybackTime.sample(at: limit)
-            follower?.seek(to: PlaybackTime.sample(at: date))
-            lastScrub = nil
-        case .stop: stop()
-        case .sourceDidChange: blocks = [:]
+        case .play(let date, let limit, let turn):
+            play(from: Int(PlaybackTime.sample(at: date).rounded()), until: Int(PlaybackTime.sample(at: limit).rounded()), turn: turn)
+        case .pause:
+            guard place != nil else { return }
+            place = nil
+            output.flush()
+            giveUpReading()
+        case .stop:
+            place = nil
+            loop?.cancel()
+            loop = nil
+            giveUpReading()
+            blocks = [:]
+            if isOutputStarted { output.stop() }
+            isOutputStarted = false
+        case .sourceDidChange:
+            giveUpReading()
+            blocks = [:]
+            fill()
         }
     }
 
-    private func start(at date: Date, limit: Date) {
-        follower = PlayheadFollower(
-            sampleRate: SoundTrack.sampleRate, position: PlaybackTime.sample(at: date), limit: PlaybackTime.sample(at: limit)
-        )
-        guard loop == nil else { return }
-        do {
-            try output.start()
-        } catch {
-            logger.error("Could not start the sound output: \(error.localizedDescription)")
-            follower = nil
-            return
+    private func play(from position: Int, until limit: Int, turn: Int) {
+        if !isOutputStarted {
+            do {
+                try output.start()
+            } catch {
+                logger.error("Could not start the sound output: \(error.localizedDescription)")
+                return
+            }
+            isOutputStarted = true
+        } else {
+            output.flush()
         }
-        loop = Task(priority: .userInitiated) { [weak self] in
-            while !Task.isCancelled {
-                await self?.fill()
-                try? await Task.sleep(for: .milliseconds(10))
+        place = Place(position: position, limit: limit, turn: turn)
+        if loop == nil {
+            loop = Task(priority: .userInitiated) { [weak self] in
+                while !Task.isCancelled {
+                    await self?.fill()
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
             }
         }
+        fill()
     }
 
-    private func stop() {
-        loop?.cancel()
-        loop = nil
-        guard follower != nil else { return }
-        follower = nil
-        output.stop()
-        _ = stretcher.next(at: nil) { _, count in [Float](repeating: 0, count: count) }
-        blocks = [:]
+    /// The moment being heard while the sound goes on; `nil` while nothing plays: before
+    /// the first `play`, after a `pause` or a `stop`, and once the sound has reached its limit.
+    var playing: Playing? {
+        guard let place, place.position < place.limit else { return nil }
+        return Playing(date: PlaybackTime.date(ofSample: Double(place.position - output.waitingSampleCount)), turn: place.turn)
     }
 
-    /// The moment being heard while the sound goes on by itself; `nil` while it follows the
-    /// user's movement, is stopped, or has reached its limit.
-    var playingDate: Date? {
-        guard let follower, !follower.isScrubbing, follower.rate > 0 else { return nil }
-        return PlaybackTime.date(ofSample: follower.position - Double(output.waitingSampleCount))
-    }
-
-    /// Makes sound until `lead` seconds of it wait in the output.
-    ///
-    /// A hop waits while a block it needs is read, and the actor takes other calls in that
-    /// time. A call that comes while hops are being made leaves them to the call that
-    /// makes them: two at once would each take the same place in the sound.
-    func fill() async {
-        guard !isFilling else { return }
-        isFilling = true
-        defer { isFilling = false }
-        while follower != nil, Double(output.waitingSampleCount) < Self.lead * Double(SoundTrack.sampleRate) {
-            await makeHop()
-        }
-    }
-
-    private func makeHop() async {
-        if let lastScrub, ContinuousClock.now - lastScrub >= Self.restDelay {
-            follower?.rest()
-            self.lastScrub = nil
-        }
-        guard let step = follower?.step(count: stretcher.hop, continuation: stretcher.continuation) else { return }
-        var place: Int?
-        var direction = 1
-        if case .frame(let position, let heading) = step {
-            // The frame, the frames it is compared with and the one it goes on from.
-            let reach = stretcher.frameLength + stretcher.tolerance + stretcher.hop
-            await load((position - reach)...(position + reach))
-            place = position
-            direction = heading
-        }
-        // The player may have been stopped while a block was read.
-        guard let follower else { return }
-        readAhead(from: place ?? Int(follower.position), direction: direction)
-        let blocks = blocks
-        output.enqueue(stretcher.next(at: place, direction: direction) { start, count in
-            Self.samples(from: start, count: count, in: blocks)
-        })
-    }
-
-    /// Reads the blocks that hold a range of samples and are not read yet, and lets go of
-    /// the blocks far from it.
-    private func load(_ range: ClosedRange<Int>) async {
+    /// Makes sound until `lead` seconds of it wait in the output, as far as the blocks
+    /// read allow, and has the block read that the sound needs next. Where the sound's
+    /// block is not read yet, nothing is made until it is: the sound waits for it.
+    func fill() {
+        guard var place else { return }
+        defer { self.place = place }
         let length = PlaybackTime.blockLength
-        let needed = Self.block(of: range.lowerBound, length)...Self.block(of: range.upperBound, length)
-        for index in needed where blocks[index] == nil {
-            let block = await source.block(index)
-            blocks[index] = .some(block)
+        while place.position < place.limit, Double(output.waitingSampleCount) < Self.lead * Double(SoundTrack.sampleRate) {
+            let count = min(Self.hop, place.limit - place.position)
+            let needed = Self.block(of: place.position, length)...Self.block(of: place.position + count - 1, length)
+            if let missing = needed.first(where: { blocks[$0] == nil }) {
+                read(missing)
+                return
+            }
+            var samples = Self.samples(from: place.position, count: count, in: blocks)
+            if place.isBeginning {
+                // Sound that begins in the middle of a wave would click.
+                for index in samples.indices { samples[index] *= Float(index) / Float(samples.count) }
+                place.isBeginning = false
+            }
+            output.enqueue(samples)
+            place.position += count
         }
-        for index in blocks.keys where index < needed.lowerBound - Self.keptBlocks || index > needed.upperBound + Self.keptBlocks {
-            blocks[index] = nil
-        }
+        let current = Self.block(of: place.position, length)
+        for index in blocks.keys where abs(index - current) > 1 { blocks[index] = nil }
+        // The block the sound comes to next is read before the sound is there.
+        let next = Self.block(of: place.position + Self.readAhead, length)
+        if reading == nil, next != current, next * length < place.limit, blocks[next] == nil { read(next) }
     }
 
-    /// Starts reading the block that the sound comes to within two seconds, so that the
-    /// sound does not wait for it at the block's edge.
-    private func readAhead(from position: Int, direction: Int) {
-        let index = Self.block(of: position + direction * 2 * SoundTrack.sampleRate, PlaybackTime.blockLength)
-        guard blocks[index] == nil, !blocksInReading.contains(index) else { return }
-        blocksInReading.insert(index)
-        Task {
+    /// Has a block read, in place of the block being read when that is another: its
+    /// reading is given up and ends before this one begins.
+    private func read(_ index: Int) {
+        guard reading?.index != index else { return }
+        reading?.task.cancel()
+        let previous = lastReading
+        let task = Task(priority: .userInitiated) { [source, weak self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
             let block = await source.block(index)
-            blocksInReading.remove(index)
-            if follower != nil, blocks[index] == nil { blocks[index] = .some(block) }
+            guard !Task.isCancelled else { return }
+            await self?.didRead(index, block)
         }
+        reading = Reading(index: index, task: task)
+        lastReading = task
+    }
+
+    private func didRead(_ index: Int, _ block: [Float]?) {
+        // A reading given up meanwhile is not the one in `reading`, and its block is not kept.
+        guard reading?.index == index, !Task.isCancelled else { return }
+        reading = nil
+        blocks[index] = .some(block)
+        fill()
+    }
+
+    private func giveUpReading() {
+        reading?.task.cancel()
+        reading = nil
     }
 
     private static func block(of sample: Int, _ length: Int) -> Int {

@@ -5,159 +5,15 @@ import Synchronization
 import Testing
 @testable import App
 
-/// Playing recorded sound back: the change of speed without a change of pitch, the sound
-/// following the playhead, the player with its source and output, what the library gives
-/// it, and that what is played is not recorded again. Nothing here makes a sound.
+/// Playing recorded sound back: the player with its source and output, what it does while
+/// the timeline moves and when it rests, how it reads the sound, what the library gives it,
+/// and that what is played is not recorded again. Nothing here makes a sound.
 @Suite(.temporaryFolder) struct PlaybackTests {
     private static let rate = SoundTrack.sampleRate
 
     /// A tone of 220 Hz at half of full scale.
     private static func tone(sampleCount: Int) -> [Float] {
         (0..<sampleCount).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate)) * 0.5) }
-    }
-
-    /// Reads `samples` as a source that holds nothing beyond its ends.
-    private static func source(_ samples: [Float]) -> TimeStretcher.Source {
-        { start, count in (start..<(start + count)).map { $0 >= 0 && $0 < samples.count ? samples[$0] : 0 } }
-    }
-
-    /// Plays `samples` through at a speed, as the player does: a frame each hop, from where
-    /// the speed has taken the place in the sound.
-    private static func stretched(_ samples: [Float], rate speed: Double) -> [Float] {
-        var stretcher = TimeStretcher(sampleRate: rate)
-        var output: [Float] = []
-        var position = speed < 0 ? Double(samples.count - 1) : 0
-        while position >= 0, position < Double(samples.count) {
-            output += stretcher.next(at: Int(position.rounded()), direction: speed < 0 ? -1 : 1, from: source(samples))
-            position += speed * Double(stretcher.hop)
-        }
-        return output + stretcher.next(at: nil, from: source(samples))
-    }
-
-    /// The tone's frequency from its zero crossings, and its level, away from the ends.
-    private static func measure(_ samples: [Float]) -> (frequency: Double, rootMeanSquare: Double) {
-        let body = Array(samples[(rate / 10)..<(samples.count - rate / 10)])
-        let crossings = zip(body, body.dropFirst()).count { $0 < 0 && $1 >= 0 }
-        let energy = body.reduce(0.0) { $0 + Double($1) * Double($1) }
-        return (Double(crossings) * Double(rate) / Double(body.count), (energy / Double(body.count)).squareRoot())
-    }
-
-    // MARK: Speed without a change of pitch
-
-    @Test func soundAtItsOwnSpeedComesOutAsItWentIn() {
-        // Noise has no period to line up on: only the place that follows is like it.
-        var generator = SystemRandomNumberGenerator()
-        let noise = (0..<(Self.rate * 2)).map { _ in Float.random(in: -0.5...0.5, using: &generator) }
-        let output = Self.stretched(noise, rate: 1)
-        let hop = TimeStretcher(sampleRate: Self.rate).hop
-        // The first half frame fades in; from there on every sample is the source's.
-        let difference = zip(output[hop..<noise.count], noise[hop...]).map { abs($0 - $1) }.max() ?? 1
-        #expect(difference < 1e-5)
-    }
-
-    @Test(arguments: [0.5, 0.75, 1.5, 2, 3, 8])
-    func anotherSpeedChangesTheLengthAndNotThePitch(speed: Double) {
-        let output = Self.stretched(Self.tone(sampleCount: Self.rate * 4), rate: speed)
-        #expect(abs(Double(output.count) / Double(Self.rate) - 4 / speed) < 0.1)
-        let measured = Self.measure(output)
-        #expect(abs(measured.frequency - 220) < 3)
-        // Frames joined out of step would cancel; joined in step the tone keeps its level.
-        #expect(abs(measured.rootMeanSquare - 0.5 / 2.0.squareRoot()) < 0.02)
-    }
-
-    @Test func backwardIsTheSoundFromItsEndToItsStart() {
-        var generator = SystemRandomNumberGenerator()
-        let noise = (0..<(Self.rate * 2)).map { _ in Float.random(in: -0.5...0.5, using: &generator) }
-        let output = Self.stretched(noise, rate: -1)
-        let hop = TimeStretcher(sampleRate: Self.rate).hop
-        let reversed = Array(noise.reversed())
-        let difference = zip(output[hop..<noise.count], reversed[hop...]).map { abs($0 - $1) }.max() ?? 1
-        #expect(difference < 1e-5)
-    }
-
-    @Test func aChangeOfSpeedOrOfPlaceLeavesNoClick() {
-        let tone = Self.tone(sampleCount: Self.rate * 10)
-        var stretcher = TimeStretcher(sampleRate: Self.rate)
-        var output: [Float] = []
-        var position = 0.0
-        // Faster, slower, a jump ahead, backward, a stop and a start.
-        let course: [(speed: Double?, hops: Int)] = [(1, 20), (2.5, 20), (0.5, 20), (1, 5), (-1, 20), (nil, 3), (1, 20)]
-        for (index, part) in course.enumerated() {
-            if index == 3 { position += Double(Self.rate) * 3 }
-            for _ in 0..<part.hops {
-                output += stretcher.next(at: part.speed.map { _ in Int(position.rounded()) }, direction: (part.speed ?? 1) < 0 ? -1 : 1, from: Self.source(tone))
-                position += (part.speed ?? 0) * Double(stretcher.hop)
-            }
-        }
-        // No step between two samples is larger than the tone's own steepest, with room
-        // for two frames that cross-fade.
-        let steepest = 0.5 * 2 * Double.pi * 220 / Double(Self.rate)
-        let largest = zip(output, output.dropFirst()).map { abs(Double($1) - Double($0)) }.max() ?? 1
-        #expect(largest < steepest * 2)
-    }
-
-    @Test func whereNothingWasRecordedNothingIsHeard() {
-        var samples = Self.tone(sampleCount: Self.rate * 3)
-        for index in Self.rate..<(2 * Self.rate) { samples[index] = 0 }
-        let output = Self.stretched(samples, rate: 1)
-        let frame = TimeStretcher(sampleRate: Self.rate).frameLength
-        #expect(output[(Self.rate + frame)..<(2 * Self.rate - frame)].allSatisfy { $0 == 0 })
-        #expect((output[(2 * Self.rate + frame)...].map(abs).max() ?? 0) > 0.4)
-        // With no frame asked for, the last one fades out and silence follows.
-        var stretcher = TimeStretcher(sampleRate: Self.rate)
-        _ = stretcher.next(at: 0, from: Self.source(samples))
-        _ = stretcher.next(at: nil, from: Self.source(samples))
-        #expect(stretcher.next(at: nil, from: Self.source(samples)).allSatisfy { $0 == 0 })
-        #expect(stretcher.continuation == nil)
-    }
-
-    // MARK: Following the playhead
-
-    @Test func atRestTheSoundGoesOnAtItsOwnSpeedUpToItsLimit() {
-        var follower = PlayheadFollower(sampleRate: Self.rate, position: 1000, limit: 1000 + 3 * 372)
-        #expect(follower.step(count: 372, continuation: nil) == .frame(position: 1000, direction: 1))
-        // The frame was taken a little off the place asked for: the sound goes on from where it was taken.
-        #expect(follower.step(count: 372, continuation: 1380) == .frame(position: 1380, direction: 1))
-        #expect(follower.rate == 1)
-        #expect(follower.step(count: 372, continuation: 1752) == .frame(position: 1752, direction: 1))
-        #expect(follower.step(count: 372, continuation: 2124) == .silence)
-        #expect(follower.rate == 0)
-    }
-
-    @Test func theSoundComesToWhereThePlayheadWasMovedWithoutPassingIt() {
-        var follower = PlayheadFollower(sampleRate: Self.rate, position: 0, limit: 1e9)
-        let target = Double(Self.rate) * 2
-        follower.scrub(to: target)
-        var positions: [Double] = []
-        for _ in 0..<60 {
-            _ = follower.step(count: 372, continuation: nil)
-            positions.append(follower.position)
-        }
-        #expect(positions.allSatisfy { $0 <= target + 1 })
-        #expect(zip(positions, positions.dropFirst()).allSatisfy { $1 >= $0 })
-        #expect(abs((positions.last ?? 0) - target) < 16)
-        // The playhead moved back: the sound is read backward.
-        follower.scrub(to: 0)
-        var heading = 0
-        for _ in 0..<5 {
-            if case .frame(_, let direction) = follower.step(count: 372, continuation: nil) { heading = direction }
-        }
-        #expect(heading == -1)
-        #expect(follower.rate < 0)
-        // Left alone, it goes on forward from where it is.
-        follower.rest()
-        let place = follower.position
-        #expect(follower.step(count: 372, continuation: nil) == .frame(position: Int(place.rounded()), direction: 1))
-    }
-
-    @Test func soundThatPassesFasterThanItCanBeHeardIsSilence() {
-        var follower = PlayheadFollower(sampleRate: Self.rate, position: 0, limit: 1e12)
-        // An hour away: on the way there the sound passes hundreds of times too fast.
-        follower.scrub(to: Double(Self.rate) * 3600)
-        var steps: [PlayheadFollower.Step] = []
-        for _ in 0..<10 { steps.append(follower.step(count: 372, continuation: nil)) }
-        #expect(steps.dropFirst().allSatisfy { $0 == .silence })
-        #expect(abs(follower.rate) > PlayheadFollower.rates.upperBound)
     }
 
     // MARK: The player
@@ -176,13 +32,38 @@ import Testing
         }
     }
 
-    /// A source that takes a while to read each block, as a file does.
-    private struct SlowSource: PlaybackSource {
+    /// A source that takes a while to read each block, as a file does, ends a reading
+    /// that is cancelled, and counts the readings under way.
+    private final class SlowSource: PlaybackSource {
+        struct Counts {
+            var underWay = 0
+            var mostAtOnce = 0
+            var begun = 0
+            var cancelled = 0
+        }
+
         let source: MemorySource
         let delay: Duration
+        let counts = Mutex(Counts())
+
+        init(source: MemorySource, delay: Duration) {
+            self.source = source
+            self.delay = delay
+        }
 
         func block(_ index: Int) async -> [Float]? {
-            try? await Task.sleep(for: delay)
+            counts.withLock {
+                $0.underWay += 1
+                $0.begun += 1
+                $0.mostAtOnce = max($0.mostAtOnce, $0.underWay)
+            }
+            defer { counts.withLock { $0.underWay -= 1 } }
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                counts.withLock { $0.cancelled += 1 }
+                return nil
+            }
             return await source.block(index)
         }
     }
@@ -193,16 +74,24 @@ import Testing
             var samples: [Float] = []
             var heardCount = 0
             var isStarted = false
+            var flushCount = 0
         }
 
         private let state = Mutex(State())
 
         func start() throws { state.withLock { $0.isStarted = true } }
         func stop() { state.withLock { $0.isStarted = false } }
+        func flush() {
+            state.withLock {
+                $0.heardCount = $0.samples.count
+                $0.flushCount += 1
+            }
+        }
         func enqueue(_ samples: [Float]) { state.withLock { $0.samples += samples } }
         var waitingSampleCount: Int { state.withLock { $0.samples.count - $0.heardCount } }
         var samples: [Float] { state.withLock { $0.samples } }
         var isStarted: Bool { state.withLock { $0.isStarted } }
+        var flushCount: Int { state.withLock { $0.flushCount } }
         /// Everything given so far has been heard.
         func hearAll() { state.withLock { $0.heardCount = $0.samples.count } }
         /// `count` more samples have been heard.
@@ -214,9 +103,10 @@ import Testing
         let wanted = Double(output.samples.count) + seconds * Double(rate)
         while Double(output.samples.count) < wanted {
             output.hearAll()
-            // The player's own loop may be the one that makes the sound.
+            // The player's own loop may be the one that makes the sound, and the sound
+            // may wait for a block.
             await player.fill()
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
     }
 
@@ -230,17 +120,27 @@ import Testing
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
         let player = SoundPlayer(source: MemorySource(first: first, samples: samples), output: output)
-        await player.perform(.start(at: Self.start, limit: Self.start.addingTimeInterval(2.5)))
+        #expect(await player.playing == nil)
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(2.5), turn: 1))
         #expect(output.isStarted)
-        await Self.play(player, into: output, seconds: 3)
+        #expect(await player.playing?.turn == 1)
+        while output.samples.count < Self.rate * 5 / 2 {
+            output.hearAll()
+            await player.fill()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        output.hearAll()
+        await player.fill()
 
         let heard = output.samples
-        let hop = TimeStretcher(sampleRate: Self.rate).hop
-        // After the fade-in, the sound as recorded, the silence at its length, and the sound again.
-        #expect(zip(heard[hop..<(Self.rate * 5 / 2 - hop)], samples[hop...]).allSatisfy { abs($0 - $1) < 1e-5 })
-        // At the limit the player stops making sound and says that nothing plays.
-        #expect(heard[(Self.rate * 5 / 2 + 2 * hop)...].allSatisfy { $0 == 0 })
-        #expect(await player.playingDate == nil)
+        let hop = SoundPlayer.hop
+        // After the fade-in, the sound as recorded with the silence at its length, up to
+        // the limit and no further.
+        #expect(heard.count == Self.rate * 5 / 2)
+        #expect(zip(heard[hop...], samples[hop...]).allSatisfy { $0 == $1 })
+        #expect(abs(heard[0]) < 0.01)
+        // At the limit the player says that nothing plays.
+        #expect(await player.playing == nil)
 
         await player.perform(.stop)
         #expect(!output.isStarted)
@@ -248,60 +148,165 @@ import Testing
 
     @Test(.timeLimit(.minutes(1)), arguments: [0, 3, 30])
     func soundAcrossBlocksThatTakeTimeToReadIsPlayedAsRecorded(milliseconds: Int) async {
-        // Forty seconds of noise from a block's edge on: three blocks, each read while the
-        // sound before it plays, and the first two read before any sound is made, while
-        // the player's own loop asks for sound as well.
+        // Forty seconds of noise from a block's edge on: three blocks, each read before
+        // the sound comes to it, one at a time, while the player's own loop asks for
+        // sound as well.
         var generator = SystemRandomNumberGenerator()
         let samples = (0..<(40 * Self.rate)).map { _ in Float.random(in: -0.5...0.5, using: &generator) }
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
         let source = SlowSource(source: MemorySource(first: first, samples: samples), delay: .milliseconds(milliseconds))
         let player = SoundPlayer(source: source, output: output)
-        await player.perform(.start(at: Self.start, limit: Self.start.addingTimeInterval(40)))
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(40), turn: 1))
         await Self.play(player, into: output, seconds: 39)
         let heard = output.samples
-        let hop = TimeStretcher(sampleRate: Self.rate).hop
-        let wrong = zip(heard[hop..<(39 * Self.rate)], samples[hop...]).enumerated().first { abs($1.0 - $1.1) > 1e-5 }?.offset
+        let hop = SoundPlayer.hop
+        let wrong = zip(heard[hop..<(39 * Self.rate)], samples[hop...]).enumerated().first { $1.0 != $1.1 }?.offset
         #expect(wrong == nil)
+        #expect(source.counts.withLock { $0.mostAtOnce } == 1)
         await player.perform(.stop)
     }
 
-    @Test(.timeLimit(.minutes(1))) func thePlayerFollowsTheUsersMovementThenGoesOnFromThere() async throws {
+    @Test(.timeLimit(.minutes(1))) func nothingIsHeardWhileTheTimelineMovesAndTheSoundGoesOnFromWhereItRests() async throws {
         let tone = Self.tone(sampleCount: 20 * Self.rate)
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
         let player = SoundPlayer(source: MemorySource(first: first, samples: tone), output: output)
         let limit = Self.start.addingTimeInterval(20)
-        await player.perform(.start(at: Self.start, limit: limit))
+        await player.perform(.play(from: Self.start, until: limit, turn: 1))
         await Self.play(player, into: output, seconds: 0.5)
-        let before = try #require(await player.playingDate)
+        let before = try #require(await player.playing)
         // The moment heard: what was made less what still waits, which is at most the lead.
-        #expect(abs(before.timeIntervalSince(Self.start) - 0.5) <= SoundPlayer.lead + 0.05)
+        #expect(abs(before.date.timeIntervalSince(Self.start) - 0.5) <= SoundPlayer.lead + 0.05)
 
-        // The user scrolls four seconds ahead in two seconds: twice the sound's speed.
-        let scrubStart = output.samples.count
-        for step in 1...40 {
-            await player.perform(.scrub(to: before.addingTimeInterval(Double(step) / 10), limit: limit))
-            // While the user moves the timeline, the timeline is not moved by the sound.
-            #expect(await player.playingDate == nil)
-            await Self.play(player, into: output, seconds: 0.05)
+        // The user begins to move the timeline: what waited is not heard, nothing more
+        // is made, and the player says that nothing plays, so nothing moves the timeline.
+        output.hear(0)
+        await player.fill()
+        #expect(output.waitingSampleCount > 0)
+        await player.perform(.pause)
+        #expect(output.waitingSampleCount == 0)
+        #expect(output.flushCount == 1)
+        #expect(output.isStarted)
+        let made = output.samples.count
+        for _ in 0..<20 {
+            output.hearAll()
+            await player.fill()
         }
-        // What was heard on the way is the tone at its pitch.
-        let passed = Array(output.samples[(scrubStart + Self.rate / 2)..<(scrubStart + Self.rate * 2)])
-        let crossings = zip(passed, passed.dropFirst()).count { $0 < 0 && $1 >= 0 }
-        #expect(abs(Double(crossings) / 1.5 - 220) < 4)
+        #expect(output.samples.count == made)
+        #expect(await player.playing == nil)
 
-        // The user lets go: after a moment the sound goes on by itself from where it was left.
-        try await Task.sleep(for: SoundPlayer.restDelay + .milliseconds(50))
-        await Self.play(player, into: output, seconds: 1)
-        let after = try #require(await player.playingDate)
-        #expect(after.timeIntervalSince(before) > 4.5 && after.timeIntervalSince(before) < 5.5)
-
-        // A jump: the sound goes on from the new place at once.
-        await player.perform(.seek(to: Self.start.addingTimeInterval(15), limit: limit))
+        // The timeline rests fifteen seconds on: the sound goes on from there, faded in.
+        await player.perform(.play(from: Self.start.addingTimeInterval(15), until: limit, turn: 2))
+        #expect(await player.playing == SoundPlayer.Playing(date: Self.start.addingTimeInterval(15), turn: 2))
         await Self.play(player, into: output, seconds: 0.5)
-        let jumped = try #require(await player.playingDate)
-        #expect(abs(jumped.timeIntervalSince(Self.start) - 15.5) < 0.2)
+        let after = try #require(await player.playing)
+        #expect(after.turn == 2)
+        #expect(abs(after.date.timeIntervalSince(Self.start) - 15.5) < 0.2)
+        let hop = SoundPlayer.hop
+        #expect(abs(output.samples[made]) < 0.01)
+        #expect(zip(output.samples[(made + hop)..<(made + 4 * hop)], tone[(15 * Self.rate + hop)...]).allSatisfy { $0 == $1 })
+
+        // A jump while the sound plays: it goes on from the new place at once.
+        await player.perform(.play(from: Self.start.addingTimeInterval(5), until: limit, turn: 3))
+        await Self.play(player, into: output, seconds: 0.5)
+        let jumped = try #require(await player.playing)
+        #expect(jumped.turn == 3)
+        #expect(abs(jumped.date.timeIntervalSince(Self.start) - 5.5) < 0.2)
+        await player.perform(.stop)
+        #expect(await player.playing == nil)
+    }
+
+    /// What the owner did when the app stopped: the recording played while the timeline
+    /// was scrolled and zoomed fast, both ways, across many blocks of sound. However the
+    /// commands come, one block is read at a time, the readings no longer wanted end,
+    /// and nothing is left when the player stops and goes.
+    @Test(.timeLimit(.minutes(1))) func movingFastThroughManyBlocksReadsOneBlockAtATimeAndLeavesNothingBehind() async throws {
+        let tone = Self.tone(sampleCount: 2 * Self.rate)
+        let first = Int(PlaybackTime.sample(at: Self.start))
+        var output: HeldOutput? = HeldOutput()
+        var source: SlowSource? = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(4))
+        var player: SoundPlayer? = SoundPlayer(source: try #require(source), output: try #require(output))
+        weak let weakOutput = output, weakSource = source, weakPlayer = player
+        let limit = Self.start.addingTimeInterval(7200)
+        var generator = SystemRandomNumberGenerator()
+        var turn = 0
+        for step in 0..<600 {
+            // A scroll passes minutes of the timeline between two events, forward and
+            // back; now and then it rests, or the user jumps.
+            let moment = Self.start.addingTimeInterval(Double.random(in: 0..<7000, using: &generator))
+            switch step % 5 {
+            case 0, 1, 2:
+                turn += 1
+                player?.send(.play(from: moment, until: limit, turn: turn))
+            case 3: player?.send(.pause)
+            default: await player?.fill()
+            }
+            output?.hearAll()
+            if step % 50 == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        player?.send(.stop)
+        // The commands are performed in their order; the last one stops the output.
+        while output?.isStarted == true || (source?.counts.withLock { $0.underWay } ?? 0) > 0 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await player?.playing == nil)
+        let seen = try #require(source).counts.withLock { $0 }
+        #expect(seen.mostAtOnce == 1)
+        #expect(seen.begun > 1)
+        #expect(seen.underWay == 0)
+        // Nothing more is read once the player has stopped.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(source?.counts.withLock { $0.begun } == seen.begun)
+
+        player = nil
+        source = nil
+        output = nil
+        // The player's tasks let go of it when they find it stopped.
+        let waited = ContinuousClock.now
+        while weakPlayer != nil || weakSource != nil || weakOutput != nil, ContinuousClock.now - waited < .seconds(5) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(weakPlayer == nil)
+        #expect(weakSource == nil)
+        #expect(weakOutput == nil)
+    }
+
+    /// The reader of sound files waits for each piece of sound inside a call. Many
+    /// readings at once, more than the Mac has cores, all end, and the tasks' own
+    /// threads stay free meanwhile.
+    @Test(.timeLimit(.minutes(2))) func manyReadingsOfASoundFileAtOnceAllEndAndHoldNoTasksUp() async throws {
+        let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
+        let writer = try SoundFileWriter(url: url)
+        let tone = Self.tone(sampleCount: Self.rate)
+        for _ in 0..<40 { try await writer.append([.system: tone, .microphone: tone]) }
+        _ = await writer.finish()
+
+        let count = 3 * ProcessInfo.processInfo.activeProcessorCount
+        let lengths = try await withThrowingTaskGroup(of: Int.self) { group in
+            for index in 0..<count {
+                group.addTask(priority: .userInitiated) {
+                    try await SoundFileReader.samples(
+                        of: index % 2 == 0 ? .system : .microphone, in: url, from: (index % 20) * Self.rate, limit: 16 * Self.rate
+                    ).count
+                }
+            }
+            // A task of the same priority gets its turn while the readers wait.
+            let began = ContinuousClock.now
+            await Task.detached(priority: .userInitiated) {}.value
+            #expect(ContinuousClock.now - began < .seconds(5))
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(lengths == [Int](repeating: 16 * Self.rate, count: count))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aReadingOfASoundFileThatIsCancelledEnds() async throws {
+        let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
+        let writer = try SoundFileWriter(url: url)
+        let tone = Self.tone(sampleCount: Self.rate)
+        for _ in 0..<120 { try await writer.append([.system: tone]) }
+        _ = await writer.finish()
+        let reading = Task { try await SoundFileReader.samples(of: .system, in: url) }
+        reading.cancel()
+        await #expect(throws: CancellationError.self) { try await reading.value }
     }
 
     @Test(.timeLimit(.minutes(1))) func theEnginePlaysWhatItIsGivenAndCountsWhatWasHeard() throws {
@@ -327,6 +332,18 @@ import Testing
         let level = (body.reduce(0) { $0 + $1 * $1 } / Float(body.count)).squareRoot()
         #expect(abs(level - 0.354) < 0.02)
         #expect(rendered[50_000...].allSatisfy { abs($0) < 1e-4 })
+
+        // What waits is let go of, and the engine goes on with what it is given next.
+        output.enqueue(tone)
+        #expect(output.waitingSampleCount == Self.rate)
+        output.flush()
+        #expect(output.waitingSampleCount == 0)
+        #expect(try output.render(frameCount: 4_800).allSatisfy { abs($0) < 1e-4 })
+        output.enqueue(Array(tone[..<8_000]))
+        #expect(output.waitingSampleCount == 8_000)
+        let after = try output.render(frameCount: 30_000)
+        #expect(output.waitingSampleCount == 0)
+        #expect(after[4_800..<19_200].contains { abs($0) > 0.3 })
         output.stop()
         #expect(output.waitingSampleCount == .max)
     }
@@ -398,56 +415,49 @@ import Testing
         #expect(level(without, seconds: 4.1...5.5) > 0.3)
     }
 
-    /// Plays the sounds of a library into files, as the app plays them: each sound at its
-    /// own speed, scrolled through at other speeds, forward and backward, and the first
-    /// one through the engine. For measuring and listening without a sound from the Mac.
+    /// Plays the sounds of a library into files, as the app plays them: each sound from
+    /// its start to its end, and the first one through the engine as well. For measuring
+    /// and listening without a sound from the Mac.
     ///
     /// Set `TEST_RUNNER_PLAYBACK_LIBRARY_DIRECTORY` to a copy of a library's folder (it is
     /// opened as a library) and `TEST_RUNNER_PLAYBACK_OUTPUT_DIRECTORY` to the folder for
-    /// the files, `<sound>-<speed>.wav`; `TEST_RUNNER_PLAYBACK_SPEEDS` names the speeds
-    /// ("1,2,4,-1" when not set).
+    /// the files, `<sound>.wav` and `<sound>-engine.wav`.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["PLAYBACK_LIBRARY_DIRECTORY"] != nil))
     func aLibrarysSoundsPlayedIntoFiles() async throws {
         let environment = ProcessInfo.processInfo.environment
         let folder = URL(filePath: try #require(environment["PLAYBACK_OUTPUT_DIRECTORY"]))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let library = try Library(location: LibraryLocation(directory: URL(filePath: try #require(environment["PLAYBACK_LIBRARY_DIRECTORY"]))))
-        let speeds = (environment["PLAYBACK_SPEEDS"] ?? "1,2,4,-1").split(separator: ",").compactMap { Double($0) }
         let source = LibrarySound(library: library) { [] }
-        let hop = TimeStretcher(sampleRate: Self.rate).hop
         var isFirst = true
         for sound in try await library.sounds(from: .distantPast, to: .distantFuture) {
             guard let end = sound.endDate, end.timeIntervalSince(sound.startDate) >= 2 else { continue }
-            for speed in speeds {
-                let output = HeldOutput()
-                let player = SoundPlayer(source: source, output: output)
-                let origin = speed < 0 ? end : sound.startDate
-                await player.perform(.start(at: origin, limit: end))
-                var passed = 0.0
-                let length = end.timeIntervalSince(sound.startDate)
-                while passed < length {
-                    // The playhead as a scroll at this speed moves it, a hop at a time; at
-                    // the sound's own speed nobody moves it.
-                    if speed != 1 { await player.perform(.scrub(to: origin.addingTimeInterval(passed * (speed < 0 ? -1 : 1)), limit: end)) }
-                    let before = output.samples.count
-                    output.hear(hop)
-                    await player.fill()
-                    await Task.yield()
-                    passed += abs(speed) * Double(output.samples.count - before) / Double(Self.rate)
-                }
-                try Self.write(output.samples, rate: Double(Self.rate), to: folder.appending(path: "\(sound.id)-\(speed.formatted()).wav"))
-                await player.perform(.stop)
+            let length = end.timeIntervalSince(sound.startDate)
+            let output = HeldOutput()
+            let player = SoundPlayer(source: source, output: output)
+            await player.perform(.play(from: sound.startDate, until: end, turn: 1))
+            while await player.playing != nil {
+                output.hearAll()
+                await player.fill()
+                try await Task.sleep(for: .milliseconds(1))
             }
+            try Self.write(output.samples, rate: Double(Self.rate), to: folder.appending(path: "\(sound.id).wav"))
+            await player.perform(.stop)
             if isFirst {
                 // The same sound through the engine, at a device's rate.
                 isFirst = false
                 let engine = EngineSoundOutput(destination: .rendering(sampleRate: 48_000))
                 let player = SoundPlayer(source: source, output: engine)
-                await player.perform(.start(at: sound.startDate, limit: end))
+                await player.perform(.play(from: sound.startDate, until: end, turn: 1))
                 var rendered: [Float] = []
-                while Double(rendered.count) / 48_000 < end.timeIntervalSince(sound.startDate) {
+                while Double(rendered.count) / 48_000 < length {
                     await player.fill()
-                    rendered += try engine.render(frameCount: 3 * hop)
+                    // While the sound waits for a block, the engine is not asked for silence in its place.
+                    if engine.waitingSampleCount == 0, await player.playing != nil {
+                        try await Task.sleep(for: .milliseconds(1))
+                        continue
+                    }
+                    rendered += try engine.render(frameCount: 3 * SoundPlayer.hop)
                 }
                 try Self.write(rendered, rate: 48_000, to: folder.appending(path: "\(sound.id)-engine.wav"))
                 await player.perform(.stop)

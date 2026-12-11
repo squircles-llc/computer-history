@@ -5,7 +5,8 @@ import Foundation
 /// cut into blocks of `blockLength`.
 nonisolated protocol PlaybackSource: Sendable {
     /// The sound of block `index`, `blockLength` samples, or `nil` when nothing in it may be
-    /// heard: nothing was recorded then, or it cannot be read.
+    /// heard: nothing was recorded then, or it cannot be read. When the task that asks is
+    /// cancelled, the reading ends at once and what it returns is not used.
     func block(_ index: Int) async -> [Float]?
 }
 

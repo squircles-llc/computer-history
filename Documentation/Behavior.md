@@ -103,9 +103,9 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Playback
 
 - The overlay has a Play button. While it is on, the recording plays from the moment shown: the sound recorded then is heard, and the timeline moves with it at the speed of the clock, at every zoom, so the picture, the time and the moment's info follow. Space turns it on and off while the search field does not have the keyboard. The button shows what a click does: Play while off, Pause while on.
-- While it is on and the user scrolls or drags the timeline, the sound passes as the playhead passes over it, forward or backward, at the playhead's speed and at its own pitch. The same movement of the fingers passes more time at a wider zoom, so the sound is faster there. When the user stops, the recording plays on from where the timeline was left, after 0.15 s.
-- Sound is heard only where it passes at 1/32 to 32 times its own speed. Faster than that, or with the timeline held still under the fingers for less than 0.15 s, nothing is heard.
-- Where the playhead goes at once (a click on the timeline, a skip button, an arrow key, a search result, the date picker, a link), the recording plays on from there with a short cross-fade, without the sound in between.
+- While the user moves the timeline (a scroll with its momentum, a drag, a pinch, Option-scrolling, the zoom slider), nothing is heard and the sound does not move the timeline. When the movement has come to rest, the recording plays on from the moment shown. The rest is the one the system announces for a gesture and a drag; for a wheel that turns in steps, for input without the phases of a gesture and for the zoom slider it is 0.15 s without a further movement.
+- Where the playhead goes at once (a click on the timeline, a skip button, an arrow key, a search result, the date picker, a link), the recording plays on from there, without the sound in between.
+- The sound is always at its own speed, whatever the zoom.
 - Both tracks are heard together: what the Mac played and what the microphones heard, as they were recorded.
 - Time in which no sound was recorded plays as silence of the same length; the timeline goes on moving through it.
 - Playing stops at the start of a pause in recording and at the end of the timeline; the button stays on, and the recording plays on when the timeline is moved to where there is more. In a pause nothing plays.

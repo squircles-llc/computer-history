@@ -41,7 +41,7 @@ nonisolated final class ChunkFrames {
 
     /// The next of the frames asked for, or `nil` once the file holds no more of them.
     func next() async throws -> (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)? {
-        while position < wanted.count, let sample = try await provider.next() {
+        while position < wanted.count, let sample = try await AssetReading.run({ try await provider.next() }) {
             try Task.checkCancellation()
             guard let frame = CMReadySampleBuffer<CVReadOnlyPixelBuffer>(sample) else { continue }
             let index = Int((frame.presentationTimeStamp.seconds * Double(ChunkRecord.frameRate)).rounded())

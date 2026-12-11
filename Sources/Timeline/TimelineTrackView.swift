@@ -27,6 +27,8 @@ final class TimelineTrackView: NSView {
     var contentWidth: CGFloat { leadingInset * 2 + CGFloat(layout.duration) * pointsPerSecond }
     /// Called while the user drags the timeline, with the scroll position to move to.
     var onDrag: ((CGFloat) -> Void)?
+    /// Called when the user lets go of the timeline after dragging it.
+    var onDragEnd: (() -> Void)?
     /// Offsets of the starred moments. The tick of the scale that stands for a starred
     /// moment is yellow.
     var starredOffsets: [TimeInterval] = [] { didSet { needsDisplay = true } }
@@ -325,12 +327,14 @@ final class TimelineTrackView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isDragging {
+        let wasDragging = isDragging
+        isDragging = false
+        dragOrigin = nil
+        if wasDragging {
             NSCursor.pop()
+            onDragEnd?()
         } else {
             onSelectOffset?(offset(atX: convert(event.locationInWindow, from: nil).x))
         }
-        isDragging = false
-        dragOrigin = nil
     }
 }
