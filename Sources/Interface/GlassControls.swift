@@ -6,8 +6,8 @@ extension NSButton {
     static func glass(
         title: String = "", symbolName: String? = nil, label: String? = nil, shape: NSControl.BorderShape = .capsule,
         target: AnyObject?, action: Selector?
-    ) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
+    ) -> Self {
+        let button = Self(title: title, target: target, action: action)
         button.bezelStyle = .glass
         button.borderShape = shape
         button.controlSize = .large

@@ -59,12 +59,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let recentIndexing: RecentIndexing
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
-    private let modelButton = NSButton(title: "Search Model", target: nil, action: nil)
+    private let modelButton = TitledButton(title: "Search Model", target: nil, action: nil)
     private let modelPopover = PopoverPlace()
     private let field = NSTextField()
     private let glass = NSGlassEffectView()
     private let content = NSView()
-    private let appsButton = NSButton(title: "Apps", target: nil, action: nil)
+    private let appsButton = TitledButton(title: "Apps", target: nil, action: nil)
     private let appFilterPopover = PopoverPlace()
     /// Where the panel shows popovers, for the overlay to close them with itself.
     var popoverPlaces: [PopoverPlace] { [modelPopover, appFilterPopover] }

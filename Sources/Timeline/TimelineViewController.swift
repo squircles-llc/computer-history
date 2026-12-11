@@ -47,7 +47,7 @@ final class TimelineViewController: NSViewController {
     private let notRecordedLabel = NotRecordedLabel()
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
-    private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
+    private lazy var timePill = TitledButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
     private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
     /// Plays the recording from the moment shown on, or pauses it.
     private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: "Play", shape: .circle, target: self, action: #selector(togglePlayback))
