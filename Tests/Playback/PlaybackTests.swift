@@ -217,7 +217,7 @@ import Testing
         #expect(await player.playing == nil)
     }
 
-    /// What the owner did when the app stopped: the recording played while the timeline
+    /// What a user did when the app stopped: the recording played while the timeline
     /// was scrolled and zoomed fast, both ways, across many blocks of sound. However the
     /// commands come, one block is read at a time, the readings no longer wanted end,
     /// and nothing is left when the player stops and goes.

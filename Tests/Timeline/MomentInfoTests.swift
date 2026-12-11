@@ -741,7 +741,7 @@ import Testing
             SpanRecord.unavailableKind, from: 300, to: 400, identifier: Permission.screenRecording.identifier, value: #"{"reason":"permissionMissing"}"#
         ))
         try await missing.insert(span(SpanRecord.unavailableKind, from: 280, to: 400, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
-        // The owner's case of a run of shortcuts and clicks.
+        // The case of a run of shortcuts and clicks.
         let runs = try makeLibrary()
         try await fillRuns(runs)
         // A moment while recording was paused: nothing of it was recorded.
