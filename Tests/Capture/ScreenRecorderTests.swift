@@ -15,6 +15,8 @@ struct ScreenRecorderTests {
             var marks: [CGDirectDisplayID: Int] = [:]
             var requestCounts: [CGDirectDisplayID: Int] = [:]
             var held: [CGDirectDisplayID: [CheckedContinuation<Void, Never>]] = [:]
+            /// Who waits for a request of each display to be held.
+            var heldWaiters: [CGDirectDisplayID: [CheckedContinuation<Void, Never>]] = [:]
             var holding: Set<CGDirectDisplayID> = []
             var failing: Set<CGDirectDisplayID> = []
             var samples: [(displayID: CGDirectDisplayID, width: Int, height: Int, scale: Double?)] = []
@@ -27,12 +29,18 @@ struct ScreenRecorderTests {
         func displays(_ configuration: CaptureConfiguration) -> [CaptureDisplay] {
             state.withLock { $0.displayIDs }.map { id in
                 CaptureDisplay(id: id, scale: Double(id), menuBarHeight: 0) { [self] in
-                    let isHeld = state.withLock { state in
-                        state.requestCounts[id, default: 0] += 1
-                        return state.holding.contains(id)
-                    }
-                    if isHeld {
-                        await withCheckedContinuation { continuation in state.withLock { $0.held[id, default: []].append(continuation) } }
+                    // The request is counted and, while the display is held, kept in one step,
+                    // so that a release or a count never comes between the two.
+                    await withCheckedContinuation { continuation in
+                        let (isHeld, waiters) = state.withLock { state in
+                            state.requestCounts[id, default: 0] += 1
+                            guard state.holding.contains(id) else { return (false, [CheckedContinuation<Void, Never>]()) }
+                            state.held[id, default: []].append(continuation)
+                            defer { state.heldWaiters[id] = nil }
+                            return (true, state.heldWaiters[id] ?? [])
+                        }
+                        waiters.forEach { $0.resume() }
+                        if !isHeld { continuation.resume() }
                     }
                     let (size, mark, fails) = state.withLock { ($0.sizes[id] ?? (400, 300), $0.marks[id] ?? 0, $0.failing.contains(id)) }
                     if fails { throw Refused() }
@@ -65,6 +73,18 @@ struct ScreenRecorderTests {
                 return state.held[id] ?? []
             }
             held.forEach { $0.resume() }
+        }
+
+        /// Returns once a request of the display is held.
+        func requestHeld(_ id: CGDirectDisplayID) async {
+            await withCheckedContinuation { continuation in
+                let isHeld = state.withLock { state in
+                    if state.held[id]?.isEmpty == false { return true }
+                    state.heldWaiters[id, default: []].append(continuation)
+                    return false
+                }
+                if isHeld { continuation.resume() }
+            }
         }
 
         var sampleDisplays: [CGDirectDisplayID] { state.withLock { $0.samples.map(\.displayID) } }
@@ -169,6 +189,7 @@ struct ScreenRecorderTests {
         let first = await recorder.takeImages()
         #expect(first.count == 2)
         await first[2]?.value
+        await screens.requestHeld(1)
         // While display 1 has not answered, three more turns ask only display 2.
         for mark in 2...4 {
             screens.state.withLock { $0.marks[2] = mark }
