@@ -637,7 +637,7 @@ import Testing
         try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, at: at(0))], to: .nowPlaying)
         _ = await setup.importer.read()
         let deviceID = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
-        try await setup.library.resumeActivity(at: Date(), deviceID: deviceID, source: "ActivityRecorder")
+        try await setup.library.resumeActivity(at: Date(), deviceID: deviceID, isPaused: false, source: "ActivityRecorder")
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [nil])
     }
 
@@ -756,6 +756,10 @@ import Testing
             let spans: [(kind: String, device: Int64, start: Double, end: Double?, identifier: String, value: String, source: String)] = [
                 (SpanRecord.unavailableKind, thisMac, 100, 200, ActivityRecorder.logIdentifier, #"{"reason":"paused"}"#, "ActivityRecorder"),
                 (SpanRecord.unavailableKind, thisMac, 600, 700, ActivityRecorder.logIdentifier, #"{"reason":"notRunning"}"#, "ActivityRecorder"),
+                // Quit while paused and opened again while paused: the time between is a pause.
+                (SpanRecord.unavailableKind, thisMac, 300, 400, ActivityRecorder.logIdentifier, #"{"reason":"paused"}"#, "ActivityRecorder"),
+                (SpanRecord.unavailableKind, thisMac, 400, 450, ActivityRecorder.logIdentifier, #"{"reason":"notRunning"}"#, "ActivityRecorder"),
+                (SpanRecord.unavailableKind, thisMac, 450, 480, ActivityRecorder.logIdentifier, #"{"reason":"paused"}"#, "ActivityRecorder"),
                 (SpanRecord.focusKind, thisMac, 0, 500, "FOCUS", "{}", BiomeStream.focusMode.source),
                 (SpanRecord.nowPlayingKind, thisMac, 120, 180, "IN-PAUSE", "{}", BiomeStream.nowPlaying.source),
                 (SpanRecord.nowPlayingKind, thisMac, 650, 680, "NOT-RUNNING", "{}", BiomeStream.nowPlaying.source),
@@ -771,7 +775,7 @@ import Testing
                     span.kind, span.device, at(span.start), span.end.map(at), span.identifier, span.value, span.source
                 )
             }
-            for (device, seconds, identifier) in [(thisMac, 150.0, "PAUSED"), (thisMac, 650, "NOT-RUNNING"), (thisMac + 1, 150, "PHONE")] {
+            for (device, seconds, identifier) in [(thisMac, 150.0, "PAUSED"), (thisMac, 420, "QUIT-WHILE-PAUSED"), (thisMac, 650, "NOT-RUNNING"), (thisMac + 1, 150, "PHONE")] {
                 try database.run(
                     "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, '{}', ?)",
                     EventRecord.notificationKind, device, at(seconds), identifier, BiomeStream.notificationUsage.source
@@ -781,11 +785,13 @@ import Testing
 
         let library = try Library(location: location, device: mac)
         let stored = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date())
-        #expect(stored.filter { $0.kind == SpanRecord.focusKind }.map { [$0.startDate, $0.endDate] } == [[at(0), at(100)], [at(200), at(500)]])
+        #expect(stored.filter { $0.kind == SpanRecord.focusKind }.map { [$0.startDate, $0.endDate] } == [[at(0), at(100)], [at(200), at(300)], [at(480), at(500)]])
         #expect(stored.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE"])
         // What the app recorded itself is not touched.
         #expect(stored.first { $0.kind == SpanRecord.windowKind }?.endDate == at(150))
-        #expect(stored.filter { $0.kind == SpanRecord.unavailableKind }.count == 2)
+        #expect(stored.filter { $0.kind == SpanRecord.unavailableKind }.map(\.value) == [
+            #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"notRunning"}"#,
+        ])
         #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE"])
     }
 

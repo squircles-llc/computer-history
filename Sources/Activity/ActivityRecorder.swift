@@ -18,9 +18,11 @@ actor ActivityRecorder {
     /// The identifier of a span of kind `unavailable` during which the log itself was not
     /// written: paused, or the app not running.
     nonisolated static let logIdentifier = "activity"
-    /// The reason of such a span while the user paused recording, apart from the time the
-    /// app did not run (`notRunning`).
+    /// The reason of such a span while the user paused recording, also for the time the app
+    /// did not run between a pause at quitting and a pause at the next launch.
     nonisolated static let pausedReason = "paused"
+    /// The reason of such a span for the time the app did not run while recording was on.
+    nonisolated static let notRunningReason = "notRunning"
 
     private enum Command: Sendable {
         case start
@@ -142,7 +144,7 @@ actor ActivityRecorder {
                 let now = Date()
                 let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
                 self.deviceID = deviceID
-                try await library.resumeActivity(at: now, deviceID: deviceID, source: Self.sourceName)
+                try await library.resumeActivity(at: now, deviceID: deviceID, isPaused: isPaused, source: Self.sourceName)
                 isRunning = true
                 try await refresh(announcedKinds: [], at: now)
                 pollingTask = Task(priority: .utility) { [weak self] in

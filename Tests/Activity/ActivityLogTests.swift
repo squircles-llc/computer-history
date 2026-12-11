@@ -85,7 +85,7 @@ import Testing
         ))
         try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
 
-        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, source: "test")
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test")
 
         let spans = try await library.spans(from: .distantPast, to: .distantFuture)
         let left = try #require(spans.first { $0.kind == "test" })
@@ -95,6 +95,32 @@ import Testing
         #expect(gap.startDate == start.addingTimeInterval(120))
         #expect(gap.endDate == start.addingTimeInterval(900))
         #expect(gap.value == #"{"reason":"notRunning"}"#)
+    }
+
+    /// The time the app did not run is a pause when recording was paused at the quit and is
+    /// paused at the launch: the setting does not change while the app does not run. Else it
+    /// is not running, whatever the setting is at one end.
+    @Test(.timeLimit(.minutes(1)), arguments: [(true, true), (true, false), (false, true), (false, false)])
+    func theTimeTheAppDidNotRunIsAPauseWhenPausedAtBothEnds(pausedAtQuit: Bool, pausedAtLaunch: Bool) async throws {
+        let (library, _) = try makeLibrary()
+        let first = ActivityRecorder(library: library, sources: [Source()], device: device) { false }
+        first.configure(isPaused: pausedAtQuit, excludedBundleIDs: [])
+        first.start()
+        await first.stop()
+        let second = ActivityRecorder(library: library, sources: [Source()], device: device) { false }
+        second.configure(isPaused: pausedAtLaunch, excludedBundleIDs: [])
+        second.start()
+        await second.stop()
+
+        let log = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.unavailableKind])
+            .filter { $0.identifier == ActivityRecorder.logIdentifier }
+        let reasons = log.compactMap { try? JSONDecoder().decode([String: String].self, from: Data($0.value.utf8))["reason"] }
+        let gap = pausedAtQuit && pausedAtLaunch ? "paused" : "notRunning"
+        #expect(reasons == (pausedAtQuit ? ["paused"] : []) + [gap] + (pausedAtLaunch ? ["paused"] : []))
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let pauses = try await library.recordingPauses(deviceID: deviceID)
+        // A pause across a quit and a launch is one pause.
+        #expect(pauses.ended.count == (pausedAtQuit && pausedAtLaunch ? 1 : [pausedAtQuit, pausedAtLaunch].filter { $0 }.count))
     }
 
     @Test(.timeLimit(.minutes(1))) func aPauseEndsEverySpanAndIsStoredAsOne() async throws {

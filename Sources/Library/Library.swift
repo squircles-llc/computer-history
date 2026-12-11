@@ -684,10 +684,29 @@ actor Library {
     /// Takes out of what the system reported of this Mac the times its recording was paused:
     /// the events dated in a pause, and the parts of states within one. A pause the last run
     /// left open ends at the last checkpoint, as the log ends it at the next launch.
+    ///
+    /// First, a stretch in which the app did not run is a pause when recording was paused
+    /// when it began and when it ended: the setting does not change while the app does not
+    /// run, and the log began a pause at the launch that ended it.
     private static func cutImportedWhilePaused(_ database: SQLiteDatabase) throws {
         guard let deviceID = try database.query(
             "SELECT id FROM device WHERE identifier = (SELECT identifier FROM temp.thisDevice)", map: { $0.integer(0) }
         ).first else { return }
+        let logSpans = "kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(ActivityRecorder.logIdentifier)' AND deviceID = ?1"
+        try database.run(
+            """
+            UPDATE span SET value = ?2 WHERE \(logSpans) AND json_extract(value, '$.reason') = ?3
+                AND EXISTS (
+                    SELECT 1 FROM span AS before WHERE \(logSpans) AND json_extract(before.value, '$.reason') = ?4
+                        AND before.startDate < span.startDate AND before.endDate = span.startDate
+                )
+                AND EXISTS (
+                    SELECT 1 FROM span AS after WHERE \(logSpans) AND json_extract(after.value, '$.reason') = ?4
+                        AND after.startDate = span.endDate
+                )
+            """,
+            deviceID, StateReading.encoded(["reason": ActivityRecorder.pausedReason]), ActivityRecorder.notRunningReason, ActivityRecorder.pausedReason
+        )
         let checkpoint = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'") { $0.text(0) }.first
             .flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
             .map { Date(timeIntervalSince1970: $0) }
@@ -2877,15 +2896,26 @@ actor Library {
 
     /// Puts the log in order when the app starts writing it again at `date`. Spans of the
     /// log's own (`source`) left open by a run that ended without closing them are ended at
-    /// the last checkpoint, and
-    /// the stretch from that checkpoint to `date` is stored as one during which the log
-    /// was not available, so that it does not read as a stretch where nothing happened.
-    func resumeActivity(at date: Date, deviceID: Int64, source: String) throws {
+    /// the last checkpoint, and the stretch from that checkpoint to `date` is stored as one
+    /// during which the log was not available, so that it does not read as a stretch where
+    /// nothing happened: `paused` when recording was paused when the app stopped and is
+    /// paused now (`isPaused`), since the setting does not change while the app does not
+    /// run, else `notRunning`.
+    func resumeActivity(at date: Date, deviceID: Int64, isPaused: Bool, source: String) throws {
         try change {
             guard let checkpoint = try activityCheckpoint() else {
                 try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ? AND source = ?", deviceID, source)
                 return
             }
+            // A pause held at the checkpoint when its span was still open or ended there.
+            let wasPaused = try !database.query(
+                """
+                SELECT 1 FROM span INDEXED BY span_logUnavailable
+                WHERE kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(ActivityRecorder.logIdentifier)' AND deviceID = ?
+                    AND source = ? AND json_extract(value, '$.reason') = ? AND startDate <= ?4 AND (endDate IS NULL OR endDate >= ?4)
+                """,
+                [deviceID, source, ActivityRecorder.pausedReason, checkpoint.date], map: { _ in true }
+            ).isEmpty
             try database.run(
                 """
                 UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
@@ -2894,12 +2924,14 @@ actor Library {
                 checkpoint.date, checkpoint.resolution, deviceID, source
             )
             guard date > checkpoint.date else { return }
+            let reason = wasPaused && isPaused ? ActivityRecorder.pausedReason : ActivityRecorder.notRunningReason
             try database.run(
                 """
                 INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
-                VALUES (?, ?, ?, ?, ?, ?, '{"reason":"notRunning"}', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier, source,
+                SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier,
+                StateReading.encoded(["reason": reason]), source,
                 UUID.timeOrdered()
             )
         }
@@ -3267,6 +3299,13 @@ actor Library {
             [deviceID, ActivityRecorder.pausedReason],
             map: { ($0.date(0), $0.isNull(1) ? nil : $0.date(1) as Date?) }
         ) {
+            // Spans that meet are one pause: the log writes one at each launch while it goes on.
+            var (start, end) = (start, end)
+            if let last = pauses.ended.last, last.end >= start {
+                start = last.start
+                end = end.map { max($0, last.end) }
+                pauses.ended.removeLast()
+            }
             if let end {
                 if end > start { pauses.ended.append(DateInterval(start: start, end: end)) }
             } else {

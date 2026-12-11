@@ -127,7 +127,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - A value is stored as it was at the time. If the thing is later renamed or removed, the record does not change. Where the system gives an identifier, it is stored beside the name.
 - Only what the system reports is stored. "No input for a while" is recorded as that, never as "away".
 - A time that is not exact carries its uncertainty.
-- While recording is paused, nothing is added to the log, and the pause is itself recorded. The same holds for the time the app was not running.
+- While recording is paused, nothing is added to the log, and the pause is itself recorded. The same holds for the time the app was not running, which is recorded as a pause when recording was paused when the app quit and when it opened again.
 - Excluded apps do not appear in the log.
 - Deleting recordings deletes the log for the same time, and the stars that marked it.
 - Every window on screen is recorded, not only the one in front: its app, title, display and frame.
@@ -139,7 +139,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 - With Full Disk Access, the app reads what macOS reports of the devices signed in to the user's Apple Account: the app in front on each other device, what was playing on each device, Focus, notifications, and who a message or call was with and when, never what was said. This Mac's own app in front comes from the log's windows, not from this report.
 - It reads whenever the app runs and Full Disk Access is allowed. There is no switch for it. Audio Recording does not change what it keeps.
-- Of this Mac, nothing reported for a time recording was paused is kept, also while the pause goes on. A state that held across the pause is kept before and after it, and what held when recording resumed begins then. What the other devices reported of that time is kept. The time Computer History was not running is not a pause: what macOS reported of this Mac then is kept.
+- Of this Mac, nothing reported for a time recording was paused is kept, also while the pause goes on. A state that held across the pause is kept before and after it, and what held when recording resumed begins then. What the other devices reported of that time is kept. The time Computer History was not running is not a pause, and what macOS reported of this Mac then is kept, unless recording was paused when it quit and still is when it opens: then that time is part of the pause.
 - What was reported shows only in a moment's info, under "Your Devices": one row for each fact, with the device's name, the fact, its time and "Reported by macOS". It is not on the timeline.
 - A device is named by the name the user gives it in Settings, Devices, else by what macOS says it is ("iPhone"). The pane lists each other device with what macOS says it is, its system's build, the days and number of records reported and its most used apps, so that the user can tell which device it is.
 - A fact that several devices reported is one row. A stream that this version of macOS writes in a form the app cannot read is not read at all, and the moment's info says so ("Can’t be read on this version of macOS").
