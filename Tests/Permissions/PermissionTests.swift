@@ -167,6 +167,8 @@ import Testing
         preferences.isCaptureEnabled = false
         #expect(try !audio().isEnabled)
         #expect(try audio().subtitle == "Turn on Screen Capture to use Audio Capture.")
+        #expect(try audio().image != nil)
+        #expect(controller.menu.items.first { $0.title == "Screen Capture" }?.image != nil)
         #expect(try audio().state == .off)
         preferences.isAudioCaptureEnabled = true
         #expect(try !audio().isEnabled)

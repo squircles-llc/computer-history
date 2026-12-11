@@ -100,11 +100,14 @@ final class StatusItemController: NSObject {
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
         menu.addItem(.separator())
-        add("Screen Capture", #selector(toggleCapture)).state = preferences.isCaptureEnabled ? .on : .off
+        let screen = add("Screen Capture", #selector(toggleCapture))
+        screen.state = preferences.isCaptureEnabled ? .on : .off
+        screen.image = NSImage(systemSymbolName: "display", accessibilityDescription: nil)
         // Sound is recorded only while the screen is. While Screen Capture is off, Audio
         // Capture is dimmed and keeps the user's choice, which applies again when it is on.
         let audio = add("Audio Capture", #selector(toggleAudioCapture))
         audio.state = preferences.isAudioCaptureEnabled ? .on : .off
+        audio.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
         if !preferences.isCaptureEnabled {
             audio.isEnabled = false
             audio.subtitle = "Turn on Screen Capture to use Audio Capture."
