@@ -102,12 +102,15 @@ final class StatusItemController: NSObject {
         menu.addItem(.separator())
         let screen = add("Screen Capture", #selector(toggleCapture))
         screen.state = preferences.isCaptureEnabled ? .on : .off
+        // AppKit hides a menu item's image unless the item asks for it to be shown.
         screen.image = NSImage(systemSymbolName: "display", accessibilityDescription: nil)
+        screen.preferredImageVisibility = .visible
         // Sound is recorded only while the screen is. While Screen Capture is off, Audio
         // Capture is dimmed and keeps the user's choice, which applies again when it is on.
         let audio = add("Audio Capture", #selector(toggleAudioCapture))
         audio.state = preferences.isAudioCaptureEnabled ? .on : .off
         audio.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
+        audio.preferredImageVisibility = .visible
         if !preferences.isCaptureEnabled {
             audio.isEnabled = false
             audio.subtitle = "Turn on Screen Capture to use Audio Capture."
