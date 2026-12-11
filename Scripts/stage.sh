@@ -31,8 +31,9 @@ mkdir "$work/Library"
 if [[ -n $library ]]; then
     # The copy is the stage's own: the app may change its schema.
     sqlite3 "file:$library/Library.sqlite?mode=ro" ".backup '$work/Library/Library.sqlite'"
+    # The recordings are cloned: on one APFS volume a clone takes no time and no space.
     for folder in Chunks Sounds; do
-        [[ -d $library/$folder ]] && cp -R "$library/$folder" "$work/Library/"
+        [[ -d $library/$folder ]] && cp -cR "$library/$folder" "$work/Library/"
     done
 fi
 
