@@ -28,13 +28,15 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let expandedSize = NSSize(width: 900, height: 500)
     private static let padding: CGFloat = 16
     private static let rowSpacing: CGFloat = 12
-    private static let cornerButtonSide: CGFloat = 20
-    /// Insets of the collapse button from the panel's top and right edges. The symbol's
-    /// drawn shape is half a point narrower than it is tall, so the right inset is half a
-    /// point smaller; the shape itself then sits 16 points from both edges, matching the
-    /// panel's padding. `SearchPanelLayoutTests` measures this on rendered pixels.
-    private static let cornerButtonTopInset: CGFloat = 12
-    private static let cornerButtonTrailingInset: CGFloat = 11.5
+    /// The symbols of the search field's row are drawn at one size and weight, each on a
+    /// canvas whose middle is at the height of its optical centre: the row centres its
+    /// views, so what the eye sees of each glyph stands on the line through the middle of
+    /// the field. Across, each keeps its image's sides, which the row's spacing counts from.
+    private static func fieldRowSymbol(_ name: String, accessibilityDescription: String?) -> NSImage {
+        NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)!
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 17, weight: .medium))!
+            .opticallyCentred(horizontally: false)
+    }
     private static let cornerRadius: CGFloat = 22
 
     private let library: Library
@@ -125,8 +127,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func buildSubviews() {
-        let searchIcon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
-        searchIcon.symbolConfiguration = .init(pointSize: 17, weight: .medium)
+        let searchIcon = NSImageView(image: Self.fieldRowSymbol("magnifyingglass", accessibilityDescription: nil))
         searchIcon.contentTintColor = .secondaryLabelColor
         searchIcon.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -140,10 +141,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.delegate = self
 
         let collapseButton = NSButton(
-            image: NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "Collapse")!,
+            image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: "Collapse"),
             target: self, action: #selector(collapseButtonPressed)
         )
         collapseButton.isBordered = false
+        collapseButton.imagePosition = .imageOnly
         collapseButton.contentTintColor = .secondaryLabelColor
         collapseButton.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -169,7 +171,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchIndicator.setContentHuggingPriority(.required, for: .horizontal)
 
         fieldRow.setViews([searchIcon, field], in: .leading)
-        fieldRow.setViews([searchIndicator], in: .trailing)
+        // The collapse button ends the row whether the indicator shows or not.
+        fieldRow.setViews([searchIndicator, collapseButton], in: .trailing)
         fieldRow.spacing = 8
         filterRow.setViews([appsButton, starredButton, modelButton], in: .leading)
         filterRow.spacing = 8
@@ -216,7 +219,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         indexingRow.setViews([indexingLabel], in: .leading)
         indexingRow.setViews([indexingProgress], in: .trailing)
         indexingRow.isHidden = true
-        for subview in [fieldRow, filterRow, collapseButton, scrollView, resultsDivider, emptyLabel, indexingRow] {
+        for subview in [fieldRow, filterRow, scrollView, resultsDivider, emptyLabel, indexingRow] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(subview)
         }
@@ -229,13 +232,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
         NSLayoutConstraint.activate([
             fieldRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
-            yielding(fieldRow.trailingAnchor.constraint(equalTo: collapseButton.leadingAnchor, constant: -8)),
-            // The collapse button is a square with its symbol centered, pinned to the corner
-            // so that the symbol's drawn shape sits equally far from the top and right edges.
-            collapseButton.widthAnchor.constraint(equalToConstant: Self.cornerButtonSide),
-            collapseButton.heightAnchor.constraint(equalToConstant: Self.cornerButtonSide),
-            collapseButton.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.cornerButtonTopInset),
-            yielding(collapseButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.cornerButtonTrailingInset)),
+            // The row ends at the panel's padding as it begins at it: its last glyph is as
+            // far from the right edge as its first is from the left.
+            yielding(fieldRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.padding)),
             fieldRow.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.padding),
             filterRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
             filterRow.topAnchor.constraint(equalTo: fieldRow.bottomAnchor, constant: Self.rowSpacing),

@@ -36,15 +36,17 @@ extension NSImage {
     /// The image on a canvas whose centre is the image's optical centre, so that a control that
     /// centres its image centres what the eye sees. A symbol's glyph sits where its font puts
     /// it in the symbol's image, and a glyph's weight is not where its bounds' middle is.
-    func opticallyCentred() -> NSImage {
+    /// With `horizontally` false the image keeps its width and its place across: for a glyph
+    /// in a row, which stands on the row's line and keeps its sides.
+    func opticallyCentred(horizontally: Bool = true) -> NSImage {
         let centre = opticalCentre
         // The canvas is a whole number of points, as AppKit lays a symbol's image out, and
         // large enough for the image on either side of its optical centre.
         let canvas = NSSize(
-            width: (2 * max(centre.x, size.width - centre.x)).rounded(.up),
+            width: horizontally ? (2 * max(centre.x, size.width - centre.x)).rounded(.up) : size.width,
             height: (2 * max(centre.y, size.height - centre.y)).rounded(.up)
         )
-        let origin = NSPoint(x: canvas.width / 2 - centre.x, y: canvas.height / 2 - centre.y)
+        let origin = NSPoint(x: horizontally ? canvas.width / 2 - centre.x : 0, y: canvas.height / 2 - centre.y)
         let source = self
         let image = NSImage(size: canvas, flipped: false) { _ in
             source.draw(in: NSRect(origin: origin, size: source.size))

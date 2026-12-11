@@ -173,40 +173,81 @@ import Testing
         #expect(glass.frame.size == compact.size)
     }
 
-    /// The collapse symbol's drawn shape is as far from the panel's top edge as from its
-    /// right edge. Measured on rendered pixels, since a symbol's frame includes padding.
-    @Test func collapseSymbolIsEquallyFarFromTopAndRight() async throws {
+    /// The glyphs of the search field's row stand on one line: the optical centre of the
+    /// magnifying glass, of the indicator and of the collapse symbol is at the height of the
+    /// field's middle, and the collapse symbol stays where it is when the indicator shows.
+    /// Measured on rendered pixels, since a symbol's frame includes padding.
+    @Test func theGlyphsOfTheFieldRowStandOnOneLine() async throws {
         let (panel, window) = try await makePanel()
         defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        let indicator = try #require(panel.descendants(ofType: NSProgressIndicator.self).first { $0.style == .spinning })
         let button = try #require(panel.descendants(ofType: NSButton.self).first { $0.image?.accessibilityDescription == "Collapse" })
-        // Draw the button alone at 4x, then find the box around the pixels the symbol covers.
-        let scale = 4
-        let size = button.bounds.size
+        let row = try #require(button.superview)
+        let icon = try #require(row.subviews.compactMap { $0 as? NSImageView }.first)
+        let line = field.convert(field.bounds, to: panel).midY
+        func measure(_ view: NSView) throws -> (centre: CGPoint, box: CGRect) {
+            let frame = view.convert(view.bounds, to: panel)
+            let ink = try #require(try Self.ink(of: view), "the view drew something")
+            return (CGPoint(x: frame.minX + ink.centre.x, y: frame.minY + ink.centre.y), ink.box.offsetBy(dx: frame.minX, dy: frame.minY))
+        }
+        let glass = try measure(icon), collapse = try measure(button)
+        #expect(abs(glass.centre.y - line) < 0.25, "the magnifying glass is at \(glass.centre.y); the field's middle is \(line)")
+        #expect(abs(collapse.centre.y - line) < 0.25, "the collapse symbol is at \(collapse.centre.y); the field's middle is \(line)")
+        // The indicator's figure is round: its centre is its frame's.
+        #expect(abs(indicator.convert(indicator.bounds, to: panel).midY - line) < 0.25)
+        #expect(abs(glass.box.height - collapse.box.height) < 2, "the glass is \(glass.box.height) tall and the collapse symbol \(collapse.box.height)")
+        #expect(abs(indicator.bounds.height - collapse.box.height) < 2)
+        let left = glass.box.minX, right = panel.bounds.maxX - collapse.box.maxX
+        #expect(abs(left - right) < 1, "the glass is \(left) from the left; the collapse symbol is \(right) from the right")
+
+        // With the indicator spinning, each stays where it is.
+        indicator.startAnimation(nil)
+        panel.layoutSubtreeIfNeeded()
+        #expect(try measure(button).centre == collapse.centre)
+        #expect(try measure(icon).centre == glass.centre)
+    }
+
+    /// The opacity-weighted centre of what a view draws and the box around it, in points
+    /// from the view's bottom left, on a render at 8×; nil when it draws nothing.
+    private static func ink(of view: NSView) throws -> (centre: CGPoint, box: CGRect)? {
+        let scale = 8
+        let size = view.bounds.size
         let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+            bitmapDataPlanes: nil, pixelsWide: Int((size.width * CGFloat(scale)).rounded(.up)), pixelsHigh: Int((size.height * CGFloat(scale)).rounded(.up)),
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0
+            bytesPerRow: 0, bitsPerPixel: 32
         ))
         bitmap.size = size
-        button.cacheDisplay(in: button.bounds, to: bitmap)
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let data = try #require(bitmap.bitmapData)
+        var total = 0.0, sumX = 0.0, sumY = 0.0
         var minX = Int.max, maxX = -1, minRow = Int.max, maxRow = -1
         for row in 0..<bitmap.pixelsHigh {
-            for column in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: column, y: row)?.alphaComponent ?? 0) > 0.3 {
-                minX = min(minX, column); maxX = max(maxX, column)
-                minRow = min(minRow, row); maxRow = max(maxRow, row)
+            for column in 0..<bitmap.pixelsWide {
+                let alpha = Double(data[row * bitmap.bytesPerRow + column * 4 + 3])
+                guard alpha > 0 else { continue }
+                total += alpha
+                sumX += alpha * (Double(column) + 0.5)
+                // Rows of the bitmap run from the top.
+                sumY += alpha * (Double(bitmap.pixelsHigh - row) - 0.5)
+                if alpha > 76 {
+                    minX = min(minX, column); maxX = max(maxX, column)
+                    minRow = min(minRow, row); maxRow = max(maxRow, row)
+                }
             }
         }
-        try #require(maxX >= 0, "the symbol drew something")
-        // Rows count from the top of the button.
-        let inkTopInButton = CGFloat(minRow) / CGFloat(scale)
-        let inkRightInButton = size.width - CGFloat(maxX + 1) / CGFloat(scale)
-        let frame = button.convert(button.bounds, to: panel)
-        let top = panel.bounds.maxY - frame.maxY + inkTopInButton
-        let right = panel.bounds.maxX - frame.maxX + inkRightInButton
-        #expect(abs(top - 16) < 0.3, "symbol is \(top) from the top; the panel's padding is 16")
-        #expect(abs(top - right) < 0.3, "symbol is \(top) from the top and \(right) from the right")
+        guard total > 0, maxX >= 0 else { return nil }
+        let points = 1 / CGFloat(scale)
+        return (
+            CGPoint(x: sumX / total * points, y: sumY / total * points),
+            CGRect(
+                x: CGFloat(minX) * points, y: CGFloat(bitmap.pixelsHigh - maxRow - 1) * points,
+                width: CGFloat(maxX - minX + 1) * points, height: CGFloat(maxRow - minRow + 1) * points
+            )
+        )
     }
 
     /// The filter buttons keep the same distance from the panel's left edge as from its
