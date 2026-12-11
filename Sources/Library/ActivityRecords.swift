@@ -256,19 +256,17 @@ nonisolated struct PersonHandle: Sendable, Hashable, Comparable, Codable {
     }
 }
 
-/// Someone the user had interactions with: the handles the system gave for them, joined only
-/// where the system said that two handles are one contact's (`Library.people()`). Nothing is
-/// joined by its name.
-nonisolated struct Person: Sendable, Hashable {
-    /// In order: the first one names the person.
-    let handles: [PersonHandle]
-    /// The name the system gave last with one of the handles, when it gave one.
+/// A handle the user had interactions with, as the library recorded it (`Library.personHandles()`).
+nonisolated struct PersonHandleRecord: Sendable, Hashable {
+    let handle: PersonHandle
+    /// The name the system gave with the handle in its latest interaction that had one.
     let name: String?
-    /// The latest interaction with them.
+    /// The latest interaction with the handle.
     let lastDate: Date
-
-    /// The name, or the handle when the system gave no name.
-    var title: String { name ?? handles[0].identifier }
+    /// The app of the latest interaction with the handle, as the system named it.
+    let bundleID: String?
+    /// The identifiers of the contacts the system gave with the handle, in order.
+    let contacts: [String]
 }
 
 /// An interaction as search finds it: the span or event that holds it, with its value.

@@ -6,7 +6,7 @@ extension PermissionSystem {
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool) -> PermissionSystem {
         PermissionSystem(
             state: { isGranted($0) ? .allowed : .refused }, askForScreenRecording: { isGranted(.screenRecording) },
-            askForMicrophone: {}, request: { _ in }, isSettingsOpen: { false }
+            askForMicrophone: {}, askForContacts: {}, request: { _ in }, isSettingsOpen: { false }
         )
     }
 }
@@ -36,6 +36,7 @@ extension SystemSources {
             // A socket's path holds about 100 characters, so it is kept short.
             agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
             biomeStore: BiomeStore(directory: nil),
+            contacts: .empty,
             modelDownloads: .test(network: .none)
         )
     }

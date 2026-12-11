@@ -1,6 +1,7 @@
 import ApplicationServices
 import AppKit
 import AVFoundation
+import Contacts
 import CoreGraphics
 
 /// Whether the user lets the app have a permission.
@@ -30,6 +31,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// written to or called. The store is in a folder that the system opens only to an app
     /// with Full Disk Access.
     case fullDiskAccess
+    /// The user's contacts, read when people are shown: the name and picture of the card
+    /// that holds a phone number, address or profile someone wrote or called from, and
+    /// which of those handles are one person's.
+    case contacts
 
     /// How the activity log names the permission in a span that says it was missing.
     var identifier: String { rawValue }
@@ -37,10 +42,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// Whether the permission is needed only while Audio Capture is on.
     var isForSound: Bool { self == .microphone || self == .systemAudio }
 
-    /// Whether the permission is for what the system recorded and the app reads, not for
+    /// Whether the permission is for what the app reads of what the system keeps, not for
     /// what the app records itself. Without it the recording lacks nothing, so its absence
     /// is said in Settings only.
-    var isForImport: Bool { self == .fullDiskAccess }
+    var isForReading: Bool { self == .fullDiskAccess || self == .contacts }
 
     var state: PermissionState {
         switch self {
@@ -54,6 +59,13 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             }
         case .systemAudio: Self.systemAudioState()
         case .fullDiskAccess: BiomeStore.real.access
+        case .contacts:
+            switch CNContactStore.authorizationStatus(for: .contacts) {
+            // The cards the user chose are the ones the app may read.
+            case .authorized, .limited: .allowed
+            case .notDetermined: .notDecided
+            default: .refused
+            }
         }
     }
 
@@ -79,6 +91,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .microphone: "The microphone is not being recorded."
         case .systemAudio: "The sound the Mac plays is not being recorded."
         case .fullDiskAccess: "Activity that macOS reports from your devices is not being added."
+        case .contacts: "People are shown by what each message or call named, not by your contacts."
         }
     }
 
@@ -90,6 +103,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .microphone: "Records the microphone while Audio Capture is on, so you can search what was said."
         case .systemAudio: "Records the sound the Mac plays while Audio Capture is on, so you can search what was said in calls and videos."
         case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
+        case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
         }
     }
 
@@ -101,6 +115,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .microphone: "Privacy_Microphone"
         case .systemAudio: "Privacy_AudioCapture"
         case .fullDiskAccess: "Privacy_AllFiles"
+        case .contacts: "Privacy_Contacts"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
     }
@@ -118,6 +133,8 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             _ = AXIsProcessTrustedWithOptions(options)
         case (.microphone, .notDecided):
             Task { await Self.askForMicrophone() }
+        case (.contacts, .notDecided):
+            Task { await Self.askForContacts() }
         case (.screenRecording, .refused):
             // The system shows its request only the first time it is asked.
             _ = CGRequestScreenCaptureAccess()
@@ -131,6 +148,12 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     static func askForMicrophone() async {
         guard microphone.state == .notDecided else { return }
         _ = await AVCaptureDevice.requestAccess(for: .audio)
+    }
+
+    /// Shows the system's request for the user's contacts when the user has not decided.
+    static func askForContacts() async {
+        guard contacts.state == .notDecided else { return }
+        _ = try? await CNContactStore().requestAccess(for: .contacts)
     }
 
     /// The permission to record what the Mac plays. The system has no public call that

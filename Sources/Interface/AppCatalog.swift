@@ -63,6 +63,15 @@ final class AppCatalog {
 
     func icon(for bundleID: String) -> NSImage { look(for: bundleID).icon }
 
+    /// The name of an installed app as the system shows it; `nil` for an app this Mac does
+    /// not have, such as one on the user's other devices.
+    func name(for bundleID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let bundle = Bundle(url: url) else { return nil }
+        let name = bundle.localizedInfoDictionary?["CFBundleDisplayName"] ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName")
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName")
+        return name as? String ?? url.deletingPathExtension().lastPathComponent
+    }
+
     /// The color that stands for the app on the timeline: the average of the pixels of its
     /// icon's default look, weighted toward the saturated ones.
     func color(for bundleID: String) -> NSColor { look(for: bundleID).color }

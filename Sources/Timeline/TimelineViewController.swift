@@ -84,7 +84,7 @@ final class TimelineViewController: NSViewController {
     /// Holds the zoom as the base-2 logarithm of points per second.
     private let zoomControl = TimelineZoomControl(range: -4...5, value: 3)
     private lazy var searchPanel = SearchPanelView(
-        library: services.library, imageProvider: services.imageProvider,
+        library: services.library, people: services.people, imageProvider: services.imageProvider,
         semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, reranker: services.reranker,
         searchModel: services.searchModel, recentIndexing: services.recentIndexing
     )

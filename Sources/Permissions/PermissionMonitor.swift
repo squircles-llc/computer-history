@@ -103,6 +103,12 @@ final class PermissionMonitor {
         check()
     }
 
+    /// Shows the system's request for the user's contacts when the user has not decided.
+    func askForContacts() async {
+        await system.askForContacts()
+        check()
+    }
+
     /// Asks for a permission not given, or shows the list in System Settings where it is given.
     func request(_ permission: Permission) {
         system.request(permission)

@@ -28,10 +28,14 @@ struct SearchSuggestionsTests {
         ],
         sites: ["www.github.com", "gist.github.com", "news.example.org"],
         people: [
-            Person(handles: [PersonHandle(identifier: "+15550001", app: nil)], name: "Ana Lima", lastDate: Date()),
-            Person(handles: [PersonHandle(identifier: "safe@example.com", app: nil)], name: nil, lastDate: Date()),
+            person(PersonHandle(identifier: "+15550001", app: nil), name: "Ana Lima"),
+            person(PersonHandle(identifier: "safe@example.com", app: nil), name: nil),
         ]
     )
+
+    private static func person(_ handle: PersonHandle, name: String?) -> Person {
+        Person(handles: [PersonHandleRecord(handle: handle, name: name, lastDate: Date(), bundleID: nil, contacts: [])], card: nil)
+    }
 
     private func suggestions(_ text: String, excluding: [SearchToken] = []) -> [SearchToken.Kind: [SearchSuggestions.Suggestion]] {
         Dictionary(uniqueKeysWithValues: Self.catalog.suggestions(for: text, excluding: excluding, formatter: Self.formatter()).map { ($0.kind, $0.suggestions) })
@@ -59,7 +63,7 @@ struct SearchSuggestionsTests {
         #expect(suggestions("example.o")[.site]?.map(\.token) == [.site(host: "news.example.org")])
         // The last part alone, the domain's ending, names no site.
         #expect(suggestions("org")[.site] == nil)
-        #expect(SearchToken.site(host: "www.github.com").title(formatter: Self.formatter()) == "github.com")
+        #expect(SearchToken.site(host: "www.github.com").title(formatter: Self.formatter(), appName: { $0 }) == "github.com")
     }
 
     @Test func daysAreReadFromTheWordsTypedAndAreNeverLaterThanToday() throws {
@@ -91,14 +95,19 @@ struct SearchSuggestionsTests {
     @Test func peopleAreSuggestedByTheirNameOrHandleAfterTheOtherKinds() {
         let found = Self.catalog.suggestions(for: "lim", formatter: Self.formatter())
         #expect(found.map(\.kind) == [.person])
-        #expect(found.first?.suggestions.map { $0.token.title(formatter: Self.formatter()) } == ["Ana Lima"])
+        // Without a card, the token says which handle it stands for.
+        #expect(found.first?.suggestions.map { $0.token.title(formatter: Self.formatter(), appName: { $0 }) } == ["Ana Lima · +1 (555) 000-1"])
         // A person without a name is known by their handle; the kinds keep their order.
         #expect(Self.catalog.suggestions(for: "saf", formatter: Self.formatter()).map(\.kind) == [.app, .person])
         #expect(suggestions("+1555")[.person]?.count == 1)
         #expect(SearchPanelView.title(of: .person) == "People")
         // A person token keeps the search to all of their handles.
-        let person = Person(handles: [PersonHandle(identifier: "+1", app: nil), PersonHandle(identifier: "a@b.c", app: nil)], name: "A", lastDate: Date())
-        #expect(SearchToken.query(text: "", tokens: [.person(person)], isStarredOnly: false).handles == Set(person.handles))
+        let card = ContactCard(identifier: "A", name: "A", picture: nil)
+        let records = [PersonHandle(identifier: "+1", app: nil), PersonHandle(identifier: "a@b.c", app: nil)].map {
+            PersonHandleRecord(handle: $0, name: nil, lastDate: Date(), bundleID: nil, contacts: [])
+        }
+        let person = Person(handles: records, card: card)
+        #expect(SearchToken.query(text: "", tokens: [.person(person)], isStarredOnly: false).handles == Set(person.personHandles))
     }
 
     @Test func tokensMakeTheQueryAndThereIsOnePeriod() {

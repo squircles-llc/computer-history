@@ -543,7 +543,7 @@ import Testing
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(1))], to: .notificationUsage, device: phone)
         _ = await setup.importer.read()
         let tools = AgentTools(
-            library: setup.library, semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
             imageProvider: FrameImageProvider(location: setup.library.location), exclusions: AgentExclusions()
         )
         let timeline = try await tools.timeline(["from": .string(AgentTools.format(at(-10))), "to": .string(AgentTools.format(at(10))), "include": ["states", "events"]])

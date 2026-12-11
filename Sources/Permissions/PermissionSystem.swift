@@ -12,6 +12,8 @@ struct PermissionSystem {
     var askForScreenRecording: () -> Bool
     /// Shows the system's request for the microphone when the user has not decided.
     var askForMicrophone: () async -> Void
+    /// Shows the system's request for the user's contacts when the user has not decided.
+    var askForContacts: () async -> Void
     /// Asks for a permission not given, or shows the list in System Settings where it is given.
     var request: (Permission) -> Void
     /// Whether System Settings runs, where the user gives and takes away permissions.
@@ -21,6 +23,7 @@ struct PermissionSystem {
         state: \.state,
         askForScreenRecording: { CGRequestScreenCaptureAccess() },
         askForMicrophone: { await Permission.askForMicrophone() },
+        askForContacts: { await Permission.askForContacts() },
         request: { $0.request() },
         isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
     )

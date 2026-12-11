@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.downloadModels()
         services.audio.synchronize()
         Task { [importer = services.importer] in await importer.start() }
+        Task { await services.askForContactsOnceThereArePeople() }
 
         // Old recordings are removed at launch and then a few times a day.
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in

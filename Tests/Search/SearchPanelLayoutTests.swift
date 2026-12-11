@@ -27,7 +27,7 @@ import Testing
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
         let panel = SearchPanelView(
-            library: library, imageProvider: services.imageProvider,
+            library: library, people: services.people, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
             reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing
         )

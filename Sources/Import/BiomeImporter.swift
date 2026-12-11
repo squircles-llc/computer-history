@@ -63,6 +63,7 @@ actor BiomeImporter {
     private let isOn: @Sendable () -> Bool
     private let excludedBundleIDs: @Sendable () async -> Set<String>
     private let cutoff: @Sendable () async -> Date?
+    private let onRowsWritten: @Sendable () -> Void
     private let logger = Logger(subsystem: "Import", category: "BiomeImporter")
     private let signals: AsyncStream<Void>.Continuation
     private var ticker: Task<Void, Never>?
@@ -74,11 +75,6 @@ actor BiomeImporter {
     private var hasRead = false
     private var wasOn: Bool?
 
-    /// - Parameters:
-    ///   - isOn: Whether the store is read: the one place that decides it. The app reads
-    ///     whenever the system lets it (Full Disk Access).
-    ///   - excludedBundleIDs: The apps the user has excluded, of which nothing is stored.
-    ///   - cutoff: The moment before which the library keeps nothing, when there is one.
     private struct Stop {
         let folder: BiomeStore.Folder
         let segment: String
@@ -86,9 +82,16 @@ actor BiomeImporter {
         let fault: String
     }
 
+    /// - Parameters:
+    ///   - isOn: Whether the store is read: the one place that decides it. The app reads
+    ///     whenever the system lets it (Full Disk Access).
+    ///   - excludedBundleIDs: The apps the user has excluded, of which nothing is stored.
+    ///   - cutoff: The moment before which the library keeps nothing, when there is one.
+    ///   - onRowsWritten: Called after a pass that stored something.
     init(
         library: Library, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
-        excludedBundleIDs: @escaping @Sendable () async -> Set<String>, cutoff: @escaping @Sendable () async -> Date?
+        excludedBundleIDs: @escaping @Sendable () async -> Set<String>, cutoff: @escaping @Sendable () async -> Date?,
+        onRowsWritten: @escaping @Sendable () -> Void = {}
     ) {
         self.library = library
         self.store = store
@@ -96,6 +99,7 @@ actor BiomeImporter {
         self.isOn = isOn
         self.excludedBundleIDs = excludedBundleIDs
         self.cutoff = cutoff
+        self.onRowsWritten = onRowsWritten
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         signals = continuation
         // At background priority the system gives the work the processor only when nothing
@@ -187,6 +191,7 @@ actor BiomeImporter {
             )
         }
         hasRead = true
+        if reports.values.contains(where: { $0.rowCount > 0 }) { onRowsWritten() }
         return reports
     }
 

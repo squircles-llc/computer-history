@@ -11,7 +11,7 @@ nonisolated enum SearchToken: Sendable, Hashable {
     /// Whole days, from the start of the first to the start of the day after the last, in
     /// the Mac's calendar.
     case period(DateInterval)
-    /// Someone the user had interactions with (`Library.people()`).
+    /// Someone the user had interactions with (`PeopleDirectory`).
     case person(Person)
 
     enum Kind: Int, Sendable, CaseIterable, Comparable {
@@ -36,19 +36,21 @@ nonisolated enum SearchToken: Sendable, Hashable {
         case .app(let bundleID, _): "app:\(bundleID)"
         case .site(let host): "site:\(host)"
         case .period(let period): "period:\(period.start.timeIntervalSinceReferenceDate):\(period.end.timeIntervalSinceReferenceDate)"
-        case .person(let person): "person:\(person.handles[0].app ?? ""):\(person.handles[0].identifier)"
+        case .person(let person): "person:\(person.key)"
         }
     }
 
     /// The token's words: the app's name, the site's host without the "www." most sites put
-    /// before their name, the days as the app writes a day, or the person's name, or their
-    /// handle when the system gave no name.
-    func title(formatter: MomentFormatter) -> String {
+    /// before their name, the days as the app writes a day, or the person's name, with what
+    /// tells their handle apart when no card of the user's contacts holds it
+    /// (`Person.tokenTitle(appName:)`).
+    /// - Parameter appName: The name of an app by its bundle identifier.
+    func title(formatter: MomentFormatter, appName: (String) -> String) -> String {
         switch self {
         case .app(_, let name): name
         case .site(let host): SiteRecord.name(of: host)
         case .period(let period): formatter.days(period)
-        case .person(let person): person.title
+        case .person(let person): person.tokenTitle(appName: appName)
         }
     }
 
@@ -61,7 +63,7 @@ nonisolated enum SearchToken: Sendable, Hashable {
             case .app(let bundleID, _): query.bundleIDs.insert(bundleID)
             case .site(let host): query.hosts.insert(host)
             case .period(let period): query.period = period
-            case .person(let person): query.handles.formUnion(person.handles)
+            case .person(let person): query.handles.formUnion(person.personHandles)
             }
         }
         return query

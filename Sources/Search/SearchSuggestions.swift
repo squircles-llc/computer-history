@@ -59,11 +59,12 @@ nonisolated struct SearchSuggestions: Sendable {
             }
         }
         for person in people {
-            let name = Self.folded(person.title)
+            let name = Self.folded(person.name ?? "")
             let words = name.split(separator: " ").map(String.init)
-            let handles = person.handles.map { Self.folded($0.identifier) }
+            let handles = person.handles.map { Self.folded($0.handle.identifier) }
             if let fragment = fragments.first(where: { fragment in
-                name.hasPrefix(fragment.words) || words.contains { $0.hasPrefix(fragment.words) } || handles.contains { $0.hasPrefix(fragment.words) }
+                (!name.isEmpty && name.hasPrefix(fragment.words)) || words.contains { $0.hasPrefix(fragment.words) }
+                    || handles.contains { $0.hasPrefix(fragment.words) }
             }) {
                 offer(Suggestion(token: .person(person), replacedCount: fragment.count))
             }

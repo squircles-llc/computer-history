@@ -89,7 +89,7 @@ import Testing
         return (library, device)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aPersonIsTheirHandlesJoinedByTheSystemsContacts() async throws {
+    @Test(.timeLimit(.minutes(1))) func eachHandleIsRecordedWithWhatTheSystemGaveWithIt() async throws {
         let (library, device) = try await makeLibrary()
         // Ana writes from her number and her address, both of one contact; Ben has the same
         // name as Ana on one message, and no contact; a group message from Ana lists Ben among
@@ -106,10 +106,16 @@ import Testing
         )
         try await store(slackMessage, at: 50, in: library, device: device)
 
-        let people = try await library.people()
-        #expect(people.map(\.handles) == [[Self.ana, Self.anaMail], [Self.ben], [slack]])
-        #expect(people.map(\.name) == ["Ana", "Ana", "Cy"])
-        #expect(people.map(\.lastDate) == [date(250), date(150), date(50)])
+        // The library joins no handles, not even those the system named one contact with:
+        // which are one person's is for the user's contacts to say (PeopleDirectoryTests).
+        let handles = try await library.personHandles()
+        #expect(handles.map(\.handle) == [Self.ana, Self.anaMail, Self.ben, slack])
+        #expect(handles.map(\.name) == ["Ana", "Ana Lima", "Ana", "Cy"])
+        #expect(handles.map(\.lastDate) == [date(250), date(200), date(150), date(50)])
+        #expect(handles.map(\.contacts) == [["A1:ABPerson"], ["A1:ABPerson"], [], []])
+        #expect(handles.map(\.bundleID) == ["com.apple.MobileSMS", "com.apple.MobileSMS", "com.apple.MobileSMS", "com.tinyspeck.chatlyio"])
+        #expect(try await library.hasPersonHandles())
+        #expect(try await library.personHandleApps()[slack] == ["com.tinyspeck.chatlyio"])
         // The recipients of a message received are not people it was with: only the sender is.
         let withBen = try await library.interactions(with: [Self.ben])
         #expect(withBen.map(\.date) == [date(150)])
@@ -227,6 +233,6 @@ import Testing
             #expect(try database.query("SELECT COUNT(*) FROM interactionHandle") { $0.integer(0) } == [1])
         }
         let library = try Library(location: location)
-        #expect(try await library.people().map(\.handles) == [[Self.anaMail]])
+        #expect(try await library.personHandles().map(\.handle) == [Self.anaMail])
     }
 }

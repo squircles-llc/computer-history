@@ -22,6 +22,7 @@ nonisolated final class AgentExclusions: Sendable {
 /// user excluded is left out, wherever it was recorded.
 nonisolated struct AgentTools: Sendable {
     let library: Library
+    let people: PeopleDirectory
     let semanticIndex: SemanticIndex?
     let pictureSearch: PictureSearch?
     let reranker: Reranker?
@@ -30,10 +31,11 @@ nonisolated struct AgentTools: Sendable {
     let scheme: String
 
     init(
-        library: Library, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
+        library: Library, people: PeopleDirectory, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
         imageProvider: FrameImageProvider, exclusions: AgentExclusions, scheme: String = LibraryLink.scheme
     ) {
         self.library = library
+        self.people = people
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
         self.reranker = reranker
@@ -98,7 +100,7 @@ nonisolated struct AgentTools: Sendable {
                     ],
                     "people": [
                         "type": "array", "items": ["type": "string"],
-                        "description": "People to search about, each by a handle as the system gave it in a message or call: a phone number, an address, or an app's own identifier of the person.",
+                        "description": "People to search about, each by a handle as the system gave it in a message or call: a phone number, an address, or an app's own identifier of the person. Every handle of the person who has it is searched (see people).",
                     ],
                     "from": time,
                     "to": time,
@@ -170,6 +172,18 @@ nonisolated struct AgentTools: Sendable {
             "annotations": readOnly,
         ],
         [
+            "name": "people",
+            "title": "People",
+            "description": """
+            The people the user messaged or called, from any of the user's devices, most recent first. \
+            A person is one handle the system gave (a phone number, an address, or an app's own identifier of the person, with that app), \
+            or, while the user lets Computer History read their contacts, every handle that one contact card holds, with the card's identifier and name. \
+            Handles are never joined by name. Each handle has the name the system last gave with it, its app when it is the app's own, and its last interaction.
+            """,
+            "inputSchema": ["type": "object", "additionalProperties": false],
+            "annotations": readOnly,
+        ],
+        [
             "name": "devices",
             "title": "Devices",
             "description": """
@@ -211,6 +225,7 @@ nonisolated struct AgentTools: Sendable {
             case "moment": return Self.text(try await moment(arguments))
             case "moment_image": return try await momentImage(arguments)
             case "apps": return Self.text(try await apps())
+            case "people": return Self.text(try await listPeople())
             case "devices": return Self.text(try await devices())
             default: throw Refusal("Unknown tool: \(name)")
             }
@@ -304,17 +319,28 @@ nonisolated struct AgentTools: Sendable {
     }
 
     /// The handles of people given by handle: every handle of each person who has one of them
-    /// (`Library.people()`). A phone number or an address is compared as the system gave it, an
-    /// address without case.
+    /// (`PeopleDirectory`). A handle is compared as the system gave it, without case.
     private func handles(of names: [String]) async throws -> Set<PersonHandle> {
-        let people = try await library.people()
+        let people = try await shownPeople()
         var found = Set<PersonHandle>()
         for name in names {
-            let matches = people.filter { $0.handles.contains { $0.identifier.caseInsensitiveCompare(name) == .orderedSame } }
-            guard !matches.isEmpty else { throw Refusal("No message or call with \(name) was recorded.") }
-            found.formUnion(matches.flatMap(\.handles))
+            let matches = people.filter { $0.handles.contains { $0.handle.identifier.caseInsensitiveCompare(name) == .orderedSame } }
+            guard !matches.isEmpty else { throw Refusal("No message or call with \(name) was recorded. The people tool lists those that were.") }
+            found.formUnion(matches.flatMap(\.personHandles))
         }
         return found
+    }
+
+    /// The people, without the handles known only from apps the user excluded.
+    private func shownPeople() async throws -> [Person] {
+        let excluded = Set(exclusions.current.map { $0.lowercased() })
+        let people = try await people.people()
+        guard !excluded.isEmpty else { return people }
+        let apps = try await library.personHandleApps()
+        return people.compactMap { person in
+            let handles = person.handles.filter { record in apps[record.handle].map { !$0.isSubset(of: excluded) } ?? true }
+            return handles.isEmpty ? nil : Person(handles: handles, card: person.card)
+        }
     }
 
     /// The bundle identifiers of apps given by name or by identifier.
@@ -500,6 +526,24 @@ nonisolated struct AgentTools: Sendable {
             ])
         }
         return ["apps": .array(apps)]
+    }
+
+    // MARK: people
+
+    func listPeople() async throws -> JSONValue {
+        ["people": .array(try await shownPeople().map { person in
+            var item: [String: JSONValue] = [
+                "name": JSONValue(person.name), "last": .string(Self.format(person.lastDate)),
+                "handles": .array(person.handles.map { record in
+                    [
+                        "handle": .string(record.handle.identifier), "app": JSONValue(record.handle.app), "name": JSONValue(record.name),
+                        "last": .string(Self.format(record.lastDate)),
+                    ]
+                }),
+            ]
+            if let card = person.card { item["contact"] = ["identifier": .string(card.identifier), "name": JSONValue(card.name)] }
+            return .object(item)
+        })]
     }
 
     // MARK: devices

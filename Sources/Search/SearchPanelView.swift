@@ -26,6 +26,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private var catalog = SearchSuggestions()
     /// The icons the library holds of the sites in `catalog`, by host.
     private var siteIcons: [String: NSImage] = [:]
+    /// The names the apps in `catalog` were recorded under, by bundle identifier in lower case.
+    private var appNames: [String: String] = [:]
     var anchor = CGPoint.zero { didSet { updateFrame() } }
     /// Space kept free at the bottom of the superview, where other glass controls live.
     var bottomInset: CGFloat = 0
@@ -48,6 +50,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let cornerRadius: CGFloat = 22
 
     private let library: Library
+    private let people: PeopleDirectory
     private let imageProvider: FrameImageProvider
     private let semanticIndex: SemanticIndex
     private let pictureSearch: PictureSearch
@@ -117,10 +120,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private var transitionGeneration = 0
 
     init(
-        library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
+        library: Library, people: PeopleDirectory, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
         reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing
     ) {
         self.library = library
+        self.people = people
         self.imageProvider = imageProvider
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
@@ -543,7 +547,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func setTokens(_ newTokens: [SearchToken], text: String? = nil) {
         tokens = newTokens
         let formatter = MomentFormatter()
-        TextFieldTokens.set(tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter), image: image(for: $0)) }, in: field)
+        TextFieldTokens.set(
+            tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter, appName: appName), image: image(for: $0)) }, in: field
+        )
         if let text { TextFieldTokens.setText(text, in: field) }
         if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0) }
         updateQuery()
@@ -555,25 +561,54 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func loadCatalog() async {
         let apps = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
         let sites = (try? await library.sites()) ?? []
-        let people = (try? await library.people()) ?? []
+        let people = (try? await people.people()) ?? []
         catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host), people: people)
         siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
+        appNames = Dictionary(apps.map { ($0.bundleID.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The name of an app: the one it was recorded under, else the one this Mac gives it,
+    /// else its bundle identifier, for an app only on the user's other devices.
+    private func appName(_ bundleID: String) -> String {
+        appNames[bundleID.lowercased()] ?? AppCatalog.shared.name(for: bundleID) ?? bundleID
     }
 
     /// The picture of a token and of its suggestion: the app's icon, the site's icon, a
-    /// calendar for days, or a person.
+    /// calendar for days, or for a person the picture of their card, else the icon of the
+    /// app of the latest interaction with them.
     private func image(for token: SearchToken) -> NSImage? {
         let image: NSImage? = switch token {
         case .app(let bundleID, _): AppCatalog.shared.icon(for: bundleID)
         case .site(let host): siteIcons[host] ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         case .period: NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
-        case .person: NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
+        case .person(let person):
+            if let picture = person.card?.picture.flatMap(NSImage.init(data:)) {
+                Self.circle(picture)
+            } else if let bundleID = person.handles[0].bundleID {
+                AppCatalog.shared.icon(for: bundleID)
+            } else {
+                NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
+            }
         }
         guard let image, !image.isTemplate else { return image }
         // A picture is drawn at the size of the text, as a symbol is.
         let sized = image.copy() as? NSImage
-        sized?.size = NSSize(width: 16, height: 16)
+        sized?.size = Self.tokenImageSize
         return sized
+    }
+
+    private static let tokenImageSize = NSSize(width: 16, height: 16)
+
+    /// A contact's picture in a circle, as Contacts and Messages show a person.
+    private static func circle(_ picture: NSImage) -> NSImage {
+        NSImage(size: tokenImageSize, flipped: false) { rect in
+            NSBezierPath(ovalIn: rect).addClip()
+            // The picture fills the circle, cut to a square about its middle.
+            let side = min(picture.size.width, picture.size.height)
+            let source = NSRect(x: (picture.size.width - side) / 2, y: (picture.size.height - side) / 2, width: side, height: side)
+            picture.draw(in: rect, from: source, operation: .sourceOver, fraction: 1)
+            return true
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -911,7 +946,15 @@ extension SearchPanelView: NSTextSuggestionsDelegate {
         let sections = catalog.suggestions(for: TextFieldTokens.text(in: field), excluding: tokens, formatter: formatter)
         responseHandler(ItemResponse(itemSections: sections.map { section in
             ItemSection(title: Self.title(of: section.kind), items: section.suggestions.map { suggestion in
-                var item = Item(representedValue: suggestion, title: suggestion.token.title(formatter: formatter))
+                var item: Item
+                if case .person(let person) = suggestion.token {
+                    // A person's row says what identifies them under their name, as Messages
+                    // and Mail show the address of a name they suggest.
+                    item = Item(representedValue: suggestion, title: person.title(appName: appName))
+                    item.secondaryTitle = person.detail(appName: appName)
+                } else {
+                    item = Item(representedValue: suggestion, title: suggestion.token.title(formatter: formatter, appName: appName))
+                }
                 item.image = image(for: suggestion.token)
                 return item
             })

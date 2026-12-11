@@ -707,6 +707,12 @@ actor Library {
         INSERT INTO interactionHandle (eventID, handle, app, contact, name)
         \(interactionHandles(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
         """,
+        // Handles are found by their contact only by reading each handle's own rows: which
+        // handles are one person's is for the user's contacts to say, read when people are
+        // shown, so no search goes from a contact to its handles.
+        """
+        DROP INDEX interactionHandle_contact;
+        """,
     ]
 
     /// The statement of schema version 33 that reads the people of one interaction, or of
@@ -1857,55 +1863,67 @@ actor Library {
 
     // MARK: People
 
-    /// The people the user had interactions with, the most recent first.
-    ///
-    /// A person is a handle the system gave for them, or several handles joined where the
-    /// system gave one contact for each, as one contact's phone number and address. Two
-    /// handles are never joined by their names: one name can be two people, and the system's
-    /// contacts are what says that two handles are one person's. The joins are the connected
-    /// parts of the graph of handles and contacts, found by union–find (Tarjan, 1975).
-    func people() throws -> [Person] {
+    /// The handles of the people the user had interactions with, the most recently used
+    /// first, one record each. The library joins none of them: which handles are one
+    /// person's is for the user's contacts to say (`PeopleDirectory`), read when people are
+    /// shown, and never a name, which two people can share.
+    func personHandles() throws -> [PersonHandleRecord] {
+        // One row for each name and contact a handle was given with, at its latest use; the
+        // app is read only from the value of the handle's latest interaction.
         let uses = try database.query(
             """
-            SELECT used.handle, used.app, used.contact, used.name, MAX(COALESCE(span.startDate, event.date))
-            FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
-            GROUP BY used.handle, used.app, used.contact, used.name
+            WITH uses AS (
+                SELECT used.handle, used.app, used.contact, used.name, MAX(COALESCE(span.startDate, event.date)) AS date,
+                    used.spanID, used.eventID
+                FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+                GROUP BY used.handle, used.app, used.contact, used.name
+            )
+            SELECT handle, app, contact, name, date,
+                CASE WHEN date = MAX(date) OVER (PARTITION BY handle, app) THEN json_extract(COALESCE(
+                    (SELECT value FROM span WHERE id = uses.spanID), (SELECT value FROM event WHERE id = uses.eventID)
+                ), '$.bundleID') END
+            FROM uses ORDER BY date DESC
             """
         ) { row in
             (handle: PersonHandle(identifier: row.text(0), app: row.optionalText(1)), contact: row.optionalText(2),
-             name: row.optionalText(3), date: row.date(4))
+             name: row.optionalText(3), date: row.date(4), bundleID: row.optionalText(5))
         }
-        var places: [PersonHandle: Int] = [:]
-        var handles: [PersonHandle] = []
-        for use in uses where places[use.handle] == nil {
-            places[use.handle] = handles.count
-            handles.append(use.handle)
-        }
-        var parents = Array(handles.indices)
-        func root(_ place: Int) -> Int {
-            var place = place
-            while parents[place] != place {
-                parents[place] = parents[parents[place]]
-                place = parents[place]
-            }
-            return place
-        }
-        var contacts: [String: Int] = [:]
+        var records: [PersonHandle: (name: String?, last: Date, bundleID: String?, contacts: [String])] = [:]
+        var order: [PersonHandle] = []
+        // The uses come newest first, so the first of a handle is its latest.
         for use in uses {
-            guard let contact = use.contact, let place = places[use.handle] else { continue }
-            if let other = contacts[contact] { parents[root(place)] = root(other) } else { contacts[contact] = place }
+            var record = records[use.handle] ?? {
+                order.append(use.handle)
+                return (nil, use.date, nil, [])
+            }()
+            if record.name == nil { record.name = use.name }
+            if record.bundleID == nil { record.bundleID = use.bundleID }
+            if let contact = use.contact, !record.contacts.contains(contact) { record.contacts.append(contact) }
+            records[use.handle] = record
         }
-        var groups: [Int: (handles: Set<PersonHandle>, name: (String, Date)?, last: Date)] = [:]
-        for use in uses {
-            guard let place = places[use.handle] else { continue }
-            var group = groups[root(place)] ?? ([], nil, .distantPast)
-            group.handles.insert(use.handle)
-            group.last = max(group.last, use.date)
-            if let name = use.name, group.name.map({ use.date > $0.1 }) ?? true { group.name = (name, use.date) }
-            groups[root(place)] = group
+        return order.compactMap { handle in
+            records[handle].map { PersonHandleRecord(handle: handle, name: $0.name, lastDate: $0.last, bundleID: $0.bundleID, contacts: $0.contacts) }
         }
-        return groups.values.map { Person(handles: $0.handles.sorted(), name: $0.name?.0, lastDate: $0.last) }
-            .sorted { $0.lastDate != $1.lastDate ? $0.lastDate > $1.lastDate : $0.handles[0] < $1.handles[0] }
+    }
+
+    /// Whether the library holds anyone the user had interactions with.
+    func hasPersonHandles() throws -> Bool {
+        try database.query("SELECT EXISTS (SELECT 1 FROM interactionHandle)") { $0.bool(0) }.first ?? false
+    }
+
+    /// The apps of the interactions with each handle, by bundle identifier in lower case.
+    func personHandleApps() throws -> [PersonHandle: Set<String>] {
+        var apps: [PersonHandle: Set<String>] = [:]
+        try database.query(
+            """
+            SELECT DISTINCT used.handle, used.app, lower(json_extract(COALESCE(span.value, event.value), '$.bundleID'))
+            FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+            """
+        ) { row in (PersonHandle(identifier: row.text(0), app: row.optionalText(1)), row.optionalText(2)) }
+        .forEach { handle, app in
+            if let app { apps[handle, default: []].insert(app) }
+        }
+        return apps
     }
 
     /// The interactions with any of the handles, the newest first: those in the period when

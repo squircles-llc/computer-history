@@ -33,6 +33,8 @@ final class AppServices {
     let agentExclusions = AgentExclusions()
     /// Reads what the system reported of the user's devices, while the system lets it.
     let importer: BiomeImporter
+    /// The people the user messaged or called, joined by the user's contacts.
+    let people: PeopleDirectory
     private var waitingWork: WaitingWork?
 
     /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
@@ -51,9 +53,11 @@ final class AppServices {
         let permissionStates = permissions.states
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }
+            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() },
+            onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
         )
         self.importer = importer
+        people = PeopleDirectory(library: library, contacts: system.contacts, mayReadContacts: { permissionStates.isGranted(.contacts) })
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
         let activity = ActivityController(
@@ -146,7 +150,7 @@ final class AppServices {
             onDeleted: { await reranker.setModel(directory: nil) }
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
-            library: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
+            library: library, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
             exclusions: agentExclusions
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(
@@ -162,6 +166,18 @@ final class AppServices {
             },
             onDeleted: { speechIndexer.setModel(nil) }
         )
+    }
+
+    /// Shows the system's request for the user's contacts once the library holds someone the
+    /// user messaged or called and the user has not decided, as the request for the
+    /// microphone comes once sound is to be recorded: the contacts are of use only to show people.
+    func askForContactsOnceThereArePeople() async {
+        await Self.askForContacts(permissions: permissions, library: library)
+    }
+
+    private static func askForContacts(permissions: PermissionMonitor, library: Library) async {
+        guard permissions.state(of: .contacts) == .notDecided, (try? await library.hasPersonHandles()) == true else { return }
+        await permissions.askForContacts()
     }
 
     /// Downloads the models that are missing and that the user did not stop or delete, one

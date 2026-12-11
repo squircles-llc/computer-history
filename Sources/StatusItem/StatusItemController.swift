@@ -51,7 +51,7 @@ final class StatusItemController: NSObject {
     private var missingPermissions: [Permission] {
         let isSoundOn = services.audio.status.current.isOn
         return Permission.allCases.filter {
-            services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) && !$0.isForImport
+            services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) && !$0.isForReading
         }
     }
 
