@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// The visible part of the timeline: one rounded bar of tinted glass per app session,
 /// the app icons and the tick scale, on which the moments at markers stand out in the accent colour.
@@ -15,7 +14,7 @@ import SwiftUI
 /// be weeks at many points per second, far more than a view can hold as a drawing.
 ///
 /// What is shown is laid out once for a stretch of the timeline a little longer than the
-/// view (`content`): the scale as a picture, the bars as one glass shape for each app
+/// view (`content`): the scale as a picture, the bars as elements of the system's glass
 /// (`TimelineBarGlass`), the icons as image views. A change of the scroll position then
 /// only moves that stretch, by any part of a point, as one translation of the content's
 /// layers. AppKit is not told of it, because a view that moves in its window lays out
@@ -83,6 +82,10 @@ final class TimelineTrackView: NSView {
     /// A view that shows a picture the track draws: all of it, also the part out of sight,
     /// and again only when the track says so. (A view that AppKit draws is drawn only where
     /// AppKit takes it to be in sight, and again whenever more of it comes into sight.)
+    ///
+    /// The picture is drawn into a surface that the render server reads as it is. (An image
+    /// made from a bitmap context is copied and converted when the layer tree is committed,
+    /// which took twice as long as drawing it.)
     private final class PictureView: NSView {
         var drawContent: (() -> Void)?
 
@@ -99,20 +102,28 @@ final class TimelineTrackView: NSView {
         override func updateLayer() {
             let scale = window?.backingScaleFactor ?? 1
             let width = Int((bounds.width * scale).rounded(.up)), height = Int((bounds.height * scale).rounded(.up))
-            guard width > 0, height > 0, let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            ) else {
+            guard width > 0, height > 0, let surface = IOSurface(properties: [
+                .width: width, .height: height, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA,
+            ]) else {
                 layer?.contents = nil
                 return
             }
-            context.scaleBy(x: scale, y: scale)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            effectiveAppearance.performAsCurrentDrawingAppearance { drawContent?() }
-            NSGraphicsContext.restoreGraphicsState()
-            layer?.contents = context.makeImage()
+            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space.copyPropertyList() ?? "" as CFString)
+            surface.lock(seed: nil)
+            if let context = CGContext(
+                data: surface.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: surface.bytesPerRow, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) {
+                context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                context.scaleBy(x: scale, y: scale)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                effectiveAppearance.performAsCurrentDrawingAppearance { drawContent?() }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            surface.unlock(seed: nil)
+            layer?.contents = surface
         }
 
         // Drawn into a context that is not the view's layer, as for a picture of the view.
@@ -148,8 +159,7 @@ final class TimelineTrackView: NSView {
     /// Until when ticks settle: `TimelineTickWake.duration` after the playhead tick last went from
     /// one tick to another.
     private var settlingEnd: TimeInterval = 0
-    private let barGlass = TimelineBarGlass()
-    private lazy var barView = NSHostingView(rootView: TimelineBarGlassView(glass: barGlass))
+    private let barView = TimelineBarGlass(barHeight: TimelineTrackView.barHeight)
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
@@ -163,8 +173,6 @@ final class TimelineTrackView: NSView {
     init(frame frameRect: NSRect = .zero, motion: Motion) {
         self.motion = motion
         super.init(frame: frameRect)
-        barGlass.cornerRadius = Self.barHeight / 2
-        barView.sizingOptions = []
         scaleView.drawContent = { [weak self] in self?.drawScale() }
         raisedView.drawContent = { [weak self] in self?.drawRaisedTicks() }
         // The ticks pass behind the glass bars, and the icons stand on them.
@@ -294,7 +302,9 @@ final class TimelineTrackView: NSView {
         let width = (way.upperBound - way.lowerBound + bounds.width + 2 * contentMargin).rounded(.up)
         content.frame = NSRect(x: -contentMargin, y: 0, width: width, height: bounds.height)
         content.layer?.sublayerTransform = CATransform3DMakeTranslation(contentMargin - visibleMinX, 0, 0)
-        for subview in [scaleView, barView, iconHolder] { subview.frame = content.bounds }
+        for subview in [barView, iconHolder] { subview.frame = content.bounds }
+        // The scale's picture is no taller than its tallest tick.
+        scaleView.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: Self.majorTickHeight)
         scaleView.needsDisplay = true
         layoutBars()
         placeIcons()
@@ -367,20 +377,10 @@ final class TimelineTrackView: NSView {
     /// the content.
     private func layoutBars() {
         bars = barsInContent()
-        var shapes: [TimelineBarGlass.Shape] = []
-        var shapeIndex: [String: Int] = [:]
-        let height = content.frame.height
-        for bar in bars {
+        barView.show(bars.map { bar in
             let rect = rect(of: bar, from: 0, to: content.frame.width)
-            let flipped = CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
-            if let index = shapeIndex[bar.span.bundleID] {
-                shapes[index].bars.append(flipped)
-            } else {
-                shapeIndex[bar.span.bundleID] = shapes.count
-                shapes.append(TimelineBarGlass.Shape(id: bar.span.bundleID, color: AppCatalog.shared.color(for: bar.span.bundleID), bars: [flipped]))
-            }
-        }
-        if barGlass.shapes != shapes { barGlass.shapes = shapes }
+            return TimelineBarGlass.Bar(id: bar.span.offset, tint: AppCatalog.shared.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
+        })
         let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.offset))
         for (offset, view) in iconViews where !withIcons.contains(offset) {
             view.isHidden = true

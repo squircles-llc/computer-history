@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import Testing
 @testable import App
 
@@ -117,8 +116,8 @@ import Testing
         window.contentView?.layoutSubtreeIfNeeded()
         window.contentView?.displayIfNeeded()
         let content = try #require(track.subviews.first)
-        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
-        let contentFrame = content.frame, barFrame = barView.frame, bars = barView.rootView.glass.shapes
+        let barView = try #require(content.descendants(ofType: TimelineBarGlass.self).first)
+        let contentFrame = content.frame, barFrame = barView.frame, bars = barView.bars
         let shift = { content.layer?.sublayerTransform.m41 }
         let before = track.scrollX
         for step in 1...120 {
@@ -126,7 +125,7 @@ import Testing
             #expect(shift() == before - track.scrollX)
         }
         #expect(track.scrollX - before == pointsPerSecond)
-        #expect(content.frame == contentFrame && barView.frame == barFrame && barView.rootView.glass.shapes == bars)
+        #expect(content.frame == contentFrame && barView.frame == barFrame && barView.bars == bars)
         // The scroll view asks the strip to display at each scroll; the track's own move does not.
         window.contentView?.displayIfNeeded()
         #expect(shift() == -pointsPerSecond)
@@ -135,9 +134,9 @@ import Testing
         #expect(!track.needsDisplay && !content.needsDisplay && !barView.needsDisplay && !barView.needsLayout)
     }
 
-    /// The bars of one app are one glass shape, whatever the number of its sessions: the
-    /// glass costs by the number of apps, not of sessions.
-    @Test func theBarsOfOneAppAreOneGlassShape() throws {
+    /// Every session has a bar in its app's tint, and no bar is a glass view or a view at
+    /// all: a view for each bar is laid out at every change.
+    @Test func theBarsAreDrawnByOneViewAndNoneIsAView() throws {
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail"]
         let windows: [FrontWindowRecord] = (0..<30).map { (index: Int) -> FrontWindowRecord in
@@ -158,10 +157,10 @@ import Testing
         let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         track.layoutContentIfNeeded()
         let content = try #require(track.subviews.first)
-        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
-        let shapes = barView.rootView.glass.shapes
-        #expect(Set(shapes.map(\.id)) == Set(apps))
-        #expect(shapes.map(\.bars.count).reduce(0, +) == 30)
+        let barView = try #require(content.descendants(ofType: TimelineBarGlass.self).first)
+        #expect(barView.bars.count == 30)
+        #expect(Set(barView.bars.map(\.tint)) == Set(apps.map { AppCatalog.shared.color(for: $0) }))
+        #expect(Set(barView.bars.map(\.id)).count == 30)
         #expect(content.descendants(ofType: NSGlassEffectView.self).first == nil)
     }
 
@@ -182,9 +181,9 @@ import Testing
         window.contentView?.displayIfNeeded()
         #expect(content.layer?.sublayerTransform.m41 == 0)
         // The bar of the one session still covers the view.
-        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
-        let bar = try #require(barView.rootView.glass.shapes.first?.bars.first)
-        let minX = content.frame.minX + bar.minX, maxX = content.frame.minX + bar.maxX
+        let barView = try #require(content.descendants(ofType: TimelineBarGlass.self).first)
+        let bar = try #require(barView.bars.first)
+        let minX = content.frame.minX + bar.minX, maxX = content.frame.minX + bar.minX + bar.width
         #expect(minX <= 0 && maxX >= track.bounds.width)
     }
 

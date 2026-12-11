@@ -67,15 +67,31 @@ struct TimelineStripCostTests {
         return cost
     }
 
+    /// Waits until the bars are drawn as the user sees them: as elements of the system's
+    /// glass, once SwiftUI has made the glass of every tint.
+    private func awaitBars(_ window: NSWindow, _ track: TimelineTrackView) async throws {
+        track.layoutContentIfNeeded()
+        let glass = try #require(track.subviews.first?.subviews.compactMap { $0 as? TimelineBarGlass }.first)
+        while glass.usesElements, glass.elementTints.count < Set(glass.bars.map(\.tint)).count {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.contentView?.displayIfNeeded()
+            CATransaction.flush()
+            glass.takeTemplate()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        print("STRIP bars drawn as \(glass.usesElements ? "elements of the system's glass" : "SwiftUI shapes"): \(glass.bars.count) bars, \(glass.elementCounts.shapes) elements")
+    }
+
     private func report(_ name: String, _ costs: [Cost]) {
         func median(_ values: [Double]) -> String { String(format: "%.2f", values.sorted()[values.count / 2]) }
         print("STRIP \(name), \(costs.count) times, median ms: total \(median(costs.map(\.total))) (change \(median(costs.map(\.change))), track \(median(costs.map(\.track))), layout pass \(median(costs.map(\.layoutPass))), display \(median(costs.map(\.display)))), max total \(String(format: "%.2f", costs.map(\.total).max() ?? 0))")
     }
 
-    @Test func aJumpAcrossAPause() {
+    @Test(.timeLimit(.minutes(5))) func aJumpAcrossAPause() async throws {
         let (strip, window, pause) = makeStrip()
         defer { window.close() }
         let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
+        try await awaitBars(window, track)
         _ = measure(window, track) {}
         var costs: [Cost] = []
         for run in 0..<(Self.runs * 2) {
@@ -84,10 +100,11 @@ struct TimelineStripCostTests {
         report("jump across the pause", costs)
     }
 
-    @Test func aZoom() {
+    @Test(.timeLimit(.minutes(5))) func aZoom() async throws {
         let (strip, window, _) = makeStrip()
         defer { window.close() }
         let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
+        try await awaitBars(window, track)
         _ = measure(window, track) {}
         var costs: [Cost] = []
         let seconds = Double(ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_SECONDS"] ?? "") ?? 0
