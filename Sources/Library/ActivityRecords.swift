@@ -233,7 +233,9 @@ nonisolated extension InteractionValue {
     }
 
     /// The title with the app the system named.
-    var summary: String { title + (bundleID.map { " in \($0)" } ?? "") }
+    /// The title and the app it was in.
+    /// - Parameter appName: The name of an app by its bundle identifier.
+    func summary(appName: (String) -> String) -> String { title + (bundleID.map { " in \(appName($0))" } ?? "") }
 
     /// Whether the interaction is a call.
     var isCall: Bool { ["INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent"].contains(type) }

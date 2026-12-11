@@ -195,7 +195,12 @@ struct MomentDescription: Equatable {
     /// - Parameter displayNames: Names of displays by their identifier, for the displays
     ///   that the system can still name.
     /// - Parameter formatter: How times are written, with the present and calendar they count from.
-    init(_ moment: MomentRecord, displayNames: [UInt32: String] = [:], formatter: MomentFormatter = MomentFormatter()) {
+    /// - Parameter appName: The name of an app by its bundle identifier (`AppCatalog`), for
+    ///   the apps of what macOS reported, which are recorded by identifier alone.
+    init(
+        _ moment: MomentRecord, displayNames: [UInt32: String] = [:], formatter: MomentFormatter = MomentFormatter(),
+        appName: (String) -> String = { $0 }
+    ) {
         /// A time of the record, with its day when that is not the moment's.
         func time(_ date: Date) -> String { formatter.time(date, beside: moment.date) }
         /// When a span began, saying so when the time is not exact.
@@ -348,7 +353,7 @@ struct MomentDescription: Equatable {
         }
 
         self.details = details
-        reported = Self.reported(in: moment, time: time, since: since)
+        reported = Self.reported(in: moment, time: time, since: since, appName: appName)
 
         // What could not be recorded then.
         missing = moment.unavailableSources.map { span in

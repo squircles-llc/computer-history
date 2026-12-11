@@ -1,24 +1,93 @@
 import AppKit
 
-/// Icons and representative colors of apps, looked up by bundle identifier.
+/// Names, icons and representative colors of apps, looked up by bundle identifier: the one
+/// place the interface takes them from.
 ///
-/// An installed app is shown with its icon as the system shows it, in the icon style the
-/// user chose. The color that stands for it is taken from its icon's default look, light
-/// and in full color, so it does not change with the icon style or the appearance; that
-/// color and the default icon are saved in the library. An app that is no longer installed
-/// is shown with the look saved for it, so its recordings stay recognizable.
+/// An app is shown as the first of these that knows it:
+/// 1. installed on this Mac, with its icon as the system shows it, in the icon style the
+///    user chose;
+/// 2. on the user's other devices, as the system registers those apps on this Mac
+///    (`OtherDeviceApplications`);
+/// 3. as it was when last seen in either way: its name, icon and color are saved in the
+///    library, so its records stay recognizable once it is gone;
+/// 4. by the name its windows were recorded under on this Mac, for its name only;
+/// 5. as Apple's lookup of the App Store lists it (`AppStoreLookup`), its artwork in the
+///    shape of an app icon;
+/// 6. by its bundle identifier, with the generic app icon.
+///
+/// The color that stands for an app is taken from its icon's default look, light and in full
+/// color, so it does not change with the icon style or the appearance. Apple's lookup is asked
+/// only about apps the first three do not know, away from the interface; when it answers,
+/// `didChangeNotification` is posted with the apps whose look changed.
 final class AppCatalog {
     static let shared = AppCatalog()
 
-    /// How an app is shown: its icon and the color that stands for it on the timeline.
-    private struct Look {
+    /// Posted when the look of apps changed after it was first given; `userInfo` holds the
+    /// bundle identifiers in lower case under `bundleIDsKey`.
+    nonisolated static let didChangeNotification = Notification.Name("AppCatalogDidChange")
+    nonisolated static let bundleIDsKey = "bundleIDs"
+
+    /// An app as the system shows it, installed or on another device.
+    struct SystemApplication {
+        let name: String
         let icon: NSImage
-        /// The icon's default look, kept for saving; `nil` for a look loaded from the library.
+        /// The icon's default look (`DefaultAppIcon`), when it can be had.
+        let defaultIcon: CGImage?
+    }
+
+    /// Where the catalog learns about apps.
+    struct Sources {
+        /// An app installed on this Mac.
+        var installed: (String) -> SystemApplication?
+        /// An app the system registers on this Mac for one of the user's other devices.
+        var otherDevices: (String) -> SystemApplication?
+        /// Apple's lookup, keeping what it says in the library; `nil` to ask no one.
+        var store: (Library) -> AppStoreLookup?
+
+        /// Nothing is known of any app but what the library holds.
+        static let none = Sources(installed: { _ in nil }, otherDevices: { _ in nil }, store: { _ in nil })
+
+        static var real: Sources {
+            Sources(
+                installed: { bundleID in
+                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+                    return systemApplication(at: url, name: installedName(of: url))
+                },
+                otherDevices: { bundleID in
+                    OtherDeviceApplications.application(bundleID: bundleID).map { systemApplication(at: $0.url, name: $0.name) }
+                },
+                store: { AppStoreLookup(library: $0, service: .real) }
+            )
+        }
+
+        private static func systemApplication(at url: URL, name: String) -> SystemApplication {
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            return SystemApplication(name: name, icon: icon, defaultIcon: DefaultAppIcon.image(ofApplicationAt: url, side: savedIconSide))
+        }
+
+        /// The name of an installed app as the system shows it.
+        private static func installedName(of url: URL) -> String {
+            let bundle = Bundle(url: url)
+            let name = bundle?.localizedInfoDictionary?["CFBundleDisplayName"] ?? bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName")
+                ?? bundle?.object(forInfoDictionaryKey: "CFBundleName")
+            return name as? String ?? url.deletingPathExtension().lastPathComponent
+        }
+    }
+
+    /// How an app is shown: its name, its icon and the color that stands for it on the timeline.
+    private struct Look {
+        let name: String
+        let icon: NSImage
+        /// The icon's default look, kept for saving; `nil` for a look not taken from the system.
         let defaultIcon: CGImage?
         let components: (red: Double, green: Double, blue: Double)
         let color: NSColor
+        /// For a look not known to the system or the library: when Apple's lookup is to be
+        /// asked about the app again.
+        var askStoreAfter: Date? = nil
 
-        init(icon: NSImage, defaultIcon: CGImage? = nil, components: (red: Double, green: Double, blue: Double)) {
+        init(name: String, icon: NSImage, defaultIcon: CGImage? = nil, components: (red: Double, green: Double, blue: Double)) {
+            self.name = name
             self.icon = icon
             self.defaultIcon = defaultIcon
             self.components = components
@@ -36,69 +105,148 @@ final class AppCatalog {
     /// The side of a saved icon in pixels: twice the largest size icons are shown at here.
     private static let savedIconSide = 128
 
-    /// Looks already worked out, kept for the life of the process.
+    /// The size icons not from the system are given, in points, as the system gives its own.
+    private static let iconSize = NSSize(width: 32, height: 32)
+
+    private var sources = Sources.none
+    /// Looks already worked out, by bundle identifier in lower case, kept for the life of the process.
     private var looks: [String: Look] = [:]
-    /// Looks saved in the library, for the apps not yet looked up.
+    /// Looks saved in the library, by bundle identifier in lower case.
     private var saved: [String: ApplicationAppearance] = [:]
+    /// The names this Mac recorded apps' windows under, by bundle identifier in lower case.
+    private var recordedNames: [String: String] = [:]
+    /// Each app the library has records of, by its bundle identifier in lower case, as recorded.
+    private var recordedIdentifiers: [String: String] = [:]
+    /// What Apple's lookup said, by bundle identifier in lower case.
+    private var store: [String: StoreApplicationRecord] = [:]
     private var library: Library?
-    /// Installed apps looked up since their look was last handed to the library.
+    private var storeLookup: AppStoreLookup?
+    /// Apps looked up from the system since their look was last handed to the library.
     private var unsaved: [String] = []
     private var isSaving = false
+    /// Apps to ask Apple's lookup about, in lower case.
+    private var toAsk: Set<String> = []
+    private var isAsking = false
+    /// Whether every recorded app is being looked up after a restore; the apps that Apple's
+    /// lookup is to be asked about are asked about together once that ends.
+    private var isRestoring = false
 
-    /// Loads the saved looks from the library, where new ones are saved from then on.
-    func restore(from library: Library) async {
-        saved = (try? await library.applicationAppearances()) ?? [:]
+    /// Loads what the library holds of apps and takes the sources to look apps up in from now on.
+    func restore(from library: Library, sources: Sources) async {
+        self.sources = sources
+        saved = Dictionary(((try? await library.applicationAppearances()) ?? [:]).map { ($0.key.lowercased(), $0.value) }) { first, _ in first }
+        store = (try? await library.storeApplications()) ?? [:]
+        recordedNames = Dictionary(((try? await library.applications()) ?? []).map { ($0.bundleID.lowercased(), $0.name) }) { first, _ in first }
+        let identifiers = (try? await library.applicationIdentifiers()) ?? []
+        recordedIdentifiers = Dictionary(identifiers.map { ($0.lowercased(), $0) }) { first, _ in first }
         self.library = library
-        // Anything looked up before this may have missed its saved look.
+        storeLookup = sources.store(library)
+        // Anything looked up before this may have missed what the library holds.
         looks = [:]
         // Every recorded app is looked up once now, so each has a saved look even if it is
-        // deleted before the timeline ever shows it. One app at a time, between other work.
+        // deleted before the interface ever shows it, and Apple's lookup is asked about the
+        // rest at once. One app at a time, between other work.
+        isRestoring = true
         Task {
-            for application in (try? await library.applications()) ?? [] {
-                _ = look(for: application.bundleID)
+            for bundleID in identifiers {
+                _ = look(for: bundleID)
                 await Task.yield()
             }
+            isRestoring = false
+            askStore()
         }
     }
 
-    func icon(for bundleID: String) -> NSImage { look(for: bundleID).icon }
+    /// The app's name: never empty, the bundle identifier when nothing else is known.
+    func name(for bundleID: String) -> String { look(for: bundleID).name }
 
-    /// The name of an installed app as the system shows it; `nil` for an app this Mac does
-    /// not have, such as one on the user's other devices.
-    func name(for bundleID: String) -> String? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let bundle = Bundle(url: url) else { return nil }
-        let name = bundle.localizedInfoDictionary?["CFBundleDisplayName"] ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName")
-            ?? bundle.object(forInfoDictionaryKey: "CFBundleName")
-        return name as? String ?? url.deletingPathExtension().lastPathComponent
-    }
+    func icon(for bundleID: String) -> NSImage { look(for: bundleID).icon }
 
     /// The color that stands for the app on the timeline: the average of the pixels of its
     /// icon's default look, weighted toward the saturated ones.
     func color(for bundleID: String) -> NSColor { look(for: bundleID).color }
 
     private func look(for bundleID: String) -> Look {
-        if let look = looks[bundleID] { return look }
-        let look: Look
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            let defaultIcon = DefaultAppIcon.image(ofApplicationAt: url, side: Self.savedIconSide) ?? Self.cgImage(of: icon)
+        let key = bundleID.lowercased()
+        if let look = looks[key] {
+            // An answer of Apple's lookup that no longer holds is asked for again while the
+            // app is still shown with it.
+            if let date = look.askStoreAfter, date < Date() {
+                looks[key]?.askStoreAfter = nil
+                ask(about: key)
+            }
+            return look
+        }
+        var look: Look
+        if let application = sources.installed(bundleID) ?? sources.otherDevices(bundleID) {
+            let defaultIcon = application.defaultIcon ?? Self.cgImage(of: application.icon)
             look = Look(
-                icon: icon, defaultIcon: defaultIcon,
+                name: application.name, icon: application.icon, defaultIcon: defaultIcon,
                 components: defaultIcon.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
             )
             // The library keeps this look for later and decides whether it is new; the
             // copy loaded from it has done its part.
-            saved[bundleID] = nil
-            unsaved.append(bundleID)
+            saved[key] = nil
+            unsaved.append(key)
             saveUnsavedLooks()
-        } else if let appearance = saved[bundleID], let icon = NSImage(data: appearance.icon) {
-            icon.size = NSSize(width: 32, height: 32)
-            look = Look(icon: icon, components: (appearance.red, appearance.green, appearance.blue))
+        } else if let appearance = saved[key], let icon = NSImage(data: appearance.icon) {
+            icon.size = Self.iconSize
+            look = Look(
+                name: appearance.name ?? recordedNames[key] ?? store[key]?.listing?.name ?? bundleID, icon: icon,
+                components: (appearance.red, appearance.green, appearance.blue)
+            )
         } else {
-            look = Look(icon: NSWorkspace.shared.icon(for: .applicationBundle), components: Self.neutralComponents)
+            let listing = store[key]?.listing
+            let artwork = listing?.artwork.flatMap { Self.iconImage(fromArtwork: $0, side: Self.savedIconSide) }
+            let icon = artwork.map { NSImage(cgImage: $0, size: Self.iconSize) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
+            look = Look(
+                name: recordedNames[key] ?? listing?.name ?? bundleID, icon: icon,
+                components: artwork.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
+            )
+            if let record = store[key], record.storefront == storeLookup?.storefront, record.expiryDate >= Date() {
+                look.askStoreAfter = record.expiryDate
+            } else {
+                ask(about: key)
+            }
         }
-        looks[bundleID] = look
+        looks[key] = look
         return look
+    }
+
+    private func ask(about key: String) {
+        guard storeLookup != nil else { return }
+        toAsk.insert(key)
+        askStore()
+    }
+
+    /// Asks Apple's lookup about the apps in `toAsk`, all together, apart from the lookup
+    /// that wanted them, and has every app it answered about looked up again.
+    private func askStore() {
+        guard let storeLookup, !isAsking, !isRestoring else { return }
+        isAsking = true
+        Task {
+            // The apps looked up in the same pass go in the same requests.
+            await Task.yield()
+            while !toAsk.isEmpty {
+                let bundleIDs = Array(toAsk)
+                toAsk.removeAll()
+                let records = await storeLookup.ask(about: bundleIDs, known: store)
+                guard !records.isEmpty else { continue }
+                var changed: [String] = []
+                for record in records {
+                    if store[record.bundleID]?.listing != record.listing { changed.append(record.bundleID) }
+                    store[record.bundleID] = record
+                    looks[record.bundleID]?.askStoreAfter = record.expiryDate
+                }
+                // An app is looked up again only if what is shown of it can have changed.
+                let shown = changed.filter { looks[$0] != nil && saved[$0] == nil }
+                for key in shown { looks[key] = nil }
+                if !shown.isEmpty {
+                    NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: shown])
+                }
+            }
+            isAsking = false
+        }
     }
 
     /// Hands the looks of the apps in `unsaved` to the library, one at a time and apart
@@ -108,11 +256,11 @@ final class AppCatalog {
         guard let library, !isSaving else { return }
         isSaving = true
         Task {
-            while let bundleID = unsaved.popLast() {
-                guard let image = looks[bundleID]?.defaultIcon, let look = looks[bundleID],
+            while let key = unsaved.popLast() {
+                guard let bundleID = recordedIdentifiers[key], let look = looks[key], let image = look.defaultIcon,
                       let icon = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
                 let appearance = ApplicationAppearance(
-                    icon: icon, red: look.components.red, green: look.components.green, blue: look.components.blue
+                    name: look.name, icon: icon, red: look.components.red, green: look.components.green, blue: look.components.blue
                 )
                 try? await library.save(appearance, forApplication: bundleID)
             }
@@ -126,6 +274,21 @@ final class AppCatalog {
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
+    }
+
+    /// Apple's artwork of an app, a square picture, in the shape of a Mac app icon, `side`
+    /// pixels square: on the grid of Apple's macOS app icon template, a body of 824 by 824 in
+    /// 1,024 with corners of radius 185.4, as iPhone Mirroring shows an iPhone's apps.
+    static func iconImage(fromArtwork data: Data, side: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let artwork = CGImageSourceCreateImageAtIndex(source, 0, nil), let context = bitmap(side: side) else { return nil }
+        let scale = CGFloat(side) / 1024
+        let body = CGRect(x: 100 * scale, y: 100 * scale, width: 824 * scale, height: 824 * scale)
+        context.interpolationQuality = .high
+        context.addPath(CGPath(roundedRect: body, cornerWidth: 185.4 * scale, cornerHeight: 185.4 * scale, transform: nil))
+        context.clip()
+        context.draw(artwork, in: body)
+        return context.makeImage()
     }
 
     /// The icon as the system shows it, for when its default look cannot be had.

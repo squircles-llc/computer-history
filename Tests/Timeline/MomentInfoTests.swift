@@ -281,6 +281,11 @@ import Testing
         #expect(details.actions.isEmpty)
         #expect(details.missing.map(\.source) == ["Now Playing"])
         #expect(details.missing.map(\.reason) == ["Can’t be read on this version of macOS"])
+
+        // The apps are named by their names where the catalog knows them.
+        let names = ["com.example.maps": "Maps", "com.apple.MobileSMS": "Messages"]
+        let named = MomentDescription(try await library.moment(at: date(100)), appName: { names[$0] ?? $0 })
+        #expect(named.reported.map(\.value) == ["Work Focus on", "Maps in front", "Playing “A Song” by A Band", "Message from Alex Example in Messages"])
     }
 
     /// A library with the moment at 100 s after a run of shortcuts: ⌘W nine times with ⌘⇥

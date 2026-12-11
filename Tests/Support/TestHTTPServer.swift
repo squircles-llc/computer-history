@@ -3,7 +3,9 @@ import Network
 import Synchronization
 
 /// A small HTTP server on this Mac for tests of downloading. It serves the files it is
-/// given, honours a request for the rest of a file, and can be told to misbehave.
+/// given, with the headers given for each, honours a request for the rest of a file, and can
+/// be told to misbehave. A request with a query is served the file at its path when no file
+/// was given for the path with that query.
 nonisolated final class TestHTTPServer: Sendable {
     /// What the server does with one request in place of serving the file.
     enum Fault: Sendable {
@@ -25,6 +27,7 @@ nonisolated final class TestHTTPServer: Sendable {
 
     private struct State {
         var files: [String: Data] = [:]
+        var headers: [String: [String: String]] = [:]
         var faults: [String: [Fault]] = [:]
         var requests: [Request] = []
         var connections: [NWConnection] = []
@@ -62,8 +65,11 @@ nonisolated final class TestHTTPServer: Sendable {
         for connection in pending.withLock({ $0 }) { serve(connection) }
     }
 
-    func setFile(_ data: Data?, at path: String) {
-        state.withLock { $0.files[path] = data }
+    func setFile(_ data: Data?, at path: String, headers: [String: String] = [:]) {
+        state.withLock {
+            $0.files[path] = data
+            $0.headers[path] = headers
+        }
     }
 
     /// Has the next requests for `path` meet these faults, one each, before the file is served.
@@ -105,11 +111,12 @@ nonisolated final class TestHTTPServer: Sendable {
             let value = line.dropFirst("range:".count).trimmingCharacters(in: .whitespaces)
             rangeStart = Int(value.dropFirst("bytes=".count).split(separator: "-").first ?? "")
         }
-        let (file, fault): (Data?, Fault?) = state.withLock { state in
+        let (file, fileHeaders, fault): (Data?, [String: String], Fault?) = state.withLock { state in
             state.requests.append(Request(path: path, rangeStart: rangeStart))
             let fault = state.faults[path]?.first
             if fault != nil { state.faults[path]?.removeFirst() }
-            return (state.files[path], fault)
+            let served = state.files[path] != nil ? path : String(path.prefix { $0 != "?" })
+            return (state.files[served], state.headers[served] ?? [:], fault)
         }
 
         func send(status: String, headers: [String: String], body: Data, sentByteCount: Int? = nil, closes: Bool = true) {
@@ -135,7 +142,7 @@ nonisolated final class TestHTTPServer: Sendable {
         guard let file else { return send(status: "404 Not Found", headers: [:], body: Data()) }
         var body = file
         var status = "200 OK"
-        var headers: [String: String] = [:]
+        var headers = fileHeaders
         if let rangeStart, !isIgnoringRange(fault) {
             guard rangeStart < file.count else {
                 return send(status: "416 Range Not Satisfiable", headers: ["Content-Range": "bytes */\(file.count)"], body: Data())

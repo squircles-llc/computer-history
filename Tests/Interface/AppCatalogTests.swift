@@ -3,93 +3,192 @@ import Testing
 @testable import App
 
 @Suite(.temporaryFolder) @MainActor struct AppCatalogTests {
-    private func makeLibrary(recording bundleIDs: [String]) async throws -> Library {
+    /// A library with windows of the apps in `windows` and a notification of each app in
+    /// `reported`, as macOS reports the apps of the user's other devices.
+    private func makeLibrary(windows: [String], reported: [String] = []) async throws -> Library {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        for (index, bundleID) in bundleIDs.enumerated() {
+        for (index, bundleID) in windows.enumerated() {
             try await library.insert(frontWindow(
-                id: Int64(index + 1), bundleID: bundleID, appName: bundleID, windowTitle: nil, url: nil, displayID: 1,
+                id: Int64(index + 1), bundleID: bundleID, appName: "Recorded \(bundleID)", windowTitle: nil, url: nil, displayID: 1,
                 startDate: Date(timeIntervalSince1970: 0), endDate: Date(timeIntervalSince1970: 10)
+            ))
+        }
+        let device = try await library.deviceID(identifier: "PHONE", model: "iPhone1,1")
+        for (index, bundleID) in reported.enumerated() {
+            try await library.insert(EventRecord(
+                kind: EventRecord.notificationKind, deviceID: device, date: Date(timeIntervalSince1970: 5), identifier: "\(index)",
+                value: #"{"bundleID":"\#(bundleID)","usageType":1}"#, source: "test"
             ))
         }
         return library
     }
 
-    /// A plain red square as PNG data, standing in for a saved icon.
-    private func redSquare() throws -> Data {
+    /// A square of one color, `side` pixels, as PNG data.
+    private func square(red: Double, green: Double, blue: Double, side: Int = 8) throws -> Data {
         // Drawn in sRGB like the app's own icons: `NSBitmapImageRep.setColor(_:atX:y:)` with a system
         // color such as `.red` logs "Unrecognized colorspace number -1" for every pixel.
         let context = try #require(CGContext(
-            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         let image = try #require(context.makeImage())
         return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
-    /// An installed app is shown with its own icon, and that look ends up in the library,
-    /// but only for apps that have recordings.
-    @Test(.timeLimit(.minutes(1))) func theLookOfAnInstalledAppIsSaved() async throws {
-        let library = try await makeLibrary(recording: ["com.apple.finder"])
-        let catalog = AppCatalog()
-        await catalog.restore(from: library)
-        _ = catalog.icon(for: "com.apple.finder")
-        _ = catalog.icon(for: "com.apple.Safari")
+    /// An app as the system would show it, drawn in one color.
+    private func systemApplication(_ name: String, red: Double, green: Double, blue: Double) throws -> AppCatalog.SystemApplication {
+        let icon = try #require(NSImage(data: try square(red: red, green: green, blue: blue, side: 64)))
+        return AppCatalog.SystemApplication(name: name, icon: icon, defaultIcon: nil)
+    }
 
-        var saved: [String: ApplicationAppearance] = [:]
-        for _ in 0..<200 where saved.isEmpty {
+    private func sources(
+        installed: [String: AppCatalog.SystemApplication] = [:], otherDevices: [String: AppCatalog.SystemApplication] = [:],
+        store: ((Library) -> AppStoreLookup?)? = nil
+    ) -> AppCatalog.Sources {
+        AppCatalog.Sources(
+            installed: { installed[$0.lowercased()] }, otherDevices: { otherDevices[$0.lowercased()] }, store: store ?? { _ in nil }
+        )
+    }
+
+    /// Waits until `condition` holds, a few seconds at most.
+    private func eventually(_ condition: () async throws -> Bool) async throws {
+        for _ in 0..<300 where try await !condition() {
             try await Task.sleep(for: .milliseconds(10))
-            saved = try await library.applicationAppearances()
         }
-        try await Task.sleep(for: .milliseconds(100))
-        saved = try await library.applicationAppearances()
-        #expect(Array(saved.keys) == ["com.apple.finder"])
-        let finder = try #require(saved["com.apple.finder"])
-        #expect(NSBitmapImageRep(data: finder.icon)?.pixelsWide == 128)
-        let color = try #require(catalog.color(for: "com.apple.finder").usingColorSpace(.sRGB))
-        #expect(abs(color.redComponent - finder.red) < 0.001 && abs(color.blueComponent - finder.blue) < 0.001)
+    }
 
-        // The same look again is the same data, so the library has nothing to write.
+    /// An installed app and an app of another device are shown as the system shows them,
+    /// and their look ends up in the library with their names, but only for apps that have
+    /// records, in the letter case of the records.
+    @Test(.timeLimit(.minutes(1))) func theLookOfAnAppTheSystemShowsIsSaved() async throws {
+        let library = try await makeLibrary(windows: ["com.example.installed"], reported: ["com.example.Phone"])
+        let catalog = AppCatalog()
+        await catalog.restore(from: library, sources: sources(
+            installed: ["com.example.installed": try systemApplication("Installed", red: 1, green: 0, blue: 0),
+                        "com.example.unrecorded": try systemApplication("Unrecorded", red: 0, green: 1, blue: 0)],
+            otherDevices: ["com.example.phone": try systemApplication("Phone", red: 0, green: 0, blue: 1)]
+        ))
+        #expect(catalog.name(for: "com.example.phone") == "Phone")
+        #expect(catalog.name(for: "com.example.unrecorded") == "Unrecorded")
+
+        try await eventually { try await library.applicationAppearances().count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        let saved = try await library.applicationAppearances()
+        #expect(Set(saved.keys) == ["com.example.installed", "com.example.Phone"])
+        #expect(saved["com.example.Phone"]?.name == "Phone")
+        let installed = try #require(saved["com.example.installed"])
+        #expect(installed.name == "Installed")
+        #expect(NSBitmapImageRep(data: installed.icon)?.pixelsWide == 128)
+        let color = try #require(catalog.color(for: "com.example.installed").usingColorSpace(.sRGB))
+        #expect(abs(color.redComponent - installed.red) < 0.001 && abs(color.blueComponent - installed.blue) < 0.001)
+
+        // Once the apps are gone, they are shown as they were last seen.
         let again = AppCatalog()
-        await again.restore(from: library)
-        _ = again.icon(for: "com.apple.finder")
-        try await Task.sleep(for: .milliseconds(300))
+        await again.restore(from: library, sources: .none)
+        #expect(again.name(for: "com.example.phone") == "Phone")
+        #expect(again.icon(for: "com.example.installed").representations.first?.pixelsWide == 128)
+        try await Task.sleep(for: .milliseconds(100))
         #expect(try await library.applicationAppearances() == saved)
     }
 
-    /// An app that is not installed is shown with the look saved for it; without one, with
-    /// the generic app icon.
-    @Test(.timeLimit(.minutes(1))) func anAppThatIsGoneIsShownWithItsSavedLook() async throws {
-        let library = try await makeLibrary(recording: ["com.example.gone", "com.example.unknown"])
+    /// An app the system does not know is shown by the look saved for it; else by the name
+    /// this Mac recorded; else as Apple's lookup lists it; else by its identifier, with the
+    /// generic app icon.
+    @Test(.timeLimit(.minutes(1))) func anAppTheSystemDoesNotKnowIsShownByWhatTheLibraryHolds() async throws {
+        let library = try await makeLibrary(windows: ["com.example.gone", "com.example.window"], reported: ["com.example.listed", "com.example.unknown"])
         try await library.save(
-            ApplicationAppearance(icon: try redSquare(), red: 0.9, green: 0.2, blue: 0.1), forApplication: "com.example.gone"
+            ApplicationAppearance(icon: try square(red: 1, green: 0, blue: 0), red: 0.9, green: 0.2, blue: 0.1), forApplication: "com.example.gone"
         )
+        let artwork = try square(red: 0, green: 0, blue: 1, side: 512)
+        let future = Date().addingTimeInterval(3600)
+        try await library.save([
+            StoreApplicationRecord(
+                bundleID: "com.example.listed", storefront: "us", askedDate: Date(), expiryDate: future,
+                listing: .init(storeID: 1, name: "Listed", seller: "Seller", artworkURL: nil, artwork: artwork)
+            ),
+            StoreApplicationRecord(
+                bundleID: "com.example.window", storefront: "us", askedDate: Date(), expiryDate: future,
+                listing: .init(storeID: 2, name: "Window: The App", seller: nil, artworkURL: nil, artwork: nil)
+            ),
+        ])
         let catalog = AppCatalog()
-        await catalog.restore(from: library)
+        await catalog.restore(from: library, sources: .none)
 
         let color = try #require(catalog.color(for: "com.example.gone").usingColorSpace(.sRGB))
         #expect(abs(color.redComponent - 0.9) < 0.001 && abs(color.greenComponent - 0.2) < 0.001)
-        let icon = try #require(catalog.icon(for: "com.example.gone").representations.first)
-        #expect(icon.pixelsWide == 8)
+        #expect(catalog.icon(for: "com.example.gone").representations.first?.pixelsWide == 8)
+        // A look saved before names were has the name its windows were recorded under.
+        #expect(catalog.name(for: "com.example.gone") == "Recorded com.example.gone")
+        #expect(catalog.name(for: "com.example.window") == "Recorded com.example.window")
+
+        #expect(catalog.name(for: "com.example.listed") == "Listed")
+        let icon = try #require(catalog.icon(for: "com.example.listed").cgImage(forProposedRect: nil, context: nil, hints: nil))
+        #expect(icon.width == 128)
+        // The artwork has the icon shape: its corners are clear, its middle is the artwork.
+        let pixels = try #require(NSBitmapImageRep(cgImage: icon).colorAt(x: 2, y: 2))
+        #expect(pixels.alphaComponent == 0)
+        #expect(try #require(NSBitmapImageRep(cgImage: icon).colorAt(x: 64, y: 64)?.usingColorSpace(.sRGB)).blueComponent > 0.99)
+
+        #expect(catalog.name(for: "com.example.unknown") == "com.example.unknown")
         #expect(catalog.icon(for: "com.example.unknown").representations.count > 1)
     }
 
-    /// A look is kept for as long as the app has recordings, and a changed one replaces it.
-    @Test(.timeLimit(.minutes(1))) func savedLooksFollowTheRecordings() async throws {
-        let library = try await makeLibrary(recording: ["com.example.gone"])
-        let first = ApplicationAppearance(icon: try redSquare(), red: 0.9, green: 0.2, blue: 0.1)
+    /// Apple's lookup is asked about every recorded app that nothing else knows, all in one
+    /// request, and the apps it lists change their look, which is announced.
+    @Test(.timeLimit(.minutes(1))) func appleIsAskedAboutAppsNothingElseKnows() async throws {
+        let server = try await TestHTTPServer()
+        defer { server.stop() }
+        server.setFile(
+            AppStoreLookupTests.answer([("com.example.Listed", "Listed", "art/listed.jpg")], server: server), at: "lookup",
+            headers: ["Cache-Control": "max-age=86400"]
+        )
+        server.setFile(try square(red: 0, green: 1, blue: 0, side: 512), at: "art/listed.jpg")
+        let library = try await makeLibrary(
+            windows: ["com.example.installed"], reported: ["com.example.listed", "com.example.unknown", "com.example.phone"]
+        )
+        let catalog = AppCatalog()
+        let announced = NotificationCenter.default.notifications(named: AppCatalog.didChangeNotification, object: catalog).map {
+            $0.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []
+        }
+        await catalog.restore(from: library, sources: sources(
+            installed: ["com.example.installed": try systemApplication("Installed", red: 1, green: 0, blue: 0)],
+            otherDevices: ["com.example.phone": try systemApplication("Phone", red: 0, green: 0, blue: 1)],
+            store: { AppStoreLookup(library: $0, service: AppStoreLookupTests.service(server, now: { Date() })) }
+        ))
+
+        var iterator = announced.makeAsyncIterator()
+        #expect(await iterator.next() == ["com.example.listed"])
+        #expect(server.requests.first?.path == "lookup?bundleId=com.example.listed,com.example.unknown&country=us")
+        #expect(catalog.name(for: "com.example.listed") == "Listed")
+        #expect(catalog.name(for: "com.example.unknown") == "com.example.unknown")
+        #expect(Set(try await library.storeApplications().keys) == ["com.example.listed", "com.example.unknown"])
+        let green = try #require(catalog.color(for: "com.example.listed").usingColorSpace(.sRGB))
+        #expect(green.greenComponent > green.redComponent && green.greenComponent > green.blueComponent)
+    }
+
+    /// A look is kept for as long as the app has records, and a changed one replaces it; so
+    /// is what Apple's lookup said of it.
+    @Test(.timeLimit(.minutes(1))) func whatIsKeptOfAnAppFollowsTheRecords() async throws {
+        let library = try await makeLibrary(windows: ["com.example.gone"], reported: ["com.example.Phone"])
+        let first = ApplicationAppearance(name: "Gone", icon: try square(red: 1, green: 0, blue: 0), red: 0.9, green: 0.2, blue: 0.1)
         try await library.save(first, forApplication: "com.example.gone")
+        try await library.save(first, forApplication: "com.example.Phone")
         try await library.save(first, forApplication: "com.example.never-recorded")
-        #expect(try await library.applicationAppearances() == ["com.example.gone": first])
+        #expect(try await library.applicationAppearances() == ["com.example.gone": first, "com.example.Phone": first])
 
-        let second = ApplicationAppearance(icon: try redSquare(), red: 0.1, green: 0.2, blue: 0.9)
+        let second = ApplicationAppearance(name: "Gone", icon: try square(red: 1, green: 0, blue: 0), red: 0.1, green: 0.2, blue: 0.9)
         try await library.save(second, forApplication: "com.example.gone")
-        #expect(try await library.applicationAppearances() == ["com.example.gone": second])
+        #expect(try await library.applicationAppearances()["com.example.gone"] == second)
+        try await library.save([StoreApplicationRecord(
+            bundleID: "com.example.phone", storefront: "us", askedDate: Date(), expiryDate: Date(), listing: nil
+        )])
 
-        // Once the app's windows are older than what is kept, they go, and the look with them.
+        // Once the records are older than what is kept, they go, and the looks with them.
         try await library.purge(before: Date(timeIntervalSince1970: 100))
         #expect(try await library.applicationAppearances().isEmpty)
+        #expect(try await library.storeApplications().isEmpty)
     }
 }

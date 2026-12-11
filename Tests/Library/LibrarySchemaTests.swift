@@ -183,6 +183,28 @@ struct LibrarySchemaTests {
         try await library.setPictures([FramePicture(hash: Data([4]), vector: VectorRanges.exact(dimension: 2).coded([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))], forFrame: 1)
         #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).map(\.cosine) == [1])
     }
+
+    /// The looks saved before names were keep their icon and color with no name, and the
+    /// records of an app are found through the index of their table.
+    @Test(.timeLimit(.minutes(1))) func looksSavedBeforeNamesAreKept() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 34, device: .current)
+            try database.run(
+                "INSERT INTO application (bundleID, icon, red, green, blue) VALUES ('com.example.app', ?, 0.1, 0.2, 0.3)", Data([1])
+            )
+            try Library.migrate(database, at: location, from: 34, to: 35, device: .current)
+        }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT bundleID, name IS NULL, red FROM application") { [$0.text(0), "\($0.integer(1))", "\($0.double(2))"] }
+            == [["com.example.app", "1", "0.1"]])
+        for table in ["span", "event"] {
+            let plan = try database.query("EXPLAIN QUERY PLAN SELECT 1 FROM \(table) WHERE json_extract(value, '$.bundleID') = 'a'") { $0.text(3) }
+            #expect(plan.contains { $0.contains("\(table)_bundleID") })
+        }
+    }
 }
 
 /// The CRC-32 of `data` after `value`, as zlib computes it.

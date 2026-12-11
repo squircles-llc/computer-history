@@ -516,6 +516,8 @@ final class DevicesSettingsViewController: SettingsPaneViewController, NSTableVi
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.widthAnchor.constraint(equalToConstant: Self.widestContent).isActive = true
         scrollView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // The apps column names apps once their names are known.
+        NotificationCenter.default.addObserver(self, selector: #selector(appsDidChange), name: AppCatalog.didChangeNotification, object: AppCatalog.shared)
         let note = makeNote("macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.")
         note.preferredMaxLayoutWidth = Self.widestContent
         emptyNote.preferredMaxLayoutWidth = Self.widestContent
@@ -530,6 +532,8 @@ final class DevicesSettingsViewController: SettingsPaneViewController, NSTableVi
         super.viewWillAppear()
         Task { await reload() }
     }
+
+    @objc private func appsDidChange() { tableView.reloadData() }
 
     /// Reads the devices from the library again.
     func reload() async {
@@ -562,7 +566,7 @@ final class DevicesSettingsViewController: SettingsPaneViewController, NSTableVi
             let records = reported.recordCount == 1 ? "1 record" : "\(reported.recordCount.formatted()) records"
             return [start == end ? start : "\(start) – \(end)", records]
         case .apps:
-            return reported.applications.isEmpty ? ["None reported"] : Array(reported.applications.prefix(2))
+            return reported.applications.isEmpty ? ["None reported"] : reported.applications.prefix(2).map(AppCatalog.shared.name(for:))
         }
     }
 

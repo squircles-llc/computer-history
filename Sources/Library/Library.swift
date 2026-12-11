@@ -713,6 +713,28 @@ actor Library {
         """
         DROP INDEX interactionHandle_contact;
         """,
+        // An app's look is kept for every app the library has records of, the apps of the
+        // user's other devices among them, with the name it had; the records are found by
+        // app through an index of each table. What Apple's lookup said of an app is kept by
+        // the app's bundle identifier in lower case: the name, seller and artwork it gave,
+        // or none when it knew no such app, with when it was asked and until when its
+        // answer holds.
+        """
+        ALTER TABLE application ADD COLUMN name TEXT;
+        CREATE INDEX span_bundleID ON span(json_extract(value, '$.bundleID'));
+        CREATE INDEX event_bundleID ON event(json_extract(value, '$.bundleID'));
+        CREATE TABLE storeApplication (
+            bundleID TEXT PRIMARY KEY,
+            storefront TEXT NOT NULL,
+            askedDate REAL NOT NULL,
+            expiryDate REAL NOT NULL,
+            storeID INTEGER,
+            name TEXT,
+            seller TEXT,
+            artworkURL TEXT,
+            artwork BLOB
+        );
+        """,
     ]
 
     /// The statement of schema version 33 that reads the people of one interaction, or of
@@ -2026,28 +2048,94 @@ actor Library {
         return frames
     }
 
+    /// Every app the library has records of, by its bundle identifier as recorded: the
+    /// apps of windows on this Mac and of what the system reported of the user's devices.
+    ///
+    /// The apps are found by stepping through the indexes of spans and events by app from
+    /// one app to the next, so the cost grows with the number of apps rather than of records.
+    func applicationIdentifiers() throws -> [String] {
+        var identifiers = Set<String>()
+        for table in ["span", "event"] {
+            identifiers.formUnion(try database.query(
+                """
+                WITH RECURSIVE recorded(bundleID) AS (
+                    SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
+                    UNION ALL
+                    SELECT (
+                        SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
+                        WHERE json_extract(value, '$.bundleID') > recorded.bundleID
+                    ) FROM recorded WHERE bundleID IS NOT NULL
+                )
+                SELECT bundleID FROM recorded WHERE bundleID IS NOT NULL AND bundleID != ''
+                """
+            ) { $0.text(0) })
+        }
+        return identifiers.sorted()
+    }
+
     /// The saved looks of recorded apps, by bundle identifier.
     func applicationAppearances() throws -> [String: ApplicationAppearance] {
-        let rows = try database.query("SELECT bundleID, icon, red, green, blue FROM application") {
-            ($0.text(0), ApplicationAppearance(icon: $0.data(1), red: $0.double(2), green: $0.double(3), blue: $0.double(4)))
+        let rows = try database.query("SELECT bundleID, icon, red, green, blue, name FROM application") {
+            ($0.text(0), ApplicationAppearance(
+                name: $0.optionalText(5), icon: $0.data(1), red: $0.double(2), green: $0.double(3), blue: $0.double(4)
+            ))
         }
         return Dictionary(rows) { _, last in last }
     }
 
     /// Saves how an app looks, replacing what was saved before. Nothing is written when
-    /// the app looks as it did, or when it has no recordings to show it for.
+    /// the app looks as it did, or when the library has no records of it to show it for.
+    /// - Parameter bundleID: The app's bundle identifier as its records hold it.
     func save(_ appearance: ApplicationAppearance, forApplication bundleID: String) throws {
         try change {
             try database.run(
                 """
-                INSERT INTO application (bundleID, icon, red, green, blue)
-                SELECT ?, ?, ?, ?, ?
-                WHERE EXISTS (SELECT 1 FROM span WHERE kind = 'window' AND json_extract(value, '$.bundleID') = ?)
-                ON CONFLICT (bundleID) DO UPDATE SET icon = excluded.icon, red = excluded.red, green = excluded.green, blue = excluded.blue
-                WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green OR blue IS NOT excluded.blue
+                INSERT INTO application (bundleID, icon, red, green, blue, name)
+                SELECT ?, ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM span WHERE json_extract(value, '$.bundleID') = ?)
+                    OR EXISTS (SELECT 1 FROM event WHERE json_extract(value, '$.bundleID') = ?)
+                ON CONFLICT (bundleID) DO UPDATE SET
+                    icon = excluded.icon, red = excluded.red, green = excluded.green, blue = excluded.blue, name = excluded.name
+                WHERE icon IS NOT excluded.icon OR red IS NOT excluded.red OR green IS NOT excluded.green
+                    OR blue IS NOT excluded.blue OR name IS NOT excluded.name
                 """,
-                bundleID, appearance.icon, appearance.red, appearance.green, appearance.blue, bundleID
+                bundleID, appearance.icon, appearance.red, appearance.green, appearance.blue, appearance.name, bundleID, bundleID
             )
+        }
+    }
+
+    /// What Apple's lookup said of apps, by bundle identifier in lower case.
+    func storeApplications() throws -> [String: StoreApplicationRecord] {
+        let rows = try database.query(
+            "SELECT bundleID, storefront, askedDate, expiryDate, storeID, name, seller, artworkURL, artwork FROM storeApplication"
+        ) {
+            StoreApplicationRecord(
+                bundleID: $0.text(0), storefront: $0.text(1), askedDate: $0.date(2), expiryDate: $0.date(3),
+                listing: $0.isNull(5) ? nil : StoreApplicationRecord.Listing(
+                    storeID: $0.optionalInteger(4), name: $0.text(5), seller: $0.optionalText(6),
+                    artworkURL: $0.optionalText(7).flatMap(URL.init(string:)), artwork: $0.isNull(8) ? nil : $0.data(8)
+                )
+            )
+        }
+        return Dictionary(rows.map { ($0.bundleID, $0) }) { _, last in last }
+    }
+
+    /// Keeps what Apple's lookup said of apps, each in place of what was kept for it before.
+    func save(_ records: [StoreApplicationRecord]) throws {
+        guard !records.isEmpty else { return }
+        try change {
+            for record in records {
+                try database.run(
+                    """
+                    INSERT OR REPLACE INTO storeApplication
+                        (bundleID, storefront, askedDate, expiryDate, storeID, name, seller, artworkURL, artwork)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    record.bundleID, record.storefront, record.askedDate, record.expiryDate,
+                    record.listing?.storeID, record.listing?.name, record.listing?.seller, record.listing?.artworkURL?.absoluteString,
+                    record.listing?.artwork
+                )
+            }
         }
     }
 
@@ -4082,7 +4170,16 @@ actor Library {
         try database.run(
             """
             DELETE FROM application
-            WHERE bundleID NOT IN (SELECT json_extract(value, '$.bundleID') FROM span WHERE kind = 'window')
+            WHERE NOT EXISTS (SELECT 1 FROM span WHERE json_extract(value, '$.bundleID') = application.bundleID)
+                AND NOT EXISTS (SELECT 1 FROM event WHERE json_extract(value, '$.bundleID') = application.bundleID)
+            """
+        )
+        try database.run(
+            """
+            DELETE FROM storeApplication WHERE bundleID NOT IN (
+                SELECT lower(json_extract(value, '$.bundleID')) FROM span WHERE json_extract(value, '$.bundleID') IS NOT NULL
+                UNION SELECT lower(json_extract(value, '$.bundleID')) FROM event WHERE json_extract(value, '$.bundleID') IS NOT NULL
+            )
             """
         )
     }

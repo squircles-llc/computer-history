@@ -8,15 +8,18 @@ extension MomentDescription {
     static let reportedSource = "Reported by macOS"
 
     /// The states that held at the moment, then what happened within the reach, in order.
-    static func reported(in moment: MomentRecord, time: (Date) -> String, since: (SpanRecord) -> String) -> [Detail] {
+    /// - Parameter appName: The name of an app by its bundle identifier.
+    static func reported(
+        in moment: MomentRecord, time: (Date) -> String, since: (SpanRecord) -> String, appName: (String) -> String
+    ) -> [Detail] {
         var rows: [Detail] = []
         for span in moment.spans where span.isImported {
-            guard let text = text(ofSpan: span) else { continue }
+            guard let text = text(ofSpan: span, appName: appName) else { continue }
             let when = span.kind == SpanRecord.interactionKind ? time(span.startDate) : since(span)
             rows.append(Detail(label: deviceName(moment.devices[span.deviceID]), value: text, detail: "\(when) · \(reportedSource)"))
         }
         for event in moment.events where event.isImported {
-            guard let text = text(ofEvent: event) else { continue }
+            guard let text = text(ofEvent: event, appName: appName) else { continue }
             rows.append(Detail(
                 label: deviceName(moment.devices[event.deviceID]), value: text, detail: "\(time(event.date)) · \(reportedSource)"
             ))
@@ -53,17 +56,17 @@ extension MomentDescription {
         try? JSONDecoder().decode(type, from: Data(value.utf8))
     }
 
-    private static func text(ofSpan span: SpanRecord) -> String? {
+    private static func text(ofSpan span: SpanRecord, appName: (String) -> String) -> String? {
         switch span.kind {
         case SpanRecord.appFocusKind:
             guard let value = decode(AppFocusValue.self, span.value) else { return nil }
-            return value.focusType == "SystemUI" ? "\(value.bundleID), a system screen, in front" : "\(value.bundleID) in front"
+            return value.focusType == "SystemUI" ? "\(appName(value.bundleID)), a system screen, in front" : "\(appName(value.bundleID)) in front"
         case SpanRecord.nowPlayingKind:
             guard let value = decode(NowPlayingValue.self, span.value) else { return nil }
             switch (value.title, value.artist) {
             case let (title?, artist?): return "Playing “\(title)” by \(artist)"
             case let (title?, nil): return "Playing “\(title)”"
-            default: return "Playing in \(value.bundleID)"
+            default: return "Playing in \(appName(value.bundleID))"
             }
         case SpanRecord.focusKind:
             guard let value = decode(FocusValue.self, span.value) else { return nil }
@@ -75,16 +78,16 @@ extension MomentDescription {
             default: "\(value.semanticType) Focus on"
             }
         case SpanRecord.interactionKind:
-            return decode(InteractionValue.self, span.value).map(\.summary)
+            return decode(InteractionValue.self, span.value).map { $0.summary(appName: appName) }
         default:
             return nil
         }
     }
 
-    private static func text(ofEvent event: EventRecord) -> String? {
+    private static func text(ofEvent event: EventRecord, appName: (String) -> String) -> String? {
         switch event.kind {
-        case EventRecord.notificationKind: decode(NotificationValue.self, event.value).map { "Notification from \($0.bundleID)" }
-        case SpanRecord.interactionKind: decode(InteractionValue.self, event.value).map(\.summary)
+        case EventRecord.notificationKind: decode(NotificationValue.self, event.value).map { "Notification from \(appName($0.bundleID))" }
+        case SpanRecord.interactionKind: decode(InteractionValue.self, event.value).map { $0.summary(appName: appName) }
         default: nil
         }
     }

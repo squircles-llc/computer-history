@@ -26,8 +26,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private var catalog = SearchSuggestions()
     /// The icons the library holds of the sites in `catalog`, by host.
     private var siteIcons: [String: NSImage] = [:]
-    /// The names the apps in `catalog` were recorded under, by bundle identifier in lower case.
-    private var appNames: [String: String] = [:]
     var anchor = CGPoint.zero { didSet { updateFrame() } }
     /// Space kept free at the bottom of the superview, where other glass controls live.
     var bottomInset: CGFloat = 0
@@ -144,6 +142,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         buildSubviews()
         NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.searchModelDidChange() }
+        }
+        // The names and icons of apps known only to Apple's lookup arrive after the tokens
+        // that show them.
+        NotificationCenter.default.addObserver(forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main) { [weak self] notification in
+            let changed = notification.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []
+            MainActor.assumeIsolated { self?.appsDidChange(Set(changed)) }
         }
         searchModelDidChange()
     }
@@ -546,10 +550,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// point at the end, and searches.
     private func setTokens(_ newTokens: [SearchToken], text: String? = nil) {
         tokens = newTokens
-        let formatter = MomentFormatter()
-        TextFieldTokens.set(
-            tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter, appName: appName), image: image(for: $0)) }, in: field
-        )
+        showTokens()
         if let text { TextFieldTokens.setText(text, in: field) }
         if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0) }
         updateQuery()
@@ -560,18 +561,41 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// user had interactions with.
     private func loadCatalog() async {
         let apps = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
+            .map { (bundleID: $0.bundleID, name: AppCatalog.shared.name(for: $0.bundleID)) }
         let sites = (try? await library.sites()) ?? []
         let people = (try? await people.people()) ?? []
         catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host), people: people)
         siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
-        appNames = Dictionary(apps.map { ($0.bundleID.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// The name of an app: the one it was recorded under, else the one this Mac gives it,
-    /// else its bundle identifier, for an app only on the user's other devices.
-    private func appName(_ bundleID: String) -> String {
-        appNames[bundleID.lowercased()] ?? AppCatalog.shared.name(for: bundleID) ?? bundleID
+    /// Shows `tokens` in the field, with the text typed after them kept.
+    private func showTokens() {
+        let formatter = MomentFormatter()
+        TextFieldTokens.set(
+            tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter, appName: appName), image: image(for: $0)) }, in: field
+        )
     }
+
+    /// Shows the tokens again when an app they show changed its name or icon, with the text
+    /// typed after them and the insertion point kept.
+    /// - Parameter changed: The apps that changed, by bundle identifier in lower case.
+    private func appsDidChange(_ changed: Set<String>) {
+        let shown = tokens.contains { token in
+            switch token {
+            case .app(let bundleID, _): changed.contains(bundleID.lowercased())
+            case .person(let person): person.handles.contains { $0.handle.app.map(changed.contains) ?? false }
+            case .site, .period: false
+            }
+        }
+        guard shown else { return }
+        let selection = field.currentEditor()?.selectedRange
+        showTokens()
+        if let selection, let editor = field.currentEditor(), NSMaxRange(selection) <= (editor.string as NSString).length {
+            editor.selectedRange = selection
+        }
+    }
+
+    private func appName(_ bundleID: String) -> String { AppCatalog.shared.name(for: bundleID) }
 
     /// The picture of a token and of its suggestion: the app's icon, the site's icon, a
     /// calendar for days, or for a person the picture of their card, else the icon of the
@@ -686,6 +710,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         Task { [weak self] in
             guard let self else { return }
             let applications = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
+                .map { (bundleID: $0.bundleID, name: AppCatalog.shared.name(for: $0.bundleID)) }
             let controller = AppFilterViewController(applications: applications, selection: query.bundleIDs)
             controller.onChange = { [weak self] chosen in
                 guard let self else { return }

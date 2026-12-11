@@ -215,14 +215,43 @@ nonisolated struct EntryText: Sendable, Equatable {
     }
 }
 
-/// How an app looks: what stands for it when it is no longer installed.
+/// How an app looks: what stands for it when it is no longer installed on this Mac or on
+/// the user's other devices.
 nonisolated struct ApplicationAppearance: Sendable, Equatable {
+    /// The app's name as the system gave it; `nil` in a look saved before names were.
+    var name: String? = nil
     /// The app's icon as PNG data.
     let icon: Data
     /// The sRGB components of the color that stands for the app on the timeline.
     let red: Double
     let green: Double
     let blue: Double
+}
+
+/// What Apple's lookup of the App Store said of an app, when it was asked.
+nonisolated struct StoreApplicationRecord: Sendable, Equatable {
+    /// What the store lists for the app, as Apple gave it.
+    struct Listing: Sendable, Equatable {
+        /// The App Store's identifier of the app.
+        let storeID: Int64?
+        let name: String
+        /// Who sells the app.
+        let seller: String?
+        /// Where the artwork was read from, to read it only when it changes.
+        let artworkURL: URL?
+        /// The artwork as Apple gave it: a square picture without the icon's shape.
+        let artwork: Data?
+    }
+
+    /// The bundle identifier in lower case.
+    let bundleID: String
+    /// The country code of the store asked.
+    let storefront: String
+    let askedDate: Date
+    /// Until when the answer holds, as the lookup's response said.
+    let expiryDate: Date
+    /// `nil` when the store knew no such app.
+    let listing: Listing?
 }
 
 /// A web site seen in a window, by its host, with the icon the site gives for itself.

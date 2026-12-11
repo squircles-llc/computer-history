@@ -65,6 +65,7 @@ final class TimelineViewController: NSViewController {
     /// Which steps of the recording as it plays show another moment.
     private var playbackMoments = PlaybackMoments()
     private var displaySleepObservers: [any NSObjectProtocol] = []
+    private var appCatalogObserver: (any NSObjectProtocol)?
     /// Whether the user is moving or zooming the timeline while the recording plays:
     /// nothing is heard until the timeline rests.
     private var isHoldingSound = false
@@ -151,6 +152,7 @@ final class TimelineViewController: NSViewController {
     isolated deinit {
         playbackLink?.invalidate()
         for observer in displaySleepObservers { services.announcements.workspace.removeObserver(observer) }
+        if let appCatalogObserver { NotificationCenter.default.removeObserver(appCatalogObserver) }
     }
 
     override func loadView() {
@@ -202,6 +204,15 @@ final class TimelineViewController: NSViewController {
             displaySleepObservers.append(services.announcements.workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updatePlaybackFollowing() }
             })
+        }
+        // The info names the apps of what macOS reported once their names are known.
+        appCatalogObserver = NotificationCenter.default.addObserver(
+            forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let momentDate = self.momentDate else { return }
+                Task { await self.updateMomentInfo(at: momentDate) }
+            }
         }
 
         if let zoom = services.preferences.timelineZoom { zoomControl.value = zoom }
@@ -1227,7 +1238,7 @@ final class TimelineViewController: NSViewController {
         for screen in NSScreen.screens {
             if let displayID = screen.displayID { displayNames[displayID] = screen.localizedName }
         }
-        return MomentDescription(record, displayNames: displayNames)
+        return MomentDescription(record, displayNames: displayNames, appName: AppCatalog.shared.name(for:))
     }
 
     /// Asks a site shown for the first time for its icon, unless its app is excluded, and
