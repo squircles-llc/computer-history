@@ -36,7 +36,7 @@ final class TimelineViewController: NSViewController {
     private var searchTone = BackdropTone()
     /// The light or dark side each glass control is on.
     private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
-    private var adaptiveControls: [NSView] { [searchPill, timePill, zoomControl, playButton, textButton, infoButton, moreButton, nowButton] }
+    private var adaptiveControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
@@ -188,7 +188,7 @@ final class TimelineViewController: NSViewController {
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controlsContainer)
         updateSearchPillTitle("Search")
-        for subview in [searchPill, timePill, zoomControl, playButton, textButton, infoButton, moreButton, nowButton] {
+        for subview in adaptiveControls {
             subview.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(subview)
         }
@@ -217,11 +217,13 @@ final class TimelineViewController: NSViewController {
             textButton.trailingAnchor.constraint(equalTo: infoButton.leadingAnchor, constant: -Self.controlSpacing),
             textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             // Leftmost of the group, so its platter has room to open to the left.
-            playButton.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
-            playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            zoomControl.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -Self.controlSpacing),
+            zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
             zoomControl.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             zoomControl.heightAnchor.constraint(equalTo: timePill.heightAnchor),
+            // The time is the middle of the row, whatever stands beside it: Play at its
+            // left and the way back to the present at its right, each the same space from it.
+            playButton.trailingAnchor.constraint(equalTo: timePill.leadingAnchor, constant: -Self.controlSpacing),
+            playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             nowButton.leadingAnchor.constraint(equalTo: timePill.trailingAnchor, constant: Self.controlSpacing),
             nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
         ])

@@ -65,7 +65,8 @@ import Testing
     /// The default zoom, in points per second.
     private static let pointsPerSecond: CGFloat = 8
 
-    private func makeOverlay(newestWhiteScale: Double = 1) async throws -> Overlay {
+    /// - Parameter pictureOfTheMiddle: The screen 400 seconds ago, when it is not the white one.
+    private func makeOverlay(newestWhiteScale: Double = 1, pictureOfTheMiddle: CVReadOnlyPixelBuffer? = nil) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
@@ -77,8 +78,8 @@ import Testing
         let now = Date()
         for secondsAgo in [600.0, 400, 200] {
             pipeline.submit(CaptureSample(
-                pixelBuffer: TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]), displayID: 1,
-                date: now.addingTimeInterval(-secondsAgo), scale: secondsAgo == 200 ? newestWhiteScale : 1
+                pixelBuffer: (secondsAgo == 400 ? pictureOfTheMiddle : nil) ?? TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]),
+                displayID: 1, date: now.addingTimeInterval(-secondsAgo), scale: secondsAgo == 200 ? newestWhiteScale : 1
             ))
         }
         pipeline.submit(CaptureSample(
@@ -205,5 +206,41 @@ import Testing
         #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 200) < 1)
         #expect(!overlay.edge.isLight)
         #expect(overlay.buttonAppearances.map(\.?.rawValue) == overlay.buttonAppearances.map { _ in NSAppearance.Name.darkAqua.rawValue })
+    }
+
+    /// The time is the middle of the row of controls. Play stands at its left and the way
+    /// back to the present at its right, each the same space from it, of one size and on its
+    /// line. Each is light or dark by what is behind its own frame: over a picture that is
+    /// black on the left and white on the right, Play is dark and the way back is light.
+    @Test(.timeLimit(.minutes(1))) func playStandsAtTheLeftOfTheTime() async throws {
+        let overlay = try await makeOverlay(pictureOfTheMiddle: TestImages.pixelBuffer { context in
+            context.setFillColor(.white)
+            context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+            context.setFillColor(.black)
+            context.fill(CGRect(x: 0, y: 0, width: 960, height: 1080))
+        })
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while overlay.controller.currentFrame == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(overlay.controller.currentFrame != nil)
+        overlay.draw()
+
+        func buttons(in view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        let glass = buttons(in: overlay.controller.view).filter { $0.bezelStyle == .glass && !$0.isHiddenOrHasHiddenAncestor }
+        let play = try #require(glass.first { $0.accessibilityLabel() == "Play" })
+        let back = try #require(glass.first { $0.accessibilityLabel() == "Return to Now" })
+        // The time is the one button with its symbol after its title.
+        let time = try #require(glass.first { $0.imagePosition == .imageTrailing })
+        func frame(_ button: NSButton) -> CGRect { button.convert(button.bounds, to: overlay.controller.view) }
+        #expect(time.title == MomentFormatter.string(for: overlay.recordedAt.addingTimeInterval(-400), relativeTo: overlay.recordedAt))
+        #expect(abs(frame(time).midX - overlay.controller.view.bounds.midX) <= 0.5)
+        #expect(frame(time).minX - frame(play).maxX == 8)
+        #expect(frame(back).minX - frame(time).maxX == 8)
+        #expect(frame(play).size == frame(back).size && frame(play).height == frame(time).height)
+        #expect(frame(play).midY == frame(time).midY && frame(back).midY == frame(time).midY)
+        #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        #expect(back.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
     }
 }
