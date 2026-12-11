@@ -6,12 +6,17 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let imageLayer = CALayer()
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
-    private let textOverlay = ImageAnalysisOverlayView()
-    /// Reads the text of a picture for selecting; `nil` when it could not. The system's
-    /// analyzer, asked only for text, unless a test gives another.
-    var readText: @MainActor (CGImage) async -> ImageAnalysis? = { [analyzer = ImageAnalyzer()] image in
-        try? await analyzer.analyze(image, orientation: .up, configuration: .init(.text))
-    }
+    /// The text layers, one for each part of the picture whose text is read alone
+    /// (`textParts`), each covering the whole view.
+    private var textOverlays: [ImageAnalysisOverlayView] = []
+    /// The parts of the picture shown whose text is read and selected alone, as unit
+    /// rectangles with a top-left origin: the zones of `RecognitionTiles`. The system's
+    /// analyzer misreads much of the text of a picture larger than it reads whole, as Vision
+    /// does, so a frame of a 5K display is read in six parts.
+    private var textParts: [CGRect] = []
+    /// Reads the text of a picture for selecting; `nil` when it could not. The app's is
+    /// `systemReader(preferredLanguages:)`.
+    private let readText: @MainActor (CGImage) async -> ImageAnalysis?
     private var analysisTask: Task<Void, Never>?
     /// The image whose analysis was finished, whether or not it found text.
     private var analyzedImage: CGImage?
@@ -36,10 +41,11 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Whether all the selectable text in the frame is highlighted, to show what can be
     /// selected. It stays on from frame to frame until turned off.
     var isSelectableTextHighlighted = false {
-        didSet { textOverlay.selectableItemsHighlighted = isSelectableTextHighlighted }
+        didSet { for overlay in textOverlays { overlay.selectableItemsHighlighted = isSelectableTextHighlighted } }
     }
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect = .zero, readText: @escaping @MainActor (CGImage) async -> ImageAnalysis?) {
+        self.readText = readText
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
@@ -51,22 +57,51 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         outlineLayer.strokeColor = NSColor(srgbRed: 1, green: 0.84, blue: 0.3, alpha: 1).cgColor
         outlineLayer.lineWidth = 2
         for sublayer in [imageLayer, dimmingLayer, outlineLayer] { layer?.addSublayer(sublayer) }
-        textOverlay.preferredInteractionTypes = .textSelection
-        // No Live Text button in the corner, where it would sit under the timeline controls.
-        // The overlay has its own button for what it does (`isSelectableTextHighlighted`).
-        textOverlay.isSupplementaryInterfaceHidden = true
-        // The text layer covers the whole view and is told where the picture lies in it
-        // (`contentsRect(for:)`), as it is for an image view that fits its image. Resized
-        // to each picture instead, it shrinks past the parts VisionKit places inside it
-        // and their constraints conflict.
-        textOverlay.frame = bounds
-        textOverlay.autoresizingMask = [.width, .height]
-        textOverlay.delegate = self
-        addSubview(textOverlay)
+    }
+
+    /// Has one text layer for each part of the picture.
+    private func makeTextOverlays(count: Int) {
+        while textOverlays.count > count { textOverlays.removeLast().removeFromSuperview() }
+        while textOverlays.count < count {
+            let overlay = ImageAnalysisOverlayView()
+            overlay.preferredInteractionTypes = .textSelection
+            // No Live Text button in the corner, where it would sit under the timeline controls.
+            // The overlay has its own button for what it does (`isSelectableTextHighlighted`).
+            overlay.isSupplementaryInterfaceHidden = true
+            // The text layer covers the whole view and is told where its part of the picture
+            // lies in it (`contentsRect(for:)`), as it is for an image view that fits its
+            // image. Resized to each picture instead, it shrinks past the parts VisionKit
+            // places inside it and their constraints conflict.
+            overlay.frame = bounds
+            overlay.autoresizingMask = [.width, .height]
+            overlay.delegate = self
+            addSubview(overlay)
+            textOverlays.append(overlay)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The system's analyzer, asked for text with the languages the user prefers at the time
+    /// of each picture (`textConfiguration(preferredLanguages:)`).
+    static func systemReader(preferredLanguages: @escaping @Sendable () -> [String]) -> @MainActor (CGImage) async -> ImageAnalysis? {
+        let analyzer = ImageAnalyzer()
+        return { image in
+            try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(preferredLanguages: preferredLanguages()))
+        }
+    }
+
+    /// What the analyzer is asked for: text, with the languages it reads that the user
+    /// prefers, in the order the frames' text is read with (`RecognitionLanguages`). Without
+    /// languages it reads a line of English that holds a Chinese phrase as Latin letters.
+    nonisolated static func textConfiguration(preferredLanguages: [String]) -> ImageAnalyzer.Configuration {
+        let supported = ImageAnalyzer.supportedTextRecognitionLanguages
+        let languages = RecognitionLanguages.ordered(preferred: preferredLanguages, supported: supported.map(Locale.Language.init(identifier:)))
+        var configuration = ImageAnalyzer.Configuration(.text)
+        configuration.locales = languages.compactMap { language in supported.first { Locale.Language(identifier: $0) == language } }
+        return configuration
+    }
 
     /// Shows an image. Text selection becomes available shortly after the image settles,
     /// so that scrubbing does not analyze every frame passing by.
@@ -74,7 +109,9 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         self.image = image
         self.scale = scale
         imageLayer.contents = image
-        textOverlay.analysis = nil
+        for overlay in textOverlays { overlay.analysis = nil }
+        textParts = image.map { RecognitionTiles(pixelWidth: $0.width, pixelHeight: $0.height).tiles.map(\.zone) } ?? []
+        makeTextOverlays(count: textParts.count)
         analyzedImage = nil
         needsLayout = true
         if readsText { analyzeShownImage() }
@@ -94,8 +131,8 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         analyzeShownImage()
     }
 
-    /// The image's text, read once, for the overlay; `nil` until it is read or when it holds none.
-    var analysis: ImageAnalysis? { textOverlay.analysis }
+    /// The text of the image's parts that hold any, read once, for the overlay; none until it is read.
+    var analyses: [ImageAnalysis] { textOverlays.compactMap(\.analysis) }
     /// Whether the text of the image shown was read, whether or not it held any.
     var isTextRead: Bool { image != nil && analyzedImage === image }
 
@@ -105,18 +142,27 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         analysisTask = Task { [readText, weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            let analysis = await readText(image)
-            guard !Task.isCancelled, let self, self.image === image else { return }
+            guard let parts = self?.textParts else { return }
+            // Each part's text can be selected as soon as it is read.
+            for (index, part) in parts.enumerated() {
+                let pixels = CGRect(
+                    x: part.minX * CGFloat(image.width), y: part.minY * CGFloat(image.height),
+                    width: part.width * CGFloat(image.width), height: part.height * CGFloat(image.height)
+                ).integral
+                let piece = parts.count == 1 ? image : image.cropping(to: pixels)
+                let analysis: ImageAnalysis? = if let piece { await readText(piece) } else { nil }
+                guard !Task.isCancelled, let self, self.image === image, textOverlays.indices.contains(index) else { return }
+                // The overlay is given only an analysis with text in it: one without has nothing
+                // to select, and the overlay's own checks of it (whether it can be translated,
+                // what it holds) fail on it and say so in the log.
+                guard let analysis, analysis.hasResults(for: .text) else { continue }
+                textOverlays[index].analysis = analysis
+                // A new analysis starts without the highlight; put it back if it is switched on.
+                textOverlays[index].selectableItemsHighlighted = isSelectableTextHighlighted
+            }
             // Read once, whether or not it worked: a picture the system could not read is not
             // asked about again while it is shown.
-            analyzedImage = image
-            // The overlay is given only an analysis with text in it: one without has nothing
-            // to select, and the overlay's own checks of it (whether it can be translated,
-            // what it holds) fail on it and say so in the log.
-            guard let analysis, analysis.hasResults(for: .text) else { return }
-            textOverlay.analysis = analysis
-            // A new analysis starts without the highlight; put it back if it is switched on.
-            textOverlay.selectableItemsHighlighted = isSelectableTextHighlighted
+            if let self, self.image === image { analyzedImage = image }
         }
     }
 
@@ -153,19 +199,44 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         imageLayer.frame = imageRect
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
-        textOverlay.setContentsRectNeedsUpdate()
+        for overlay in textOverlays { overlay.setContentsRectNeedsUpdate() }
         updateHighlights()
     }
 
-    /// Where the picture lies in the view, in unit coordinates. The picture is centred, so
-    /// the rectangle is the same whether its origin is at the top or the bottom.
+    /// Where the overlay's part of the picture lies in the view, in unit coordinates of the
+    /// view, with the origin at the bottom left as in the view itself.
     func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
-        let rect = imageRect
+        let rect = viewRect(ofPart: textOverlays.firstIndex(of: overlayView))
         return CGRect(
             x: rect.minX / bounds.width, y: rect.minY / bounds.height,
             width: rect.width / bounds.width, height: rect.height / bounds.height
         )
+    }
+
+    /// The part of the view a part of the picture covers; the whole picture's without one.
+    private func viewRect(ofPart index: Int?) -> CGRect {
+        let rect = imageRect
+        guard let index, textParts.indices.contains(index) else { return rect }
+        let part = textParts[index]
+        // The view's origin is at the bottom, the part's at the top.
+        return CGRect(
+            x: rect.minX + part.minX * rect.width, y: rect.maxY - part.maxY * rect.height,
+            width: part.width * rect.width, height: part.height * rect.height
+        )
+    }
+
+    /// A press goes to the text layer of the part of the picture it is on: each layer covers
+    /// the whole view and would otherwise take every press. A selection stays within the part
+    /// it began in.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard textOverlays.count > 1 else { return super.hitTest(point) }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        let index = textParts.indices.first { viewRect(ofPart: $0).contains(local) }
+            ?? textParts.indices.min { abs(viewRect(ofPart: $0).midX - local.x) < abs(viewRect(ofPart: $1).midX - local.x) }
+        guard let index else { return super.hitTest(point) }
+        return textOverlays[index].hitTest(local) ?? self
     }
 
     private func updateHighlights() {

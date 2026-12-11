@@ -10,7 +10,7 @@ final class TimelineViewController: NSViewController {
     var beginSavePanel: ((NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
 
     private let services: AppServices
-    private let frameView = FrameView()
+    private let frameView: FrameView
     private let pauseView = PauseView()
     /// Stands in for the frame when it cannot be read, and for the timeline when it
     /// cannot be loaded.
@@ -135,6 +135,7 @@ final class TimelineViewController: NSViewController {
 
     init(services: AppServices) {
         self.services = services
+        frameView = FrameView(readText: FrameView.systemReader(preferredLanguages: services.preferredLanguages))
         super.init(nibName: nil, bundle: nil)
     }
 
