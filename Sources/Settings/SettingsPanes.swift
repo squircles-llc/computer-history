@@ -392,6 +392,8 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
 
     /// What each row shows, for tests.
     var statuses: [String] { rows.map(\.status.stringValue) }
+    /// Each row's button, for tests.
+    var allowButtons: [NSButton] { rows.map(\.button) }
     private var observer: (any NSObjectProtocol)?
 
     override func makeContent() -> NSView {

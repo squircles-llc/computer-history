@@ -21,6 +21,7 @@ import Testing
             #expect(Permission.microphone.settingsName == "Microphone")
             #expect(Permission.systemAudio.settingsName == "System Audio Recording Only")
             #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
+            #expect(SystemSettingsNames.filesAndFolders == "Files & Folders")
             #expect(SystemSettingsNames.systemSettings == "System Settings")
         }
     }
@@ -114,6 +115,26 @@ import Testing
         #expect(Permission.fullDiskAccess.steps(in: .notDecided) == [.openSettings])
     }
 
+    /// Full Disk Access is given in the list of apps that says what each may read, which
+    /// its link opens, and its row says the steps of that list.
+    @Test func fullDiskAccessIsAllowedInTheListOfFilesAndFolders() throws {
+        #expect(Permission.fullDiskAccess.settingsURL.absoluteString == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
+        // Every other permission opens a list of its own.
+        #expect(Set(Permission.allCases.map(\.settingsURL)).count == Permission.allCases.count)
+        let list = try #require(SystemSettingsNames.filesAndFolders)
+        #expect(list != SystemSettingsNames.filesAndFoldersSource.key)
+        let name = try #require(Permission.fullDiskAccess.settingsName)
+        #expect(Permission.fullDiskAccess.howToAllow == "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(name).")
+        #expect(Permission.allCases.filter { $0.howToAllow != nil } == [.fullDiskAccess])
+    }
+
+    /// The row of the Mac's sound says what is recorded, and why macOS lists it apart from
+    /// the screen's list, in a sentence each.
+    @Test func theRowOfSystemAudioSaysWhatItRecordsAndWhyItIsListedApart() throws {
+        let screen = try #require(Permission.screenRecording.settingsName)
+        #expect(Permission.systemAudio.purpose == "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(screen) because Computer History records sound separately from the screen.")
+    }
+
     @Test(.timeLimit(.minutes(1))) func allowingActsOnWhatHoldsNow() async {
         @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
@@ -157,6 +178,63 @@ import Testing
         monitor.check()
         #expect(await monitor.ask(.systemAudio) == .allowed)
         #expect(record.asked == [.microphone, .systemAudio])
+    }
+
+    /// The microphone and the Mac's sound are wanted only while Audio is on. With Audio off
+    /// the app shows no request for them, and neither the menu nor the menu bar icon says
+    /// they are missing; Settings still lists them, and allows them when asked to.
+    @Test(.timeLimit(.minutes(1))) func thePermissionsForSoundAreAskedForOnlyWhileAudioIsOn() async throws {
+        @MainActor final class Record { var asked: [Permission] = [] }
+        let record = Record()
+        var states = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, PermissionState.allowed) })
+        states[.microphone] = .notDecided
+        states[.systemAudio] = .notDecided
+        var system = SystemSources.test()
+        system.permissions.state = { states[$0] ?? .refused }
+        system.permissions.ask = { record.asked.append($0) }
+        let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let allowItems = { controller.menu.items.map(\.title).filter { $0.hasPrefix("Allow") } }
+
+        // Audio is off, as at a first launch.
+        #expect(!preferences.isAudioRecordingEnabled)
+        services.audio.synchronize()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(record.asked.isEmpty)
+        #expect(allowItems().isEmpty)
+        #expect(!controller.icon.needsAttention)
+
+        // Settings lists both as they are, and its button shows the system's request.
+        let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
+        let window = NSWindow(contentViewController: pane)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        pane.viewWillAppear()
+        #expect(pane.statuses == Permission.allCases.map { $0.isForSound ? "Not Allowed" : "Allowed" })
+        let buttons = pane.allowButtons
+        try #require(buttons.map(\.title) == Permission.allCases.map { $0.isForSound ? "Allow…" : "Open \(SystemSettingsNames.systemSettings)" })
+        let microphone = buttons[try #require(Permission.allCases.firstIndex(of: .microphone))]
+        microphone.sendAction(microphone.action, to: microphone.target)
+        while record.asked.isEmpty { await Task.yield() }
+        #expect(record.asked == [.microphone])
+        #expect(allowItems().isEmpty && !controller.icon.needsAttention)
+
+        // Audio on: the microphone is asked for, and what is missing is said.
+        record.asked = []
+        preferences.isAudioRecordingEnabled = true
+        while record.asked.isEmpty { await Task.yield() }
+        #expect(record.asked == [.microphone])
+        #expect(allowItems() == [Permission.microphone, .systemAudio].map { "Allow \($0.settingsPlace)…" })
+        #expect(controller.icon.needsAttention)
+
+        // Audio off again: nothing is said to be missing.
+        preferences.isAudioRecordingEnabled = false
+        while services.audio.status.current.isOn { await Task.yield() }
+        #expect(allowItems().isEmpty && !controller.icon.needsAttention)
+        await services.audio.stop()
     }
 
     /// The permission service tells the states apart as System Settings shows them.

@@ -108,38 +108,37 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .accessibility: "Records what you type and click, the text of windows, what you select and the address of web pages."
         case .microphone: "Records the microphone while Audio is on, so you can search what was said."
         case .systemAudio:
-            // The tap of Core Audio needs this permission of its own. Sound recorded with the
-            // screen comes only through a screen stream, which macOS treats as sharing the
-            // screen ("Lessons.md", "An open screen stream silences notifications").
-            "Records the sound the Mac plays while Audio is on, so you can search what was said in calls and videos. "
-                + "It is asked for apart from \(Self.screenRecording.settingsPlace) because Computer History records the sound on its own: "
-                + "recording it with the screen would make macOS treat the screen as shared and silence notifications."
+            // The tap of Core Audio needs this permission of its own, whatever the app may do
+            // with the screen: macOS keeps a list for apps that record sound without it.
+            "Records the sound the Mac plays while Audio is on. "
+                + "macOS lists it apart from \(Self.screenRecording.settingsPlace) because Computer History records sound separately from the screen."
         case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
         case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
         }
     }
 
     /// What the user does in System Settings to allow the permission, where the system does
-    /// not put the app in the list. Full Disk Access has no request, so the app is not in its
-    /// list until the user adds it; and on macOS 27.3 its anchor opens Privacy & Security on
-    /// the list's row, not the list.
+    /// not put the app in the list. Full Disk Access has no request, so the app is not in a
+    /// list until the user adds it. The steps are those of the page `settingsURL` opens:
+    /// a list of apps that says of each what it may read, with an Add button under it.
     var howToAllow: String? {
         guard self == .fullDiskAccess else { return nil }
-        let pane = SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings
-        return "To allow it, click \(settingsPlace) in \(pane), click the Add button (+), then choose Computer History."
+        let list = SystemSettingsNames.filesAndFolders.map { "the list in \($0)" } ?? "the list"
+        return "To allow it, click the Add button (+) below \(list), choose Computer History, then turn on \(settingsPlace)."
     }
 
     /// The list in System Settings where the permission is given, by the anchor System
-    /// Settings' own shortcuts open it with. On macOS 27.3 each opens its list, but Full
-    /// Disk Access's only scrolls Privacy & Security to the list's row; the System Audio
-    /// Recording permission is a part of the Screen & System Audio Recording list.
+    /// Settings' own shortcuts open it with. On macOS 27.3 each opens its list. Full Disk
+    /// Access is given in Files & Folders, the list of apps with what each may read: its own
+    /// anchor (`Privacy_AllFiles`) only scrolls Privacy & Security to a row. The System
+    /// Audio Recording permission is a part of the Screen & System Audio Recording list.
     var settingsURL: URL {
         let anchor = switch self {
         case .screenRecording: "Privacy_ScreenCapture"
         case .accessibility: "Privacy_Accessibility"
         case .microphone: "Privacy_Microphone"
         case .systemAudio: "Privacy_AudioCapture"
-        case .fullDiskAccess: "Privacy_AllFiles"
+        case .fullDiskAccess: "Privacy_FilesAndFolders"
         case .contacts: "Privacy_Contacts"
         }
         return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
@@ -157,7 +156,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// something. While the user has not decided, the system shows its request, which also
     /// puts the app in the list; once the user decided, the system asks no more, and the
     /// list is opened, where the app already is. Full Disk Access has no request: the user
-    /// adds the app to its list. Accessibility's request is not shown on macOS 27.3 (the
+    /// adds the app to the list in Files & Folders. Accessibility's request is not shown on macOS 27.3 (the
     /// system logs that it chose not to show it, and puts the app in no list), so the list
     /// is opened as well.
     func steps(in state: PermissionState) -> [Step] {

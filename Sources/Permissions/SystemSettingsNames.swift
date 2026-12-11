@@ -32,6 +32,13 @@ nonisolated enum SystemSettingsNames {
     /// none.
     static func privacyList(_ permission: Permission) -> String? { names.lists[permission] ?? nil }
 
+    /// The name of the list of apps in Privacy & Security that says what files and folders
+    /// each may read, where Full Disk Access is given; `nil` when the system has none.
+    static var filesAndFolders: String? { names.filesAndFolders }
+
+    /// Where the name of the Files & Folders list is read.
+    static let filesAndFoldersSource = Source(bundlePath: privacyPath, table: "Localizable", key: "FILE_ACCESS_COMBINED")
+
     /// Where each permission's list name is read.
     static func source(of permission: Permission) -> Source {
         let key = switch permission {
@@ -51,6 +58,7 @@ nonisolated enum SystemSettingsNames {
     private struct Names: Sendable {
         let systemSettings: String
         let privacyAndSecurity: String?
+        let filesAndFolders: String?
         let lists: [Permission: String?]
     }
 
@@ -75,6 +83,7 @@ nonisolated enum SystemSettingsNames {
         return Names(
             systemSettings: settings ?? settingsURL.deletingPathExtension().lastPathComponent,
             privacyAndSecurity: pane,
+            filesAndFolders: string(filesAndFoldersSource),
             lists: Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, string(source(of: $0))) })
         )
     }()
