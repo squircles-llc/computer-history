@@ -5,14 +5,17 @@ import os
 /// app is recording, and a switch at the trailing edge that turns recording on and off.
 ///
 /// A click anywhere on the row turns the switch, as does Return or Space while the row is
-/// selected; the pointer over the row shows no selection.
+/// selected, and the switch moves as it does when it is clicked itself; the pointer over the
+/// row shows no selection.
 final class StatusMenuHeaderView: MenuToggleRowView {
     /// The height AppKit gives a menu item with a subtitle, so that the header and the rows
     /// under it are the same height.
     static let height: CGFloat = 36
-    /// Where AppKit places the title in a menu item without an image, and the same margin at
-    /// the trailing edge.
+    /// Where AppKit places the title in a menu item without an image.
     static let margin: CGFloat = 14
+    /// Where the menu's separators end, so that the switch ends with them, as the switch of
+    /// the system's Wi‑Fi menu does.
+    static let trailingMargin: CGFloat = 16
 
     let toggleSwitch = NSSwitch()
     private let label = NSTextField(labelWithString: "")
@@ -25,7 +28,8 @@ final class StatusMenuHeaderView: MenuToggleRowView {
         label.maximumNumberOfLines = 2
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
-        toggleSwitch.controlSize = .mini
+        // The size of the switch in the system's Wi‑Fi menu: 54 by 24 points.
+        toggleSwitch.controlSize = .regular
         toggleSwitch.target = target
         toggleSwitch.action = action
         toggleSwitch.refusesFirstResponder = true
@@ -38,7 +42,7 @@ final class StatusMenuHeaderView: MenuToggleRowView {
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.margin),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             toggleSwitch.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: Self.margin),
-            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.margin),
+            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.trailingMargin),
             toggleSwitch.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -51,7 +55,7 @@ final class StatusMenuHeaderView: MenuToggleRowView {
         toggleSwitch.setAccessibilityLabel(title)
         toggleSwitch.setAccessibilityHelp(status)
         // The width the menu needs: the text, the switch and the margins.
-        setContentWidth(Self.margin + label.intrinsicContentSize.width + Self.margin + toggleSwitch.intrinsicContentSize.width + Self.margin)
+        setContentWidth(Self.margin + label.intrinsicContentSize.width + Self.margin + toggleSwitch.intrinsicContentSize.width + Self.trailingMargin)
     }
 
     /// The title in the menu's font, bold as a header, and the status line under it in the
@@ -64,6 +68,13 @@ final class StatusMenuHeaderView: MenuToggleRowView {
             .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
         ]))
         return text
+    }
+
+    /// Turns the switch as a click on it does, so that it moves to its new state and sends
+    /// its action itself.
+    override func toggle() {
+        guard isEnabled else { return }
+        toggleSwitch.performClick(nil)
     }
 
     /// The status line as shown; tests read it.

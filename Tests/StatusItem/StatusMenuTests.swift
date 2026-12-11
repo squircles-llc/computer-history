@@ -142,6 +142,30 @@ import Testing
         }
     }
 
+    /// A click on the header outside its switch, Return, Space and accessibility's press each
+    /// click the switch itself, so that the switch moves to its new state as it does under the
+    /// pointer, and the switch sends the action.
+    @Test func theHeaderTurnsItsSwitchAsAClickOnItDoes() throws {
+        final class Target: NSObject {
+            var senders: [AnyObject?] = []
+            @objc func toggle(_ sender: AnyObject?) { senders.append(sender) }
+        }
+        let target = Target()
+        let header = StatusMenuHeaderView(title: "Computer History", target: target, action: #selector(Target.toggle(_:)))
+        header.update(isOn: false, status: "Not Recording")
+        #expect(header.toggleSwitch.controlSize == .regular)
+        click(header)
+        #expect(header.toggleSwitch.state == .on)
+        press("\r", on: header)
+        #expect(header.toggleSwitch.state == .off)
+        press(" ", on: header)
+        #expect(header.toggleSwitch.state == .on)
+        #expect(header.accessibilityPerformPress())
+        #expect(header.toggleSwitch.state == .off)
+        #expect(target.senders.count == 4)
+        #expect(target.senders.allSatisfy { $0 === header.toggleSwitch })
+    }
+
     /// While the menu is open its items stay the same objects in the same order, whatever is
     /// turned: AppKit's open menu keeps a row for each item it opened with, and logs "rep
     /// returned item view with wrong item" when items are put in or taken out under it. The
