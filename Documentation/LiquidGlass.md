@@ -202,7 +202,7 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 
 **Controls.** The floating controls are `NSButton` `.glass` bezels at the large control size, regular glass, in one `NSGlassEffectContainerView`. Sizes and symbol scales are the system's. Only "Return to Now" is tinted, as the one primary action. Symbol-only buttons carry accessibility labels.
 
-**Light and dark.** Section 1 says small glass elements flip with the content beneath them. In this overlay, a borderless transparent panel, they did not, so the app measures the frame behind each control and sets its appearance (`BackdropTone`). This answers open question 6 below.
+**Light and dark.** Section 1 says small glass elements flip with the content beneath them. In this overlay, a borderless transparent panel, they did not, so the app measures what is drawn behind each control, the frame or the black around a frame smaller than the screen, and sets its appearance (`BackdropTone`). Each control flips by itself, as bar items do. This answers open question 6 below.
 
 **Timeline.** Two departures:
 

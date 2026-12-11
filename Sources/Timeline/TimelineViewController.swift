@@ -118,6 +118,11 @@ final class TimelineViewController: NSViewController {
         frameView.autoresizingMask = [.width, .height]
         frameView.alphaValue = 0
         root.addSubview(frameView)
+        frameView.onDimmingChange = { [weak self] in
+            // Only while the controls are matched to the frame, not to the present, a pause or a notice.
+            guard let self, !isAdaptedToPresent, !isAdaptedToPause, noticeView.alphaValue == 0 else { return }
+            adaptToFrame()
+        }
         pauseView.frame = frameView.frame
         pauseView.autoresizingMask = [.width, .height]
         pauseView.alphaValue = 0
@@ -450,7 +455,7 @@ final class TimelineViewController: NSViewController {
         updateNotice()
         currentFrame = frame
         frameView.show(image, scale: frame.scale)
-        if !isAdaptedToPause { adaptToBackdrop(image) }
+        if !isAdaptedToPause { adaptToFrame() }
         isAdaptedToPresent = false
         setFrameVisible(true)
     }
@@ -483,7 +488,7 @@ final class TimelineViewController: NSViewController {
         let isShown = hasLoadFailed || unreadableFrame != nil
         guard isShown != (noticeView.alphaValue > 0) else { return }
         noticeView.alphaValue = isShown ? 1 : 0
-        if isShown { adaptToDarkBackdrop() } else if let image = frameView.image { adaptToBackdrop(image) }
+        if isShown { adaptToDarkBackdrop() } else { adaptToFrame() }
     }
 
     /// How far into a pause, in points on the timeline, its picture has fully replaced
@@ -502,7 +507,7 @@ final class TimelineViewController: NSViewController {
             textButton.isEnabled = true
             if isAdaptedToPause {
                 isAdaptedToPause = false
-                if let image = frameView.image { adaptToBackdrop(image) }
+                adaptToFrame()
             }
             return
         }
@@ -518,7 +523,7 @@ final class TimelineViewController: NSViewController {
         let isDark = presence > 0.5
         if isDark != isAdaptedToPause {
             isAdaptedToPause = isDark
-            if isDark { adaptToDarkBackdrop() } else if let image = frameView.image { adaptToBackdrop(image) }
+            if isDark { adaptToDarkBackdrop() } else { adaptToFrame() }
         }
     }
 
@@ -542,39 +547,32 @@ final class TimelineViewController: NSViewController {
 
     /// Turns everything that floats over the picture dark, for the dimmed picture of a pause.
     private func adaptToDarkBackdrop() {
-        adaptToBackdrop(brightness: backdropRegions.map { _ in 0.1 })
+        adaptToBackdrop(brightness: floatingFrames.map { _ in 0.1 })
     }
 
-    /// Turns everything that floats over the picture light or dark to suit the picture.
-    private func adaptToBackdrop(_ image: CGImage) {
-        adaptToBackdrop(brightness: backdropRegions.map { BackdropTone.brightness(of: image, in: $0) })
+    /// Turns everything that floats over the frame view light or dark to suit what the
+    /// frame view draws behind it.
+    private func adaptToFrame() {
+        adaptToBackdrop(brightness: floatingFrames.map { frameView.brightness(behind: $0) })
     }
 
-    /// The parts of the screen behind what floats over the picture, in unit coordinates
-    /// of the screen with the origin at the bottom left, in the order `adaptToBackdrop(brightness:)`
-    /// takes them: the edge under the timeline, each glass control, the search panel.
-    private var backdropRegions: [CGRect] {
+    /// Where the things that float over the picture are, in the frame view's coordinates,
+    /// in the order `adaptToBackdrop(brightness:)` takes them: the edge under the timeline,
+    /// each glass control, the search panel.
+    private var floatingFrames: [CGRect] {
         view.layoutSubtreeIfNeeded()
-        let bounds = view.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return [] }
-        // The picture is a capture of this screen and fills the view.
-        func region(_ frame: CGRect) -> CGRect {
-            CGRect(
-                x: frame.minX / bounds.width, y: frame.minY / bounds.height,
-                width: frame.width / bounds.width, height: frame.height / bounds.height
-            )
-        }
-        func region(of subview: NSView) -> CGRect { region(subview.convert(subview.bounds, to: view)) }
+        func frame(of subview: NSView) -> CGRect { subview.convert(subview.bounds, to: frameView) }
         // The search panel is measured where it rests when open, also while it is closed
         // or growing out of its button, so it opens on the right side.
-        return [region(of: edgeEffect)] + adaptiveControls.map(region(of:)) + [region(searchPanel.restingFrame)]
+        return [frame(of: edgeEffect)] + adaptiveControls.map(frame(of:)) + [view.convert(searchPanel.restingFrame, to: frameView)]
     }
 
     /// Turns everything that floats over the picture light or dark to suit what is
     /// behind it: the edge under the timeline with the timeline drawn on it, and each
-    /// glass control and the search panel by the part of the picture it covers, so a
-    /// control over a dark corner is dark while another over a white page is light.
-    /// - Parameter brightness: For each of `backdropRegions`, the brightness of the picture there.
+    /// glass control and the search panel by what is drawn behind its own frame, so a
+    /// control over a dark corner, or past the end of a picture smaller than the screen, is
+    /// dark while another over a white page is light.
+    /// - Parameter brightness: For each of `floatingFrames`, the brightness of what is drawn behind it.
     private func adaptToBackdrop(brightness: [Double?]) {
         guard brightness.count == adaptiveControls.count + 2 else { return }
         edgeTone.adapt(toBrightness: brightness[0])
@@ -601,17 +599,19 @@ final class TimelineViewController: NSViewController {
     /// decoded in its place.
     private func adaptToPresent() {
         isAdaptedToPresent = true
-        let regions = backdropRegions, displayID = displayID
+        // The desktop fills the screen, and so does the picture that stands for it.
+        let frames = floatingFrames, screen = frameView.bounds, displayID = displayID
+        let measure: @Sendable (CGImage) -> [Double?] = { image in
+            frames.map { BackdropTone.brightness(behind: $0, of: image, drawnIn: screen, onGround: 0) }
+        }
         presentAdaptation = Task {
             var brightness: [Double?]?
             if let displayID {
-                brightness = await services.capture.withNewestImage(of: displayID) { image in
-                    regions.map { BackdropTone.brightness(of: image, in: $0) }
-                }
+                brightness = await services.capture.withNewestImage(of: displayID, measure)
             }
             if brightness == nil, let frame = try? await services.library.frame(at: Date()),
                let image = try? await services.imageProvider.image(for: frame) {
-                brightness = regions.map { BackdropTone.brightness(of: image, in: $0) }
+                brightness = measure(image)
             }
             // A frame or a pause shown meanwhile has matched the controls to itself.
             guard let brightness, isAdaptedToPresent, !isAdaptedToPause else { return }

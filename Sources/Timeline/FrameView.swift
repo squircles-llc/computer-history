@@ -22,7 +22,17 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Pixels per point of the display the image was recorded on, where that is known.
     private var scale: Double?
     /// Unit rectangles (top-left origin) of the text to call out, typically search matches.
-    var highlights: [CGRect] = [] { didSet { updateHighlights() } }
+    var highlights: [CGRect] = [] {
+        didSet {
+            updateHighlights()
+            if highlights.isEmpty != oldValue.isEmpty { onDimmingChange?() }
+        }
+    }
+    /// Called when the view starts or stops dimming the picture around `highlights`, which
+    /// changes `brightness(behind:)` everywhere.
+    var onDimmingChange: (() -> Void)?
+    /// How dark the veil over everything but the highlights is.
+    private static let dimmingOpacity = 0.35
     /// Whether all the selectable text in the frame is highlighted, to show what can be
     /// selected. It stays on from frame to frame until turned off.
     var isSelectableTextHighlighted = false {
@@ -36,7 +46,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         dimmingLayer.fillRule = .evenOdd
-        dimmingLayer.fillColor = NSColor(white: 0, alpha: 0.35).cgColor
+        dimmingLayer.fillColor = NSColor(white: 0, alpha: Self.dimmingOpacity).cgColor
         outlineLayer.fillColor = nil
         outlineLayer.strokeColor = NSColor(srgbRed: 1, green: 0.84, blue: 0.3, alpha: 1).cgColor
         outlineLayer.lineWidth = 2
@@ -118,6 +128,15 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: bounds.size
         )
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The average brightness, from 0 to 1, of what the view draws behind a rectangle of
+    /// it: the picture where the picture lies, the view's black around it, and over both
+    /// the veil that dims everything but the highlights. The openings in the veil are
+    /// small beside anything that floats over the view and are counted as veiled.
+    func brightness(behind rect: CGRect) -> Double? {
+        guard let brightness = BackdropTone.brightness(behind: rect, of: image, drawnIn: imageRect, onGround: 0) else { return nil }
+        return highlights.isEmpty ? brightness : brightness * (1 - Self.dimmingOpacity)
     }
 
     /// The size at which an image is shown: the size it had on its display, in points,

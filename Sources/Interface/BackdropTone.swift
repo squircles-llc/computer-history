@@ -27,6 +27,28 @@ nonisolated struct BackdropTone {
         }
     }
 
+    /// The average brightness, from 0 to 1, of what is drawn behind a rectangle: a picture
+    /// where the picture covers the rectangle and a plain ground where it does not, each
+    /// counted by the area of the rectangle it fills. A picture is not always behind all
+    /// that floats over it: one shown smaller than the screen ends before the screen does.
+    /// - Parameters:
+    ///   - frame: The rectangle, in the coordinates `pictureFrame` is in, origin at the bottom left.
+    ///   - image: The picture, or `nil` where only the ground is drawn.
+    ///   - pictureFrame: Where the whole picture is drawn.
+    ///   - ground: The brightness of what is drawn around the picture.
+    static func brightness(behind frame: CGRect, of image: CGImage?, drawnIn pictureFrame: CGRect, onGround ground: Double) -> Double? {
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        let covered = frame.intersection(pictureFrame)
+        guard let image, !covered.isEmpty else { return ground }
+        let region = CGRect(
+            x: (covered.minX - pictureFrame.minX) / pictureFrame.width, y: (covered.minY - pictureFrame.minY) / pictureFrame.height,
+            width: covered.width / pictureFrame.width, height: covered.height / pictureFrame.height
+        )
+        guard let pictureBrightness = brightness(of: image, in: region) else { return nil }
+        let share = Double((covered.width * covered.height) / (frame.width * frame.height))
+        return share * pictureBrightness + (1 - share) * ground
+    }
+
     /// The average brightness, from 0 to 1, of a region of a picture.
     /// - Parameter region: In unit coordinates of the picture, origin at the bottom left.
     static func brightness(of image: CGImage, in region: CGRect) -> Double? {

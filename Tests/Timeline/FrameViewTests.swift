@@ -62,4 +62,57 @@ import VisionKit
         #expect(!view.isTextRead)
         #expect(reader.count == 1)
     }
+
+    private func picture(gray: CGFloat, width: Int, height: Int) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(gray: gray, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    /// A white picture of a display smaller than the screen is shown at its own size in the
+    /// middle, on black. What floats near the screen's bottom edge is over the black; what
+    /// floats over the picture is over white.
+    @Test func theBrightnessBehindARectangleIsOfWhatIsDrawnThere() throws {
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000))
+        view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
+        // The picture lies from 250 to 750 points up.
+        let underThePicture = CGRect(x: 700, y: 40, width: 200, height: 30)
+        #expect(view.brightness(behind: underThePicture) == 0)
+        #expect(try #require(view.brightness(behind: CGRect(x: 700, y: 400, width: 200, height: 30))) > 0.95)
+        // Half over the picture's bottom edge.
+        #expect(abs(try #require(view.brightness(behind: CGRect(x: 700, y: 235, width: 200, height: 30))) - 0.5) < 0.02)
+
+        // The same picture of a display at 2 pixels per point is 400 × 250 points.
+        view.show(picture(gray: 1, width: 800, height: 500), scale: 2)
+        #expect(view.brightness(behind: CGRect(x: 500, y: 300, width: 50, height: 30)) == 0)
+        // One larger than the screen is fitted into it and covers its height.
+        view.show(picture(gray: 1, width: 2000, height: 2000), scale: 1)
+        #expect(try #require(view.brightness(behind: underThePicture)) > 0.95)
+        #expect(view.brightness(behind: CGRect(x: 100, y: 40, width: 100, height: 30)) == 0)
+        // With no picture the view is black.
+        view.show(nil)
+        #expect(view.brightness(behind: underThePicture) == 0)
+    }
+
+    /// While matches are called out the rest of the picture is dimmed, behind what floats
+    /// over it too, and the view says when that starts and stops.
+    @Test func thePictureIsDarkerBehindARectangleWhileHighlightsDimIt() throws {
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
+        var changes = 0
+        view.onDimmingChange = { changes += 1 }
+        let rect = CGRect(x: 300, y: 40, width: 200, height: 30)
+        view.highlights = [CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05)]
+        #expect(changes == 1)
+        #expect(abs(try #require(view.brightness(behind: rect)) - 0.65) < 0.02)
+        view.highlights = [CGRect(x: 0.2, y: 0.1, width: 0.2, height: 0.05)]
+        #expect(changes == 1)
+        view.highlights = []
+        #expect(changes == 2)
+        #expect(try #require(view.brightness(behind: rect)) > 0.95)
+    }
 }

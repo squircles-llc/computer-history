@@ -6,8 +6,8 @@ import Testing
 /// done when it returns, with nothing still on its way: the window is ordered in after it,
 /// so whatever is left to change would change in front of the user.
 @MainActor @Suite(.temporaryFolder) struct TimelineOpeningTests {
-    /// A timeline of a white screen 10 to 3 minutes ago and a black one 5 seconds ago, in
-    /// one window, so there is no pause between them; and the overlay's contents in a
+    /// A timeline of a white screen 10 to 3 minutes ago and a black one 5 seconds ago, each
+    /// of 1920 × 1080 pixels at 1 pixel per point unless said otherwise, in one window, so there is no pause between them; and the overlay's contents in a
     /// window that is never shown.
     @MainActor private struct Overlay {
         let controller: TimelineViewController
@@ -16,6 +16,20 @@ import Testing
         let recordedAt: Date
         var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
         var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
+        /// The appearance of each glass button that floats over the picture near the screen's
+        /// bottom edge, the search panel's own aside.
+        var buttonAppearances: [NSAppearance.Name?] {
+            var found: [NSAppearance.Name?] = []
+            func visit(_ view: NSView) {
+                if view is SearchPanelView { return }
+                if let button = view as? NSButton, button.bezelStyle == .glass, !button.isHiddenOrHasHiddenAncestor {
+                    found.append(button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]))
+                }
+                view.subviews.forEach(visit)
+            }
+            visit(controller.view)
+            return found
+        }
 
         /// Lays the overlay out and draws it, as its window does on screen. Some views
         /// change only then: the search panel's glass takes a new tone at its next layout.
@@ -51,7 +65,7 @@ import Testing
     /// The default zoom, in points per second.
     private static let pointsPerSecond: CGFloat = 8
 
-    private func makeOverlay() async throws -> Overlay {
+    private func makeOverlay(newestWhiteScale: Double = 1) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
@@ -64,7 +78,7 @@ import Testing
         for secondsAgo in [600.0, 400, 200] {
             pipeline.submit(CaptureSample(
                 pixelBuffer: TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]), displayID: 1,
-                date: now.addingTimeInterval(-secondsAgo)
+                date: now.addingTimeInterval(-secondsAgo), scale: secondsAgo == 200 ? newestWhiteScale : 1
             ))
         }
         pipeline.submit(CaptureSample(
@@ -72,7 +86,7 @@ import Testing
                 context.setFillColor(.black)
                 context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
             },
-            displayID: 1, date: now.addingTimeInterval(-5)
+            displayID: 1, date: now.addingTimeInterval(-5), scale: 1
         ))
         await pipeline.seal()
         await indexer.drain()
@@ -170,5 +184,26 @@ import Testing
         #expect(overlay.frameView.alphaValue == 1)
         #expect(overlay.animatedLayers == [])
         #expect(overlay.edge.isLight)
+    }
+
+    /// A white picture of a display with 2 pixels per point is shown at half the overlay's
+    /// size, in the middle, and ends well above the controls and the timeline: they are
+    /// over the black around it and are dark, though the picture's bottom is white.
+    @Test(.timeLimit(.minutes(1))) func controlsPastTheEndOfALightPictureAreDark() async throws {
+        let overlay = try await makeOverlay(newestWhiteScale: 2)
+        defer { overlay.close() }
+        // The white screen of 400 seconds ago fills the overlay: everything over it is light.
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-390)))
+        #expect(overlay.edge.isLight)
+        #expect(overlay.buttonAppearances.count >= 6)
+        #expect(overlay.buttonAppearances.map(\.?.rawValue) == overlay.buttonAppearances.map { _ in NSAppearance.Name.aqua.rawValue })
+        overlay.controller.willClose(animated: true)
+
+        // The white screen of 200 seconds ago covers the middle 960 × 540 points.
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-190)))
+        let frame = try #require(overlay.controller.currentFrame)
+        #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 200) < 1)
+        #expect(!overlay.edge.isLight)
+        #expect(overlay.buttonAppearances.map(\.?.rawValue) == overlay.buttonAppearances.map { _ in NSAppearance.Name.darkAqua.rawValue })
     }
 }
