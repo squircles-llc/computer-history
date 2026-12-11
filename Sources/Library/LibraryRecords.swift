@@ -250,13 +250,21 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// one: a window found by its description alone has none.
     var passageID: Int64?
     /// The ranking model's probability that the text of the entry that led to the result
-    /// answers the query, when the model judged it. It does not change what is shown.
+    /// answers the query, when the model judged it.
     var answerProbability: Float?
     /// The results that would look the same as this one and stand behind it: other moments
     /// of the same visit, best first. Search shows one result for them all.
     var others: [SearchResult] = []
 
     var id: Int64 { frame.id }
+
+    /// Whether a model judged the moment shown to answer the query, each at its own decision
+    /// point: the reranking model its text (`RerankedOrder.decisionProbability`), or the
+    /// picture model its picture (`Library.surePictureProbability`). It says something only
+    /// of a list that the second stage ordered (`RerankedOrder`): before it no text is judged.
+    var isJudgedClose: Bool {
+        (answerProbability ?? 0) > RerankedOrder.decisionProbability || (picture?.probability ?? 0) >= Library.surePictureProbability
+    }
 
     /// Where the frame shows the picture that led to the result, in the terms of `matches`.
     var pictureBox: CGRect? { isFoundByPicture ? picture?.box : nil }

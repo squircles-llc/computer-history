@@ -6,7 +6,7 @@ import QuartzCore
 ///
 /// The panel is compact while the query is empty and grows when there are results. It can
 /// be dragged; `anchor` is the point at the middle of its top edge, in the superview.
-final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
+final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
     var onSelectResult: ((SearchResult) -> Void)?
     /// Called when the user presses the collapse button: the panel should shrink to its pill.
     var onCollapse: (() -> Void)?
@@ -26,7 +26,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// height is measured from the rows (see `compactHeight`).
     private static let compactSize = NSSize(width: 340, height: 92)
     private static let expandedSize = NSSize(width: 900, height: 500)
-    private static let padding: CGFloat = 16
+    static let padding: CGFloat = 16
     private static let rowSpacing: CGFloat = 12
     /// The symbols of the search field's row are drawn at one size and weight, each on a
     /// canvas whose middle is at the height of its optical centre: the row centres its
@@ -81,7 +81,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// an edge, that edge is the panel's own.
     private let resultsTopEdge = NSBox()
     private let resultsBottomEdge = NSBox()
+    /// The results shown, in their order.
     private var results: [SearchResult] = []
+    /// How many of the results, from the first, a model judged to answer the query, once the
+    /// second stage has judged them; `nil` before. The results after them stand under a
+    /// heading (`SearchResultsHeading`), in the grid's second section.
+    private var closeCount: Int?
     /// The query the results shown were found for.
     private var resultsQuery: SearchQuery?
     private var searchTask: Task<Void, Never>?
@@ -190,9 +195,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         layout.itemSize = SearchResultItem.size
         layout.minimumInteritemSpacing = 20
         layout.minimumLineSpacing = 20
-        layout.sectionInset = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
         collectionView.collectionViewLayout = layout
         collectionView.register(SearchResultItem.self, forItemWithIdentifier: SearchResultItem.identifier)
+        collectionView.register(
+            SearchResultsHeading.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader, withIdentifier: SearchResultsHeading.identifier
+        )
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.isSelectable = true
@@ -629,12 +636,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 pictures: { [pictureSearch] limit, scope in try await pictureSearch.matches(for: query.text, in: scope, limit: limit) }
             )
             guard !Task.isCancelled else { return }
-            show(found ?? [], of: query)
+            show(found ?? [], of: query, closeCount: nil)
             // The first stage's order shows at once; the second stage's replaces it once the
-            // reranking model has judged the text, and the next key stops that.
+            // reranking model has judged the text, and the next key stops that. Only then is it
+            // known which results a model judged to answer the query.
             if isRanked, let found, !found.isEmpty, let ranked = try? await reranker.rerank(found, query: query.text, in: library) {
                 guard !Task.isCancelled else { return }
-                show(ranked, of: query)
+                show(ranked, of: query, closeCount: ranked.prefix(while: \.isJudgedClose).count)
             }
             guard !Task.isCancelled else { return }
             setSearching(false)
@@ -659,32 +667,55 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Shows results in place of those shown. Results of another query replace the list.
     /// Results of the query already shown, from a later pass or a search run again, move the
     /// results that stay to their new places in one animation, so that a change of order is
-    /// seen as one rather than as a jump.
-    private func show(_ newResults: [SearchResult], of query: SearchQuery) {
+    /// seen as one rather than as a jump; the heading comes and goes in the same animation.
+    /// - Parameter closeCount: How many of the results, from the first, a model judged to
+    ///   answer the query, once the second stage has judged them; `nil` before.
+    func show(_ newResults: [SearchResult], of query: SearchQuery, closeCount newCloseCount: Int?) {
         let oldResults = results
+        let oldSplit = split
         let isSameQuery = resultsQuery == query && !oldResults.isEmpty && !newResults.isEmpty
         resultsQuery = query
         scrollView.isHidden = newResults.isEmpty
         for edge in [resultsTopEdge, resultsBottomEdge] { edge.isHidden = newResults.isEmpty }
         guard isSameQuery, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             results = newResults
+            closeCount = newCloseCount
             updateFrame(animated: true)
             collectionView.reloadData()
             return
         }
         let changes = Self.changes(from: oldResults.map(\.id), to: newResults.map(\.id))
+        let newSplit = newCloseCount.map { min($0, newResults.count) } ?? newResults.count
         animate(duration: 0.3) {
             // The list the view counts from is the old one until the changes are made, so
             // the new one takes its place inside them.
             collectionView.animator().performBatchUpdates {
                 self.results = newResults
-                self.collectionView.deleteItems(at: Set(changes.deleted.map { IndexPath(item: $0, section: 0) }))
-                self.collectionView.insertItems(at: Set(changes.inserted.map { IndexPath(item: $0, section: 0) }))
+                self.closeCount = newCloseCount
+                self.collectionView.deleteItems(at: Set(changes.deleted.map { Self.indexPath(ofPlace: $0, split: oldSplit) }))
+                self.collectionView.insertItems(at: Set(changes.inserted.map { Self.indexPath(ofPlace: $0, split: newSplit) }))
                 for move in changes.moved {
-                    self.collectionView.moveItem(at: IndexPath(item: move.from, section: 0), to: IndexPath(item: move.to, section: 0))
+                    self.collectionView.moveItem(
+                        at: Self.indexPath(ofPlace: move.from, split: oldSplit), to: Self.indexPath(ofPlace: move.to, split: newSplit)
+                    )
                 }
             }
         }
+    }
+
+    /// The place in `results` where the results under the heading begin: the end of the list
+    /// while no heading is shown.
+    private var split: Int { closeCount.map { min($0, results.count) } ?? results.count }
+
+    /// Where the grid shows the result at `place` of the list: the results judged close, or
+    /// every result before the second stage, in the first section; the rest in the second.
+    nonisolated static func indexPath(ofPlace place: Int, split: Int) -> IndexPath {
+        place < split ? IndexPath(item: place, section: 0) : IndexPath(item: place - split, section: 1)
+    }
+
+    /// The place in `results` of the result the grid shows at `indexPath`.
+    private func place(of indexPath: IndexPath) -> Int {
+        indexPath.section == 0 ? indexPath.item : split + indexPath.item
     }
 
     /// How one list of results becomes another: the places of the old list that go, the
@@ -768,19 +799,42 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     // MARK: Results
 
+    // The grid has two sections: the results judged close, or every result before the second
+    // stage, and the results under the heading. A section with no results takes no room.
+
+    func numberOfSections(in collectionView: NSCollectionView) -> Int { 2 }
+
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
-        results.count
+        section == 0 ? split : results.count - split
     }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
-        item.configure(with: results[indexPath.item], imageProvider: imageProvider)
+        item.configure(with: results[place(of: indexPath)], imageProvider: imageProvider)
         return item
+    }
+
+    func collectionView(
+        _ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath
+    ) -> NSView {
+        collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: SearchResultsHeading.identifier, for: indexPath)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout: NSCollectionViewLayout, referenceSizeForHeaderInSection section: Int) -> NSSize {
+        section == 1 && closeCount != nil && split < results.count ? NSSize(width: collectionView.bounds.width, height: SearchResultsHeading.height) : .zero
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout: NSCollectionViewLayout, insetForSectionAt section: Int) -> NSEdgeInsets {
+        guard self.collectionView(collectionView, numberOfItemsInSection: section) > 0 else { return NSEdgeInsetsZero }
+        // Under the heading, the results begin closer to it than a result to the row above,
+        // so the heading reads as theirs.
+        let top = section == 1 && closeCount != nil ? Self.padding / 2 : Self.padding
+        return NSEdgeInsets(top: top, left: Self.padding, bottom: Self.padding, right: Self.padding)
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         guard let indexPath = indexPaths.first else { return }
         collectionView.deselectItems(at: indexPaths)
-        onSelectResult?(results[indexPath.item])
+        onSelectResult?(results[place(of: indexPath)])
     }
 }

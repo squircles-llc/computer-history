@@ -16,9 +16,15 @@ import Foundation
 /// answers best (`Library.collapsing`), as a search engine collapses a group to its best
 /// hit. The moments not judged follow those judged, in the first stage's order.
 ///
+/// The visits whose moment shown a model judged to answer the query, each model at its own
+/// decision point (`SearchResult.isJudgedClose`), come first, each group in that order.
+///
 /// The model's judgment orders the results and never removes one. Each moment judged keeps
 /// its probability (`SearchResult.answerProbability`).
 nonisolated enum RerankedOrder {
+    /// The probability above which the reranking model answers "yes": its publisher's own
+    /// decision point between a text that answers the query and one that does not.
+    static let decisionProbability: Float = 0.5
     /// How many of the first stage's visits are judged.
     static let visitDepth = 20
     /// The most entries judged for one search, the first visits' own first.
@@ -41,7 +47,8 @@ nonisolated enum RerankedOrder {
         return chosen
     }
 
-    /// The results in their final order, each moment judged with its probability.
+    /// The results in their final order, each moment judged with its probability: those
+    /// judged close first (`SearchResult.isJudgedClose`), then the rest.
     /// - Parameter probabilities: The reranking model's probability for each entry judged.
     static func order(_ results: [SearchResult], probabilities: [Int64: Float]) -> [SearchResult] {
         let judging = { (moment: SearchResult) -> SearchResult in
@@ -77,6 +84,6 @@ nonisolated enum RerankedOrder {
             }
         }
         while let visit = textVisits.next() { ordered.append(visit) }
-        return ordered
+        return ordered.filter(\.isJudgedClose) + ordered.filter { !$0.isJudgedClose }
     }
 }

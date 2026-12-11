@@ -460,6 +460,128 @@ import Testing
         #expect(collectionView.numberOfItems(inSection: 0) == 3)
     }
 
+    /// A library with seven moments that hold "budget", and a panel on it.
+    private func makePanelWithBudgets() async throws -> (SearchPanelView, NSWindow, Library) {
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        for id in Int64(1)...7 {
+            let date = start.addingTimeInterval(Double(id) * 600)
+            try await library.insert(frontWindow(
+                id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            let content = FrameContent(lines: [FrameContent.Line(text: "budget \(id)", box: CGRect(x: 0.1, y: 0.1, width: 0.03 * Double(id), height: 0.02))])
+            try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
+        }
+        let (panel, window) = try await makePanel(library: library, pictureEncoder: nil)
+        return (panel, window, library)
+    }
+
+    /// Once the second stage has judged the results, those no model judged to answer the
+    /// query stand under a heading; before it there is none. With none judged close the list
+    /// starts with the heading; with all judged close there is none. VoiceOver reads it as a
+    /// heading, and it is not a result to choose.
+    @Test func theResultsNotJudgedCloseStandUnderAHeading() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let collectionView = try #require(panel.descendants(ofType: NSCollectionView.self).first)
+        let header = NSCollectionView.elementKindSectionHeader
+        func headingFrame() -> NSRect? {
+            collectionView.layoutAttributesForSupplementaryElement(ofKind: header, at: IndexPath(item: 0, section: 1))?.frame
+        }
+        // The heading as the grid is given it and placed: the results lie outside the compact
+        // panel's visible part, so the grid makes no views for them on its own.
+        func heading() -> SearchResultsHeading? {
+            let view = panel.collectionView(collectionView, viewForSupplementaryElementOfKind: header, at: IndexPath(item: 0, section: 1))
+            let attributes = collectionView.layoutAttributesForSupplementaryElement(ofKind: header, at: IndexPath(item: 0, section: 1))
+            attributes.map { (view as? SearchResultsHeading)?.apply($0) }
+            return view as? SearchResultsHeading
+        }
+        func itemFrames(inSection section: Int) -> [NSRect] {
+            (0..<collectionView.numberOfItems(inSection: section)).compactMap {
+                collectionView.layoutAttributesForItem(at: IndexPath(item: $0, section: section))?.frame
+            }
+        }
+        func show(_ results: [SearchResult], closeCount: Int?) {
+            panel.show(results, of: SearchQuery(text: "budget"), closeCount: closeCount)
+            window.contentView?.layoutSubtreeIfNeeded()
+            collectionView.layoutSubtreeIfNeeded()
+        }
+        panel.showAtRest()
+        let found = try await library.search(SearchQuery(text: "budget"))
+        #expect(found.count == 7)
+
+        // The first stage's list: one group, no heading.
+        show(found, closeCount: nil)
+        #expect(collectionView.numberOfItems(inSection: 0) == 7 && collectionView.numberOfItems(inSection: 1) == 0)
+        #expect(headingFrame().map { $0.height == 0 } ?? true)
+
+        // The second stage's: three judged close, the rest under the heading.
+        let ranked = Array(found.reversed())
+        show(ranked, closeCount: 3)
+        #expect(collectionView.numberOfItems(inSection: 0) == 3 && collectionView.numberOfItems(inSection: 1) == 4)
+        let between = try #require(headingFrame())
+        // The collection view is flipped: what is lower on screen has a greater y.
+        #expect(between.height == SearchResultsHeading.height)
+        #expect(between.minY >= itemFrames(inSection: 0).map(\.maxY).max()! && between.maxY <= itemFrames(inSection: 1).map(\.minY).min()!)
+        let shown = try #require(heading())
+        #expect(shown.accessibilityRole() == .headingRole && shown.accessibilityLabel() == "Other Results" && shown.isAccessibilityElement())
+        #expect(!(try #require(shown.descendants(ofType: NSBox.self).first)).isHidden)
+        // The heading is no result: neither a click nor the keyboard can choose it.
+        #expect(collectionView.indexPathForItem(at: NSPoint(x: between.midX, y: between.midY)) == nil)
+
+        // None judged close: the list starts with the heading, with no line above it.
+        show(ranked, closeCount: 0)
+        #expect(collectionView.numberOfItems(inSection: 0) == 0 && collectionView.numberOfItems(inSection: 1) == 7)
+        let first = try #require(headingFrame())
+        #expect(first.minY == 0 && first.maxY <= itemFrames(inSection: 1).map(\.minY).min()!)
+        #expect(try #require(heading()?.descendants(ofType: NSBox.self).first).isHidden)
+
+        // All judged close: there is nothing to head.
+        show(ranked, closeCount: 7)
+        #expect(collectionView.numberOfItems(inSection: 1) == 0 && headingFrame().map { $0.height == 0 } ?? true)
+    }
+
+    /// The heading comes in with the second stage's order, in the one animation that moves
+    /// the results. Images of the panel with it go to the preview folder when one is given.
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theHeadingComesInWithTheNewOrder() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        let collectionView = try #require(panel.descendants(ofType: NSCollectionView.self).first)
+        panel.showAtRest()
+        field.stringValue = "budget"
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        await panel.settled()
+        let ranked = Array(try await library.search(SearchQuery(text: "budget")).reversed())
+        for (closeCount, name) in [(3, "search-results-heading"), (0, "search-results-heading-first")] {
+            panel.show(ranked, of: panel.query, closeCount: closeCount)
+            await panel.settled()
+            window.contentView?.layoutSubtreeIfNeeded()
+            // The grid makes its views on a later turn of the run loop.
+            let expected = try #require(collectionView.layoutAttributesForSupplementaryElement(
+                ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1)
+            )).frame
+            func shownHeading() -> SearchResultsHeading? {
+                collectionView.descendants(ofType: SearchResultsHeading.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.frame == expected }
+            }
+            for _ in 0..<50 where shownHeading() == nil {
+                try await Task.sleep(for: .milliseconds(20))
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            let heading = try #require(shownHeading())
+            #expect(heading.alphaValue == 1 && heading.frame.height == SearchResultsHeading.height)
+            #expect(collectionView.numberOfItems(inSection: 0) == closeCount)
+            #expect(heading.descendants(ofType: NSBox.self).first?.isHidden == (closeCount == 0))
+            for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                try PreviewImage.write(panel, appearance: appearance, name: "\(name)-\(appearanceName)")
+            }
+        }
+    }
+
     /// How one list of results becomes another: what goes, what comes, and where each of the
     /// rest moves, named even when its place number stays.
     @Test func theChangesBetweenTwoListsNameEveryResultThatStays() {

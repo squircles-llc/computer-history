@@ -84,6 +84,26 @@ struct RerankerTests {
         #expect(ordered.map(\.answerProbability) == [0.1, 0.004, nil])
     }
 
+    @Test func theResultsJudgedCloseComeFirst() {
+        // Visit A keeps its place for the picture among its moments, but the moment it shows
+        // was judged not to answer; B and C were judged by their text, D by its picture alone.
+        var led = result(300, title: "D", entry: nil, picture: 0.7)
+        led.isFoundByPicture = true
+        let results = [
+            result(1, title: "A", entry: 10, others: [result(2, title: "A", entry: nil, picture: 0.9)]),
+            result(100, title: "B", entry: 20), led, result(200, title: "C", entry: 30), result(400, title: "E", entry: nil),
+        ]
+        let ordered = RerankedOrder.order(results, probabilities: [10: 0.1, 20: 0.3, 30: 0.8])
+        #expect(ordered.map(\.frame.id) == [200, 300, 1, 100, 400])
+        #expect(ordered.map(\.isJudgedClose) == [true, true, false, false, false])
+        // The model's own decision point: a "yes" more likely than a "no".
+        var even = result(500, title: "F", entry: 50)
+        even.answerProbability = RerankedOrder.decisionProbability
+        #expect(!even.isJudgedClose)
+        even.answerProbability = 0.51
+        #expect(even.isJudgedClose)
+    }
+
     /// Reads the real tokenizer when `TEST_RUNNER_RERANKER_MODEL_DIRECTORY` names the folder
     /// of an installed model.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RERANKER_MODEL_DIRECTORY"] != nil))

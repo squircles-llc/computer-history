@@ -77,7 +77,9 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
-            Give words, apps, a period, or any of these together. Results come best first.
+            Give words, apps, a period, or any of these together. Results come best first. \
+            While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
+            Those judged so come first; there may be none.
             """,
             "inputSchema": [
                 "type": "object",
@@ -232,8 +234,10 @@ nonisolated struct AgentTools: Sendable {
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
         var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
+        var isJudged = false
         if !query.terms.isEmpty, !query.isStarredOnly, let ranked = try await reranker?.rerank(found, query: text, in: library) {
             found = ranked
+            isJudged = true
         }
         var kept: [SearchResult] = []
         for result in found where kept.count < limit {
@@ -255,6 +259,7 @@ nonisolated struct AgentTools: Sendable {
                 item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
             }
             if result.pictureBox != nil { item["foundBy"] = "picture" }
+            if isJudged { item["judgedClose"] = .bool(result.isJudgedClose) }
             return .object(item)
         })]
     }
