@@ -75,10 +75,8 @@ import Testing
         #expect(records.count == 120 && records.allSatisfy { $0.listing == nil })
         #expect(server.requests.count == 3)
         // Each later request waits for its turn, `interval` after the one before; the first
-        // waits for none. The test's pauses take no time, so the turns add up.
-        let durations = pauses.durations.withLock { $0 }
-        #expect(durations.count == 2)
-        #expect(zip(durations, [AppStoreLookup.interval, AppStoreLookup.interval * 2]).allSatisfy { $0 > $1 - .seconds(0.5) && $0 <= $1 })
+        // waits for none. The test's clock stands still, so the turns add up.
+        #expect(pauses.durations.withLock { $0 } == [AppStoreLookup.interval, AppStoreLookup.interval * 2])
     }
 
     /// An app the lookup could not be asked about is not asked about again for an hour.

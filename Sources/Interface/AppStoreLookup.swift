@@ -56,7 +56,7 @@ actor AppStoreLookup {
     private let library: Library
     private let service: Service
     /// When the latest request was made, or is to be made.
-    private var latestRequest: ContinuousClock.Instant?
+    private var latestRequest: Date?
     /// The apps being asked about now, in lower case.
     private var asking: Set<String> = []
     /// When each app that could not be asked about was last tried, in lower case.
@@ -138,11 +138,11 @@ actor AppStoreLookup {
 
     /// Waits until `interval` has passed since the latest request, and takes the next turn.
     private func waitForTurn() async throws {
-        let clock = ContinuousClock()
-        let turn = latestRequest.map { max($0 + Self.interval, clock.now) } ?? clock.now
+        let now = service.now()
+        let turn = latestRequest.map { max($0.addingTimeInterval(Self.interval / .seconds(1)), now) } ?? now
         latestRequest = turn
-        let wait = clock.now.duration(to: turn)
-        if wait > .zero { try await service.pause(wait) }
+        let wait = turn.timeIntervalSince(now)
+        if wait > 0 { try await service.pause(.seconds(wait)) }
     }
 
     /// How long a response stays fresh, in seconds (RFC 9111, 4.2.1 and 4.2.3): its

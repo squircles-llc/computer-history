@@ -24,6 +24,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// What the field offers as tokens while a query is typed, read from the library each time
     /// the field gets the keyboard.
     private var catalog = SearchSuggestions()
+    /// The people of `catalog`, by each of their handles.
+    private var peopleByHandle: [PersonHandle: Person] = [:]
     /// The icons the library holds of the sites in `catalog`, by host.
     private var siteIcons: [String: NSImage] = [:]
     var anchor = CGPoint.zero { didSet { updateFrame() } }
@@ -565,6 +567,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         let sites = (try? await library.sites()) ?? []
         let people = (try? await people.people()) ?? []
         catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host), people: people)
+        peopleByHandle = Dictionary(people.flatMap { person in person.personHandles.map { ($0, person) } }) { first, _ in first }
         siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
     }
 
@@ -597,8 +600,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     private func appName(_ bundleID: String) -> String { AppCatalog.shared.name(for: bundleID) }
 
+    /// The one person a message or call was with; `nil` with several or none known.
+    private func person(in interaction: InteractionRecord) -> Person? {
+        let people = Set(interaction.value.counterpartHandles.compactMap { peopleByHandle[$0] })
+        return people.count == 1 ? people.first : nil
+    }
+
     /// The picture of a token and of its suggestion: the app's icon, the site's icon, a
-    /// calendar for days, or for a person the picture of their card, else the icon of the
+    /// calendar for days, or a person as Contacts draws one (`PersonAvatar`), badged with the
     /// app of the latest interaction with them.
     private func image(for token: SearchToken) -> NSImage? {
         let image: NSImage? = switch token {
@@ -606,13 +615,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         case .site(let host): siteIcons[host] ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         case .period: NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
         case .person(let person):
-            if let picture = person.card?.picture.flatMap(NSImage.init(data:)) {
-                Self.circle(picture)
-            } else if let bundleID = person.handles[0].bundleID {
-                AppCatalog.shared.icon(for: bundleID)
-            } else {
-                NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
-            }
+            PersonAvatar.image(
+                picture: person.card?.picture, name: person.name,
+                badge: person.handles[0].bundleID.map { AppCatalog.shared.icon(for: $0) }, side: Self.tokenImageSize.width
+            )
         }
         guard let image, !image.isTemplate else { return image }
         // A picture is drawn at the size of the text, as a symbol is.
@@ -624,17 +630,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let tokenImageSize = NSSize(width: 16, height: 16)
 
     /// A contact's picture in a circle, as Contacts and Messages show a person.
-    private static func circle(_ picture: NSImage) -> NSImage {
-        NSImage(size: tokenImageSize, flipped: false) { rect in
-            NSBezierPath(ovalIn: rect).addClip()
-            // The picture fills the circle, cut to a square about its middle.
-            let side = min(picture.size.width, picture.size.height)
-            let source = NSRect(x: (picture.size.width - side) / 2, y: (picture.size.height - side) / 2, width: side, height: side)
-            picture.draw(in: rect, from: source, operation: .sourceOver, fraction: 1)
-            return true
-        }
-    }
-
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onCancel?()
@@ -926,7 +921,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
-        item.configure(with: results[place(of: indexPath)], imageProvider: imageProvider)
+        let result = results[place(of: indexPath)]
+        item.configure(with: result, person: result.interaction.flatMap(person(in:)), imageProvider: imageProvider)
         return item
     }
 

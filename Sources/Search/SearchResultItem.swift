@@ -32,9 +32,20 @@ final class SearchResultItem: NSCollectionViewItem {
         for subview in [thumbnailView, iconView, nameLabel, dateLabel] { view.addSubview(subview) }
     }
 
-    func configure(with result: SearchResult, imageProvider: FrameImageProvider) {
-        let bundleID = result.interaction?.value.bundleID ?? result.frame?.bundleID
-        iconView.image = bundleID.map { AppCatalog.shared.icon(for: $0) }
+    /// - Parameter person: The person a message or call was with, when it was with one the
+    ///   user's interactions know.
+    func configure(with result: SearchResult, person: Person?, imageProvider: FrameImageProvider) {
+        if let interaction = result.interaction?.value {
+            // A message or call stands for the person it was with, badged with its app; with
+            // several people, for none in particular.
+            let people = interaction.counterparts
+            iconView.image = PersonAvatar.image(
+                picture: person?.card?.picture, name: person?.name ?? (people.count == 1 ? people[0].name : nil),
+                badge: interaction.bundleID.map { AppCatalog.shared.icon(for: $0) }, side: iconView.frame.width
+            )
+        } else {
+            iconView.image = result.frame.map { AppCatalog.shared.icon(for: $0.bundleID) }
+        }
         nameLabel.stringValue = result.interaction?.value.title ?? result.frame?.appName ?? ""
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         thumbnailTask?.cancel()

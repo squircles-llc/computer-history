@@ -208,20 +208,52 @@ nonisolated struct InteractionValue: Sendable, Codable, Equatable {
 }
 
 nonisolated extension InteractionValue {
-    /// Who and what, never more: the store holds no text of a message.
-    var title: String {
-        func people(_ roles: [String], handles: [String]) -> String? {
-            var names = entities.filter { roles.contains($0.role) }.compactMap { $0.name ?? $0.identifier }
-            if names.isEmpty { names = entities.filter { handles.contains($0.role) }.compactMap { $0.name ?? $0.identifier } }
-            return names.isEmpty ? nil : names.formatted(.list(type: .and))
+    /// The people the interaction was with, as the title names them: the sender of a message
+    /// received, the recipients of one sent, the other side of a call; their handles where
+    /// the system gave no person. Empty for anything else.
+    var counterparts: [Entity] {
+        func people(_ roles: [String], handles: [String]) -> [Entity] {
+            let people = entities.filter { roles.contains($0.role) && ($0.name ?? $0.identifier) != nil }
+            return people.isEmpty ? entities.filter { handles.contains($0.role) && ($0.name ?? $0.identifier) != nil } : people
         }
         switch type {
         case "INSendMessageIntent":
-            if direction == "received", let sender = people(["sender"], handles: ["senderHandle"]) { return "Message from \(sender)" }
-            if direction == "sent", let recipients = people(["recipients"], handles: ["recipientHandles"]) { return "Message to \(recipients)" }
+            if direction == "received" { return people(["sender"], handles: ["senderHandle"]) }
+            if direction == "sent" { return people(["recipients"], handles: ["recipientHandles"]) }
+            return []
+        case "INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent":
+            return people(["contacts", "recipients"], handles: ["contactHandles", "recipientHandles"])
+        default:
+            return []
+        }
+    }
+
+    /// The handles of the people the interaction was with, as the library keeps them
+    /// (`interactionHandle`): a phone number or address in any app, any other in its app.
+    var counterpartHandles: [PersonHandle] {
+        let roles: [String] = switch (type, direction) {
+        case ("INSendMessageIntent", "received"): ["senderHandle"]
+        case ("INSendMessageIntent", "sent"): ["recipientHandles"]
+        case ("INStartCallIntent", _), ("INStartAudioCallIntent", _), ("INStartVideoCallIntent", _): ["contactHandles", "recipientHandles"]
+        default: []
+        }
+        return entities.compactMap { entity in
+            guard roles.contains(entity.role), entity.type == "PersonHandle", let identifier = entity.identifier else { return nil }
+            let isAnywhere = entity.handleType == "phone" || entity.handleType == "email"
+            return PersonHandle(identifier: identifier, app: isAnywhere ? nil : bundleID?.lowercased())
+        }
+    }
+
+    /// Who and what, never more: the store holds no text of a message.
+    var title: String {
+        let names = counterparts.compactMap { $0.name ?? $0.identifier }
+        let who = names.isEmpty ? nil : names.formatted(.list(type: .and))
+        switch type {
+        case "INSendMessageIntent":
+            if direction == "received", let who { return "Message from \(who)" }
+            if direction == "sent", let who { return "Message to \(who)" }
             return "Message"
         case "INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent":
-            let who = people(["contacts", "recipients"], handles: ["contactHandles", "recipientHandles"])
             let word = direction == "received" ? "Call from" : direction == "sent" ? "Call to" : "Call with"
             return who.map { "\(word) \($0)" } ?? "Call"
         case "INPlayMediaIntent":
@@ -233,7 +265,6 @@ nonisolated extension InteractionValue {
     }
 
     /// The title with the app the system named.
-    /// The title and the app it was in.
     /// - Parameter appName: The name of an app by its bundle identifier.
     func summary(appName: (String) -> String) -> String { title + (bundleID.map { " in \(appName($0))" } ?? "") }
 
