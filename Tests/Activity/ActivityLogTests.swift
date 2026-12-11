@@ -73,7 +73,7 @@ import Testing
         #expect(spans.allSatisfy { $0.endDate != nil })
         // The first span began by asking and ended on an announcement: it is as exact as
         // its coarser end. The second began on the announcement.
-        #expect(spans.map(\.resolution) == [ActivityRecorder.pollingInterval, 0])
+        #expect(spans.map(\.resolution) == [ActivityRecorder.defaultPollingInterval, 0])
     }
 
     @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
@@ -153,7 +153,11 @@ import Testing
         let other = Source()
         other.readings = [StateReading(kind: "test", value: Value(name: "AC"))]
         let displays = Displays()
-        let recorder = ActivityRecorder(library: library, sources: [screen, other], device: device) { displays.areAsleep }
+        // No read comes between the displays waking and the announcement of it but the
+        // test's own: a poll there would find the wake by asking.
+        let recorder = ActivityRecorder(
+            library: library, sources: [screen, other], device: device, pollingInterval: 3600
+        ) { displays.areAsleep }
 
         recorder.start()
         await recorder.drain()
