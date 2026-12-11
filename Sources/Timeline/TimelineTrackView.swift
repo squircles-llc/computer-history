@@ -7,6 +7,9 @@ import AppKit
 ///
 /// The view is as large as the visible area and shows whatever lies at the scroll position
 /// of the timeline's scroll view: `x = leadingInset + offset × pointsPerSecond − scrollX` (less `displayShift` during a glide).
+/// The moment shown is the one at the scroll position, in the middle of the view; while the
+/// drawing glides after a jump it is already the moment arrived at, and its tick, drawn tall,
+/// glides in with everything else.
 /// The scrolled content itself is an empty view of the timeline's full length, which can
 /// be weeks at many points per second, far more than a view can hold as a drawing.
 ///
@@ -16,21 +19,26 @@ import AppKit
 /// any part of a point, as one translation of the content's layers. AppKit is not told of
 /// it, because it lays out every glass view again when one of their ancestors moves in the
 /// window. Nothing is drawn or laid out again until the view comes to the stretch's end,
-/// or the scale, the zoom or the recordings change. Only what depends on where the middle
-/// is follows the position: the tall tick and the ticks settling behind it, a small
-/// picture of their own made again when the middle comes to another tick, and the icon of
-/// a bar that reaches beyond the view, which stays at the view's edge.
+/// or the scale, the zoom or the recordings change. A glide's whole way is laid out before it
+/// starts, so that it is one translation from its first frame to its last. Only what depends
+/// on the moment shown follows the scroll position: the tall tick and the ticks settling
+/// behind it, a small picture of their own made again when the moment comes to another tick;
+/// and the icon of a bar that reaches beyond the view stays at the view's edge.
 final class TimelineTrackView: NSView {
     var layout = TimelineLayout() { didSet { invalidateContent() } }
     var pointsPerSecond: CGFloat = 8 { didSet { invalidateContent() } }
     /// Empty space before the first and after the last moment, so that either end can be
     /// scrolled under the playhead in the middle of the visible area.
     var leadingInset: CGFloat = 0 { didSet { invalidateContent() } }
-    /// How far the timeline is scrolled, in points.
-    var scrollX: CGFloat = 0 { didSet { placeContent() } }
-    /// How far what is shown lags behind the scroll position while the timeline glides
-    /// across a pause: what is shown is what lies at `scrollX + displayShift`.
-    var displayShift: CGFloat = 0 { didSet { placeContent() } }
+    /// How far the timeline is scrolled, in points. The moment shown is the one there.
+    private(set) var scrollX: CGFloat = 0
+    /// How far what is drawn lags behind the scroll position while the drawing glides after
+    /// a jump: what is drawn is what lies at `scrollX + displayShift`.
+    private(set) var displayShift: CGFloat = 0
+    /// The farthest a glide travels, in view widths. A jump from farther glides only this
+    /// last part of the way: all of a glide's way is laid out before it starts, and a way
+    /// longer than a view passes by too fast to be followed anyway.
+    static let longestGlide: CGFloat = 1
     /// The width of the whole timeline with the insets at both ends.
     var contentWidth: CGFloat { leadingInset * 2 + CGFloat(layout.duration) * pointsPerSecond }
     /// Called while the user drags the timeline, with the scroll position to move to.
@@ -168,6 +176,39 @@ final class TimelineTrackView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// How the scroll position comes to a new place.
+    enum Move {
+        /// Through everything on the way: the ticks it passes leave their trail.
+        case continuous
+        /// At once: nothing on the way is passed, and no tick is raised for it.
+        case jump
+        /// At once, as `jump`, while the drawing stays where it is, or at most
+        /// `longestGlide` from the new place, and glides there as `displayShift` is brought to zero.
+        case jumpLeavingDrawing
+    }
+
+    /// Scrolls the timeline to a position, in points.
+    func scroll(to x: CGFloat, _ move: Move) {
+        switch move {
+        case .continuous:
+            break
+        case .jump:
+            endWake()
+        case .jumpLeavingDrawing:
+            endWake()
+            let reach = bounds.width * Self.longestGlide
+            displayShift = min(max(scrollX + displayShift - x, -reach), reach)
+        }
+        scrollX = x
+        placeContent()
+    }
+
+    /// Moves the drawing to `shift` behind the scroll position, for a glide.
+    func setDisplayShift(_ shift: CGFloat) {
+        displayShift = shift
+        placeContent()
+    }
+
     func x(for offset: TimeInterval) -> CGFloat {
         leadingInset + CGFloat(offset) * pointsPerSecond - scrollX - displayShift
     }
@@ -176,8 +217,9 @@ final class TimelineTrackView: NSView {
         TimeInterval((x + scrollX + displayShift - leadingInset) / pointsPerSecond)
     }
 
-    /// The moment shown: the one in the middle, at `leadingInset`.
-    private var middle: Date { layout.date(at: offset(atX: leadingInset)) }
+    /// The moment shown: the one at the scroll position. While the drawing glides, it lies
+    /// where the drawing is heading, not in the middle of the drawing.
+    private var middle: Date { layout.date(at: TimeInterval(scrollX / pointsPerSecond)) }
 
     /// Where an offset lies in the content.
     private func contentX(for offset: TimeInterval) -> CGFloat {
@@ -217,10 +259,16 @@ final class TimelineTrackView: NSView {
     /// Where the left edge of the view lies in the content.
     private var visibleMinX: CGFloat { scrollX + displayShift - contentOrigin }
 
-    /// Moves the content to where the timeline is scrolled. When the view has come to the
-    /// content's end, the content is laid out again around the new position.
+    /// Whether the content holds all that the view shows at a scroll position.
+    private func contentCovers(scrollX x: CGFloat) -> Bool {
+        x - contentOrigin >= 0 && x - contentOrigin + bounds.width <= content.frame.width
+    }
+
+    /// Moves the content to where the timeline is drawn. When the view has come to the
+    /// content's end, or the drawing is to glide to a place the content does not hold, the
+    /// content is laid out again.
     private func placeContent() {
-        guard isContentValid, visibleMinX >= 0, visibleMinX + bounds.width <= content.frame.width else { return invalidateContent() }
+        guard isContentValid, contentCovers(scrollX: scrollX + displayShift), contentCovers(scrollX: scrollX) else { return invalidateContent() }
         // Only the layers move. The content's views stay where they were laid out.
         content.layer?.sublayerTransform = CATransform3DMakeTranslation(contentMargin - visibleMinX, 0, 0)
         placeIcons()
@@ -234,15 +282,18 @@ final class TimelineTrackView: NSView {
         layoutContent()
     }
 
-    /// Lays the content out around the scroll position.
+    /// Lays the content out around the scroll position, and, while the drawing glides, around
+    /// all of its way there.
     func layoutContent() {
         isContentValid = true
         // A quarter of the view on either side: far enough that the timeline scrolls a
         // while before the next layout, near enough that little is laid out unseen.
         contentMargin = (bounds.width / 4).rounded(.up)
-        contentOrigin = scrollX + displayShift - contentMargin
-        content.frame = NSRect(x: -contentMargin, y: 0, width: bounds.width + 2 * contentMargin, height: bounds.height)
-        content.layer?.sublayerTransform = CATransform3DIdentity
+        let way = (min(scrollX, scrollX + displayShift))...(max(scrollX, scrollX + displayShift))
+        contentOrigin = way.lowerBound - contentMargin
+        let width = (way.upperBound - way.lowerBound + bounds.width + 2 * contentMargin).rounded(.up)
+        content.frame = NSRect(x: -contentMargin, y: 0, width: width, height: bounds.height)
+        content.layer?.sublayerTransform = CATransform3DMakeTranslation(contentMargin - visibleMinX, 0, 0)
         for subview in [scaleView, barContainer, iconHolder] { subview.frame = content.bounds }
         scaleView.needsDisplay = true
         layoutBars()
@@ -420,9 +471,9 @@ final class TimelineTrackView: NSView {
         }
     }
 
-    /// Has the raised ticks drawn for where the middle is now. Only the ticks around the
-    /// middle and along the path it has just come can be raised; their view covers those,
-    /// and stays with the content until it is drawn again.
+    /// Has the raised ticks drawn for the moment shown now. Only the ticks around it and
+    /// along the path it has just come can be raised; their view covers those, and stays
+    /// with the content until it is drawn again.
     private func showRaisedTicks() {
         let middle = middle
         let scale = scale
@@ -433,7 +484,9 @@ final class TimelineTrackView: NSView {
             return raisedView.frame = .zero
         }
         let path = wake.reach(at: CACurrentMediaTime()) ?? middle...middle
-        let visible = layout.date(at: offset(atX: 0))...layout.date(at: offset(atX: bounds.width))
+        // What is drawn, and where a glide brings the drawing: the moment shown lies there.
+        let shownMinX = min(scrollX, scrollX + displayShift), shownMaxX = max(scrollX, scrollX + displayShift) + bounds.width
+        let visible = layout.date(at: TimeInterval((shownMinX - leadingInset) / pointsPerSecond))...layout.date(at: TimeInterval((shownMaxX - leadingInset) / pointsPerSecond))
         let from = max(min(path.lowerBound, middle).addingTimeInterval(-step), visible.lowerBound)
         let to = max(min(max(path.upperBound, middle).addingTimeInterval(step), visible.upperBound), from)
         raisedMoments = from...to
@@ -442,16 +495,16 @@ final class TimelineTrackView: NSView {
         raisedView.frame = NSRect(x: minX, y: 0, width: maxX - minX, height: bounds.height)
     }
 
-    /// Tells the wake where the middle is, and has the raised ticks drawn again when the
-    /// middle has come to another tick. The tick it left then settles: for that long a
-    /// display link keeps the raised ticks drawn.
+    /// Tells the wake where the moment shown is, and has the raised ticks drawn again when
+    /// it has come to another tick. The tick it left then settles: for that long a display
+    /// link keeps the raised ticks drawn.
     private func followMiddle() {
         let time = CACurrentMediaTime()
         let middle = middle
-        let leavesWake = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if leavesWake { wake.move(to: middle, at: time) } else { wake.reset() }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { wake.reset() } else { wake.move(to: middle, at: time) }
         guard scale.mark(for: middle) != shownMark else { return }
-        if leavesWake {
+        // After a jump nothing settles: the wake holds only the moment arrived at.
+        if wake.isActive(at: time) {
             settlingEnd = time + TimelineTickWake.duration
             if wakeLink == nil, window != nil {
                 wakeLink = displayLink(target: self, selector: #selector(advanceWake))
@@ -461,12 +514,12 @@ final class TimelineTrackView: NSView {
         showRaisedTicks()
     }
 
-    /// Forgets the playhead's path, so that no tick is raised for what lay between the
-    /// last position and the next. For a change of position that is a jump, however
+    /// Forgets the path of the moment shown, so that no tick is raised for what lay between
+    /// the last position and the next. For a change of position that is a jump, however
     /// short: a scroll is a movement at any speed, and at a speed that crosses the
     /// whole view between two frames the raised ticks behind the playhead are all that
     /// shows it.
-    func endWake() {
+    private func endWake() {
         wake.reset()
         raisedView.needsDisplay = true
     }
@@ -479,11 +532,20 @@ final class TimelineTrackView: NSView {
         }
     }
 
-    /// The ticks that stand taller than their own height, over the scale: the mark, and
-    /// behind it the ticks that have just handed the mark on.
-    private func drawRaisedTicks() {
-        guard let raisedMoments else { return }
-        let time = CACurrentMediaTime()
+    /// A tick that stands taller than its own height.
+    struct RaisedTick: Equatable {
+        let tick: TimelineScale.Tick
+        let width: CGFloat
+        let height: CGFloat
+        let opacity: Double
+        /// Whether it is the mark of the moment shown, rather than settling from having been it.
+        let isMark: Bool
+    }
+
+    /// The ticks that stand taller than their own height at `time`, over the scale: the
+    /// mark, and behind it the ticks that have just handed the mark on.
+    func raisedTicks(at time: TimeInterval) -> [RaisedTick] {
+        guard let raisedMoments else { return [] }
         let scale = scale
         // The moment shown moves continuously and the ticks are discrete, so the tick
         // nearest the middle marks it; frames between two ticks share a tick. A tick
@@ -494,28 +556,7 @@ final class TimelineTrackView: NSView {
         // A tick is the mark while the middle is within half a step of it.
         let reach = (scale.markStep ?? 0) / 2
         let currentHeight = bounds.height - Self.currentTickTopInset
-        let starred = starredTicks
-        let originX = raisedView.frame.minX
-        /// Draws a tick taller and wider than it is in the scale, at an opacity. The tick at
-        /// its own height lies under this drawing, at its own opacity; over it, the color
-        /// is laid on only as far as brings the two to the opacity asked for.
-        func raise(_ tick: TimelineScale.Tick, width: CGFloat, height: CGFloat, opacity: Double) {
-            let x = contentX(for: layout.offset(for: tick.date)) - originX
-            let raised = NSRect(x: x - width / 2, y: 0, width: width, height: height)
-            if starred.contains(tick.date) {
-                NSColor.systemYellow.setFill()
-                return raised.fill()
-            }
-            let own = NSRect(x: x - Self.tickWidth / 2, y: 0, width: Self.tickWidth, height: Self.height(of: tick))
-            let ownOpacity = Self.opacity(of: tick)
-            let around = NSBezierPath(rect: raised)
-            around.appendRect(own)
-            around.windingRule = .evenOdd
-            NSColor.labelColor.withAlphaComponent(opacity).setFill()
-            around.fill()
-            NSColor.labelColor.withAlphaComponent(max(opacity - ownOpacity, 0) / (1 - ownOpacity)).setFill()
-            own.fill()
-        }
+        var raised: [RaisedTick] = []
         for tick in markable where tick != current {
             // A tick that has just handed the mark on starts as tall, wide and bright
             // as the mark and settles from there, so the mark seems to leave a trail
@@ -527,15 +568,43 @@ final class TimelineTrackView: NSView {
             )
             guard strength > 0 else { continue }
             let height = Self.height(of: tick), opacity = Self.opacity(of: tick)
-            raise(
-                tick, width: Self.tickWidth + (Self.currentTickWidth - Self.tickWidth) * CGFloat(strength),
-                height: height + (currentHeight - height) * CGFloat(strength), opacity: opacity + (1 - opacity) * strength
-            )
+            raised.append(RaisedTick(
+                tick: tick, width: Self.tickWidth + (Self.currentTickWidth - Self.tickWidth) * CGFloat(strength),
+                height: height + (currentHeight - height) * CGFloat(strength), opacity: opacity + (1 - opacity) * strength, isMark: false
+            ))
         }
         if let current {
             // It passes behind the glass bars.
             let opacity = NSColor.labelColor.usingColorSpace(.sRGB)?.alphaComponent ?? 1
-            raise(current, width: Self.currentTickWidth, height: currentHeight, opacity: Double(opacity))
+            raised.append(RaisedTick(tick: current, width: Self.currentTickWidth, height: currentHeight, opacity: Double(opacity), isMark: true))
+        }
+        return raised
+    }
+
+    /// Draws each raised tick taller and wider than it is in the scale, at its opacity. The
+    /// tick at its own height lies under this drawing, at its own opacity; over it, the color
+    /// is laid on only as far as brings the two to the opacity asked for.
+    private func drawRaisedTicks() {
+        let starred = starredTicks
+        let originX = raisedView.frame.minX
+        for raised in raisedTicks(at: CACurrentMediaTime()) {
+            let tick = raised.tick
+            let x = contentX(for: layout.offset(for: tick.date)) - originX
+            let rect = NSRect(x: x - raised.width / 2, y: 0, width: raised.width, height: raised.height)
+            if starred.contains(tick.date) {
+                NSColor.systemYellow.setFill()
+                rect.fill()
+                continue
+            }
+            let own = NSRect(x: x - Self.tickWidth / 2, y: 0, width: Self.tickWidth, height: Self.height(of: tick))
+            let ownOpacity = Self.opacity(of: tick)
+            let around = NSBezierPath(rect: rect)
+            around.appendRect(own)
+            around.windingRule = .evenOdd
+            NSColor.labelColor.withAlphaComponent(raised.opacity).setFill()
+            around.fill()
+            NSColor.labelColor.withAlphaComponent(max(raised.opacity - ownOpacity, 0) / (1 - ownOpacity)).setFill()
+            own.fill()
         }
     }
 

@@ -40,10 +40,9 @@ final class TimelineStripView: NSView {
     var playheadOffset: TimeInterval {
         get { TimeInterval(scrollView.contentView.bounds.minX / track.pointsPerSecond) }
         set {
-            let origin = scrollView.contentView.bounds.minX
-            place(at: newValue)
             // Nothing was seen passing on the way there.
-            if abs(scrollView.contentView.bounds.minX - origin) >= 1 { track.endWake() }
+            let distance = CGFloat(newValue) * track.pointsPerSecond - scrollView.contentView.bounds.minX
+            place(at: newValue, as: abs(distance) >= 1 ? .jump : .continuous)
         }
     }
 
@@ -57,9 +56,13 @@ final class TimelineStripView: NSView {
     }
 
     /// Scrolls to an offset without taking it for scrolling by the user.
-    private func place(at offset: TimeInterval) {
+    private func place(at offset: TimeInterval, as move: TimelineTrackView.Move = .continuous) {
         isScrollingProgrammatically = true
-        defer { isScrollingProgrammatically = false }
+        placement = move
+        defer {
+            isScrollingProgrammatically = false
+            placement = .continuous
+        }
         scrollView.contentView.scroll(to: NSPoint(x: CGFloat(offset) * track.pointsPerSecond, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
@@ -103,6 +106,8 @@ final class TimelineStripView: NSView {
     private let extent = ExtentView()
     private let track = TimelineTrackView()
     private var isScrollingProgrammatically = false
+    /// How the track is to take the scroll position that `place(at:as:)` sets.
+    private var placement: TimelineTrackView.Move = .continuous
     private var isDragging = false
     /// Whether the scroll view is in a live scroll: between its two notifications.
     private var isLiveScrolling = false
@@ -110,11 +115,9 @@ final class TimelineStripView: NSView {
     private var isHoldingTrack = false
     /// Whether the scroll under way is a step made with a key.
     private var isStepping = false
-    /// The glide across a pause in progress: how far the drawing was behind the scroll
-    /// position when it began, and when that was.
-    private var glide: (distance: CGFloat, start: CFTimeInterval)?
+    /// The glide in progress, after a jump.
+    private var glide: TimelineGlide?
     private var glideLink: CADisplayLink?
-    static let glideDuration: CFTimeInterval = 0.3
     /// The buttons at the edges of the pauses in view, reused as pauses scroll in and out.
     private var gapButtons: [TimelineGapButton.Direction: [TimelineGapButton]] = [:]
     /// The offset before the latest scroll, which tells the direction of the next one.
@@ -251,48 +254,41 @@ final class TimelineStripView: NSView {
     }
 
     /// Goes to an offset with a glide, and reports it like a scroll by the user.
+    ///
+    /// The scroll position moves at once, so the moment shown, its frame and its tall tick
+    /// are the ones arrived at from the first moment. Only the drawing of the timeline
+    /// travels the distance, with the tall tick in it, as one piece.
     func skip(to offset: TimeInterval) {
-        let origin = track.scrollX
-        // The drawing travels the distance, so the ticks on the way are passed.
-        place(at: min(max(offset, 0), layout.duration))
-        glide(from: origin)
+        // Without a window on screen there is no display to pace a glide; the drawing is
+        // there at once.
+        let glides = window?.isVisible == true
+        place(at: min(max(offset, 0), layout.duration), as: glides ? .jumpLeavingDrawing : .jump)
+        if glides { startGlide() }
         onScroll?(playheadOffset, .jump)
     }
 
-    /// Lets the drawing catch up with a scroll position that has just jumped.
-    ///
-    /// The scroll position itself moves at once, so the frame shown is already the one
-    /// arrived at. Only the picture of the timeline travels the distance.
-    /// - Parameter origin: The scroll position before the jump.
-    private func glide(from origin: CGFloat) {
-        // Without a window on screen there is no display to pace the glide.
-        guard window?.isVisible == true else { return }
-        // Measured from what is drawn now, so a glide that interrupts another carries on from it.
-        let distance = origin + track.displayShift - scrollView.contentView.bounds.minX
-        glide = (distance, CACurrentMediaTime())
-        track.displayShift = distance
-        placeGapButtons()
+    /// Lets the drawing catch up with a scroll position that has just jumped, from where
+    /// it is drawn now: a glide that interrupts another carries on from it.
+    private func startGlide() {
+        glide = TimelineGlide(distance: track.displayShift)
         if glideLink == nil {
-            let link = displayLink(target: self, selector: #selector(advanceGlide))
+            let link = displayLink(target: self, selector: #selector(advanceGlide(_:)))
             link.add(to: .main, forMode: .common)
             glideLink = link
         }
     }
 
-    /// How far the drawing still is from the scroll position, a time after a glide over
-    /// `distance` began: all of it at first, none at the end. Fast at first and settling at
-    /// the end, like something arriving.
-    static func glideShift(of distance: CGFloat, after elapsed: TimeInterval) -> CGFloat {
-        let progress = min(max(elapsed / glideDuration, 0), 1)
-        return progress < 1 ? distance * CGFloat(pow(1 - progress, 3)) : 0
+    @objc private func advanceGlide(_ link: CADisplayLink) {
+        advanceGlide(frameAt: link.timestamp, shownAt: link.targetTimestamp)
     }
 
-    @objc private func advanceGlide() {
-        guard let glide else { return }
-        let elapsed = CACurrentMediaTime() - glide.start
-        track.displayShift = Self.glideShift(of: glide.distance, after: elapsed)
+    /// Moves the drawing to where the glide is when the frame being made is shown.
+    private func advanceGlide(frameAt: CFTimeInterval, shownAt: CFTimeInterval) {
+        guard var glide else { return }
+        track.setDisplayShift(glide.shift(frameAt: frameAt, shownAt: shownAt))
         placeGapButtons()
-        if elapsed >= Self.glideDuration {
+        self.glide = glide
+        if glide.isOver(shownAt: shownAt) {
             self.glide = nil
             glideLink?.invalidate()
             glideLink = nil
@@ -334,7 +330,7 @@ final class TimelineStripView: NSView {
 
     private func clipViewDidScroll() {
         defer {
-            track.scrollX = scrollView.contentView.bounds.minX
+            track.scroll(to: scrollView.contentView.bounds.minX, placement)
             previousOffset = playheadOffset
             placeGapButtons()
         }

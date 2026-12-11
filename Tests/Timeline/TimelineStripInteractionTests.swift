@@ -128,7 +128,7 @@ import Testing
         // The scroll view asks the strip to display at each scroll; the track's own move does not.
         window.contentView?.displayIfNeeded()
         #expect(shift() == -pointsPerSecond)
-        track.scrollX += 0.25
+        track.scroll(to: track.scrollX + 0.25, .continuous)
         #expect(shift() == -pointsPerSecond - 0.25)
         #expect(!track.needsDisplay && !content.needsDisplay && !bar.needsDisplay)
     }
@@ -188,14 +188,31 @@ import Testing
     /// distance away, so what was under the pointer stays there; it closes in fast and
     /// settles, and is there when the glide's time is up.
     @Test func theGlideStartsWhereTheDrawingWasAndSettles() {
-        let duration = TimelineStripView.glideDuration
-        #expect(TimelineStripView.glideShift(of: 149, after: 0) == 149)
-        #expect(TimelineStripView.glideShift(of: 149, after: duration) == 0)
-        #expect(TimelineStripView.glideShift(of: -80, after: duration * 2) == 0)
-        let steps = (0...20).map { TimelineStripView.glideShift(of: 149, after: duration * Double($0) / 20) }
+        let duration = TimelineGlide.duration
+        #expect(TimelineGlide.shift(of: 149, after: 0) == 149)
+        #expect(TimelineGlide.shift(of: 149, after: duration) == 0)
+        #expect(TimelineGlide.shift(of: -80, after: duration * 2) == 0)
+        let steps = (0...20).map { TimelineGlide.shift(of: 149, after: duration * Double($0) / 20) }
         #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 > $1 || $1 == 0 })
         // Fast at first: in the first fifth of the time, more of the way than at an even pace.
-        #expect(TimelineStripView.glideShift(of: 149, after: duration / 5) < 149 * 4 / 5)
+        #expect(TimelineGlide.shift(of: 149, after: duration / 5) < 149 * 4 / 5)
+    }
+
+    /// The glide's time starts at its first frame, however late the work of the jump lets
+    /// that come, and each frame is placed for when it is shown. A frame that comes late
+    /// in the glide finds it as far on as the time it is shown.
+    @Test func theGlideStartsAtItsFirstFrame() {
+        var glide = TimelineGlide(distance: 600)
+        let frame = 1.0 / 60
+        func near(_ shift: CGFloat, after elapsed: TimeInterval) -> Bool { abs(shift - TimelineGlide.shift(of: 600, after: elapsed)) < 0.000_001 }
+        // The first frame comes 0.1 s after the jump, and shows one frame of the way.
+        #expect(near(glide.shift(frameAt: 10.1, shownAt: 10.1 + frame), after: frame))
+        #expect(!glide.isOver(shownAt: 10.1 + frame))
+        #expect(near(glide.shift(frameAt: 10.1 + frame, shownAt: 10.1 + 2 * frame), after: 2 * frame))
+        // After frames that did not come, the one that does is where the time says.
+        #expect(near(glide.shift(frameAt: 10.25, shownAt: 10.25 + frame), after: 0.15 + frame))
+        #expect(glide.shift(frameAt: 10.4, shownAt: 10.4 + frame) == 0)
+        #expect(glide.isOver(shownAt: 10.4 + frame))
     }
 
     /// The timeline moves like a plain scroll view because it is one: scroll events are
@@ -225,6 +242,63 @@ import Testing
             windows: [recording(1, from: 0, to: 100), recording(2, from: 3700, to: 3800)], now: start.addingTimeInterval(3800)
         )
         return (strip, window)
+    }
+
+    /// A jump across a pause of 3 h 17 min, zoomed out so that it is 556 points long, more
+    /// than the quarter of the view laid out on either side. The scroll position is at the
+    /// far edge at once, and the drawing glides there, frame by frame as at 60 Hz, as one
+    /// piece: the way is laid out before the first frame and nothing is laid out again on
+    /// it, the content only translates, and the one tick that stands tall is the mark of
+    /// the moment arrived at, which glides in with the scale under it. No tick on the way
+    /// is raised, and the mark is in the middle when the glide is over.
+    @Test func aGlideMovesTheTimelineAsOnePieceWithTheMarkOfTheMomentArrivedAt() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let pointsPerSecond: CGFloat = 0.047
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2045, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2045, height: 44))
+        window.contentView?.addSubview(strip)
+        func recording(_ id: Int64, from: TimeInterval, to: TimeInterval) -> FrontWindowRecord {
+            frontWindow(
+                id: id, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
+                startDate: start.addingTimeInterval(from), endDate: start.addingTimeInterval(to)
+            )
+        }
+        let pause = 3600.0...15422.0
+        strip.layout = TimelineLayout(windows: [recording(1, from: 0, to: pause.lowerBound), recording(2, from: pause.upperBound, to: 19022)], now: start.addingTimeInterval(19022))
+        strip.pointsPerSecond = pointsPerSecond
+        strip.playheadOffset = pause.lowerBound
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        window.contentView?.displayIfNeeded()
+        track.layoutContentIfNeeded()
+        let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
+        let mark = try #require(scale.mark(for: start.addingTimeInterval(pause.upperBound)))
+        let markOffset = mark.timeIntervalSince(start)
+
+        // The jump, as `skip(to:)` makes it in a window on screen, and the display after it.
+        track.scroll(to: CGFloat(pause.upperBound) * pointsPerSecond, .jumpLeavingDrawing)
+        let distance = track.displayShift
+        #expect(abs(distance + CGFloat(pause.upperBound - pause.lowerBound) * pointsPerSecond) < 0.001)
+        window.contentView?.displayIfNeeded()
+        track.layoutContentIfNeeded()
+        let content = try #require(track.subviews.first)
+        let raisedView = content.subviews[1]
+        let laidOut = (content: content.frame, raised: raisedView.frame)
+        let translation = { (content.layer?.sublayerTransform.m41 ?? .nan) + track.displayShift }
+        let rest = translation()
+        for frame in 0...20 {
+            track.setDisplayShift(TimelineGlide.shift(of: distance, after: Double(frame) / 60))
+            window.contentView?.displayIfNeeded()
+            track.layoutContentIfNeeded()
+            #expect(content.frame == laidOut.content && raisedView.frame == laidOut.raised, "laid out again at frame \(frame)")
+            #expect(abs(translation() - rest) < 0.001, "not one translation at frame \(frame)")
+            let raised = track.raisedTicks(at: CACurrentMediaTime())
+            #expect(raised.map(\.tick.date) == [mark] && raised.allSatisfy(\.isMark), "raised at frame \(frame): \(raised.map { $0.tick.date.timeIntervalSince(start) })")
+            #expect(abs(track.x(for: markOffset) - (track.bounds.midX + CGFloat(markOffset - pause.upperBound) * pointsPerSecond - track.displayShift)) < 0.001)
+        }
+        #expect(track.displayShift == 0)
+        #expect(abs(track.x(for: markOffset) - track.bounds.midX) <= CGFloat(scale.markStep ?? 0) * pointsPerSecond / 2)
     }
 
     /// A click in a pause goes to the nearest recording: the end of the one before or the
