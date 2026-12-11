@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Each kind is named by what does not change, so a link stays true through new versions
 /// of the library, its compaction, and the deletion of old recordings:
-/// - a moment by its time, as a star is (recordings at that time may be gone; the time
+/// - a moment by its time, as a marker is (recordings at that time may be gone; the time
 ///   still means the same moment);
 /// - a span by the UUID it was given when it was recorded;
 /// - a passage by the hash of its text, which is how the library keeps it once;

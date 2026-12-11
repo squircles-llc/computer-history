@@ -54,10 +54,10 @@ nonisolated enum SearchToken: Sendable, Hashable {
         }
     }
 
-    /// The query of the words typed, with the tokens and the Starred filter. The field holds
+    /// The query of the words typed, with the tokens and the Markers filter. The field holds
     /// one period at most: a new period takes the place of the one before (`adding(_:to:)`).
-    static func query(text: String, tokens: [SearchToken], isStarredOnly: Bool) -> SearchQuery {
-        var query = SearchQuery(text: text, isStarredOnly: isStarredOnly)
+    static func query(text: String, tokens: [SearchToken], isLimitedToMarkers: Bool) -> SearchQuery {
+        var query = SearchQuery(text: text, isLimitedToMarkers: isLimitedToMarkers)
         for token in tokens {
             switch token {
             case .app(let bundleID, _): query.bundleIDs.insert(bundleID)

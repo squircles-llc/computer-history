@@ -167,15 +167,16 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Stars the moment being viewed, or the present moment when the overlay is closed.
-    func starMoment() {
+    /// Adds a marker at the moment being viewed or deletes the one there, or adds one at the
+    /// present moment when the overlay is closed.
+    func toggleMarker() {
         if isVisible {
-            viewController.toggleStar()
+            viewController.toggleMarker()
         } else {
             Task {
                 do {
-                    try await services.library.addStar(at: Date())
-                    ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+                    try await services.library.addMarker(at: Date())
+                    ToastPresenter.shared.show(symbol: MarkerSymbol.add.image, title: "Marker Added")
                 } catch {
                     NSSound.beep()
                 }

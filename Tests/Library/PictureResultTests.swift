@@ -140,7 +140,7 @@ struct PictureResultTests {
         #expect(elsewhere?.pictures?.contains(pictureID) == false)
         let later = DateInterval(start: start.addingTimeInterval(4 * 3600), end: start.addingTimeInterval(5 * 3600))
         #expect(try await library.scope(of: SearchQuery(text: "harbor"), periods: [later], withPictures: true)?.pictures?.isEmpty == true)
-        // Pictures do not join a search among the starred moments or by app alone.
+        // Pictures do not join a search among the markers or by app alone.
         #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _, _ in matches }).map(\.frame?.id) == [1])
     }
 }

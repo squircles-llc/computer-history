@@ -134,10 +134,10 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "airships")).map(\.frame?.id) == [2])
         #expect(try await library.search(SearchQuery(text: "mooring plan")).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "example.org", bundleIDs: ["com.example.other"])).isEmpty)
-        // A star in the window's time is found by the address as well.
-        try await library.addStar(at: date(25))
-        #expect(try await library.search(SearchQuery(text: "zeppelin", isStarredOnly: true)).map(\.frame?.id) == [2])
-        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).isEmpty)
+        // A marker in the window's time is found by the address as well.
+        try await library.addMarker(at: date(25))
+        #expect(try await library.search(SearchQuery(text: "zeppelin", isLimitedToMarkers: true)).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarkers: true)).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func textOfAWindowLeadsToTheMomentItWasThere() async throws {
@@ -160,7 +160,7 @@ import Testing
             kind: WindowContentSource.kind, deviceID: device, startDate: date(500), endDate: date(1210), resolution: 5,
             identifier: nil, value: StateReading.encoded(value), source: "test"
         ), text: text)
-        try await library.addStar(at: date(1205))
+        try await library.addMarker(at: date(1205))
 
         let both = try await library.search(SearchQuery(text: "zeppelin"))
         try #require(Set(both.map(\.frame?.id)) == [1, 3])
@@ -170,9 +170,9 @@ import Testing
         // Words that were never on screen are found too, also when they stood far apart.
         #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame?.id) == [3])
-        // A starred moment is found by what its window held, and only by that.
-        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).map(\.frame?.id) == [3])
-        #expect(try await library.search(SearchQuery(text: "landed", isStarredOnly: true)).isEmpty)
+        // A moment at a marker is found by what its window held, and only by that.
+        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarkers: true)).map(\.frame?.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "landed", isLimitedToMarkers: true)).isEmpty)
         #expect(try await library.search(SearchQuery(text: "zeppelin", bundleIDs: ["com.example.browser"])).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "submarine")).isEmpty)
     }

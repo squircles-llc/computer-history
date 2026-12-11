@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// The timeline: a track of app sessions that scrolls under the middle of the view,
-/// where the moment shown is. The track marks it with the nearest tick of its scale.
+/// where the moment shown is. The track shows it by the nearest tick of its scale, the playhead tick.
 ///
 /// Scrolling is done by a standard `NSScrollView`, so distance, momentum and the bounce at
 /// the ends are the system's own. The playhead offset is simply the scroll position. The
@@ -67,9 +67,9 @@ final class TimelineStripView: NSView {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    var starredOffsets: [TimeInterval] {
-        get { track.starredOffsets }
-        set { track.starredOffsets = newValue }
+    var markerOffsets: [TimeInterval] {
+        get { track.markerOffsets }
+        set { track.markerOffsets = newValue }
     }
 
     /// How the playhead came to a new offset.

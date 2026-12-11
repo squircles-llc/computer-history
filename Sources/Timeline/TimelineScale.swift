@@ -1,6 +1,6 @@
 import Foundation
 
-/// The tick marks of the timeline's scale.
+/// The ticks of the timeline's scale.
 ///
 /// Ticks stand at fixed moments of clock time: every second, every 2 seconds, every
 /// 10 seconds, every minute, every hour and so on. Zooming never moves a tick to another moment; it only
@@ -18,7 +18,7 @@ nonisolated struct TimelineScale {
     /// a finer one and a moment keeps its tick at every zoom.
     ///
     /// The steps between them are kept small, because the finest ticks shown are as far
-    /// apart as the step to the next finer interval allows, and the tick that marks a
+    /// apart as the step to the next finer interval allows, and the tick that stands for a
     /// moment can be half that distance from it. Sixty has a factor of five, so seconds
     /// and minutes each need one step of five: 2 to 10. For minutes it lies at a scale
     /// smaller than the timeline zooms out to.
@@ -35,14 +35,15 @@ nonisolated struct TimelineScale {
     var timeZone: TimeZone = .current
 
     /// The spacing of the ticks that can stand for a moment: the finest ones that are at
-    /// least half faded in. A fainter tick is too slight to carry a mark or a color.
-    var markStep: TimeInterval? {
+    /// least half faded in. A fainter tick is too slight to be the playhead tick or to carry a color.
+    var momentTickStep: TimeInterval? {
         Self.intervals.first { $0 * pointsPerSecond >= (Self.minimumSpacing + Self.fullSpacing) / 2 }
     }
 
-    /// The tick that stands for `date`: the nearest of those.
-    func mark(for date: Date) -> Date? {
-        guard let step = markStep else { return nil }
+    /// The tick that stands for `date`, the moment tick: the nearest of those. It is the
+    /// playhead tick of the moment shown, and the tick a marker at `date` colours.
+    func momentTick(for date: Date) -> Date? {
+        guard let step = momentTickStep else { return nil }
         let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: date))
         return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded() * step - zoneOffset)
     }

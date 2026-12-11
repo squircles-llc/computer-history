@@ -107,15 +107,15 @@ struct SearchSuggestionsTests {
             PersonHandleRecord(handle: $0, name: nil, lastDate: Date(), bundleID: nil, contacts: [])
         }
         let person = Person(handles: records, card: card)
-        #expect(SearchToken.query(text: "", tokens: [.person(person)], isStarredOnly: false).handles == Set(person.personHandles))
+        #expect(SearchToken.query(text: "", tokens: [.person(person)], isLimitedToMarkers: false).handles == Set(person.personHandles))
     }
 
     @Test func tokensMakeTheQueryAndThereIsOnePeriod() {
         let tokens = [
             SearchToken.app(bundleID: "com.apple.Safari", name: "Safari"), .site(host: "www.github.com"), .period(Self.day(-1)),
         ]
-        let query = SearchToken.query(text: "pull request", tokens: tokens, isStarredOnly: true)
-        #expect(query == SearchQuery(text: "pull request", bundleIDs: ["com.apple.Safari"], hosts: ["www.github.com"], isStarredOnly: true, period: Self.day(-1)))
+        let query = SearchToken.query(text: "pull request", tokens: tokens, isLimitedToMarkers: true)
+        #expect(query == SearchQuery(text: "pull request", bundleIDs: ["com.apple.Safari"], hosts: ["www.github.com"], isLimitedToMarkers: true, period: Self.day(-1)))
         // A second period takes the place of the first; a token already there is not added again.
         let replaced = SearchToken.adding(.period(Self.day(0)), to: tokens)
         #expect(replaced.map(\.key) == [tokens[0].key, tokens[1].key, SearchToken.period(Self.day(0)).key])

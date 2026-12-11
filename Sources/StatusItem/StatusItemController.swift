@@ -6,7 +6,7 @@ import AppKit
 /// waits on nothing, and an open menu changes in place.
 final class StatusItemController: NSObject {
     var onOpenTimeline: (() -> Void)?
-    var onStarMoment: (() -> Void)?
+    var onToggleMarker: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private let services: AppServices
@@ -151,7 +151,7 @@ final class StatusItemController: NSObject {
         }
         if !missing.isEmpty { items.append(.separator()) }
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
-        add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
+        add("Add Marker", #selector(toggleMarker), shortcut: preferences.markerShortcut)
         items.append(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         items.append(.separator())
@@ -187,7 +187,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func openTimeline() { onOpenTimeline?() }
-    @objc private func starMoment() { onStarMoment?() }
+    @objc private func toggleMarker() { onToggleMarker?() }
     @objc private func openSettings() { onOpenSettings?() }
 
     @objc private func allowPermission(_ sender: NSMenuItem) {

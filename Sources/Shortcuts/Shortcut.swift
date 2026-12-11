@@ -9,7 +9,7 @@ struct Shortcut: Equatable {
     // Not the original's ⇧⌘Space and ⇧⌘S: the system now reserves ⇧⌘Space for Siri, and
     // the original, when it runs, still registers both.
     static let defaultTimeline = Shortcut(keyCode: UInt32(kVK_Space), modifiers: [.control, .option])
-    static let defaultStar = Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: [.control, .option])
+    static let defaultMarker = Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: [.control, .option])
     static let closeOverlay = Shortcut(keyCode: UInt32(kVK_Escape), modifiers: [])
     static let find = Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: [.command])
     static let copyImage = Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: [.shift, .command])

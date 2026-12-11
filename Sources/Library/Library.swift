@@ -735,6 +735,10 @@ actor Library {
             artwork BLOB
         );
         """,
+        // The moments the user marks are named for what the app calls them: markers.
+        """
+        ALTER TABLE star RENAME TO marker;
+        """,
     ]
 
     /// The statement of schema version 33 that reads the people of one interaction, or of
@@ -1683,20 +1687,20 @@ actor Library {
         ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
     }
 
-    // MARK: Stars
+    // MARK: Markers
 
-    /// Stars a moment. A star belongs to its time; what it shows is the frame found there.
-    func addStar(at date: Date) throws {
-        try change(commit: .atOnce) { try database.run("INSERT OR IGNORE INTO star (date) VALUES (?)", date) }
+    /// Adds a marker at a moment. A marker belongs to its time; what it shows is the frame found there.
+    func addMarker(at date: Date) throws {
+        try change(commit: .atOnce) { try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date) }
     }
 
-    func removeStars(from start: Date, to end: Date) throws {
-        try change(commit: .atOnce) { try database.run("DELETE FROM star WHERE date >= ? AND date <= ?", start, end) }
+    func deleteMarkers(from start: Date, to end: Date) throws {
+        try change(commit: .atOnce) { try database.run("DELETE FROM marker WHERE date >= ? AND date <= ?", start, end) }
     }
 
-    /// The starred moments within a range, in order.
-    func starDates(from start: Date, to end: Date) throws -> [Date] {
-        try database.query("SELECT date FROM star WHERE date >= ? AND date <= ? ORDER BY date", [start, end]) { $0.date(0) }
+    /// The times of the markers within a range, in order.
+    func markerDates(from start: Date, to end: Date) throws -> [Date] {
+        try database.query("SELECT date FROM marker WHERE date >= ? AND date <= ? ORDER BY date", [start, end]) { $0.date(0) }
     }
 
     // MARK: Reading
@@ -2159,7 +2163,7 @@ actor Library {
         }
     }
 
-    /// Finds moments by the words of their text, by app, or among the starred ones.
+    /// Finds moments by the words of their text, by app, or among the markers.
     ///
     /// Text is found entry by entry: a passage in the document it was read in, with the
     /// words of the document's title, address and file beside its own, or a document's
@@ -2173,7 +2177,7 @@ actor Library {
     /// for the latest frame that shows it; pictures it is less sure of follow all of
     /// those, the likeliest first. A search by app alone
     /// or by period alone gives the latest frame of each stretch a window was in front. A
-    /// starred search goes through the stars: each with the frame shown at its time, kept
+    /// search among the markers goes through them: each with the frame shown at its time, kept
     /// when the text of that moment holds every word.
     /// Each order gives as many as `orderLength`. With apps or a period, what falls inside
     /// them is worked out first (`scope(of:withPictures:)`), each order ranks only that, and
@@ -2209,8 +2213,8 @@ actor Library {
         var votes: [Double] = []
         var uncertain: [SearchMoment] = []
         var named: [InteractionRecord] = []
-        if query.isStarredOnly {
-            moments = try await starredMoments(holding: terms, windows: query.windows, periods: periods, limit: limit)
+        if query.isLimitedToMarkers {
+            moments = try await momentsAtMarkers(holding: terms, windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else if terms.isEmpty, !query.handles.isEmpty {
             moments = []
@@ -2278,9 +2282,9 @@ actor Library {
             let results = shown.map { SearchResult(interaction: $0, frame: frames[$0.date]) }
             candidates = candidates.isEmpty ? results : Self.merging(candidates, votes: candidateVotes, with: results)
         }
-        // The same thing often stays on screen across many frames. Starred moments are all
-        // kept, each chosen on purpose, except that stars showing the same frame make one result.
-        var results = terms.isEmpty || query.isStarredOnly ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
+        // The same thing often stays on screen across many frames. The moments at markers are
+        // all kept, each chosen on purpose, except that markers showing the same frame make one result.
+        var results = terms.isEmpty || query.isLimitedToMarkers ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
         // The pictures the model is less sure of come after everything else, beyond the limit.
         for moment in uncertain where seen.insert(moment.frame.id).inserted {
             results.append(SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true))
@@ -2682,39 +2686,39 @@ actor Library {
         }
     }
 
-    /// The starred moments, newest first, each with the frame shown at its time. With words,
+    /// The moments at markers, newest first, each with the frame shown at its time. With words,
     /// only those whose text holds every word: the text is what was recognized in that
     /// frame, what the window in front held at that time, and that window's description.
-    private func starredMoments(
+    private func momentsAtMarkers(
         holding terms: [String], windows: WindowCondition, periods: [DateInterval]?, limit: Int
     ) async throws -> [Candidate] {
         let window = windows.sql(span: "window", firstParameter: 2)
         let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
-        let stars = try database.query(
+        let markers = try database.query(
             """
-            SELECT \(Self.frameColumns), star.date, frame.readingID, json_extract(window.value, '$.reading'), (
+            SELECT \(Self.frameColumns), marker.date, frame.readingID, json_extract(window.value, '$.reading'), (
                 SELECT json_extract(value, '$.reading') FROM span
-                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= star.date AND (endDate IS NULL OR endDate >= star.date)
+                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= marker.date AND (endDate IS NULL OR endDate >= marker.date)
                 ORDER BY startDate DESC LIMIT 1
             )
-            FROM star JOIN frame ON frame.id = (
+            FROM marker JOIN frame ON frame.id = (
                 SELECT shown.id FROM frame AS shown
                 JOIN chunk AS shownChunk ON shownChunk.id = shown.chunkID
-                WHERE shown.date <= star.date
-                    AND shownChunk.displayID = COALESCE(\(Self.activeDisplay(at: "star.date")), shownChunk.displayID)
+                WHERE shown.date <= marker.date
+                    AND shownChunk.displayID = COALESCE(\(Self.activeDisplay(at: "marker.date")), shownChunk.displayID)
                 ORDER BY shown.date DESC LIMIT 1
             )
             \(Self.frameJoins)
-            WHERE \(Self.isInsideAny("star.date", parameter: "?1")) AND \(window.sql)
-            ORDER BY star.date DESC
+            WHERE \(Self.isInsideAny("marker.date", parameter: "?1")) AND \(window.sql)
+            ORDER BY marker.date DESC
             """,
             during + window.bindings
         ) { row -> (Candidate, [Int64]) in
             let first = Self.frameColumnCount
             return ((Self.frameReference(row), row.date(first)), (1...3).compactMap { row.optionalInteger(first + $0) })
         }
-        guard !terms.isEmpty else { return stars.prefix(limit).map(\.0) }
-        // The words of a star's moment may stand in any entry that any of its readings shows.
+        guard !terms.isEmpty else { return markers.prefix(limit).map(\.0) }
+        // The words of a marker's moment may stand in any entry that any of its readings shows.
         let uses = try database.query(
             """
             SELECT use.readingID, use.entryID FROM json_each(?1) AS asked JOIN readingPassage AS use ON use.readingID = asked.value
@@ -2723,7 +2727,7 @@ actor Library {
             SELECT entry.descriptionID, entry.id FROM json_each(?1) AS asked JOIN entry ON entry.descriptionID = asked.value
             WHERE entry.passageID IS NULL
             """,
-            [Self.jsonArray(Array(Set(stars.flatMap(\.1))))]
+            [Self.jsonArray(Array(Set(markers.flatMap(\.1))))]
         ) { ($0.integer(0), $0.integer(1)) }
         var held: [Int: Set<Int>] = [:]
         for (word, term) in terms.enumerated() {
@@ -2731,9 +2735,9 @@ actor Library {
                 holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.map(\.1))), in: self
             )
             let readings = Set(uses.filter { entries.contains($0.1) }.map(\.0))
-            for (index, star) in stars.enumerated() where !readings.isDisjoint(with: star.1) { held[index, default: []].insert(word) }
+            for (index, marker) in markers.enumerated() where !readings.isDisjoint(with: marker.1) { held[index, default: []].insert(word) }
         }
-        return stars.indices.filter { held[$0]?.count == terms.count }.prefix(limit).map { stars[$0].0 }
+        return markers.indices.filter { held[$0]?.count == terms.count }.prefix(limit).map { markers[$0].0 }
     }
 
     /// Identifiers as one JSON array, so that a statement is the same whatever their number.
@@ -3989,7 +3993,7 @@ actor Library {
     // MARK: Moments
 
     /// Everything held about a moment: the frame the timeline shows for it, the spans
-    /// that held then, the text of the window in front, and the events and stars from
+    /// that held then, the text of the window in front, and the events and markers from
     /// `reach` before it to `reach` after it.
     func moment(at date: Date, reach: TimeInterval = 30) throws -> MomentRecord {
         var frame: MomentRecord.Frame?
@@ -4052,7 +4056,7 @@ actor Library {
         return MomentRecord(
             date: date, frame: frame, spans: spans + reported, windowText: windowText, surroundings: surroundings,
             sounds: sounds, speech: speech, site: site, events: events,
-            stars: try starDates(from: surroundings.start, to: surroundings.end),
+            markers: try markerDates(from: surroundings.start, to: surroundings.end),
             devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) })
         )
     }
@@ -4100,10 +4104,10 @@ actor Library {
             )
             try database.run("DELETE FROM event WHERE date < ?", cutoff)
             try noteDeleted(from: .distantPast, to: cutoff)
-            // A star goes with the recordings it marked: one from before the cutoff with
+            // A marker goes with the recordings it marked: one from before the cutoff with
             // no frame left at or before it.
             try database.run(
-                "DELETE FROM star WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff
+                "DELETE FROM marker WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff
             )
             try deleteOrphanedRows()
         }
@@ -4200,7 +4204,7 @@ actor Library {
             // files read keep their place, and a record that arrives late with an earlier date
             // is left out.
             try noteDeleted(from: .distantPast, to: Date())
-            for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
+            for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "marker"] {
                 try database.execute("DELETE FROM \(table)")
             }
             for index in hashes.all { try index.rowsWereDeleted() }

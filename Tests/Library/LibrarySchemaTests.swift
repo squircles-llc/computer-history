@@ -205,6 +205,22 @@ struct LibrarySchemaTests {
             #expect(plan.contains { $0.contains("\(table)_bundleID") })
         }
     }
+
+    /// The markers added before the table had their name are kept under it.
+    @Test(.timeLimit(.minutes(1))) func markersAddedBeforeTheirNameAreKept() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 35, device: .current)
+            try database.run("INSERT INTO star (date) VALUES (?)", date)
+            try Library.migrate(database, at: location, from: 35, to: 36, device: .current)
+        }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT date FROM marker") { $0.date(0) } == [date])
+        #expect(try database.query("SELECT name FROM sqlite_schema WHERE name = 'star'") { $0.text(0) }.isEmpty)
+    }
 }
 
 /// The CRC-32 of `data` after `value`, as zlib computes it.

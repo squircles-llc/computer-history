@@ -56,7 +56,7 @@ final class Preferences {
             Key.recordsClipboard: true,
             Key.remindsWhenPaused: true,
             Key.timelineShortcut: Shortcut.defaultTimeline.storedValue,
-            Key.starShortcut: Shortcut.defaultStar.storedValue,
+            Key.markerShortcut: Shortcut.defaultMarker.storedValue,
         ])
     }
 
@@ -69,7 +69,7 @@ final class Preferences {
         static let showsInDock = "showsInDock"
         static let opensWithScrollGesture = "opensWithScrollGesture"
         static let timelineShortcut = "timelineShortcut"
-        static let starShortcut = "starShortcut"
+        static let markerShortcut = "markerShortcut"
         static let searchPanelOrigin = "searchPanelOrigin"
         static let timelineZoom = "timelineZoom"
         static let recordsTypedText = "recordsTypedText"
@@ -79,7 +79,9 @@ final class Preferences {
         static let allowsAgents = "allowsAgents"
         static let stoppedModels = "stoppedModels"
         /// Each setting that was stored under another name, with that name.
-        static let formerNames = [("isCaptureEnabled", isRecordingEnabled), ("isAudioCaptureEnabled", isAudioRecordingEnabled)]
+        static let formerNames = [
+            ("isCaptureEnabled", isRecordingEnabled), ("isAudioCaptureEnabled", isAudioRecordingEnabled), ("starShortcut", markerShortcut),
+        ]
     }
 
     /// Whether the app records what happens on this Mac: the screen, sound, and the
@@ -153,9 +155,9 @@ final class Preferences {
         set { set(newValue?.storedValue ?? "", for: Key.timelineShortcut) }
     }
 
-    var starShortcut: Shortcut? {
-        get { Shortcut(storedValue: defaults.string(forKey: Key.starShortcut)) }
-        set { set(newValue?.storedValue ?? "", for: Key.starShortcut) }
+    var markerShortcut: Shortcut? {
+        get { Shortcut(storedValue: defaults.string(forKey: Key.markerShortcut)) }
+        set { set(newValue?.storedValue ?? "", for: Key.markerShortcut) }
     }
 
     // View state, saved without notifying observers.

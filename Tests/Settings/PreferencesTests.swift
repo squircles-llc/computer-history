@@ -11,12 +11,16 @@ import Testing
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: "isCaptureEnabled")
         defaults.set(true, forKey: "isAudioCaptureEnabled")
+        let shortcut = Shortcut(keyCode: 1, modifiers: [.command, .shift])
+        defaults.set(shortcut.storedValue, forKey: "starShortcut")
 
         let preferences = Preferences(defaults: defaults)
         #expect(!preferences.isRecordingEnabled)
         #expect(preferences.isAudioRecordingEnabled)
         #expect(defaults.object(forKey: "isCaptureEnabled") == nil)
         #expect(defaults.object(forKey: "isAudioCaptureEnabled") == nil)
+        #expect(preferences.markerShortcut == shortcut)
+        #expect(defaults.object(forKey: "starShortcut") == nil)
     }
 
     /// Without a stored value, recording is on and sound is off.

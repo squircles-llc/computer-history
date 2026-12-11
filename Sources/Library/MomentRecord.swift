@@ -52,7 +52,7 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     /// start, then the interactions that the system reported within `surroundings`.
     let spans: [SpanRecord]
     let windowText: WindowText?
-    /// The stretch around the moment whose events and stars are included.
+    /// The stretch around the moment whose events and markers are included.
     let surroundings: DateInterval
     /// The sounds that hold the moment; empty when none was recorded then.
     let sounds: [Sound]
@@ -62,8 +62,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let site: SiteRecord?
     /// The events within `surroundings`, in order.
     let events: [EventRecord]
-    /// The stars within `surroundings`.
-    let stars: [Date]
+    /// The times of the markers within `surroundings`.
+    let markers: [Date]
     /// The devices of the spans and events that the system reported, by their rows.
     var devices: [Int64: DeviceRecord] = [:]
 

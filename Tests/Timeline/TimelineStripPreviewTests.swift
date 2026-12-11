@@ -24,7 +24,7 @@ import Testing
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(time))
         strip.pointsPerSecond = 2
-        strip.starredOffsets = [70, 430]
+        strip.markerOffsets = [70, 430]
         strip.playheadOffset = 190
 
         // Each backing is drawn under its own appearance, whatever the system is set to,

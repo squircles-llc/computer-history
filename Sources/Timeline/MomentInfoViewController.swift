@@ -49,7 +49,7 @@ struct MomentInfoMotion {
 }
 
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
-/// the moment is: the header, with a mark when a source was not recorded then, and one line
+/// the moment is: the header, with a symbol when a source was not recorded then, and one line
 /// of what was happening. Then one row for each group that holds something, closed, with a
 /// summary of what is in it; a group opens in place under its row, and the groups the user
 /// opened stay open for the next moment. A text can be read in full on a page of its own,
@@ -296,7 +296,7 @@ final class MomentInfoViewController: NSViewController {
         case moment(time: String)
         case text(MomentDescription.Text)
         case window(MomentDescription.Window)
-        case mark(MomentDescription.Mark)
+        case stateLine(MomentDescription.StateLine)
         case missing(MomentDescription.Missing)
         case detail(MomentDescription.Detail)
     }
@@ -322,7 +322,7 @@ final class MomentInfoViewController: NSViewController {
             return rows
         case .text: return details.texts.map(Row.text)
         case .windows: return details.otherWindows.map(Row.window)
-        case .states: return details.marks.map(Row.mark)
+        case .states: return details.stateLines.map(Row.stateLine)
         case .notRecorded: return details.missing.map(Row.missing)
         case .reported: return details.reported.map(Row.detail)
         case .details: return details.details.map(Row.detail)
@@ -337,7 +337,7 @@ final class MomentInfoViewController: NSViewController {
         case .moment(let time): makeMomentMark(time: time)
         case .text(let text): makeText(text)
         case .window(let window): makeOtherWindow(window)
-        case .mark(let mark): makeState(mark)
+        case .stateLine(let line): makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
         case .detail(let detail): makeDetail(detail)
         }
@@ -510,11 +510,11 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// A state of the Mac that changes what the moment was.
-    private func makeState(_ mark: MomentDescription.Mark) -> NSView {
-        let label = NSTextField(wrappingLabelWithString: mark.text)
+    private func makeState(_ line: MomentDescription.StateLine) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: line.text)
         label.font = Metrics.body
         label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
-        return MomentRow(symbol: Self.symbolImage(mark.symbolName), content: label, baseline: label)
+        return MomentRow(symbol: Self.symbolImage(line.symbolName), content: label, baseline: label)
     }
 
     /// A row of the rest of the record: a label and a value, as the rows of Get Info's
@@ -773,15 +773,17 @@ private final class HeaderView: NSStackView {
                 lines.append(label)
             }
         }
-        // A star the user put near the moment, after the time, as Photos marks a favorite.
+        // A marker the user put near the moment, after the time, as Photos shows a favorite.
         let timeLabel = NSTextField(labelWithString: header.time)
         timeLabel.font = Metrics.small
         timeLabel.textColor = .secondaryLabelColor
         timeLabel.setAccessibilityLabel(header.spokenTime)
         self.timeLabel = timeLabel
         var timeRow: [NSView] = [timeLabel]
-        if header.isStarred {
-            timeRow.append(MomentInfoViewController.symbolImage("star.fill", font: Metrics.small, color: .systemYellow, width: nil))
+        if header.hasMarker {
+            let marker = NSImageView(image: MarkerSymbol.marked(font: Metrics.small, others: .secondaryLabelColor))
+            marker.imageScaling = .scaleNone
+            timeRow.append(marker)
         }
         lines.append(BaselineLine(timeRow, spacing: 6))
         let text = NSStackView(views: lines)
@@ -794,12 +796,12 @@ private final class HeaderView: NSStackView {
 }
 
 private extension MomentDescription.Header {
-    /// The time as VoiceOver reads it, with the star that stands after it.
-    var spokenTime: String { isStarred ? "\(time), starred" : time }
+    /// The time as VoiceOver reads it, with the marker that stands after it.
+    var spokenTime: String { hasMarker ? "\(time), marker" : time }
 
     /// Whether two headers say the same of everything but the time.
     func isSameButForTime(as other: Self) -> Bool {
-        bundleID == other.bundleID && title == other.title && subtitle == other.subtitle && host == other.host && isStarred == other.isStarred
+        bundleID == other.bundleID && title == other.title && subtitle == other.subtitle && host == other.host && hasMarker == other.hasMarker
     }
 }
 
@@ -1130,7 +1132,7 @@ final class MomentLine: NSView {
 }
 
 /// A run of actions folded into one row, which opens to them on a click, with the system's
-/// highlight for a row under the pointer, as rows of a sidebar have; no mark of its own says
+/// highlight for a row under the pointer, as rows of a sidebar have; no symbol of its own says
 /// that it opens. With the keyboard it is in the key view loop and opens with Space; to
 /// VoiceOver it is a disclosure triangle, open or closed, named with its text and count.
 private final class RunRow: NSView {

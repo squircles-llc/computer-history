@@ -281,9 +281,9 @@ import Testing
     /// than the quarter of the view laid out on either side. The scroll position is at the
     /// far edge at once, and the drawing glides there, frame by frame as at 60 Hz, as one
     /// piece: the way is laid out before the first frame and nothing is laid out again on
-    /// it, the content only translates, and the one tick that stands tall is the mark of
+    /// it, the content only translates, and the one tick that stands tall is the playhead tick of
     /// the moment arrived at, which glides in with the scale under it. No tick on the way
-    /// is raised, and the mark is in the middle when the glide is over.
+    /// is raised, and the playhead tick is in the middle when the glide is over.
     @Test func aGlideMovesTheTimelineAsOnePieceWithTheMarkOfTheMomentArrivedAt() throws {
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let pointsPerSecond: CGFloat = 0.047
@@ -306,8 +306,8 @@ import Testing
         window.contentView?.displayIfNeeded()
         track.layoutContentIfNeeded()
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
-        let mark = try #require(scale.mark(for: start.addingTimeInterval(pause.upperBound)))
-        let markOffset = mark.timeIntervalSince(start)
+        let tick = try #require(scale.momentTick(for: start.addingTimeInterval(pause.upperBound)))
+        let tickOffset = tick.timeIntervalSince(start)
 
         // The jump, as `skip(to:)` makes it in a window on screen, and the display after it.
         track.scroll(to: CGFloat(pause.upperBound) * pointsPerSecond, .jumpLeavingDrawing)
@@ -327,11 +327,11 @@ import Testing
             #expect(content.frame == laidOut.content && raisedView.frame == laidOut.raised, "laid out again at frame \(frame)")
             #expect(abs(translation() - rest) < 0.001, "not one translation at frame \(frame)")
             let raised = track.raisedTicks(at: CACurrentMediaTime())
-            #expect(raised.map(\.tick.date) == [mark] && raised.allSatisfy(\.isMark), "raised at frame \(frame): \(raised.map { $0.tick.date.timeIntervalSince(start) })")
-            #expect(abs(track.x(for: markOffset) - (track.bounds.midX + CGFloat(markOffset - pause.upperBound) * pointsPerSecond - track.displayShift)) < 0.001)
+            #expect(raised.map(\.tick.date) == [tick] && raised.allSatisfy(\.isPlayheadTick), "raised at frame \(frame): \(raised.map { $0.tick.date.timeIntervalSince(start) })")
+            #expect(abs(track.x(for: tickOffset) - (track.bounds.midX + CGFloat(tickOffset - pause.upperBound) * pointsPerSecond - track.displayShift)) < 0.001)
         }
         #expect(track.displayShift == 0)
-        #expect(abs(track.x(for: markOffset) - track.bounds.midX) <= CGFloat(scale.markStep ?? 0) * pointsPerSecond / 2)
+        #expect(abs(track.x(for: tickOffset) - track.bounds.midX) <= CGFloat(scale.momentTickStep ?? 0) * pointsPerSecond / 2)
     }
 
     /// A click in a pause goes to the nearest recording: the end of the one before or the

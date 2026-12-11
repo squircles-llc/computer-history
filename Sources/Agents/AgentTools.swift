@@ -104,7 +104,7 @@ nonisolated struct AgentTools: Sendable {
                     ],
                     "from": time,
                     "to": time,
-                    "starred": ["type": "boolean", "description": "Only moments the user starred."],
+                    "markers": ["type": "boolean", "description": "Only the moments the user added markers at."],
                     "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results; 20 when not given."],
                 ],
                 "additionalProperties": false,
@@ -141,7 +141,7 @@ nonisolated struct AgentTools: Sendable {
             "title": "Moment",
             "description": """
             Everything held about one moment: the text read on screen, the windows on screen, the text of the window in front, \
-            what was said, the states that held, and the events and stars within 30 seconds. Give any link or a time. \
+            what was said, the states that held, and the events and markers within 30 seconds. Give any link or a time. \
             A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
             """,
             "inputSchema": [
@@ -245,7 +245,7 @@ nonisolated struct AgentTools: Sendable {
     func search(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let text = arguments["query"]?.string ?? ""
         let excluded = exclusions.current
-        var query = SearchQuery(text: text, isStarredOnly: arguments["starred"]?.bool ?? false)
+        var query = SearchQuery(text: text, isLimitedToMarkers: arguments["markers"]?.bool ?? false)
         if let apps = arguments["apps"]?.array, !apps.isEmpty {
             query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
             guard !query.bundleIDs.isEmpty else { return ["results": []] }
@@ -257,7 +257,7 @@ nonisolated struct AgentTools: Sendable {
             query.handles = try await handles(of: people.compactMap(\.string))
         }
         query.period = try Self.period(arguments)
-        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or starred.") }
+        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
         let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
             { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.entries }) }
@@ -267,7 +267,7 @@ nonisolated struct AgentTools: Sendable {
         }
         var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var isJudged = false
-        if !query.terms.isEmpty, !query.isStarredOnly, let ranked = try await reranker?.rerank(found, query: text, in: library) {
+        if !query.terms.isEmpty, !query.isLimitedToMarkers, let ranked = try await reranker?.rerank(found, query: text, in: library) {
             found = ranked
             isJudged = true
         }
@@ -485,7 +485,7 @@ nonisolated struct AgentTools: Sendable {
             return .object(item)
         })
         answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map { Self.describe($0, devices: devices) })
-        answer["stars"] = .array(moment.stars.map { .string(Self.format($0)) })
+        answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
     }
 

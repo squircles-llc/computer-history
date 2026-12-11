@@ -1,9 +1,9 @@
-// Makes the menu bar icon's symbols in `Resources/Assets.xcassets` from the system's own
-// symbols, as a custom symbol is made from a system one in the SF Symbols app: the same
-// outlines, layers and cut-outs, at the weights Ultralight, Regular and Black, from which the
-// system makes the others.
+// Makes the app's own symbols in `Resources/Assets.xcassets` from the system's own symbols,
+// as a custom symbol is made from a system one in the SF Symbols app: the same outlines,
+// layers and cut-outs, at the weights Ultralight, Regular and Black, from which the system
+// makes the others.
 //
-// Run it from the repository's folder: `xcrun swift Scripts/MakeStatusSymbols.swift`
+// Run it from the repository's folder: `xcrun swift Scripts/MakeSymbols.swift`
 //
 // The outlines are read through CoreUI, a private framework, because no public interface
 // gives them: a symbol drawn into a PDF is drawn as a bitmap.
@@ -12,20 +12,136 @@ import AppKit
 
 // MARK: The symbols
 
-/// The base, and the parts added to it. Each part is taken from a system symbol that has it,
-/// with its cut-out. With sound recorded and something needing the user, both badges show:
-/// the "!" stands clear of the waveform's bars.
-let symbols: [String: (Part) -> [Layer]] = [
-    "backward.fill": { _ in [] },
-    "backward.badge.waveform.fill": { $0.waveform },
-    "backward.badge.exclamationmark.fill": { $0.exclamationMark },
-    "backward.badge.waveform.badge.exclamationmark.fill": { $0.waveform + $0.exclamationMarkBesideWaveform },
-    "backward.slash.fill": { $0.slash },
-    "backward.badge.exclamationmark.slash.fill": { $0.slash + $0.exclamationMark },
+/// Each symbol, by what draws it at one weight.
+///
+/// The menu bar icon's states are the base and the parts added to it. Each part is taken from
+/// a system symbol that has it, with its cut-out. With sound recorded and something needing
+/// the user, both badges show: the "!" stands clear of the waveform's bars.
+let symbols: [String: (Parts) -> Drawing] = [
+    "backward.fill": { $0.status.drawing(adding: []) },
+    "backward.badge.waveform.fill": { $0.status.drawing(adding: $0.status.waveform) },
+    "backward.badge.exclamationmark.fill": { $0.status.drawing(adding: $0.status.exclamationMark) },
+    "backward.badge.waveform.badge.exclamationmark.fill": {
+        $0.status.drawing(adding: $0.status.waveform + $0.status.exclamationMarkBesideWaveform)
+    },
+    "backward.slash.fill": { $0.status.drawing(adding: $0.status.slash) },
+    "backward.badge.exclamationmark.slash.fill": { $0.status.drawing(adding: $0.status.slash + $0.status.exclamationMark) },
+    "marker": { $0.marker.drawing(adding: []) },
+    "marker.badge.plus": { $0.marker.drawing(adding: [$0.marker.plus]) },
+    "marker.badge.minus": { $0.marker.drawing(adding: [$0.marker.minus]) },
 ]
 
-/// The parts, placed on the base at one weight.
-struct Part {
+/// What the symbols are made of, at one weight.
+struct Parts {
+    let status: StatusParts
+    let marker: MarkerParts
+
+    init(weight: Int) {
+        status = StatusParts(weight: weight)
+        marker = MarkerParts(weight: weight)
+    }
+}
+
+/// What a template holds for one weight: the layers, in order, and the margin lines.
+struct Drawing {
+    var layers: [Layer]
+    var margins: (left: CGFloat, right: CGFloat)
+}
+
+// MARK: The marker
+
+/// The marker's parts at one weight: the ticks of `lines.measurement.horizontal.aligned.bottom`
+/// with the middle one taller, standing out as a marked tick does on the timeline, and the
+/// plus and minus of `minus.plus.lines.measurement.horizontal.aligned.bottom`.
+struct MarkerParts {
+    let ticks: Glyph
+    /// The four other ticks, secondary.
+    let otherTicks: Layer
+    /// The middle tick, primary: as much taller than the tall ticks as they are taller than
+    /// the short ones.
+    let middleTick: Layer
+    let plus: Layer
+    let minus: Layer
+
+    init(weight: Int) {
+        ticks = Glyph(named: "lines.measurement.horizontal.aligned.bottom", weight: weight)
+        let parts = ticks.layers.flatMap { $0.path.figures }.sorted { $0.boundingBoxOfPath.midX < $1.boundingBoxOfPath.midX }
+        precondition(parts.count == 5, "The ticks are five.")
+        let boxes = parts.map(\.boundingBoxOfPath)
+        // y is downward: the top of a figure is its smallest y.
+        let rise = boxes[0].height - boxes[1].height
+        let middle = parts[2].movingPoints(above: boxes[2].midY, by: -rise)
+        let others = CGMutablePath()
+        for (index, part) in parts.enumerated() where index != 2 { others.addPath(part) }
+        otherTicks = Layer(path: others, isCutOut: false, level: "secondary")
+        middleTick = Layer(path: middle, isCutOut: false, level: "primary")
+        // The signs stand at their height in the system's symbol, beside the middle tick by the
+        // gap between two ticks, over the short tick and clear of the tall one at the right.
+        let signs = Glyph(named: "minus.plus.lines.measurement.horizontal.aligned.bottom", weight: weight)
+        let figures = signs.layers.filter { $0.level == "primary" }.flatMap { $0.path.figures }
+        precondition(figures.count == 2, "The signs are a plus and a minus.")
+        let gap = boxes[1].minX - boxes[0].maxX
+        func beside(_ sign: CGPath) -> Layer {
+            let box = sign.boundingBoxOfPath
+            var transform = CGAffineTransform(translationX: boxes[2].maxX + gap + box.width / 2 - box.midX, y: 0)
+            return Layer(path: sign.copy(using: &transform)!, isCutOut: false, level: "primary")
+        }
+        let byHeight = figures.sorted { $0.boundingBoxOfPath.height < $1.boundingBoxOfPath.height }
+        minus = beside(byHeight[0])
+        plus = beside(byHeight[1])
+    }
+
+    /// The marker with the parts added, on the margins of the ticks, so that a badge does not
+    /// move the ticks.
+    func drawing(adding added: [Layer]) -> Drawing {
+        Drawing(layers: [otherTicks, middleTick] + added, margins: ticks.margins)
+    }
+}
+
+extension CGPath {
+    /// The closed figures the path is made of, each as a path of its own.
+    var figures: [CGPath] {
+        var figures: [CGMutablePath] = []
+        applyWithBlock { element in
+            let points = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint:
+                figures.append(CGMutablePath())
+                figures[figures.count - 1].move(to: points[0])
+            case .addLineToPoint: figures[figures.count - 1].addLine(to: points[0])
+            case .addQuadCurveToPoint: figures[figures.count - 1].addQuadCurve(to: points[1], control: points[0])
+            case .addCurveToPoint: figures[figures.count - 1].addCurve(to: points[2], control1: points[0], control2: points[1])
+            case .closeSubpath: figures[figures.count - 1].closeSubpath()
+            @unknown default: fatalError("An outline has a part that cannot be read.")
+            }
+        }
+        return figures
+    }
+
+    /// The path with every point above `y` moved by `offset` up and down, and the rest left:
+    /// a rounded bar made longer at one end keeps the round of that end.
+    func movingPoints(above y: CGFloat, by offset: CGFloat) -> CGPath {
+        let moved = CGMutablePath()
+        func move(_ point: CGPoint) -> CGPoint { point.y < y ? CGPoint(x: point.x, y: point.y + offset) : point }
+        applyWithBlock { element in
+            let points = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint: moved.move(to: move(points[0]))
+            case .addLineToPoint: moved.addLine(to: move(points[0]))
+            case .addQuadCurveToPoint: moved.addQuadCurve(to: move(points[1]), control: move(points[0]))
+            case .addCurveToPoint: moved.addCurve(to: move(points[2]), control1: move(points[0]), control2: move(points[1]))
+            case .closeSubpath: moved.closeSubpath()
+            @unknown default: fatalError("An outline has a part that cannot be read.")
+            }
+        }
+        return moved
+    }
+}
+
+// MARK: The menu bar icon
+
+/// The menu bar icon's parts, placed on the base at one weight.
+struct StatusParts {
     let base: Glyph
 
     init(weight: Int) {
@@ -72,6 +188,20 @@ struct Part {
         // The slash of video.slash.fill, centred on the base.
         let slash = Array(Glyph(named: "video.slash.fill", weight: weight).layers.dropFirst())
         self.slash = slash.moved(x: box.midX - slash.ink.midX, y: box.midY - slash.ink.midY)
+    }
+
+    /// The base with the parts added.
+    func drawing(adding added: [Layer]) -> Drawing {
+        // The base is secondary under a badge, as in the system's badged symbols.
+        let base = base.layers.map { Layer(path: $0.path, isCutOut: $0.isCutOut, level: added.isEmpty ? "primary" : "secondary") }
+        // Every symbol spans the bounds of them all, marked by a cut-out of two specks at
+        // their corners with nothing under it to clear, so that every state's image has one
+        // size and the base one place in it, to the pixel.
+        let speck: CGFloat = 0.01
+        let corners = CGMutablePath()
+        corners.addRect(CGRect(x: canvas.minX, y: canvas.minY, width: speck, height: speck))
+        corners.addRect(CGRect(x: canvas.maxX - speck, y: canvas.maxY - speck, width: speck, height: speck))
+        return Drawing(layers: [Layer(path: corners, isCutOut: true, level: "primary")] + base + added, margins: self.base.margins)
     }
 
     let waveform: [Layer]
@@ -283,20 +413,10 @@ func svg(_ path: CGPath) -> String {
     return data
 }
 
-func template(named name: String, parts: (Part) -> [Layer], at weights: [Int: Part]) -> String {
+func template(named name: String, drawings: [Int: Drawing]) -> String {
     let weights = columns.map { column in
-        let part = weights[column.number]!
-        // The base is secondary under a badge, as in the system's badged symbols.
-        let added = parts(part)
-        let base = part.base.layers.map { Layer(path: $0.path, isCutOut: $0.isCutOut, level: added.isEmpty ? "primary" : "secondary") }
-        // Every symbol spans the bounds of them all, marked by a cut-out of two specks at
-        // their corners with nothing under it to clear, so that every state's image has one
-        // size and the base one place in it, to the pixel.
-        let canvas = part.canvas, speck: CGFloat = 0.01
-        let corners = CGMutablePath()
-        corners.addRect(CGRect(x: canvas.minX, y: canvas.minY, width: speck, height: speck))
-        corners.addRect(CGRect(x: canvas.maxX - speck, y: canvas.maxY - speck, width: speck, height: speck))
-        return (column, [Layer(path: corners, isCutOut: true, level: "primary")] + base + added, part.base.margins)
+        let drawing = drawings[column.number]!
+        return (column, drawing.layers, drawing.margins)
     }
     let first = weights[0].1
     var lines = [
@@ -346,11 +466,11 @@ let catalogFolder = URL(filePath: "Resources/Assets.xcassets", directoryHint: .i
 guard FileManager.default.fileExists(atPath: catalogFolder.path(percentEncoded: false)) else {
     fatalError("Run this from the repository's folder.")
 }
-let weights = Dictionary(uniqueKeysWithValues: columns.map { ($0.number, Part(weight: $0.number)) })
-for (name, parts) in symbols.sorted(by: { $0.key < $1.key }) {
+let parts = Dictionary(uniqueKeysWithValues: columns.map { ($0.number, Parts(weight: $0.number)) })
+for (name, draw) in symbols.sorted(by: { $0.key < $1.key }) {
     let folder = catalogFolder.appending(path: "\(name).symbolset", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    try template(named: name, parts: parts, at: weights).write(to: folder.appending(path: "\(name).svg"), atomically: true, encoding: .utf8)
+    try template(named: name, drawings: parts.mapValues(draw)).write(to: folder.appending(path: "\(name).svg"), atomically: true, encoding: .utf8)
     let contents = #"{"info":{"author":"xcode","version":1},"symbols":[{"filename":"\#(name).svg","idiom":"universal"}]}"#
     try (contents + "\n").write(to: folder.appending(path: "Contents.json"), atomically: true, encoding: .utf8)
     print("Wrote \(name)")

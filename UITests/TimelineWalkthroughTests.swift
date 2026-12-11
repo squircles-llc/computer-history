@@ -85,35 +85,35 @@ final class TimelineWalkthroughTests: Walkthrough {
         openTimeline()
         app.buttons["Apps"].firstMatch.click()
         pause(0.5)
-        app.buttons["Starred"].firstMatch.click()
+        app.buttons["Markers"].firstMatch.click()
         pause(0.1)
         capture("search-growing-with-app-list")
         pause(0.8)
         capture("search-grown-with-app-list")
-        app.buttons["Starred"].firstMatch.click()
+        app.buttons["Markers"].firstMatch.click()
         pause(0.1)
         capture("search-shrinking-with-app-list")
         pause(0.8)
         capture("search-shrunk-with-app-list")
     }
 
-    @MainActor func testStarringAtNowStarsThePresentMoment() {
+    @MainActor func testAddingAMarkerAtNowMarksThePresentMoment() {
         pause(4)
         openTimeline()
         app.buttons["More"].firstMatch.click()
-        let star = app.menuItems["Star Moment"].firstMatch
-        XCTAssertTrue(star.isEnabled, "Starring is available at Now")
-        star.click()
+        let marker = app.menuItems["Add Marker"].firstMatch
+        XCTAssertTrue(marker.isEnabled, "Adding a marker is available at Now")
+        marker.click()
         pause(0.4)
-        capture("star-toast-now")
+        capture("marker-toast-now")
 
-        // The moment just starred is in the Starred results right away, without reopening.
+        // The moment of the marker just added is in the Markers results right away, without reopening.
         pause(1.5)
-        app.checkBoxes["Starred"].firstMatch.click()
+        app.checkBoxes["Markers"].firstMatch.click()
         pause(2)
-        capture("starred-just-now")
+        capture("markers-just-now")
         let newest = app.staticTexts.matching(NSPredicate(format: "value ENDSWITH 'seconds ago' OR value ENDSWITH 'second ago'")).firstMatch
-        XCTAssertTrue(newest.exists, "The newest starred result is from seconds ago")
+        XCTAssertTrue(newest.exists, "The newest marker result is from seconds ago")
     }
 
     @MainActor func testClickingTheTimelineBarJumpsThere() {
@@ -232,7 +232,7 @@ final class MomentInfoWalkthroughTests: Walkthrough {
 }
 
 final class SearchWalkthroughTests: Walkthrough {
-    @MainActor func testOpeningAResultAndStarring() {
+    @MainActor func testOpeningAResultAndAddingAMarker() {
         pause(3)
         openTimeline()
         app.typeText("search")
@@ -243,24 +243,24 @@ final class SearchWalkthroughTests: Walkthrough {
         pause(2)
         capture("result-opened")
 
-        // Starred through the menu: the keyboard shortcut is global and may also belong
+        // Added through the menu: the keyboard shortcut is global and may also belong
         // to another running app.
         app.buttons["More"].firstMatch.click()
-        app.menuItems.matching(NSPredicate(format: "title ENDSWITH 'Star Moment' OR title == 'Unstar Moment'")).firstMatch.click()
+        app.menuItems.matching(NSPredicate(format: "title == 'Add Marker' OR title == 'Delete Marker'")).firstMatch.click()
         pause(0.4)
-        capture("star-toast")
+        capture("marker-toast")
         pause(1.2)
         app.buttons["More"].firstMatch.click()
         pause(0.5)
-        capture("more-menu-starred")
+        capture("more-menu-marker")
         app.typeKey(.escape, modifierFlags: [])
 
         app.buttons.matching(NSPredicate(format: "title == 'search'")).firstMatch.click()
         pause(0.8)
         capture("search-reopened")
-        app.checkBoxes["Starred"].firstMatch.click()
+        app.checkBoxes["Markers"].firstMatch.click()
         pause(2)
-        capture("starred-filter")
+        capture("markers-filter")
     }
 }
 

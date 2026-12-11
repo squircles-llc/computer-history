@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings() }
         statusItemController = StatusItemController(services: services)
         statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
-        statusItemController.onStarMoment = { [weak self] in self?.timelineWindowController.starMoment() }
+        statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }
         statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
         scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
 
@@ -96,8 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalShortcutCenter.shared.set(preferences.timelineShortcut, for: .toggleTimeline) { [weak self] in
             self?.timelineWindowController.toggle()
         }
-        GlobalShortcutCenter.shared.set(preferences.starShortcut, for: .starMoment) { [weak self] in
-            self?.timelineWindowController.starMoment()
+        GlobalShortcutCenter.shared.set(preferences.markerShortcut, for: .toggleMarker) { [weak self] in
+            self?.timelineWindowController.toggleMarker()
         }
         scrollGestureMonitor.isEnabled = preferences.opensWithScrollGesture
         services.agentExclusions.set(preferences.excludedBundleIDs)

@@ -1,7 +1,7 @@
 import AppKit
 
-/// Shows a brief confirmation in the middle of the screen, such as "Starred" after a
-/// moment is starred. It appears over whatever is frontmost and never takes focus.
+/// Shows a brief confirmation in the middle of the screen, such as "Marker Added" after a
+/// marker is added. It appears over whatever is frontmost and never takes focus.
 final class ToastPresenter {
     static let shared = ToastPresenter()
 
@@ -37,9 +37,9 @@ final class ToastPresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
         // The symbol and the title are placed by their visible shapes: the symbol sits in a
-        // fixed box so every symbol lands in the same place, and the pair is centered as a
-        // group with equal space above the symbol and below the title's baseline.
-        imageView.symbolConfiguration = .init(pointSize: Metrics.symbolPointSize, weight: .medium)
+        // fixed box by its optical centre so every symbol lands in the same place, badge or
+        // not, and the pair is centered as a group with equal space above the symbol and
+        // below the title's baseline.
         imageView.contentTintColor = .labelColor
         imageView.imageScaling = .scaleNone
         imageView.imageAlignment = .alignCenter
@@ -70,9 +70,9 @@ final class ToastPresenter {
         panel.contentView?.addSubview(glass)
     }
 
-    /// Shows `title` under an SF Symbol for a moment, on the screen the pointer is on.
-    func show(symbolName: String, title: String) {
-        imageView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+    /// Shows `title` under a symbol for a moment, on the screen the pointer is on.
+    func show(symbol: NSImage, title: String) {
+        imageView.image = symbol.withSymbolConfiguration(.init(pointSize: Metrics.symbolPointSize, weight: .medium))?.opticallyCentred()
         label.stringValue = title
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.frame {

@@ -95,28 +95,28 @@ struct SearchRankingTests {
         #expect(results.count == 2)
         #expect(Set(results.map(\.frame?.id)).contains(4))
 
-        // Starred moments are all results, whatever they look like.
-        for minutes in [0.0, 4, 60, 120] { try await library.addStar(at: start.addingTimeInterval(minutes * 60 + 1)) }
-        #expect(try await library.search(SearchQuery(isStarredOnly: true)).count == 4)
+        // The moments at markers are all results, whatever they look like.
+        for minutes in [0.0, 4, 60, 120] { try await library.addMarker(at: start.addingTimeInterval(minutes * 60 + 1)) }
+        #expect(try await library.search(SearchQuery(isLimitedToMarkers: true)).count == 4)
     }
 
-    /// A star marks a time. Its result is that time, showing the frame on screen then.
-    @Test(.timeLimit(.minutes(1))) func aStarIsAMomentShownByTheFrameOfItsTime() async throws {
+    /// A marker belongs to a time. Its result is that time, showing the frame on screen then.
+    @Test(.timeLimit(.minutes(1))) func aMarkerIsAMomentShownByTheFrameOfItsTime() async throws {
         let (library, _) = try await makeLibrary()
         try await record(1, in: library, minutes: 1, title: "One", content: FrameContent(lines: [line("first", y: 0.1, width: 0.2)]))
         try await record(2, in: library, minutes: 2, title: "Two", content: FrameContent(lines: [line("second", y: 0.1, width: 0.2)]))
         let moment = start.addingTimeInterval(90)
-        try await library.addStar(at: moment)
-        #expect(try await library.starDates(from: start, to: start.addingTimeInterval(600)) == [moment])
+        try await library.addMarker(at: moment)
+        #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)) == [moment])
 
-        let results = try await library.search(SearchQuery(isStarredOnly: true))
+        let results = try await library.search(SearchQuery(isLimitedToMarkers: true))
         #expect(results.map(\.date) == [moment])
         #expect(results.first?.frame?.id == 1)
-        // Together with text, only stars whose frame matches.
-        #expect(try await library.search(SearchQuery(text: "first", isStarredOnly: true)).count == 1)
-        #expect(try await library.search(SearchQuery(text: "second", isStarredOnly: true)).isEmpty)
+        // Together with text, only markers whose frame matches.
+        #expect(try await library.search(SearchQuery(text: "first", isLimitedToMarkers: true)).count == 1)
+        #expect(try await library.search(SearchQuery(text: "second", isLimitedToMarkers: true)).isEmpty)
 
-        try await library.removeStars(from: moment.addingTimeInterval(-1), to: moment.addingTimeInterval(1))
-        #expect(try await library.search(SearchQuery(isStarredOnly: true)).isEmpty)
+        try await library.deleteMarkers(from: moment.addingTimeInterval(-1), to: moment.addingTimeInterval(1))
+        #expect(try await library.search(SearchQuery(isLimitedToMarkers: true)).isEmpty)
     }
 }

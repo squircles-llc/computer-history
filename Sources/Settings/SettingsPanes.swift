@@ -361,7 +361,7 @@ final class ShortcutsSettingsViewController: SettingsPaneViewController {
         scroll.state = preferences.opensWithScrollGesture ? .on : .off
         let form = makeForm([
             row("Search Computer History:", preferences.timelineShortcut, default: .defaultTimeline) { preferences.timelineShortcut = $0 },
-            row("Star Moment:", preferences.starShortcut, default: .defaultStar) { preferences.starShortcut = $0 },
+            row("Add Marker:", preferences.markerShortcut, default: .defaultMarker) { preferences.markerShortcut = $0 },
             [makeLabel("Scroll to open:"), scroll],
         ])
         form.mergeCells(inHorizontalRange: NSRange(location: 1, length: 2), verticalRange: NSRange(location: 2, length: 1))

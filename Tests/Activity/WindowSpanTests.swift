@@ -3,7 +3,7 @@ import Testing
 @testable import App
 
 /// Windows in the activity log: what the recorder hands the capture pipeline, and what
-/// becomes of windows, stars and sizes when recordings are deleted.
+/// becomes of windows, markers and sizes when recordings are deleted.
 @Suite(.temporaryFolder) struct WindowSpanTests {
     /// A source whose windows the test sets.
     private final class Source: StateSource, @unchecked Sendable {
@@ -85,16 +85,16 @@ import Testing
         try await library.insert(FrameRecord(id: 3, date: date(11), chunkID: 2, chunkIndex: 0, windowSpanID: 1))
         try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
         try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
-        try await library.addStar(at: date(1.1))
-        try await library.addStar(at: date(12))
+        try await library.addMarker(at: date(1.1))
+        try await library.addMarker(at: date(12))
 
         try await library.purge(before: date(10))
 
         let windows = try await library.frontWindows(from: date(0), to: date(20))
         #expect(windows.map(\.id) == [1])
         #expect(try await library.frame(at: date(11))?.bundleID == "a")
-        // The star on the deleted recording went with it.
-        #expect(try await library.starDates(from: date(0), to: date(20)) == [date(12)])
+        // The marker on the deleted recording went with it.
+        #expect(try await library.markerDates(from: date(0), to: date(20)) == [date(12)])
     }
 
     /// The apps recorded in front, the one used last first, each by the name of its latest

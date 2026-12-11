@@ -39,7 +39,7 @@ import Testing
     }
 
     /// A library with a moment rich in data at 100 s: windows, the text of the window in
-    /// front and of the frame, a selection, input around it, states of the Mac and a star.
+    /// front and of the frame, a selection, input around it, states of the Mac and a marker.
     private func fillRichMoment(_ library: Library) async throws {
         let front = WindowValue(
             bundleID: "com.apple.Safari", applicationName: "Safari", title: "Release Notes", url: "https://example.com/notes",
@@ -68,7 +68,7 @@ import Testing
         try await library.insert(event(InputEventRecorder.clipboardKind, at: 105, value: #"{"text":"Fixed the timeline","types":["public.utf8-plain-text"]}"#))
         // Beyond the reach of the moment.
         try await library.insert(event(InputEventRecorder.keyPressKind, at: 200, value: #"{"keys":"⌘Q"}"#))
-        try await library.addStar(at: date(101))
+        try await library.addMarker(at: date(101))
 
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 3024, height: 1964, startDate: date(0)))
         try await library.insert(FrameRecord(id: 1, date: date(97), chunkID: 1, chunkIndex: 0, windowSpanID: frontID))
@@ -108,11 +108,11 @@ import Testing
         #expect(moment.windowText?.text.passages.map(\.text).joined(separator: "\n") == "Version 2\nFixed the timeline\nFaster search")
         #expect(moment.windowText?.isTruncated == true)
         #expect(moment.unavailableSources.map(\.identifier) == [Permission.accessibility.identifier])
-        // Events and stars within the reach, in order.
+        // Events and markers within the reach, in order.
         #expect(moment.events.map(\.kind) == [
             InputEventRecorder.clickKind, InputEventRecorder.typedTextKind, InputEventRecorder.keyPressKind, InputEventRecorder.clipboardKind,
         ])
-        #expect(moment.stars == [date(101)])
+        #expect(moment.markers == [date(101)])
         // The sound that holds the moment, and what was said around it.
         #expect(moment.sounds.map(\.textState) == [.read])
         #expect(moment.speech.map(\.track) == [.microphone])
@@ -158,11 +158,11 @@ import Testing
         #expect(details.header.bundleID == "com.apple.Safari")
         #expect(details.header.title == "Release Notes")
         #expect(details.header.subtitle == "example.com" && details.header.host == "example.com")
-        #expect(details.header.isStarred)
+        #expect(details.header.hasMarker)
         // What was happening, on one line: the words being said at the moment.
         #expect(details.headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment", group: .said))
         // The states that stand out; the rest in the details.
-        #expect(details.marks.map(\.text) == ["Microphone in use by zoom.us"])
+        #expect(details.stateLines.map(\.text) == ["Microphone in use by zoom.us"])
         #expect(detail("Display") == "Built-in Display")
         #expect(detail("Address") == "https://example.com/notes")
         #expect(detail("Power") == "Battery")
@@ -191,7 +191,7 @@ import Testing
         // A group whose summary says all there is does not open.
         #expect(details.groups.map(\.canOpen) == [true, true, true, false, true, true])
         // Every symbol named is one the system has.
-        let symbols = details.marks.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
+        let symbols = details.stateLines.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
         for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
 
         // Nothing on record: unknown is shown as unknown, and a group with nothing in it is left out.
@@ -211,7 +211,7 @@ import Testing
         try await library.insert(event(InputEventRecorder.keyPressKind, at: 99, value: #"{"keys":"⌘L"}"#))
         let locked = MomentDescription(try await library.moment(at: date(100)))
         #expect(locked.headline == .init(symbolName: "lock", text: "Screen locked", note: nil, group: .states))
-        #expect(locked.marks.map(\.text) == ["Microphone in use by zoom.us"])
+        #expect(locked.stateLines.map(\.text) == ["Microphone in use by zoom.us"])
         // The single action is not in the headline here, so its group stays whole.
         #expect(locked.groups.first { $0.kind == .done }?.summary == "1 action within 30 seconds")
 

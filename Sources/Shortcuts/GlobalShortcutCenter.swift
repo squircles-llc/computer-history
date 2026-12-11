@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 final class GlobalShortcutCenter {
     enum Action: UInt32 {
         case toggleTimeline = 1
-        case starMoment
+        case toggleMarker
     }
 
     static let shared = GlobalShortcutCenter()

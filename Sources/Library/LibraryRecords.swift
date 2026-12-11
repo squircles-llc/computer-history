@@ -141,7 +141,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     /// The sites, by host, whose pages the windows of the moments found must show; empty for
     /// any window.
     var hosts: Set<String> = []
-    var isStarredOnly = false
+    var isLimitedToMarkers = false
     /// The stretch of time the moments found must fall in; `nil` for all time.
     var period: DateInterval?
     /// The people the results must be about, by their handles; empty for anyone. Any one of
@@ -150,7 +150,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var handles: Set<PersonHandle> = []
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isStarredOnly && period == nil && handles.isEmpty
+        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isLimitedToMarkers && period == nil && handles.isEmpty
     }
 
     /// The windows the moments found must be of.
@@ -288,7 +288,7 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     let frame: FrameReference?
     /// The interaction the result is, for a result that is one.
     let interaction: InteractionRecord?
-    /// The moment the result stands for: the star's time for a starred moment, the
+    /// The moment the result stands for: the marker's time for a moment at a marker, the
     /// interaction's start for an interaction, otherwise the frame's.
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.

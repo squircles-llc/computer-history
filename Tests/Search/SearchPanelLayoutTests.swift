@@ -159,15 +159,15 @@ import Testing
         defer { close(window) }
         let compact = panel.frame
         let glass = try #require(panel.subviews.first)
-        let starred = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Starred" })
-        // Starred alone is a query, so the panel grows to show results; off again, it shrinks.
-        starred.performClick(nil)
+        let markers = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Markers" })
+        // Markers alone is a query, so the panel grows to show results; off again, it shrinks.
+        markers.performClick(nil)
         // The panel resizes once the search has answered, over a short animation.
         await panel.settled()
         #expect(panel.frame.height == 500)
         #expect(panel.frame.maxY == compact.maxY && panel.frame.midX == compact.midX)
         #expect(glass.frame.size == panel.frame.size)
-        starred.performClick(nil)
+        markers.performClick(nil)
         await panel.settled()
         #expect(panel.frame == compact)
         #expect(glass.frame.size == compact.size)
@@ -257,7 +257,7 @@ import Testing
         defer { close(window) }
         panel.layoutSubtreeIfNeeded()
 
-        let buttons = panel.descendants(ofType: NSButton.self).filter { ["Apps", "Starred"].contains($0.title) }
+        let buttons = panel.descendants(ofType: NSButton.self).filter { ["Apps", "Markers"].contains($0.title) }
         #expect(buttons.count == 2)
         for button in buttons {
             // Alignment rectangles are the buttons' visible bounds, without bezel shadow.

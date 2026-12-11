@@ -102,8 +102,8 @@ final class TimelineViewController: NSViewController {
     private var titledSecond: TimeInterval?
     /// Start of the range whose recordings are loaded. Earlier ones load as the playhead nears them.
     private var loadedStart = Date()
-    /// The starred moments within the loaded range.
-    private var starDates: [Date] = []
+    /// The times of the markers within the loaded range.
+    private var markerDates: [Date] = []
     private var hasLoadedEverything = false
     private var isLoadingEarlier = false
     private var playheadOffset: TimeInterval = 0
@@ -416,27 +416,26 @@ final class TimelineViewController: NSViewController {
         updateNotice()
         layout = TimelineLayout(windows: windows, unrecorded: unrecorded, now: now)
         stripView.layout = layout
-        await reloadStars()
+        await reloadMarkers()
     }
 
-    private func reloadStars() async {
-        // A star from before the loaded recordings has no place on this timeline yet.
-        starDates = (try? await services.library.starDates(from: max(loadedStart, layout.start), to: now)) ?? []
-        stripView.starredOffsets = starDates.map { layout.offset(for: $0) }
+    private func reloadMarkers() async {
+        // A marker from before the loaded recordings has no place on this timeline yet.
+        markerDates = (try? await services.library.markerDates(from: max(loadedStart, layout.start), to: now)) ?? []
+        stripView.markerOffsets = markerDates.map { layout.offset(for: $0) }
     }
 
-    /// The stretch of time in which a star counts as the one under the playhead: the
-    /// moments that share the tick marking the moment shown, which is the tick a star
-    /// there would color.
-    private var starRange: ClosedRange<Date> {
+    /// The stretch of time in which a marker counts as the one under the playhead: the
+    /// moments that share the playhead tick, which is the tick a marker there would color.
+    private var markerRange: ClosedRange<Date> {
         let date = layout.date(at: playheadOffset)
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
-        guard let step = scale.markStep, let mark = scale.mark(for: date) else { return date...date }
-        return mark.addingTimeInterval(-step / 2)...mark.addingTimeInterval(step / 2)
+        guard let step = scale.momentTickStep, let tick = scale.momentTick(for: date) else { return date...date }
+        return tick.addingTimeInterval(-step / 2)...tick.addingTimeInterval(step / 2)
     }
 
-    private var isMomentStarred: Bool {
-        !isAtNow && starDates.contains { starRange.contains($0) }
+    private var hasMarker: Bool {
+        !isAtNow && markerDates.contains { markerRange.contains($0) }
     }
 
     /// Loads an earlier stretch of the timeline, keeping the playhead on the same moment.
@@ -1078,9 +1077,10 @@ final class TimelineViewController: NSViewController {
             menu.addItem(item)
         }
         let hasFrame = currentFrame != nil
-        add(isMomentStarred ? "Unstar Moment" : "Star Moment", #selector(toggleStar),
-            // The global shortcut, which stars the moment in view while the overlay is open.
-            shortcut: services.preferences.starShortcut)
+        // As Final Cut Pro names its items.
+        add(hasMarker ? "Delete Marker" : "Add Marker", #selector(toggleMarker),
+            // The global shortcut, which adds or deletes the marker in view while the overlay is open.
+            shortcut: services.preferences.markerShortcut)
         add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
         add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
         add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
@@ -1097,37 +1097,37 @@ final class TimelineViewController: NSViewController {
         onClose?()
     }
 
-    /// Stars the moment under the playhead, or removes the star that is there. A star
-    /// marks the time itself, so it appears exactly at the playhead. At "Now" the present
-    /// moment is starred.
-    @objc func toggleStar() {
+    /// Adds a marker at the moment under the playhead, or deletes the marker that is there. A
+    /// marker belongs to the time itself, so it appears exactly at the playhead. At "Now" the
+    /// marker is added at the present moment.
+    @objc func toggleMarker() {
         Task {
             // The toast says what happened, so it is shown only once it has.
             do {
-                try await toggleStar(in: services.library)
+                try await toggleMarker(in: services.library)
             } catch {
                 NSSound.beep()
             }
-            await reloadStars()
+            await reloadMarkers()
             searchPanel.refresh()
         }
     }
 
-    private func toggleStar(in library: Library) async throws {
+    private func toggleMarker(in library: Library) async throws {
         if isAtNow {
-            try await library.addStar(at: Date())
-            ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+            try await library.addMarker(at: Date())
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add.image, title: "Marker Added")
             // The present moment is later than the end of this timeline, which is when
-            // the overlay opened. Bring the timeline up to date so the star can be
+            // the overlay opened. Bring the timeline up to date so the marker can be
             // seen, searched for and opened right away.
             await extendToPresent()
-        } else if isMomentStarred {
-            let range = starRange
-            try await library.removeStars(from: range.lowerBound, to: range.upperBound)
-            ToastPresenter.shared.show(symbolName: "star.slash", title: "Unstarred")
+        } else if hasMarker {
+            let range = markerRange
+            try await library.deleteMarkers(from: range.lowerBound, to: range.upperBound)
+            ToastPresenter.shared.show(symbol: MarkerSymbol.delete.image, title: "Marker Deleted")
         } else {
-            try await library.addStar(at: layout.date(at: playheadOffset))
-            ToastPresenter.shared.show(symbolName: "star.fill", title: "Starred")
+            try await library.addMarker(at: layout.date(at: playheadOffset))
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add.image, title: "Marker Added")
         }
     }
 
@@ -1153,7 +1153,7 @@ final class TimelineViewController: NSViewController {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
-        ToastPresenter.shared.show(symbolName: "doc.on.doc.fill", title: "Copied")
+        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: "Copied")
     }
 
     @objc private func saveImage() {

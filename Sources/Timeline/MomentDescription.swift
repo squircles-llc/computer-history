@@ -22,11 +22,11 @@ struct MomentDescription: Equatable {
         /// The host of the page shown, whose icon stands beside the subtitle.
         let host: String?
         let time: String
-        let isStarred: Bool
+        let hasMarker: Bool
     }
 
     /// A state of the Mac that changes what the moment was.
-    struct Mark: Equatable {
+    struct StateLine: Equatable {
         let symbolName: String
         let text: String
         /// Whether the state says by itself what was happening: no one was at the screen.
@@ -172,7 +172,7 @@ struct MomentDescription: Equatable {
     let header: Header
     let headline: Headline?
     /// The states of the Mac that change what the moment was, but the one in the headline.
-    let marks: [Mark]
+    let stateLines: [StateLine]
     let quotes: [Quote]
     /// Whether the sound recorded then was transcribed, when it was not.
     let speechNote: String?
@@ -189,7 +189,7 @@ struct MomentDescription: Equatable {
     let details: [Detail]
     /// What macOS reported of the user's devices, this Mac among them, each with its device.
     let reported: [Detail]
-    /// The sources that were not available at the moment, shown as a mark by the header.
+    /// The sources that were not available at the moment, shown as a symbol by the header.
     let missing: [Missing]
 
     /// - Parameter displayNames: Names of displays by their identifier, for the displays
@@ -219,19 +219,19 @@ struct MomentDescription: Equatable {
                 title: title ?? front.applicationName,
                 subtitle: host ?? front.document.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? (title == nil ? "No title given" : front.applicationName),
-                host: host, time: formatter.fullString(for: moment.date), isStarred: !moment.stars.isEmpty
+                host: host, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         } else {
             header = Header(
                 bundleID: nil, title: "Unknown Window", subtitle: "No window was recorded at this time",
-                host: nil, time: formatter.fullString(for: moment.date), isStarred: !moment.stars.isEmpty
+                host: nil, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         }
         momentTime = time(moment.date)
         reachSeconds = Int((moment.surroundings.duration / 2).rounded())
 
         // The states that stand out, and the rest of the record as details.
-        var marks: [Mark] = []
+        var stateLines: [StateLine] = []
         var details: [Detail] = []
         if let frame = moment.frame {
             details.append(Detail(label: "Picture", value: "Taken at \(time(frame.reference.date))"))
@@ -254,8 +254,8 @@ struct MomentDescription: Equatable {
                  SystemStateSource.displayKind, SpanRecord.speechKind:
                 continue
             default:
-                if let mark = Self.mark(for: span, since: since(span)) {
-                    marks.append(mark)
+                if let line = Self.stateLine(for: span, since: since(span)) {
+                    stateLines.append(line)
                 } else if let detail = Self.detail(for: span, since: since(span)) {
                     details.append(detail)
                 } else {
@@ -366,8 +366,8 @@ struct MomentDescription: Equatable {
 
         // The one line of what was happening: a state that says it by itself, or else what was
         // said or done nearest to the moment, what was said first when both are as near.
-        let state = marks.first(where: \.isHeadline)
-        self.marks = marks.filter { $0 != state }
+        let state = stateLines.first(where: \.isHeadline)
+        self.stateLines = stateLines.filter { $0 != state }
         quotes = said.map(\.quote)
         actions = done.map(\.action)
         if let nothing = moment.unavailableSources.first(where: { $0.identifier == ActivityRecorder.logIdentifier }),
@@ -416,8 +416,8 @@ struct MomentDescription: Equatable {
         if !otherWindows.isEmpty {
             groups.append(Group(kind: .windows, summary: Self.someOf(Self.unique(otherWindows.map(\.applicationName))), canOpen: true))
         }
-        if !marks.isEmpty {
-            groups.append(Group(kind: .states, summary: Self.someOf(marks.map(\.text), shown: 1), canOpen: marks.count > 1))
+        if !stateLines.isEmpty {
+            groups.append(Group(kind: .states, summary: Self.someOf(stateLines.map(\.text), shown: 1), canOpen: stateLines.count > 1))
         }
         if !reported.isEmpty {
             groups.append(Group(kind: .reported, summary: Self.someOf(Self.unique(reported.map(\.label))), canOpen: true))
@@ -579,19 +579,19 @@ struct MomentDescription: Equatable {
     // MARK: States
 
     /// A state worth seeing at a glance: one that changes what the moment was.
-    private static func mark(for span: SpanRecord, since: String) -> Mark? {
+    private static func stateLine(for span: SpanRecord, since: String) -> StateLine? {
         let value = object(span.value) ?? [:]
         let name = value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
-        case SessionStateSource.screenLockedKind: return Mark(symbolName: "lock", text: "Screen locked", isHeadline: true)
+        case SessionStateSource.screenLockedKind: return StateLine(symbolName: "lock", text: "Screen locked", isHeadline: true)
         case SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind:
-            return notRecordedLine(for: [span]).map { Mark(symbolName: $0.symbolName, text: $0.text, isHeadline: true) }
-        case InputIdleSource.kind: return Mark(symbolName: "hourglass", text: "No input · \(since)")
-        case AudioStateSource.inputUseKind: return Mark(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
-        case AudioStateSource.outputUseKind: return Mark(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")
-        case CameraStateSource.kind: return Mark(symbolName: "video", text: name.map { "Camera in use by \($0)" } ?? "Camera in use")
+            return notRecordedLine(for: [span]).map { StateLine(symbolName: $0.symbolName, text: $0.text, isHeadline: true) }
+        case InputIdleSource.kind: return StateLine(symbolName: "hourglass", text: "No input · \(since)")
+        case AudioStateSource.inputUseKind: return StateLine(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
+        case AudioStateSource.outputUseKind: return StateLine(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")
+        case CameraStateSource.kind: return StateLine(symbolName: "video", text: name.map { "Camera in use by \($0)" } ?? "Camera in use")
         case SystemStateSource.powerKind where value["isLowPowerModeEnabled"] as? Bool == true:
-            return Mark(symbolName: "bolt.badge.automatic", text: "Low Power Mode")
+            return StateLine(symbolName: "bolt.badge.automatic", text: "Low Power Mode")
         default: return nil
         }
     }

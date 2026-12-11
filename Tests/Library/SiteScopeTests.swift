@@ -58,10 +58,10 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org"], period: early)).map(\.frame?.id) == [1])
         // A site alone gives the latest frame of each stretch its pages were in front.
         #expect(try await library.search(SearchQuery(hosts: ["www.example.org"])).map(\.frame?.id) == [4, 1])
-        // A starred moment in a site's window.
-        try await library.addStar(at: date(1015))
-        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isStarredOnly: true)).map(\.frame?.id) == [2])
-        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"], isStarredOnly: true)).isEmpty)
+        // A marker in a site's window.
+        try await library.addMarker(at: date(1015))
+        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isLimitedToMarkers: true)).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"], isLimitedToMarkers: true)).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func aWindowsTextIsOfTheSiteInFrontWhenItWasRead() async throws {
