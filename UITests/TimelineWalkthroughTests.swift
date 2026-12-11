@@ -165,6 +165,8 @@ final class TimelineWalkthroughTests: Walkthrough {
 
         // Highlighting needs the frame's text analysis, which follows the frame by a moment.
         app.checkBoxes["Highlight Text"].firstMatch.click()
+        // Until the text can be selected, the toggle shows its progress indicator.
+        capture("text-loading")
         pause(2)
         capture("text-highlighted")
         app.checkBoxes["Highlight Text"].firstMatch.click()

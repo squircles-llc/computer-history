@@ -59,6 +59,45 @@ import VisionKit
         #expect(reader.count == 1)
     }
 
+    /// The text of the picture shown is on its way from the moment the picture is shown, or
+    /// the overlay opens on it, until its reading ends, also with nothing found; another
+    /// picture shown in that time keeps it so without a word.
+    @Test(.timeLimit(.minutes(1))) func textIsPendingUntilTheReadingOfThePictureShownEnds() async throws {
+        let reader = Reader()
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200)) { reader.read($0) }
+        var changes: [Bool] = []
+        view.onTextPendingChange = { [unowned view] in changes.append(view.isTextPending) }
+        // Nothing shown, and shown while closed: nothing is on its way.
+        view.resumeAnalysis()
+        #expect(!view.isTextPending)
+        view.stopAnalysis()
+        view.show(picture("Closed"))
+        #expect(!view.isTextPending)
+        #expect(changes.isEmpty)
+
+        view.resumeAnalysis()
+        #expect(view.isTextPending)
+        // Another picture before the first is read: still on its way.
+        view.show(picture("Next"))
+        #expect(view.isTextPending)
+        #expect(changes == [true])
+        await view.settled()
+        #expect(!view.isTextPending)
+        #expect(reader.count == 1)
+        #expect(changes == [true, false])
+
+        // The next picture starts it again; closing the overlay ends it; no picture ends it.
+        view.show(picture("Third"))
+        #expect(view.isTextPending)
+        view.stopAnalysis()
+        #expect(!view.isTextPending)
+        view.resumeAnalysis()
+        #expect(view.isTextPending)
+        view.show(nil)
+        #expect(!view.isTextPending)
+        #expect(changes == [true, false, true, false, true, false])
+    }
+
     private func picture(gray: CGFloat, width: Int, height: Int) -> CGImage {
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

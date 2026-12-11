@@ -115,6 +115,49 @@ import Testing
         overlay.draw()
     }
 
+    /// The Highlight Text toggle, on, shows its progress indicator while the text of the
+    /// picture shown is on its way, through a move to another moment, and its symbol once the
+    /// reading has ended; off, it shows its symbol.
+    @Test(.timeLimit(.minutes(2))) func theHighlightTextToggleSpinsUntilThePicturesTextIsRead() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        try await openAtAnOldMoment(overlay)
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let button = try #require(descendants(of: overlay.controller.view).compactMap { $0 as? ProgressButton }.first)
+        let frameView = overlay.frameView
+        #expect(button.isEnabled)
+        #expect(!button.isShowingProgress)
+
+        button.performClick(nil)
+        #expect(button.state == .on)
+        #expect(button.isShowingProgress == frameView.isTextPending)
+
+        // Another moment's picture: its text is on its way, whatever became of the first's.
+        let first = frameView.image
+        overlay.controller.scrub(byPoints: -200 * Self.pointsPerSecond)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while frameView.image === first, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(frameView.image !== first)
+        #expect(frameView.isTextPending)
+        #expect(button.isShowingProgress)
+
+        while frameView.isTextPending { await frameView.settled() }
+        #expect(!button.isShowingProgress)
+        #expect(button.accessibilityValueDescription() == nil)
+
+        // Off while a picture's text is on its way: the symbol.
+        let second = frameView.image
+        overlay.controller.scrub(byPoints: 200 * Self.pointsPerSecond)
+        let nextDeadline = ContinuousClock.now + .seconds(10)
+        while frameView.image === second, ContinuousClock.now < nextDeadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(frameView.image !== second)
+        #expect(frameView.isTextPending)
+        #expect(button.isShowingProgress)
+        button.performClick(nil)
+        #expect(button.state == .off)
+        #expect(!button.isShowingProgress)
+    }
+
     /// Closed on an old moment and opened again after the reset delay, the overlay starts
     /// over at the present. When it is ordered in, the old picture is neither shown nor
     /// fading out, and the controls are already matched to the present.

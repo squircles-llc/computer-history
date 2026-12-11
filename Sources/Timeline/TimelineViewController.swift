@@ -48,7 +48,7 @@ final class TimelineViewController: NSViewController {
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = TitledButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
-    private lazy var textButton = NSButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    private lazy var textButton = ProgressButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
     /// Plays the recording from the moment shown on, or pauses it.
     private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: "Play", shape: .circle, target: self, action: #selector(togglePlayback))
     /// Whether the recording plays: its sound is heard and the timeline moves with it,
@@ -228,6 +228,7 @@ final class TimelineViewController: NSViewController {
         // A toggle: it stays pressed while the highlight is on.
         textButton.setButtonType(.pushOnPushOff)
         textButton.toolTip = "Highlight Selectable Text"
+        frameView.onTextPendingChange = { [weak self] in self?.updateTextProgress() }
         infoButton.toolTip = "Get Info"
         playButton.toolTip = "Play"
 
@@ -833,6 +834,13 @@ final class TimelineViewController: NSViewController {
         // in the light appearance. At the primary prominence the symbol is drawn on the fill as
         // on every filled glass button (Return to Now). Off, a primary button would be filled too.
         textButton.tintProminence = isOn ? .primary : .automatic
+        updateTextProgress()
+    }
+
+    /// The Highlight Text button, on, spins from the moment the picture shown has no
+    /// selectable text yet until it has, or until its reading ends without any.
+    private func updateTextProgress() {
+        textButton.showsProgress = textButton.state == .on && frameView.isTextPending
     }
 
     // MARK: Playback

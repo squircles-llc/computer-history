@@ -22,6 +22,10 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private var analyzedImage: CGImage?
     /// Whether the text of the image shown is read: only while someone can look at it.
     private var readsText = false
+    /// Called when `isTextPending` changes.
+    var onTextPendingChange: (() -> Void)?
+    /// `isTextPending` as it was last told through `onTextPendingChange`.
+    private var wasTextPending = false
 
     private(set) var image: CGImage?
     /// Pixels per point of the display the image was recorded on, where that is known.
@@ -119,6 +123,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         analyzedImage = nil
         needsLayout = true
         if readsText { analyzeShownImage() }
+        textPendingMayHaveChanged()
     }
 
     /// Stops reading the text of the images shown, while nobody can look at them.
@@ -126,6 +131,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         readsText = false
         analysisTask?.cancel()
         analysisTask = nil
+        textPendingMayHaveChanged()
     }
 
     /// Reads the text of the images shown, each once it has settled; the one shown now
@@ -133,12 +139,24 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     func resumeAnalysis() {
         readsText = true
         analyzeShownImage()
+        textPendingMayHaveChanged()
     }
 
     /// The text of the image's parts that hold any, read once, for the overlay; none until it is read.
     var analyses: [ImageAnalysis] { textOverlays.compactMap(\.analysis) }
     /// Whether the text of the image shown was read, whether or not it held any.
     var isTextRead: Bool { image != nil && analyzedImage === image }
+    /// Whether the text of the image shown is on its way: an image is shown, its text is
+    /// being read or waits for the image to settle, and the reading has not ended. Another
+    /// image shown in that time keeps it so. It ends when the text can be selected, and when
+    /// the reading found none or failed.
+    var isTextPending: Bool { readsText && image != nil && analyzedImage !== image }
+
+    private func textPendingMayHaveChanged() {
+        guard isTextPending != wasTextPending else { return }
+        wasTextPending = isTextPending
+        onTextPendingChange?()
+    }
 
     /// Returns once the reading of the text begun last has ended: read, or given up because
     /// another image was shown or reading stopped. Returns at once when none was begun.
@@ -180,6 +198,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             // Read once, whether or not it worked: a picture the system could not read is not
             // asked about again while it is shown.
             analyzedImage = image
+            textPendingMayHaveChanged()
         }
     }
 
