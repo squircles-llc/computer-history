@@ -1043,8 +1043,7 @@ final class TimelineViewController: NSViewController {
         add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
         add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
-        let isCapturing = services.capture.state != .paused
-        add(isCapturing ? "Pause Screen Capture" : "Resume Screen Capture", #selector(toggleCapture))
+        add(services.preferences.isRecordingEnabled ? "Pause Recording" : "Resume Recording", #selector(toggleRecording))
         add("Settings…", #selector(openSettings))
         menu.addItem(.separator())
         // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
@@ -1128,8 +1127,8 @@ final class TimelineViewController: NSViewController {
         }
     }
 
-    @objc private func toggleCapture() {
-        services.capture.setCaptureEnabled(services.capture.state == .paused)
+    @objc private func toggleRecording() {
+        services.preferences.isRecordingEnabled.toggle()
     }
 
     @objc private func openSettings() {

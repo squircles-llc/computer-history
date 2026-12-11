@@ -155,11 +155,6 @@ final class CaptureController {
         await previous?.drain()
     }
 
-    /// Applies the user's choice to capture or pause, and remembers it for the next launch.
-    func setCaptureEnabled(_ isEnabled: Bool) {
-        preferences.isCaptureEnabled = isEnabled
-    }
-
     /// Brings capture in line with the preferences. Called at launch and whenever they change.
     func restart(after delay: Duration) {
         restartTask?.cancel()
@@ -220,7 +215,7 @@ final class CaptureController {
     }
 
     private func synchronize() async {
-        guard preferences.isCaptureEnabled else {
+        guard preferences.isRecordingEnabled else {
             await recorder.stop()
             await pipeline.seal()
             isTakingImages = false

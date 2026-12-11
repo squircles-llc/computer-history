@@ -155,7 +155,7 @@ final class ActivityController {
     }
 
     private func applyPreferences() {
-        recorder.configure(isPaused: !preferences.isCaptureEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
+        recorder.configure(isPaused: !preferences.isRecordingEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
         Task { [input, preferences] in
             await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
         }

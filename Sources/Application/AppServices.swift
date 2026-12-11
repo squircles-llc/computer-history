@@ -77,7 +77,7 @@ final class AppServices {
             }
         }
         // The permission is the only thing that turns the reading on or off: it goes on
-        // whatever the state of Screen Capture and Audio Capture.
+        // whatever the state of Recording and Audio Recording.
         let permissionStates = permissions.states
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },

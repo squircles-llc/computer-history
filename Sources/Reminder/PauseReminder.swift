@@ -42,7 +42,7 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
     /// was resumed or reminders were turned off. At launch, a reminder already set for a
     /// pause that goes on is left as it is, so that it still comes an hour after the pause.
     private func update() {
-        let isPaused = !preferences.isCaptureEnabled
+        let isPaused = !preferences.isRecordingEnabled
         defer { wasPaused = isPaused }
         guard isPaused, preferences.remindsWhenPaused else {
             scheduler.remove()
@@ -82,7 +82,7 @@ extension PauseReminder.Scheduler {
                     if !replacing, await center.pendingNotificationRequests().contains(where: { $0.identifier == identifier }) { return }
                     let content = UNMutableNotificationContent()
                     content.title = "Recording Paused"
-                    content.body = "Computer History has not recorded your screen for an hour."
+                    content.body = "Computer History has not recorded anything on this Mac for an hour."
                     content.categoryIdentifier = category
                     content.sound = .default
                     let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)

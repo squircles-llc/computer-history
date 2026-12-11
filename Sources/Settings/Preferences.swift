@@ -39,8 +39,16 @@ final class Preferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // A setting stored under a former name keeps its value under the present one. A value
+        // is under a former name only if a build that knew no other wrote it, so it is the
+        // user's latest choice.
+        for (former, present) in Key.formerNames {
+            guard let value = defaults.object(forKey: former) else { continue }
+            defaults.set(value, forKey: present)
+            defaults.removeObject(forKey: former)
+        }
         defaults.register(defaults: [
-            Key.isCaptureEnabled: true,
+            Key.isRecordingEnabled: true,
             Key.captureInterval: 2.0,
             Key.retentionPeriod: RetentionPeriod.forever.rawValue,
             Key.opensWithScrollGesture: true,
@@ -53,8 +61,8 @@ final class Preferences {
     }
 
     private enum Key {
-        static let isCaptureEnabled = "isCaptureEnabled"
-        static let isAudioCaptureEnabled = "isAudioCaptureEnabled"
+        static let isRecordingEnabled = "isRecordingEnabled"
+        static let isAudioRecordingEnabled = "isAudioRecordingEnabled"
         static let captureInterval = "captureInterval"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let retentionPeriod = "retentionPeriod"
@@ -69,18 +77,22 @@ final class Preferences {
         static let remindsWhenPaused = "remindsWhenPaused"
         static let openMomentInfoGroups = "openMomentInfoGroups"
         static let allowsAgents = "allowsAgents"
+        /// Each setting that was stored under another name, with that name.
+        static let formerNames = [("isCaptureEnabled", isRecordingEnabled), ("isAudioCaptureEnabled", isAudioRecordingEnabled)]
     }
 
-    var isCaptureEnabled: Bool {
-        get { defaults.bool(forKey: Key.isCaptureEnabled) }
-        set { set(newValue, for: Key.isCaptureEnabled) }
+    /// Whether the app records what happens on this Mac: the screen, sound, and the
+    /// activity log. While it is off, recording is paused. On at first.
+    var isRecordingEnabled: Bool {
+        get { defaults.bool(forKey: Key.isRecordingEnabled) }
+        set { set(newValue, for: Key.isRecordingEnabled) }
     }
 
-    /// Whether what the Mac plays and what its microphones hear is recorded, while capture
-    /// is not paused. Off until the user turns it on.
-    var isAudioCaptureEnabled: Bool {
-        get { defaults.bool(forKey: Key.isAudioCaptureEnabled) }
-        set { set(newValue, for: Key.isAudioCaptureEnabled) }
+    /// Whether what the Mac plays and what its microphones hear is recorded, while recording
+    /// is on. Off until the user turns it on.
+    var isAudioRecordingEnabled: Bool {
+        get { defaults.bool(forKey: Key.isAudioRecordingEnabled) }
+        set { set(newValue, for: Key.isAudioRecordingEnabled) }
     }
 
     /// Seconds between frames while the screen keeps changing.

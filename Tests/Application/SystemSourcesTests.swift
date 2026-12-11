@@ -46,8 +46,8 @@ import Testing
         #expect(requestCount == 1)
 
         // A pause and a resume are the user's; the displays are listed again.
-        try await state(.paused) { preferences.isCaptureEnabled = false }
-        try await state(.capturing) { preferences.isCaptureEnabled = true }
+        try await state(.paused) { preferences.isRecordingEnabled = false }
+        try await state(.capturing) { preferences.isRecordingEnabled = true }
         #expect(listCount.withLock { $0 } == 2)
 
         // The displays sleep, as the given workspace announces and the given screen says.

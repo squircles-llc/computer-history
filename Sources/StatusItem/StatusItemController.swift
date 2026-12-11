@@ -1,6 +1,6 @@
 import AppKit
 
-/// The menu bar item: shows whether capture is running and offers the main commands.
+/// The menu bar item: shows whether recording is running and offers the main commands.
 ///
 /// The menu is made again whenever something it shows changes, never as it opens, so
 /// that opening it waits on nothing.
@@ -21,8 +21,8 @@ final class StatusItemController: NSObject {
         // the base's right edge, and the image is placed so that it looks centred in the item.
         statusItem = statusBar?.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        // Each item says itself whether it can be chosen: Audio Capture cannot while Screen
-        // Capture is off, though it has an action.
+        // Each item says itself whether it can be chosen: Audio Recording cannot while
+        // Recording is off, though it has an action.
         menu.autoenablesItems = false
         statusItem?.menu = menu
         NotificationCenter.default.addObserver(
@@ -102,20 +102,20 @@ final class StatusItemController: NSObject {
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
         menu.addItem(.separator())
-        let screen = add("Screen Capture", #selector(toggleCapture))
-        screen.state = preferences.isCaptureEnabled ? .on : .off
+        let recording = add("Recording", #selector(toggleRecording))
+        recording.state = preferences.isRecordingEnabled ? .on : .off
         // AppKit hides a menu item's image unless the item asks for it to be shown.
-        screen.image = NSImage(systemSymbolName: "display", accessibilityDescription: nil)
-        screen.preferredImageVisibility = .visible
-        // Sound is recorded only while the screen is. While Screen Capture is off, Audio
-        // Capture is dimmed and keeps the user's choice, which applies again when it is on.
-        let audio = add("Audio Capture", #selector(toggleAudioCapture))
-        audio.state = preferences.isAudioCaptureEnabled ? .on : .off
+        recording.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)
+        recording.preferredImageVisibility = .visible
+        // Sound is recorded only while recording is on. While it is off, Audio Recording is
+        // dimmed and keeps the user's choice, which applies again when recording is on.
+        let audio = add("Audio Recording", #selector(toggleAudioRecording))
+        audio.state = preferences.isAudioRecordingEnabled ? .on : .off
         audio.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
         audio.preferredImageVisibility = .visible
-        if !preferences.isCaptureEnabled {
+        if !preferences.isRecordingEnabled {
             audio.isEnabled = false
-            audio.subtitle = "Turn on Screen Capture to use Audio Capture."
+            audio.subtitle = "Turn on Recording to use Audio Recording."
         }
         let sound = services.audio.status.current
         if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
@@ -127,12 +127,12 @@ final class StatusItemController: NSObject {
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
-    @objc private func toggleCapture() {
-        services.capture.setCaptureEnabled(!services.preferences.isCaptureEnabled)
+    @objc private func toggleRecording() {
+        services.preferences.isRecordingEnabled.toggle()
     }
 
-    @objc private func toggleAudioCapture() {
-        services.preferences.isAudioCaptureEnabled.toggle()
+    @objc private func toggleAudioRecording() {
+        services.preferences.isAudioRecordingEnabled.toggle()
     }
 
     @objc private func openTimeline() { onOpenTimeline?() }

@@ -17,24 +17,24 @@ import Testing
         #expect(log.entries == ["remove"])
         log.entries = []
 
-        preferences.isCaptureEnabled = false
+        preferences.isRecordingEnabled = false
         #expect(log.entries == ["set 3600 replacing"])
         // Another change while paused does not set it again.
         preferences.recordsClipboard = false
         #expect(log.entries == ["set 3600 replacing"])
-        preferences.isCaptureEnabled = true
+        preferences.isRecordingEnabled = true
         #expect(log.entries == ["set 3600 replacing", "remove"])
 
         // Turned off, a pause sets nothing.
         log.entries = []
         preferences.remindsWhenPaused = false
-        preferences.isCaptureEnabled = false
+        preferences.isRecordingEnabled = false
         #expect(!log.entries.contains { $0.hasPrefix("set") })
     }
 
     @Test func aPauseThatGoesOnAcrossALaunchKeepsItsReminder() throws {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
-        preferences.isCaptureEnabled = false
+        preferences.isRecordingEnabled = false
         final class Log { var entries: [String] = [] }
         let log = Log()
         let reminder = PauseReminder(preferences: preferences, scheduler: .init(

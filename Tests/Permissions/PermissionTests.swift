@@ -148,9 +148,9 @@ import Testing
         #expect(titles().filter { $0.hasPrefix("Allow") }.count == 1)
     }
 
-    /// Sound is recorded only while the screen is: while Screen Capture is off, Audio Capture
+    /// Sound is recorded only while recording is on: while Recording is off, Audio Recording
     /// is dimmed, says why, and keeps the user's choice.
-    @Test func audioCaptureWaitsForScreenCapture() throws {
+    @Test func audioRecordingWaitsForRecording() throws {
         let directory = TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)")
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)")))
         let services = AppServices(
@@ -159,25 +159,28 @@ import Testing
             system: .test()
         )
         let controller = StatusItemController(services: services, statusBar: nil)
-        let audio = { try #require(controller.menu.items.first { $0.title == "Audio Capture" }) }
+        let audio = { try #require(controller.menu.items.first { $0.title == "Audio Recording" }) }
         #expect(try audio().isEnabled)
         #expect(try audio().state == .off)
         #expect(try audio().subtitle == nil)
 
-        preferences.isCaptureEnabled = false
+        preferences.isRecordingEnabled = false
         #expect(try !audio().isEnabled)
-        #expect(try audio().subtitle == "Turn on Screen Capture to use Audio Capture.")
+        #expect(try audio().subtitle == "Turn on Recording to use Audio Recording.")
         #expect(try audio().image != nil)
         #expect(try audio().preferredImageVisibility == .visible)
-        #expect(controller.menu.items.first { $0.title == "Screen Capture" }?.image != nil)
+        let recording = try #require(controller.menu.items.first { $0.title == "Recording" })
+        #expect(recording.state == .off)
+        #expect(recording.image != nil)
+        #expect(recording.preferredImageVisibility == .visible)
         #expect(try audio().state == .off)
-        preferences.isAudioCaptureEnabled = true
+        preferences.isAudioRecordingEnabled = true
         #expect(try !audio().isEnabled)
         #expect(try audio().state == .on)
 
-        // Sound is left off before the screen is turned on, so that the test records nothing.
-        preferences.isAudioCaptureEnabled = false
-        preferences.isCaptureEnabled = true
+        // Sound is left off before recording is turned on, so that the test records nothing.
+        preferences.isAudioRecordingEnabled = false
+        preferences.isRecordingEnabled = true
         #expect(try audio().isEnabled)
         #expect(try audio().subtitle == nil)
     }

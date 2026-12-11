@@ -9,8 +9,8 @@ extension Notification.Name {
 
 /// Starts and stops the recording of sound in line with the preferences, the permissions
 /// and the devices: the Mac's sound through `SystemSoundTap`, and the microphones that
-/// `MicrophoneChoice` chooses, each through a `MicrophoneInput`. While Audio Capture is off
-/// or capture is paused, nothing is open and nothing runs.
+/// `MicrophoneChoice` chooses, each through a `MicrophoneInput`. While Audio Recording is
+/// off or recording is paused, nothing is open and nothing runs.
 final class AudioCaptureController {
     /// How often the microphones in use are looked up while sound is recorded. Of a
     /// process's running state Core Audio announces only whether it runs at all, not in
@@ -71,8 +71,8 @@ final class AudioCaptureController {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
-    /// Whether sound is wanted: Audio Capture is on and capture is not paused.
-    private var isWanted: Bool { preferences.isCaptureEnabled && preferences.isAudioCaptureEnabled }
+    /// Whether sound is wanted: Audio Recording is on and recording is not paused.
+    private var isWanted: Bool { preferences.isRecordingEnabled && preferences.isAudioRecordingEnabled }
 
     /// Brings the recording of sound in line with the preferences. Called at launch and
     /// whenever they change.
