@@ -221,12 +221,18 @@ import Testing
         let window = frontWindow(
             id: 1, bundleID: "a", appName: "a", windowTitle: nil, url: nil, displayID: 1, startDate: date(0), endDate: nil
         )
+        func asleep(from start: TimeInterval, to end: TimeInterval) -> SpanRecord {
+            SpanRecord(
+                kind: SessionStateSource.asleepKind, deviceID: 1, startDate: date(start), endDate: date(end), resolution: 0,
+                identifier: nil, value: "{}", source: "test"
+            )
+        }
         let layout = TimelineLayout(
             windows: [window],
             unrecorded: [
-                DateInterval(start: date(1000), end: date(5000)), DateInterval(start: date(4000), end: date(6000)),
+                asleep(from: 1000, to: 5000), asleep(from: 4000, to: 6000),
                 // Too short to be a gap.
-                DateInterval(start: date(7000), end: date(7100)),
+                asleep(from: 7000, to: 7100),
             ],
             now: date(9000)
         )

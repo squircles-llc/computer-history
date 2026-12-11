@@ -38,7 +38,13 @@ final class TimelineViewController: NSViewController {
     private var searchTone = BackdropTone()
     /// The light or dark side each glass control is on.
     private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
-    private var adaptiveControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
+    /// The glass controls in the row above the timeline.
+    private var glassControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
+    /// Everything that floats over the picture and takes its own light or dark side from it.
+    private var adaptiveControls: [NSView] { glassControls + [notRecordedLabel] }
+    /// Says, over the picture, why it is older than the moment shown, in a stretch without
+    /// recording too short to be a pause.
+    private let notRecordedLabel = NotRecordedLabel()
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = NSButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
@@ -221,10 +227,14 @@ final class TimelineViewController: NSViewController {
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controlsContainer)
         updateSearchPillTitle("Search")
-        for subview in adaptiveControls {
+        for subview in glassControls {
             subview.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(subview)
         }
+        // Over the time it qualifies, where the picture is least likely to hold what is looked
+        // for: above the row of controls, under the search panel.
+        notRecordedLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(notRecordedLabel)
         NSLayoutConstraint.activate([
             stripView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             stripView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -259,6 +269,8 @@ final class TimelineViewController: NSViewController {
             playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             nowButton.leadingAnchor.constraint(equalTo: timePill.trailingAnchor, constant: Self.controlSpacing),
             nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            notRecordedLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
+            notRecordedLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
         ])
         // Round buttons take the height the system gives the titled ones, so the row is even.
         // The zoom control is as tall as its own glass button, which matches these.
@@ -391,10 +403,7 @@ final class TimelineViewController: NSViewController {
             noticeView.show(title: "Unable to Load Timeline", detail: "The library can’t be read.", before: nil, after: nil)
         }
         updateNotice()
-        layout = TimelineLayout(
-            windows: windows, unrecorded: unrecorded.map { DateInterval(start: $0.startDate, end: max($0.endDate ?? now, $0.startDate)) },
-            now: now
-        )
+        layout = TimelineLayout(windows: windows, unrecorded: unrecorded, now: now)
         stripView.layout = layout
         await reloadStars()
     }
@@ -473,6 +482,7 @@ final class TimelineViewController: NSViewController {
             frameView.highlights = []
             setFrameVisible(false)
             pauseView.alphaValue = 0
+            notRecordedLabel.show(nil, note: nil)
             timePill.title = "Now"
             titledSecond = nil
             return
@@ -485,6 +495,7 @@ final class TimelineViewController: NSViewController {
             timePill.title = MomentFormatter(now: now).string(for: moment)
         }
         momentDate = moment
+        updateNotRecordedLabel()
         followWithInfo(isStepOfPlayback: isStepOfPlayback)
         let pause = layout.gap(containing: playheadOffset)
         showPause(pause)
@@ -514,6 +525,7 @@ final class TimelineViewController: NSViewController {
         unreadableFrame = nil
         updateNotice()
         currentFrame = frame
+        updateNotRecordedLabel()
         frameView.show(image, scale: frame.scale)
         if !isAdaptedToPause { adaptToFrame() }
         isAdaptedToPresent = false
@@ -541,6 +553,7 @@ final class TimelineViewController: NSViewController {
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
         noticeView.show(title: "Unable to Load Recording", before: nil, after: nil)
         updateNotice()
+        updateNotRecordedLabel()
         let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
         func picture(of candidates: [FrameReference]) async -> CGImage? {
             for candidate in candidates {
@@ -560,6 +573,22 @@ final class TimelineViewController: NSViewController {
         guard isShown != (noticeView.alphaValue > 0) else { return }
         noticeView.alphaValue = isShown ? 1 : 0
         if isShown { adaptToDarkBackdrop() } else { adaptToFrame() }
+    }
+
+    /// Shows the label on the picture while the moment shown lies in a stretch without
+    /// recording that the timeline joins to the frames around it, with when the picture shown
+    /// was taken; hides it elsewhere, and while a notice stands in for the picture. It changes
+    /// only when what it says changes.
+    /// - Parameter date: The moment shown, `momentDate` unless the recording as it plays has
+    ///   moved the timeline on since.
+    private func updateNotRecordedLabel(at date: Date? = nil) {
+        guard let date = date ?? momentDate, !hasLoadFailed, unreadableFrame == nil else {
+            return notRecordedLabel.show(nil, note: nil)
+        }
+        notRecordedLabel.show(
+            MomentDescription.notRecordedLine(for: layout.unrecorded(at: date)),
+            note: currentFrame.map { MomentDescription.pictureNote($0.date, beside: date, formatter: MomentFormatter(now: now)) }
+        )
     }
 
     /// How far into a pause, in points on the timeline, its picture has fully replaced
@@ -912,6 +941,8 @@ final class TimelineViewController: NSViewController {
         let offset = layout.offset(for: date)
         stripView.follow(offset)
         playheadOffset = offset
+        // The label follows the moment as the timeline does, not only by the second.
+        updateNotRecordedLabel(at: date)
         if playbackMoments.isDue(at: date) { playheadDidMove(to: offset, isStepOfPlayback: true) }
         if playing.hasEnded {
             playbackEnd = nil

@@ -34,6 +34,24 @@ final class TimelineWalkthroughTests: Walkthrough {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// A pause of a few seconds is joined to the frames around it, with a label on the picture.
+    @MainActor func testShortPauseIsLabelled() {
+        pause(4)
+        statusItem.click()
+        app.menuItems["Recording"].firstMatch.click()
+        pause(4)
+        statusItem.click()
+        app.menuItems["Recording"].firstMatch.click()
+        pause(3)
+        openTimeline()
+        // Each press goes back 3 seconds at the default zoom: into the pause.
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeKey(.leftArrow, modifierFlags: [])
+        pause(1)
+        capture("short-pause-labelled")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     @MainActor func testCollapsingSearchKeepsTheOverlayOpen() {
         pause(3)
         openTimeline()

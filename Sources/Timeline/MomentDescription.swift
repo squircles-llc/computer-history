@@ -155,8 +155,13 @@ struct MomentDescription: Equatable {
         let symbolName: String
         let reason: String
         let since: String
-        /// Whether nothing at all was recorded: recording was paused or the app not running.
-        let isEverything: Bool
+    }
+
+    /// What says, in one line, why the screen was not recorded: the first line of the info
+    /// of such a moment, and the label on the picture the timeline shows there.
+    struct NotRecordedLine: Equatable {
+        let symbolName: String
+        let text: String
     }
 
     struct FullText: Equatable {
@@ -350,7 +355,7 @@ struct MomentDescription: Equatable {
             let reason = Self.object(span.value)?["reason"] as? String
             return Missing(
                 source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason),
-                since: since(span), isEverything: span.identifier == "activity"
+                since: since(span)
             )
         }
 
@@ -360,9 +365,9 @@ struct MomentDescription: Equatable {
         self.marks = marks.filter { $0 != state }
         quotes = said.map(\.quote)
         actions = done.map(\.action)
-        if let nothing = missing.first(where: \.isEverything) {
-            let text = nothing.reason == Self.reasonText("paused") ? "Recording paused" : nothing.reason
-            headline = Headline(symbolName: nothing.symbolName, text: text, note: nothing.since, group: .notRecorded)
+        if let nothing = moment.unavailableSources.first(where: { $0.identifier == ActivityRecorder.logIdentifier }),
+           let line = Self.notRecordedLine(for: [nothing]) {
+            headline = Headline(symbolName: line.symbolName, text: line.text, note: since(nothing), group: .notRecorded)
         } else if let state {
             headline = Headline(symbolName: state.symbolName, text: state.text, note: nil, group: .states)
         } else {
@@ -579,8 +584,8 @@ struct MomentDescription: Equatable {
         let name = value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
         case SessionStateSource.screenLockedKind: return Mark(symbolName: "lock", text: "Screen locked", isHeadline: true)
-        case SessionStateSource.displaysAsleepKind: return Mark(symbolName: "display", text: "Displays asleep", isHeadline: true)
-        case SessionStateSource.asleepKind: return Mark(symbolName: "moon.zzz", text: "Mac asleep", isHeadline: true)
+        case SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind:
+            return notRecordedLine(for: [span]).map { Mark(symbolName: $0.symbolName, text: $0.text, isHeadline: true) }
         case InputIdleSource.kind: return Mark(symbolName: "hourglass", text: "No input · \(since)")
         case AudioStateSource.inputUseKind: return Mark(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
         case AudioStateSource.outputUseKind: return Mark(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")
@@ -616,6 +621,45 @@ struct MomentDescription: Equatable {
         }
     }
 
+    /// Why the screen was not recorded, from the spans that say so at a moment
+    /// (`ActivityController.isUnrecorded`), in the words of the info: the reason that covers
+    /// the most, that nothing was recorded before that the Mac slept, that the Mac slept before
+    /// that its displays did, and that before that the screen alone was not available.
+    static func notRecordedLine(for spans: [SpanRecord]) -> NotRecordedLine? {
+        func rank(_ span: SpanRecord) -> Int? {
+            switch (span.kind, span.identifier) {
+            case (SpanRecord.unavailableKind, ActivityRecorder.logIdentifier): 0
+            case (SessionStateSource.asleepKind, _): 1
+            case (SessionStateSource.displaysAsleepKind, _): 2
+            case (SpanRecord.unavailableKind, Permission.screenRecording.identifier): 3
+            default: nil
+            }
+        }
+        guard let span = spans.compactMap({ span in rank(span).map { (rank: $0, span: span) } }).min(by: { $0.rank < $1.rank })?.span
+        else { return nil }
+        let reason = object(span.value)?["reason"] as? String
+        switch span.kind {
+        case SessionStateSource.asleepKind: return NotRecordedLine(symbolName: "moon.zzz", text: "Mac asleep")
+        case SessionStateSource.displaysAsleepKind: return NotRecordedLine(symbolName: "display", text: "Displays asleep")
+        default:
+            let symbolName = sourceSymbol(span.identifier)
+            if span.identifier == ActivityRecorder.logIdentifier {
+                return NotRecordedLine(symbolName: symbolName, text: reason == "paused" ? "Recording paused" : reasonText(reason))
+            }
+            // The source and its reason as one sentence, as the summary of Not Recorded lists
+            // sources: "Screen could not be captured".
+            let text = reasonText(reason)
+            return NotRecordedLine(symbolName: symbolName, text: "\(sourceName(span.identifier)) \(text.prefix(1).lowercased() + text.dropFirst())")
+        }
+    }
+
+    /// What the label on a picture shown where the screen was not recorded says of the
+    /// picture: when it was taken, which is before the moment, written as the info writes a
+    /// time around the moment.
+    static func pictureNote(_ picture: Date, beside moment: Date, formatter: MomentFormatter = MomentFormatter()) -> String {
+        "Picture from \(formatter.time(picture, beside: moment))"
+    }
+
     /// What a source that was not available is, by the identifier its span carries.
     private static func sourceName(_ identifier: String?) -> String {
         switch identifier {
@@ -624,7 +668,7 @@ struct MomentDescription: Equatable {
         case SoundStateSource.soundIdentifier: "Sound"
         case Permission.microphone.identifier: "Microphone"
         case Permission.systemAudio.identifier: "System Audio"
-        case "activity": "Recording"
+        case ActivityRecorder.logIdentifier: "Recording"
         case let identifier?: reportedSourceName(identifier) ?? identifier
         case nil: "Unknown"
         }
@@ -637,7 +681,7 @@ struct MomentDescription: Equatable {
         case SoundStateSource.soundIdentifier: "waveform"
         case Permission.microphone.identifier: "mic"
         case Permission.systemAudio.identifier: "speaker.wave.2"
-        case "activity": "pause.circle"
+        case ActivityRecorder.logIdentifier: "pause.circle"
         case let identifier? where reportedSourceName(identifier) != nil: "laptopcomputer.and.iphone"
         default: "questionmark.circle"
         }

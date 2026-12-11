@@ -4,7 +4,9 @@ import Foundation
 ///
 /// The timeline is uniform: a position is the time in seconds since the timeline's start,
 /// so a pause in recording is as long on the timeline as it was on the clock. Pauses are
-/// listed as `gaps`, which scrolling jumps across.
+/// listed as `gaps`, which scrolling jumps across. A stretch without recording too short to
+/// be a gap is joined to the frames around it, and kept in `unrecorded` so that the picture
+/// shown there can say that it is older than the moment.
 nonisolated struct TimelineLayout {
     /// A stretch in which windows of one app were in front, drawn as one bar.
     struct Span {
@@ -27,6 +29,9 @@ nonisolated struct TimelineLayout {
     private(set) var spans: [Span] = []
     /// The stretches with no recording, as offsets, in order. The last one may end at `duration`.
     private(set) var gaps: [ClosedRange<TimeInterval>] = []
+    /// The stretches in which the screen was not recorded that are not wholly inside a gap,
+    /// in the order of their start.
+    private(set) var unrecorded: [SpanRecord] = []
     /// The first recorded moment, where the timeline begins.
     private(set) var start = Date()
     private(set) var duration: TimeInterval = 0
@@ -35,17 +40,21 @@ nonisolated struct TimelineLayout {
 
     /// - Parameters:
     ///   - windows: The stretches during which a window was in front, in chronological order.
-    ///   - unrecorded: Stretches during which the screen was not recorded although a
-    ///     window stayed in front: the Mac or its displays asleep, recording paused, the
-    ///     app not running.
+    ///   - unrecorded: The spans during which the screen was not recorded although a
+    ///     window stayed in front (`ActivityController.isUnrecorded`): the Mac or its displays
+    ///     asleep, recording paused, the app not running, the screen not available. One still
+    ///     open runs up to `now`.
     ///   - now: The end of the timeline. A window still in front runs up to it.
-    init(windows: [FrontWindowRecord], unrecorded: [DateInterval] = [], now: Date) {
+    init(windows: [FrontWindowRecord], unrecorded: [SpanRecord] = [], now: Date) {
         start = windows.first?.startDate ?? now
         duration = max(now.timeIntervalSince(start), 0)
         var bars: [Span] = []
-        var pauses: [ClosedRange<TimeInterval>] = unrecorded.compactMap { interval in
-            let range = offset(for: interval.start)...offset(for: interval.end)
-            return range.upperBound - range.lowerBound >= Self.gapThreshold ? range : nil
+        func range(of span: SpanRecord) -> ClosedRange<TimeInterval> {
+            let lower = offset(for: span.startDate)
+            return lower...max(offset(for: span.endDate ?? now), lower)
+        }
+        var pauses: [ClosedRange<TimeInterval>] = unrecorded.map(range(of:)).filter {
+            $0.upperBound - $0.lowerBound >= Self.gapThreshold
         }
         var index = 0
         while index < windows.count {
@@ -91,6 +100,11 @@ nonisolated struct TimelineLayout {
                 spans.append(bar.cut(from: lower, to: upper, layoutStart: start))
             }
         }
+        let gaps = gaps
+        self.unrecorded = unrecorded.filter { span in
+            let range = range(of: span)
+            return !gaps.contains { $0.lowerBound <= range.lowerBound && range.upperBound <= $0.upperBound }
+        }.sorted { $0.startDate < $1.startDate }
     }
 
     func offset(for date: Date) -> TimeInterval {
@@ -106,6 +120,16 @@ nonisolated struct TimelineLayout {
         guard let index = lastIndex(of: gaps, where: { $0.lowerBound < offset }), offset < gaps[index].upperBound
         else { return nil }
         return gaps[index]
+    }
+
+    /// The stretches without recording that a moment lies in, where the timeline joins them to
+    /// the frames around them: the picture shown at the moment is the last one taken before
+    /// it. A stretch holds its start and not its end, where recording was on again. Empty in a
+    /// gap and at its edges, where the gap's own picture says that nothing was recorded.
+    func unrecorded(at date: Date) -> [SpanRecord] {
+        let offset = date.timeIntervalSince(start)
+        guard !gaps.contains(where: { $0.contains(offset) }) else { return [] }
+        return unrecorded.prefix { $0.startDate <= date }.filter { date < ($0.endDate ?? start.addingTimeInterval(duration)) }
     }
 
     /// The recorded moment nearest to `offset`: the offset itself, or the nearer edge of
