@@ -79,4 +79,5 @@ nonisolated final class NoSoundOutput: SoundOutput {
     func flush() {}
     func enqueue(_ samples: [Float]) {}
     var waitingSampleCount: Int { .max }
+    func heardSampleCount(at hostTime: TimeInterval) -> Double { 0 }
 }

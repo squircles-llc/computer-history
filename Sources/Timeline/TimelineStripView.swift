@@ -47,6 +47,15 @@ final class TimelineStripView: NSView {
         }
     }
 
+    /// Places the timeline at an offset as the recording that plays does, at each refresh
+    /// of the display. Only the scroll position changes, by any part of a point: the
+    /// scroll view keeps a position between two pixels, and the track draws what lies
+    /// there. This is not a movement by the user, so `onScroll` is not called, and not a
+    /// jump, so the ticks passed leave their trail.
+    func follow(_ offset: TimeInterval) {
+        place(at: offset)
+    }
+
     /// Scrolls to an offset without taking it for scrolling by the user.
     private func place(at offset: TimeInterval) {
         isScrollingProgrammatically = true
@@ -73,15 +82,20 @@ final class TimelineStripView: NSView {
     /// can lie outside the timeline.
     var onScroll: ((TimeInterval, Movement) -> Void)?
 
+    /// Called when the user takes hold of the timeline, before it has moved: the scroll
+    /// view's live scroll begins, or the pointer is pressed on the timeline. From then
+    /// until `onRest` the timeline's position is the user's.
+    var onHold: (() -> Void)?
+
     /// Called when a movement of the timeline by the user has come to rest and the system
     /// says so: the scroll view's live scroll has ended, with its momentum, or the user
-    /// has let go of a drag.
+    /// has let go of the timeline after a drag or a click.
     var onRest: (() -> Void)?
 
     /// Whether the movement under way is one whose end `onRest` tells. A wheel that turns
     /// in steps, and input that comes without the phases of a gesture, have no end that
     /// the system announces.
-    var announcesRest: Bool { isLiveScrolling || isDraggingTrack }
+    var announcesRest: Bool { isLiveScrolling || isHoldingTrack }
 
     /// The standard scroll view that does all the scrolling.
     let scrollView = NSScrollView()
@@ -91,8 +105,8 @@ final class TimelineStripView: NSView {
     private var isDragging = false
     /// Whether the scroll view is in a live scroll: between its two notifications.
     private var isLiveScrolling = false
-    /// Whether the user holds the timeline in a drag.
-    private var isDraggingTrack = false
+    /// Whether the user holds the timeline pressed.
+    private var isHoldingTrack = false
     /// Whether the scroll under way is a step made with a key.
     private var isStepping = false
     /// The glide across a pause in progress: how far the drawing was behind the scroll
@@ -120,12 +134,13 @@ final class TimelineStripView: NSView {
         addSubview(scrollView)
         track.frame = bounds
         track.autoresizingMask = [.width, .height]
-        track.onDrag = { [weak self] in
-            self?.isDraggingTrack = true
-            self?.drag(toScrollX: $0)
+        track.onPress = { [weak self] in
+            self?.isHoldingTrack = true
+            self?.onHold?()
         }
-        track.onDragEnd = { [weak self] in
-            self?.isDraggingTrack = false
+        track.onDrag = { [weak self] in self?.drag(toScrollX: $0) }
+        track.onRelease = { [weak self] in
+            self?.isHoldingTrack = false
             self?.onRest?()
         }
         // A click goes to the moment clicked, or from a pause, where there is nothing to
@@ -147,6 +162,7 @@ final class TimelineStripView: NSView {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.isLiveScrolling = true
+                self?.onHold?()
                 self?.liveScrollOrigin = self?.playheadOffset
             }
         }

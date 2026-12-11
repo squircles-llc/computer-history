@@ -28,8 +28,13 @@ nonisolated final class EngineSoundOutput: SoundOutput {
         var engine: AVAudioEngine?
         var player: AVAudioPlayerNode?
         var observer: (any NSObjectProtocol)?
-        /// How many samples the player was given since the engine started.
+        /// Where on the player node's count of samples what it was given ends. The count
+        /// starts over when the node does.
         var givenSampleCount = 0
+        /// How many samples the output was given since it was started or last flushed.
+        var enqueuedSampleCount = 0
+        /// The most of them that were said to be heard.
+        var heardSampleCount = 0.0
     }
 
     private let state = Mutex(State())
@@ -39,6 +44,16 @@ nonisolated final class EngineSoundOutput: SoundOutput {
     )
 
     func start() throws {
+        try open()
+        state.withLock { state in
+            state.enqueuedSampleCount = 0
+            state.heardSampleCount = 0
+        }
+    }
+
+    /// Makes the engine, on the output device as it is now. The count of what was given
+    /// and heard goes on: what waited in an engine before this one counts as heard.
+    private func open() throws {
         stop()
         try state.withLock { state in
             let engine = AVAudioEngine()
@@ -58,7 +73,7 @@ nonisolated final class EngineSoundOutput: SoundOutput {
             state.observer = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
             ) { [weak self] _ in
-                try? self?.start()
+                try? self?.open()
             }
         }
     }
@@ -80,6 +95,8 @@ nonisolated final class EngineSoundOutput: SoundOutput {
             // Stopping the node lets go of its buffers and starts its count of samples over.
             player.stop()
             state.givenSampleCount = 0
+            state.enqueuedSampleCount = 0
+            state.heardSampleCount = 0
             do { try player.playAudio() } catch { logger.error("Could not start the player again: \(error.localizedDescription)") }
         }
     }
@@ -92,17 +109,25 @@ nonisolated final class EngineSoundOutput: SoundOutput {
         samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
         state.withLock { state in
             guard let player = state.player else { return }
-            state.givenSampleCount = max(state.givenSampleCount, Self.playedSampleCount(of: player)) + samples.count
+            state.givenSampleCount = max(state.givenSampleCount, Int(Self.playedSampleCount(of: player))) + samples.count
+            state.enqueuedSampleCount += samples.count
             player.scheduleBuffer(buffer, completionHandler: nil)
         }
     }
 
     /// The player's own count of the samples it has played since it was started. The
     /// count goes on while the player has nothing to play.
-    private static func playedSampleCount(of player: AVAudioPlayerNode) -> Int {
+    /// - Parameter hostTime: A time on the host's clock to carry the count on to. The
+    ///   engine counts at each render, about every 10 ms, and says when on the host's
+    ///   clock that was; between two renders the sound goes on at its rate. Without a
+    ///   time, the count is that of the last render.
+    private static func playedSampleCount(of player: AVAudioPlayerNode, at hostTime: TimeInterval? = nil) -> Double {
         // Until the engine has rendered, the node has no time to count from.
-        let rendered = player.lastRenderTime.flatMap { $0.isSampleTimeValid ? player.playerTime(forNodeTime: $0) : nil }
-        return rendered.flatMap { $0.isSampleTimeValid ? Int($0.sampleTime) : nil } ?? 0
+        guard let rendered = player.lastRenderTime, rendered.isSampleTimeValid,
+              let played = player.playerTime(forNodeTime: rendered), played.isSampleTimeValid else { return 0 }
+        // An engine that renders into memory has no time on the host's clock.
+        guard let hostTime, rendered.isHostTimeValid else { return Double(played.sampleTime) }
+        return Double(played.sampleTime) + (hostTime - AVAudioTime.seconds(forHostTime: rendered.hostTime)) * played.sampleRate
     }
 
     /// What the player was given less what the engine has taken from it. Time the player
@@ -111,9 +136,19 @@ nonisolated final class EngineSoundOutput: SoundOutput {
     var waitingSampleCount: Int {
         state.withLock { state in
             guard let player = state.player else { return .max }
-            let played = Self.playedSampleCount(of: player)
+            let played = Int(Self.playedSampleCount(of: player))
             state.givenSampleCount = max(state.givenSampleCount, played)
             return state.givenSampleCount - played
+        }
+    }
+
+    func heardSampleCount(at hostTime: TimeInterval) -> Double {
+        state.withLock { state in
+            guard let player = state.player else { return state.heardSampleCount }
+            let waiting = max(Double(state.givenSampleCount) - Self.playedSampleCount(of: player, at: hostTime), 0)
+            let enqueued = Double(state.enqueuedSampleCount)
+            state.heardSampleCount = min(max(enqueued - waiting, state.heardSampleCount), enqueued)
+            return state.heardSampleCount
         }
     }
 

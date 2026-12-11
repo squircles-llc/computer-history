@@ -29,6 +29,17 @@ import Testing
         #expect(strengths == strengths.sorted() && strengths.last == 1 && strengths[0] < strengths[10])
     }
 
+    /// The moments that can be raised are those the playhead passed in the wake's duration.
+    @Test func theReachIsThePathWhileTicksSettle() {
+        var wake = TimelineTickWake()
+        #expect(wake.reach(at: 10) == nil)
+        wake.move(to: moment(0), at: 10)
+        wake.move(to: moment(10), at: 10.04)
+        wake.move(to: moment(4), at: 10.08)
+        #expect(wake.reach(at: 10.1) == moment(0)...moment(10))
+        #expect(wake.reach(at: 10.09 + TimelineTickWake.duration) == nil)
+    }
+
     /// Moving on after a rest does not count the rest as part of the move, and a reset
     /// (a jump) leaves nothing raised.
     @Test func aRestOrAJumpStartsAfresh() {

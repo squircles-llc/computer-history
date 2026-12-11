@@ -20,6 +20,10 @@ final class AppServices {
     /// Plays the recorded sound under the timeline's playhead.
     let playback: SoundPlayer
     let permissions: PermissionMonitor
+    /// Whether the displays sleep, and where the system says that they sleep and wake,
+    /// for what runs only while someone can look.
+    let screen: ScreenSource
+    let announcements: SystemAnnouncements
     let siteIcons: SiteIcons
     /// Answers agents while they are allowed; nothing listens otherwise.
     let agents: AgentServer
@@ -33,6 +37,8 @@ final class AppServices {
         let permissions = PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
         self.permissions = permissions
         self.library = library
+        screen = system.screen
+        announcements = system.announcements
         siteIcons = system.siteIcons(library)
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()

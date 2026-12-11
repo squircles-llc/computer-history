@@ -67,6 +67,107 @@ import Testing
         #expect(abs(track.x(for: clicked) - 450) < 0.001)
     }
 
+    @Test func followingASoundWritesOnlyTheScrollPositionByAnyPartOfAPoint() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        var calls = 0
+        strip.onScroll = { _, _ in calls += 1 }
+        strip.onHold = { calls += 1 }
+        strip.onRest = { calls += 1 }
+        let clip = strip.scrollView.contentView
+        // A refresh of a display at 120 Hz is 1/120 s on: a twentieth of a point here.
+        for step in 1...240 {
+            let offset = 1800 + TimeInterval(step) / 120
+            strip.follow(offset)
+            // The position is the offset at the scale, not the nearest point or pixel.
+            #expect(clip.bounds.minX == CGFloat(offset) * pointsPerSecond)
+            #expect(track.scrollX == clip.bounds.minX)
+            #expect(strip.playheadOffset == TimeInterval(clip.bounds.minX / pointsPerSecond))
+        }
+        // It is not a movement by the user: nothing is told of it.
+        #expect(calls == 0)
+        #expect(track.displayShift == 0)
+    }
+
+    /// What the track shows is laid out once. A move within it changes one translation of
+    /// its layers: no view gets another frame, and nothing is asked to draw.
+    @Test func aMoveWithinWhatIsLaidOutOnlyTranslatesItsLayers() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        track.layoutContentIfNeeded()
+        window.contentView?.displayIfNeeded()
+        let content = try #require(track.subviews.first)
+        let bar = try #require(content.descendant(ofType: NSGlassEffectView.self))
+        let contentFrame = content.frame, barFrame = bar.frame
+        let shift = { content.layer?.sublayerTransform.m41 }
+        let before = track.scrollX
+        for step in 1...120 {
+            strip.follow(1800 + TimeInterval(step) / 120)
+            #expect(shift() == before - track.scrollX)
+        }
+        #expect(track.scrollX - before == pointsPerSecond)
+        #expect(content.frame == contentFrame && bar.frame == barFrame)
+        // The scroll view asks the strip to display at each scroll; the track's own move does not.
+        window.contentView?.displayIfNeeded()
+        #expect(shift() == -pointsPerSecond)
+        track.scrollX += 0.25
+        #expect(shift() == -pointsPerSecond - 0.25)
+        #expect(!track.needsDisplay && !content.needsDisplay && !bar.needsDisplay)
+    }
+
+    /// When the view comes to the end of what is laid out, the track lays it out again
+    /// around the new position, at the next display.
+    @Test func atTheEndOfWhatIsLaidOutTheTrackLaysItOutAgain() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        track.layoutContentIfNeeded()
+        window.contentView?.displayIfNeeded()
+        let content = try #require(track.subviews.first)
+        // A quarter of the view lies laid out on either side: 225 points, 37.5 s here.
+        strip.follow(1800 + 37)
+        window.contentView?.displayIfNeeded()
+        #expect(content.layer?.sublayerTransform.m41 == -37 * pointsPerSecond)
+        strip.follow(1800 + 38)
+        window.contentView?.displayIfNeeded()
+        #expect(content.layer?.sublayerTransform.m41 == 0)
+        // The bar of the one session still covers the view.
+        let bar = try #require(content.descendant(ofType: NSGlassEffectView.self))
+        let minX = content.frame.minX + bar.frame.minX, maxX = content.frame.minX + bar.frame.maxX
+        #expect(minX <= 0 && maxX >= track.bounds.width)
+    }
+
+    @Test func thePressAndTheGestureAreToldBeforeTheTimelineMovesAndTheirEndAfter() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        var events: [String] = []
+        strip.onHold = { events.append("hold") }
+        strip.onScroll = { _, movement in events.append(movement == .jump ? "jump" : "scroll") }
+        strip.onRest = { events.append("rest") }
+        // A click.
+        track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 300, in: window))
+        #expect(events == ["hold"])
+        #expect(strip.announcesRest)
+        track.mouseUp(with: try mouseEvent(.leftMouseUp, x: 300, in: window))
+        #expect(events == ["hold", "jump", "rest"])
+        #expect(!strip.announcesRest)
+        // A drag.
+        events = []
+        track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 400, in: window))
+        track.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 380, in: window))
+        track.mouseUp(with: try mouseEvent(.leftMouseUp, x: 380, in: window))
+        #expect(events == ["hold", "scroll", "rest"])
+        // A gesture on the scroll view, which says when it begins and when it has ended.
+        events = []
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: strip.scrollView)
+        #expect(events == ["hold"])
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: strip.scrollView)
+        #expect(events == ["hold", "rest"])
+    }
+
     /// The drawing glides from where it was to the scroll position: at first it is all the
     /// distance away, so what was under the pointer stays there; it closes in fast and
     /// settles, and is there when the glide's time is up.

@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Plays the recorded sound from a moment on, at its own speed, as the timeline asks:
 /// from the moment under the playhead while the timeline rests, and nothing while the
@@ -36,6 +37,16 @@ actor SoundPlayer {
     struct Playing: Sendable, Equatable {
         let date: Date
         let turn: Int
+        /// Whether the sound has come to the moment at which playing stops.
+        var hasEnded = false
+    }
+
+    /// The sound of a `play` command, as the output counts it: the output has heard
+    /// nothing of it at `start`, and each sample it hears is the next of the line.
+    private struct Course {
+        let start: Int
+        let limit: Int
+        let turn: Int
     }
 
     /// Where the sound is.
@@ -58,6 +69,9 @@ actor SoundPlayer {
     private let source: any PlaybackSource
     private let output: any SoundOutput
     private var place: Place?
+    /// The sound the output is given; `nil` while it is given none. Kept apart from the
+    /// actor's own state so that the moment heard can be read at any time, from anywhere.
+    private let course = Mutex<Course?>(nil)
     private var isOutputStarted = false
     /// The blocks read; `nil` inside for a block with nothing to hear.
     private var blocks: [Int: [Float]?] = [:]
@@ -99,10 +113,12 @@ actor SoundPlayer {
         case .pause:
             guard place != nil else { return }
             place = nil
+            course.withLock { $0 = nil }
             output.flush()
             giveUpReading()
         case .stop:
             place = nil
+            course.withLock { $0 = nil }
             loop?.cancel()
             loop = nil
             giveUpReading()
@@ -117,6 +133,8 @@ actor SoundPlayer {
     }
 
     private func play(from position: Int, until limit: Int, turn: Int) {
+        // The output starts its count over: until it has, no moment is heard.
+        course.withLock { $0 = nil }
         if !isOutputStarted {
             do {
                 try output.start()
@@ -129,6 +147,7 @@ actor SoundPlayer {
             output.flush()
         }
         place = Place(position: position, limit: limit, turn: turn)
+        course.withLock { $0 = Course(start: position, limit: limit, turn: turn) }
         if loop == nil {
             loop = Task(priority: .userInitiated) { [weak self] in
                 while !Task.isCancelled {
@@ -140,11 +159,27 @@ actor SoundPlayer {
         fill()
     }
 
-    /// The moment being heard while the sound goes on; `nil` while nothing plays: before
-    /// the first `play`, after a `pause` or a `stop`, and once the sound has reached its limit.
-    var playing: Playing? {
-        guard let place, place.position < place.limit else { return nil }
-        return Playing(date: PlaybackTime.date(ofSample: Double(place.position - output.waitingSampleCount)), turn: place.turn)
+    /// The moment heard at a time on the host's clock (seconds, as `CACurrentMediaTime`
+    /// counts them), by the output's own count of what it has heard; `nil` while nothing
+    /// plays: before the first `play` and after a `pause` or a `stop`. Once the sound has
+    /// reached its limit, the moment is the limit, to the sample, and the sound has ended.
+    /// While the sound waits for a block to be read, the moment stands still with it.
+    ///
+    /// The answer is read under one lock with the output's count, without a wait for the
+    /// player's other work, so the timeline can ask at every refresh of the display.
+    nonisolated func playing(at hostTime: TimeInterval) -> Playing? {
+        course.withLock { course in
+            guard let course else { return nil }
+            let heard = output.heardSampleCount(at: hostTime)
+            let date = Self.moment(heardSampleCount: heard, from: course.start, until: course.limit)
+            return Playing(date: date, turn: course.turn, hasEnded: Double(course.start) + heard >= Double(course.limit))
+        }
+    }
+
+    /// The moment heard when the output has heard `heardSampleCount` samples of a sound
+    /// that began at sample `start` of the line and ends at `limit`.
+    static func moment(heardSampleCount: Double, from start: Int, until limit: Int) -> Date {
+        PlaybackTime.date(ofSample: min(Double(start) + max(heardSampleCount, 0), Double(max(limit, start))))
     }
 
     /// Makes sound until `lead` seconds of it wait in the output, as far as the blocks

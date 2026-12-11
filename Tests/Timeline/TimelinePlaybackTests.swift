@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import Synchronization
 import Testing
 @testable import App
@@ -7,24 +8,37 @@ import Testing
 /// sound, and the silence while the user moves the timeline. The output is a clock that hears what it is given at the speed of sound and
 /// plays nothing.
 ///
+/// The overlay's window is not shown, so its display link never fires: a test does what
+/// the link does at each refresh, `followPlayback(at:)`, and sees whether the link runs.
+///
 /// The tests run one after another: each makes an overlay on the main actor, and a test's
 /// time limit counts from its start.
 @MainActor @Suite(.temporaryFolder, .serialized) struct TimelinePlaybackTests {
-    /// An output that hears 16,000 samples a second from its start on and makes no sound.
+    /// An output that hears 16,000 samples a second of the host's clock from its start on
+    /// and makes no sound.
     private final class ClockOutput: SoundOutput {
         private struct State {
-            var start: ContinuousClock.Instant?
-            var givenSampleCount = 0
+            /// When on the host's clock the output was started or last flushed.
+            var start: TimeInterval?
+            /// Where on the count of samples since `start` what was given ends.
+            var givenSampleCount = 0.0
+            var enqueuedSampleCount = 0
             var startCount = 0
             var flushCount = 0
+
+            func waitingSampleCount(at hostTime: TimeInterval) -> Double {
+                guard let start else { return .infinity }
+                return max(givenSampleCount - (hostTime - start) * Double(SoundTrack.sampleRate), 0)
+            }
         }
 
         private let state = Mutex(State())
 
         func start() throws {
             state.withLock {
-                $0.start = .now
+                $0.start = CACurrentMediaTime()
                 $0.givenSampleCount = 0
+                $0.enqueuedSampleCount = 0
                 $0.startCount += 1
             }
         }
@@ -34,20 +48,33 @@ import Testing
         func flush() {
             state.withLock {
                 guard $0.start != nil else { return }
-                $0.start = .now
+                $0.start = CACurrentMediaTime()
                 $0.givenSampleCount = 0
+                $0.enqueuedSampleCount = 0
                 $0.flushCount += 1
             }
         }
 
-        func enqueue(_ samples: [Float]) { state.withLock { $0.givenSampleCount += samples.count } }
+        func enqueue(_ samples: [Float]) {
+            state.withLock { state in
+                guard let start = state.start else { return }
+                let heard = (CACurrentMediaTime() - start) * Double(SoundTrack.sampleRate)
+                state.givenSampleCount = max(state.givenSampleCount, heard) + Double(samples.count)
+                state.enqueuedSampleCount += samples.count
+            }
+        }
 
         var waitingSampleCount: Int {
             state.withLock { state in
-                guard let start = state.start else { return .max }
-                let heard = Int((ContinuousClock.now - start) / .seconds(1) * Double(SoundTrack.sampleRate))
-                state.givenSampleCount = max(state.givenSampleCount, heard)
-                return state.givenSampleCount - heard
+                let waiting = state.waitingSampleCount(at: CACurrentMediaTime())
+                return waiting.isFinite ? Int(waiting) : .max
+            }
+        }
+
+        func heardSampleCount(at hostTime: TimeInterval) -> Double {
+            state.withLock { state in
+                let waiting = state.waitingSampleCount(at: hostTime)
+                return waiting.isFinite ? min(max(Double(state.enqueuedSampleCount) - waiting, 0), Double(state.enqueuedSampleCount)) : 0
             }
         }
 
@@ -56,10 +83,21 @@ import Testing
         var flushCount: Int { state.withLock { $0.flushCount } }
     }
 
+    /// Whether the test's displays sleep.
+    private final class Displays: Sendable {
+        let areAsleep = Mutex(false)
+    }
+
     @MainActor private struct Overlay {
         let controller: TimelineViewController
         let window: NSWindow
         let output: ClockOutput
+        let displays: Displays
+        /// Where the test's Mac says that its displays sleep and wake.
+        let workspace: NotificationCenter
+
+        /// What the display link does at a refresh shown now.
+        func refresh() { controller.followPlayback(at: CACurrentMediaTime()) }
 
         private func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         var strip: TimelineStripView { descendants(of: controller.view).compactMap { $0 as? TimelineStripView }[0] }
@@ -83,6 +121,9 @@ import Testing
         let output = ClockOutput()
         var system = SystemSources.test()
         system.sound.makeSoundOutput = { output }
+        let displays = Displays()
+        system.screen.areDisplaysAsleep = { displays.areAsleep.withLock { $0 } }
+        let workspace = system.announcements.workspace
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
@@ -106,13 +147,27 @@ import Testing
         controller.view.layoutSubtreeIfNeeded()
         await controller.prepare(on: nil, opening: .present)
         controller.scrub(byPoints: 400 * 8)
-        return Overlay(controller: controller, window: window, output: output)
+        return Overlay(controller: controller, window: window, output: output, displays: displays, workspace: workspace)
     }
 
-    /// Waits until `condition` holds, for at most ten seconds.
-    private func wait(until condition: () -> Bool) async throws {
+    /// Waits until `condition` holds, for at most ten seconds, with a refresh every 10 ms.
+    private func wait(_ overlay: Overlay, until condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while true {
+            overlay.refresh()
+            guard !condition(), ContinuousClock.now < deadline else { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Refreshes every 10 ms for a while.
+    private func refresh(_ overlay: Overlay, for duration: Duration) async throws {
+        let deadline = ContinuousClock.now + duration
+        while ContinuousClock.now < deadline {
+            overlay.refresh()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        overlay.refresh()
     }
 
     @Test(.timeLimit(.minutes(1))) func playMovesTheTimelineAtTheSpeedOfTheClockUntilPause() async throws {
@@ -125,10 +180,10 @@ import Testing
         let origin = overlay.strip.playheadOffset
         button.performClick(nil)
         #expect(button.accessibilityLabel() == "Pause" && button.toolTip == "Pause")
-        try await wait { overlay.output.isStarted }
+        try await wait(overlay) { overlay.output.isStarted }
         #expect(overlay.output.isStarted)
         let started = ContinuousClock.now
-        try await wait { overlay.strip.playheadOffset - origin >= 1 }
+        try await wait(overlay) { overlay.strip.playheadOffset - origin >= 1 }
         let passed = (ContinuousClock.now - started) / .seconds(1)
         // A second of the recording in about a second, at eight points a second.
         #expect(overlay.strip.playheadOffset - origin >= 1)
@@ -141,10 +196,11 @@ import Testing
         ))
         #expect(overlay.controller.performKey(with: space))
         #expect(button.accessibilityLabel() == "Play")
-        try await wait { !overlay.output.isStarted }
+        try await wait(overlay) { !overlay.output.isStarted }
         #expect(!overlay.output.isStarted)
+        #expect(!overlay.controller.isFollowingPlayback)
         let paused = overlay.strip.playheadOffset
-        try await Task.sleep(for: .milliseconds(200))
+        try await refresh(overlay, for: .milliseconds(200))
         #expect(overlay.strip.playheadOffset == paused)
     }
 
@@ -153,12 +209,14 @@ import Testing
         defer { overlay.close() }
         let button = try #require(overlay.playButton)
         button.performClick(nil)
-        try await wait { overlay.output.isStarted }
+        try await wait(overlay) { overlay.output.isStarted }
         #expect(overlay.output.isStarted)
 
+        #expect(overlay.controller.isFollowingPlayback)
         overlay.controller.willClose(animated: true)
         #expect(button.accessibilityLabel() == "Play")
-        try await wait { !overlay.output.isStarted }
+        #expect(!overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { !overlay.output.isStarted }
         #expect(!overlay.output.isStarted)
 
         await overlay.controller.prepare(on: nil, opening: .resumed)
@@ -171,14 +229,14 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         try #require(overlay.playButton).performClick(nil)
-        try await wait { overlay.output.isStarted }
+        try await wait(overlay) { overlay.output.isStarted }
         // Two hundred seconds back, at once.
         let origin = overlay.strip.playheadOffset
         overlay.controller.scrub(byPoints: 200 * 8)
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 200) < 1)
         // The sound goes on from the new place: the timeline moves on from it, not back.
-        try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
+        try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.5 }
         let offset = overlay.strip.playheadOffset
         #expect(offset - landed >= 0.5 && offset - landed < 3)
     }
@@ -194,9 +252,9 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         try #require(overlay.playButton).performClick(nil)
-        try await wait { overlay.output.isStarted }
+        try await wait(overlay) { overlay.output.isStarted }
         let origin = overlay.strip.playheadOffset
-        try await wait { overlay.strip.playheadOffset - origin >= 0.3 }
+        try await wait(overlay) { overlay.strip.playheadOffset - origin >= 0.3 }
 
         // A gesture: the scroll view says when it begins and, after its momentum, when it has ended.
         let scrollView = overlay.strip.scrollView
@@ -208,16 +266,17 @@ import Testing
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 100) < 3)
         // What waited in the output was let go of, once, and the output stays open.
-        try await wait { overlay.output.flushCount >= 1 }
+        try await wait(overlay) { overlay.output.flushCount >= 1 }
         #expect(overlay.output.flushCount == 1)
         #expect(overlay.output.isStarted)
         // While the gesture goes on, however long, the sound does not move the timeline.
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(!overlay.controller.isFollowingPlayback)
+        try await refresh(overlay, for: .milliseconds(400))
         #expect(overlay.strip.playheadOffset == landed)
         #expect(overlay.output.flushCount == 1)
 
         NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
-        try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
+        try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.5 }
         let offset = overlay.strip.playheadOffset
         #expect(offset - landed >= 0.5 && offset - landed < 3)
         #expect(overlay.output.startCount == 1)
@@ -227,7 +286,7 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         try #require(overlay.playButton).performClick(nil)
-        try await wait { overlay.output.isStarted }
+        try await wait(overlay) { overlay.output.isStarted }
         let origin = overlay.strip.playheadOffset
         // A wheel that turns in steps: positions change, and no gesture is announced.
         for _ in 0..<5 {
@@ -236,9 +295,157 @@ import Testing
         }
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 50) < 3)
-        try await wait { overlay.strip.playheadOffset - landed >= 0.5 }
+        try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.5 }
         let offset = overlay.strip.playheadOffset
         #expect(offset - landed >= 0.5 && offset - landed < 3)
         #expect(overlay.output.startCount == 1)
+    }
+
+    // MARK: The timeline at each refresh
+
+    @Test(.timeLimit(.minutes(1))) func atEachRefreshTheTimelineIsWhereTheOutputsClockSaysTheSoundIs() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        let clip = overlay.strip.scrollView.contentView
+        let origin = clip.bounds.minX
+        try #require(overlay.playButton).performClick(nil)
+        #expect(overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { overlay.output.heardSampleCount(at: CACurrentMediaTime()) > 0 }
+
+        // Refreshes 4 ms apart: at eight points a second, 1/32 of a point each.
+        var positions: [CGFloat] = []
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(4))
+            let time = CACurrentMediaTime()
+            let heard = overlay.output.heardSampleCount(at: time)
+            overlay.controller.followPlayback(at: time)
+            // The same count again: the sound did not wait for the player meanwhile.
+            guard overlay.output.heardSampleCount(at: time) == heard else { continue }
+            // The position is that of the moment heard, to the sample the sound began at.
+            let expected = origin + heard / Double(SoundTrack.sampleRate) * 8
+            #expect(abs(clip.bounds.minX - expected) <= 8 / CGFloat(SoundTrack.sampleRate))
+            positions.append(clip.bounds.minX)
+        }
+        // Each refresh moves the timeline, by the part of a point the sound has gone on.
+        #expect(positions.count >= 5)
+        #expect(zip(positions, positions.dropFirst()).allSatisfy { $1 > $0 && $1 - $0 < 1 })
+        #expect(positions.contains { $0 != $0.rounded() && $0 * 2 != ($0 * 2).rounded() })
+
+        // A refresh for a time that has passed puts the timeline where the sound was then:
+        // the position comes from the clock alone, not from the refreshes before.
+        let time = CACurrentMediaTime()
+        let heard = overlay.output.heardSampleCount(at: time)
+        overlay.controller.followPlayback(at: time)
+        let position = clip.bounds.minX
+        try await Task.sleep(for: .milliseconds(30))
+        overlay.controller.followPlayback(at: time)
+        if overlay.output.heardSampleCount(at: time) == heard { #expect(clip.bounds.minX == position) }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func noRefreshMovesTheTimelineOnceTheUserHasTakenHoldOfIt() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        try #require(overlay.playButton).performClick(nil)
+        let origin = overlay.strip.playheadOffset
+        try await wait(overlay) { overlay.strip.playheadOffset - origin >= 0.2 }
+        #expect(overlay.controller.isFollowingPlayback)
+
+        // Fingers come down: the gesture begins before the timeline has moved, and from
+        // then on no refresh writes its position.
+        let scrollView = overlay.strip.scrollView
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        #expect(!overlay.controller.isFollowingPlayback)
+        let held = overlay.strip.playheadOffset
+        try await refresh(overlay, for: .milliseconds(100))
+        #expect(overlay.strip.playheadOffset == held)
+        // The scroll moves the timeline, and each position is the scroll view's own.
+        for step in 1...5 {
+            scroll(overlay.strip, bySeconds: -2)
+            overlay.refresh()
+            #expect(abs(overlay.strip.playheadOffset - (held - 2 * Double(step))) < 1e-6)
+        }
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        #expect(overlay.controller.isFollowingPlayback)
+        let landed = overlay.strip.playheadOffset
+        // Until the player has begun the sound from here, the sound it played before
+        // does not move the timeline back.
+        overlay.refresh()
+        #expect(overlay.strip.playheadOffset >= landed)
+        try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.3 }
+        #expect(overlay.strip.playheadOffset - landed >= 0.3 && overlay.strip.playheadOffset - landed < 3)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theDisplayLinkRunsOnlyWhileSoundMovesTheTimeline() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        let button = try #require(overlay.playButton)
+        #expect(!overlay.controller.isFollowingPlayback)
+        button.performClick(nil)
+        #expect(overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { overlay.output.isStarted }
+
+        // Pause, and Play again.
+        button.performClick(nil)
+        #expect(!overlay.controller.isFollowingPlayback)
+        button.performClick(nil)
+        #expect(overlay.controller.isFollowingPlayback)
+
+        // A scroll whose end nothing announces: it stops with the first movement and
+        // runs again when none has followed for a moment.
+        scroll(overlay.strip, bySeconds: -10)
+        #expect(!overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { overlay.controller.isFollowingPlayback }
+        #expect(overlay.controller.isFollowingPlayback)
+
+        // A zoom, here by Option-scrolling.
+        let cgEvent = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 10, wheel2: 0, wheel3: 0))
+        cgEvent.flags = .maskAlternate
+        #expect(overlay.controller.handleGesture(try #require(NSEvent(cgEvent: cgEvent))))
+        #expect(!overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { overlay.controller.isFollowingPlayback }
+        #expect(overlay.controller.isFollowingPlayback)
+
+        // The displays sleep: the sound plays on, and nothing is drawn for nobody. When
+        // they wake, the timeline is where the sound has come to meanwhile.
+        try await wait(overlay) { overlay.output.heardSampleCount(at: CACurrentMediaTime()) > 0 }
+        let asleep = overlay.strip.playheadOffset
+        overlay.displays.areAsleep.withLock { $0 = true }
+        overlay.workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        #expect(!overlay.controller.isFollowingPlayback)
+        try await refresh(overlay, for: .milliseconds(300))
+        #expect(overlay.strip.playheadOffset == asleep)
+        #expect(overlay.output.isStarted)
+        overlay.displays.areAsleep.withLock { $0 = false }
+        overlay.workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(overlay.controller.isFollowingPlayback)
+        overlay.refresh()
+        #expect(overlay.strip.playheadOffset - asleep >= 0.25 && overlay.strip.playheadOffset - asleep < 3)
+
+        // The overlay closes.
+        overlay.controller.willClose(animated: true)
+        #expect(!overlay.controller.isFollowingPlayback)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func atTheEndOfTheTimelineTheSoundStopsMovingItAndTheButtonStaysOn() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        // One second before the end of the timeline.
+        overlay.controller.scrub(byPoints: -399 * 8)
+        let origin = overlay.strip.playheadOffset
+        let button = try #require(overlay.playButton)
+        button.performClick(nil)
+        #expect(overlay.controller.isFollowingPlayback)
+        try await wait(overlay) { !overlay.controller.isFollowingPlayback }
+        #expect(!overlay.controller.isFollowingPlayback)
+        // The timeline went on at the speed of the clock to its end, and rests there.
+        #expect(abs(overlay.strip.playheadOffset - (origin + 1)) < 1e-3)
+        #expect(overlay.strip.playheadOffset == overlay.strip.layout.duration)
+        #expect(button.accessibilityLabel() == "Pause")
+        // Moved to where there is more, the recording plays on.
+        overlay.controller.scrub(byPoints: 100 * 8)
+        #expect(overlay.controller.isFollowingPlayback)
+        let landed = overlay.strip.playheadOffset
+        try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.3 }
+        #expect(overlay.strip.playheadOffset - landed >= 0.3)
     }
 }

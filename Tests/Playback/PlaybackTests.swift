@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import os
+import QuartzCore
 import Synchronization
 import Testing
 @testable import App
@@ -75,6 +76,8 @@ import Testing
             var heardCount = 0
             var isStarted = false
             var flushCount = 0
+            /// How many samples were given when the output was last flushed.
+            var flushedCount = 0
         }
 
         private let state = Mutex(State())
@@ -84,11 +87,13 @@ import Testing
         func flush() {
             state.withLock {
                 $0.heardCount = $0.samples.count
+                $0.flushedCount = $0.samples.count
                 $0.flushCount += 1
             }
         }
         func enqueue(_ samples: [Float]) { state.withLock { $0.samples += samples } }
         var waitingSampleCount: Int { state.withLock { $0.samples.count - $0.heardCount } }
+        func heardSampleCount(at hostTime: TimeInterval) -> Double { state.withLock { Double($0.heardCount - $0.flushedCount) } }
         var samples: [Float] { state.withLock { $0.samples } }
         var isStarted: Bool { state.withLock { $0.isStarted } }
         var flushCount: Int { state.withLock { $0.flushCount } }
@@ -120,10 +125,10 @@ import Testing
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
         let player = SoundPlayer(source: MemorySource(first: first, samples: samples), output: output)
-        #expect(await player.playing == nil)
+        #expect(player.playing(at: 0) == nil)
         await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(2.5), turn: 1))
         #expect(output.isStarted)
-        #expect(await player.playing?.turn == 1)
+        #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start, turn: 1))
         while output.samples.count < Self.rate * 5 / 2 {
             output.hearAll()
             await player.fill()
@@ -139,8 +144,8 @@ import Testing
         #expect(heard.count == Self.rate * 5 / 2)
         #expect(zip(heard[hop...], samples[hop...]).allSatisfy { $0 == $1 })
         #expect(abs(heard[0]) < 0.01)
-        // At the limit the player says that nothing plays.
-        #expect(await player.playing == nil)
+        // The moment heard is the limit, and stays there.
+        #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(2.5), turn: 1, hasEnded: true))
 
         await player.perform(.stop)
         #expect(!output.isStarted)
@@ -175,7 +180,7 @@ import Testing
         let limit = Self.start.addingTimeInterval(20)
         await player.perform(.play(from: Self.start, until: limit, turn: 1))
         await Self.play(player, into: output, seconds: 0.5)
-        let before = try #require(await player.playing)
+        let before = try #require(player.playing(at: 0))
         // The moment heard: what was made less what still waits, which is at most the lead.
         #expect(abs(before.date.timeIntervalSince(Self.start) - 0.5) <= SoundPlayer.lead + 0.05)
 
@@ -194,13 +199,13 @@ import Testing
             await player.fill()
         }
         #expect(output.samples.count == made)
-        #expect(await player.playing == nil)
+        #expect(player.playing(at: 0) == nil)
 
         // The timeline rests fifteen seconds on: the sound goes on from there, faded in.
         await player.perform(.play(from: Self.start.addingTimeInterval(15), until: limit, turn: 2))
-        #expect(await player.playing == SoundPlayer.Playing(date: Self.start.addingTimeInterval(15), turn: 2))
+        #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(15), turn: 2))
         await Self.play(player, into: output, seconds: 0.5)
-        let after = try #require(await player.playing)
+        let after = try #require(player.playing(at: 0))
         #expect(after.turn == 2)
         #expect(abs(after.date.timeIntervalSince(Self.start) - 15.5) < 0.2)
         let hop = SoundPlayer.hop
@@ -210,11 +215,53 @@ import Testing
         // A jump while the sound plays: it goes on from the new place at once.
         await player.perform(.play(from: Self.start.addingTimeInterval(5), until: limit, turn: 3))
         await Self.play(player, into: output, seconds: 0.5)
-        let jumped = try #require(await player.playing)
+        let jumped = try #require(player.playing(at: 0))
         #expect(jumped.turn == 3)
         #expect(abs(jumped.date.timeIntervalSince(Self.start) - 5.5) < 0.2)
         await player.perform(.stop)
-        #expect(await player.playing == nil)
+        #expect(player.playing(at: 0) == nil)
+    }
+
+    @Test func theMomentHeardIsWhereTheSoundBeganPlusWhatTheOutputHasHeard() {
+        // A sound from the line's first sample on, ten seconds long.
+        func moment(_ heard: Double) -> TimeInterval {
+            SoundPlayer.moment(heardSampleCount: heard, from: 0, until: 10 * Self.rate).timeIntervalSinceReferenceDate
+        }
+        #expect(moment(0) == 0)
+        // A sample is 1/16,000 s, and a part of a sample its part of that.
+        #expect(moment(1) == 1.0 / 16_000)
+        #expect(moment(4_000.5) == 4_000.5 / 16_000)
+        #expect(moment(Double(Self.rate)) == 1)
+        // The sound ends at its limit, whatever the output has counted since.
+        #expect(moment(Double(10 * Self.rate)) == 10)
+        #expect(moment(Double(11 * Self.rate)) == 10)
+        #expect(moment(-5) == 0)
+        // From a moment of the recording on: that moment's sample plus what was heard.
+        let start = Int(PlaybackTime.sample(at: Self.start))
+        #expect(SoundPlayer.moment(heardSampleCount: 8_000, from: start, until: start + Self.rate) == Self.start.addingTimeInterval(0.5))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMomentHeardFollowsTheOutputsCountAndStandsStillWhileABlockIsRead() async throws {
+        let tone = Self.tone(sampleCount: 4 * Self.rate)
+        let first = Int(PlaybackTime.sample(at: Self.start))
+        let output = HeldOutput()
+        let source = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(150))
+        let player = SoundPlayer(source: source, output: output)
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(4), turn: 7))
+        // The block is not read yet: nothing was given, and the moment is where the sound begins.
+        #expect(output.samples.isEmpty)
+        output.hearAll()
+        #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start, turn: 7))
+        while output.samples.isEmpty {
+            await player.fill()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        // Of what was given, the output has heard 480 samples: 30 ms.
+        output.hear(480)
+        #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(0.03), turn: 7))
+        output.hear(1)
+        #expect(player.playing(at: 0)?.date == Self.start.addingTimeInterval(481.0 / 16_000))
+        await player.perform(.stop)
     }
 
     /// What a user did when the app stopped: the recording played while the timeline
@@ -248,7 +295,7 @@ import Testing
         player?.send(.stop)
         // The commands are performed in their order; the last one stops the output.
         while output?.isStarted == true || (source?.counts.withLock { $0.underWay } ?? 0) > 0 { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(await player?.playing == nil)
+        #expect(player?.playing(at: 0) == nil)
         let seen = try #require(source).counts.withLock { $0 }
         #expect(seen.mostAtOnce == 1)
         #expect(seen.begun > 1)
@@ -316,15 +363,20 @@ import Testing
         #expect(output.waitingSampleCount == .max)
         try output.start()
         #expect(output.waitingSampleCount == 0)
+        #expect(output.heardSampleCount(at: 0) == 0)
         let tone = Self.tone(sampleCount: Self.rate)
         for start in stride(from: 0, to: tone.count, by: 400) { output.enqueue(Array(tone[start..<(start + 400)])) }
         #expect(output.waitingSampleCount == Self.rate)
+        #expect(output.heardSampleCount(at: 0) == 0)
 
         // Half of it is heard: half of it still waits.
         var rendered = try output.render(frameCount: 24_000)
         #expect(abs(output.waitingSampleCount - Self.rate / 2) <= 800)
+        #expect(abs(output.heardSampleCount(at: 0) - Double(Self.rate / 2)) <= 800)
         rendered += try output.render(frameCount: 30_000)
         #expect(output.waitingSampleCount == 0)
+        // No more is heard than was given, however long the engine goes on.
+        #expect(output.heardSampleCount(at: 0) == Double(Self.rate))
         // The second of the tone, at the device's rate, at its pitch and level, then silence.
         let body = Array(rendered[4_800..<43_200])
         let crossings = zip(body, body.dropFirst()).count { $0 < 0 && $1 >= 0 }
@@ -338,11 +390,16 @@ import Testing
         #expect(output.waitingSampleCount == Self.rate)
         output.flush()
         #expect(output.waitingSampleCount == 0)
+        #expect(output.heardSampleCount(at: 0) == 0)
         #expect(try output.render(frameCount: 4_800).allSatisfy { abs($0) < 1e-4 })
+        // The silence the engine made meanwhile is not sound that was given.
+        #expect(output.heardSampleCount(at: 0) == 0)
         output.enqueue(Array(tone[..<8_000]))
         #expect(output.waitingSampleCount == 8_000)
+        #expect(output.heardSampleCount(at: 0) == 0)
         let after = try output.render(frameCount: 30_000)
         #expect(output.waitingSampleCount == 0)
+        #expect(output.heardSampleCount(at: 0) == 8_000)
         #expect(after[4_800..<19_200].contains { abs($0) > 0.3 })
         output.stop()
         #expect(output.waitingSampleCount == .max)
@@ -356,7 +413,15 @@ import Testing
         output.enqueue([Float](repeating: 0, count: Self.rate / 2))
         #expect(output.waitingSampleCount > Self.rate / 4)
         let started = ContinuousClock.now
-        while output.waitingSampleCount > 0, ContinuousClock.now - started < .seconds(5) { try await Task.sleep(for: .milliseconds(10)) }
+        // Between two renders the count goes on with the host's clock: read every 2 ms, it
+        // never stands still for the 10 ms between renders, and never goes back.
+        var counts: [Double] = []
+        while output.waitingSampleCount > 0, ContinuousClock.now - started < .seconds(5) {
+            counts.append(output.heardSampleCount(at: CACurrentMediaTime()))
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let moving = counts.filter { $0 > 0 && $0 < Double(Self.rate / 2) }
+        #expect(zip(moving, moving.dropFirst()).allSatisfy { $1 > $0 })
         let taken = (ContinuousClock.now - started) / .seconds(1)
         #expect(output.waitingSampleCount == 0)
         #expect(taken > 0.3 && taken < 1.5)
@@ -436,7 +501,8 @@ import Testing
             let output = HeldOutput()
             let player = SoundPlayer(source: source, output: output)
             await player.perform(.play(from: sound.startDate, until: end, turn: 1))
-            while await player.playing != nil {
+            func isPlaying(_ player: SoundPlayer) -> Bool { player.playing(at: 0)?.hasEnded == false }
+            while isPlaying(player) {
                 output.hearAll()
                 await player.fill()
                 try await Task.sleep(for: .milliseconds(1))
@@ -453,7 +519,7 @@ import Testing
                 while Double(rendered.count) / 48_000 < length {
                     await player.fill()
                     // While the sound waits for a block, the engine is not asked for silence in its place.
-                    if engine.waitingSampleCount == 0, await player.playing != nil {
+                    if engine.waitingSampleCount == 0, isPlaying(player) {
                         try await Task.sleep(for: .milliseconds(1))
                         continue
                     }

@@ -41,6 +41,15 @@ nonisolated struct TimelineTickWake {
         return time - last.time < Self.duration
     }
 
+    /// The moments the playhead passed that can still be raised at `time`: those of the
+    /// path's last `duration`. `nil` when it passed none.
+    func reach(at time: TimeInterval) -> ClosedRange<Date>? {
+        guard isActive(at: time) else { return nil }
+        let moments = path.map(\.moment)
+        guard let earliest = moments.min(), let latest = moments.max() else { return nil }
+        return earliest...latest
+    }
+
     /// How far the tick at `moment` is raised at `time`: 1 as the playhead crosses it,
     /// falling to 0, quickly at first and gently at the end.
     func strength(of moment: Date, at time: TimeInterval) -> Double {

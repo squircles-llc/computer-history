@@ -46,8 +46,17 @@ final class TimelineViewController: NSViewController {
     /// Whether the recording plays: its sound is heard and the timeline moves with it,
     /// except while the user moves or zooms the timeline.
     private var isPlaying = false
-    /// Moves the timeline with the sound while it plays.
-    private var playbackFollowing: Task<Void, Never>?
+    /// Places the timeline where the sound is at each refresh of the display, while sound
+    /// moves the timeline (`updatePlaybackFollowing`).
+    private var playbackLink: CADisplayLink?
+    /// Whether the timeline is being moved by the sound.
+    var isFollowingPlayback: Bool { playbackLink != nil }
+    /// Where the sound asked for last ends; `nil` while none is asked for that moves the
+    /// timeline: nothing plays, or the sound has come to its end.
+    private var playbackEnd: Date?
+    /// Which steps of the recording as it plays show another moment.
+    private var playbackMoments = PlaybackMoments()
+    private var displaySleepObservers: [any NSObjectProtocol] = []
     /// Whether the user is moving or zooming the timeline while the recording plays:
     /// nothing is heard until the timeline rests.
     private var isHoldingSound = false
@@ -97,6 +106,7 @@ final class TimelineViewController: NSViewController {
     /// at the rate frames can be decoded.
     private lazy var frameRequests = LatestRequests<(date: Date, frame: FrameReference?)> { [weak self] in
         await self?.showMoment(at: $0.date, frame: $0.frame)
+        await self?.findNextFrame(after: $0.date)
     }
     /// The moment the timeline shows, which its info is about; `nil` at "Now".
     private var momentDate: Date?
@@ -110,8 +120,6 @@ final class TimelineViewController: NSViewController {
     private var isSearchExpanded = true
 
     private static let loadingInterval: TimeInterval = 14 * 24 * 3600
-    /// How often the timeline looks where the sound has come to while it plays.
-    private static let playbackFollowingInterval: Duration = .milliseconds(33)
     /// How far one press of an arrow key moves the timeline, in points.
     private static let arrowKeyDistance: CGFloat = 24
     private static let stripHeight: CGFloat = 44
@@ -130,6 +138,11 @@ final class TimelineViewController: NSViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    isolated deinit {
+        playbackLink?.invalidate()
+        for observer in displaySleepObservers { services.announcements.workspace.removeObserver(observer) }
+    }
 
     override func loadView() {
         let root = NSView()
@@ -172,7 +185,15 @@ final class TimelineViewController: NSViewController {
             case .jump: playheadDidJumpWhilePlaying()
             }
         }
+        stripView.onHold = { [weak self] in self?.timelineIsMoving(restIsAnnounced: true) }
         stripView.onRest = { [weak self] in self?.timelineDidRest() }
+        // A display link does not fire while the displays sleep; the sound plays on, and
+        // the timeline is with it again when they wake.
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            displaySleepObservers.append(services.announcements.workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePlaybackFollowing() }
+            })
+        }
 
         if let zoom = services.preferences.timelineZoom { zoomControl.value = zoom }
         zoomControl.onChange = { [weak self] _ in
@@ -496,6 +517,17 @@ final class TimelineViewController: NSViewController {
         setFrameVisible(true)
     }
 
+    /// While sound moves the timeline, finds when the frame after a moment shown was
+    /// recorded: the recording as it plays shows its next picture then.
+    private func findNextFrame(after date: Date) async {
+        guard isFollowingPlayback else { return }
+        let turn = playbackTurn
+        let later = Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextUp)
+        let next = try? await services.library.firstFrameDate(onOrAfter: later)
+        // An answer for a place the recording no longer plays from says nothing of this one.
+        if turn == playbackTurn { playbackMoments.nextFrame = next }
+    }
+
     /// Says that a frame cannot be shown, over the blurred frames from before and after
     /// it. The frame view is emptied: the picture it held is of another moment.
     private func showUnreadable(_ frame: FrameReference) async {
@@ -767,7 +799,36 @@ final class TimelineViewController: NSViewController {
     /// Has the recording played from the moment under the playhead on.
     private func play() {
         playbackTurn += 1
-        services.playback.send(.play(from: layout.date(at: playheadOffset), until: playbackLimit, turn: playbackTurn))
+        let start = layout.date(at: playheadOffset), end = playbackLimit
+        services.playback.send(.play(from: start, until: end, turn: playbackTurn))
+        // In a pause, and at the end of the timeline, there is nothing to move through.
+        playbackEnd = end > start ? end : nil
+        playbackMoments = PlaybackMoments()
+        updatePlaybackFollowing()
+    }
+
+    /// Runs the display link while sound moves the timeline, and only then: the
+    /// recording plays, the user does not hold the timeline, the sound has not come to
+    /// its end and the displays are awake. The link is the view's, so it follows the
+    /// display the overlay is on and its refresh rate.
+    ///
+    /// When the sound stops moving the timeline, everything shows the moment the timeline
+    /// rests at: while it moved, all but its position followed by the second.
+    private func updatePlaybackFollowing() {
+        let follows = isPlaying && !isHoldingSound && playbackEnd != nil && !services.screen.areDisplaysAsleep()
+        if follows, playbackLink == nil {
+            let link = view.displayLink(target: self, selector: #selector(playbackLinkDidFire))
+            link.add(to: .main, forMode: .common)
+            playbackLink = link
+        } else if !follows, let link = playbackLink {
+            link.invalidate()
+            playbackLink = nil
+            playheadDidMove(to: playheadOffset)
+        }
+    }
+
+    @objc private func playbackLinkDidFire(_ link: CADisplayLink) {
+        followPlayback(at: link.targetTimestamp)
     }
 
     /// The user moves or zooms the timeline while the recording plays: nothing is heard
@@ -780,6 +841,8 @@ final class TimelineViewController: NSViewController {
         if !isHoldingSound {
             isHoldingSound = true
             services.playback.send(.pause)
+            // From here on the timeline's position is the user's: no refresh writes it.
+            updatePlaybackFollowing()
         }
         unannouncedRest?.cancel()
         unannouncedRest = restIsAnnounced ? nil : Task { [weak self] in
@@ -817,39 +880,40 @@ final class TimelineViewController: NSViewController {
         playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         playButton.setAccessibilityLabel(title)
         playButton.toolTip = title
-        playbackFollowing?.cancel()
-        playbackFollowing = nil
         unannouncedRest?.cancel()
         unannouncedRest = nil
         isHoldingSound = false
-        let player = services.playback
         guard isPlaying else {
             // The timeline rests where the sound left it.
-            followWithInfo()
-            return player.send(.stop)
+            playbackEnd = nil
+            updatePlaybackFollowing()
+            return services.playback.send(.stop)
         }
         play()
-        playbackFollowing = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.playbackFollowingInterval)
-                let playing = await player.playing
-                guard !Task.isCancelled else { break }
-                self?.followPlayback(playing)
-            }
-        }
     }
 
-    /// Moves the timeline to the moment being heard, once it is drawn elsewhere or shows
-    /// another second. What the player says of the sound it played before it was last
-    /// asked to play from a moment does not move the timeline. While no sound moves the
-    /// timeline (it has come to its end, or the user holds the timeline), the open info is
-    /// of the moment the timeline rests at.
-    private func followPlayback(_ playing: SoundPlayer.Playing?) {
-        guard isPlaying, !isHoldingSound, let playing, playing.turn == playbackTurn else { return followWithInfo() }
-        let offset = layout.offset(for: playing.date)
-        guard abs(offset - playheadOffset) * TimeInterval(pointsPerSecond) >= 0.5 || abs(offset - playheadOffset) >= 1 else { return }
-        stripView.playheadOffset = offset
-        playheadDidMove(to: offset, isStepOfPlayback: true)
+    /// Places the timeline at the moment heard at a time on the host's clock: what the
+    /// display link does at each refresh, for the time at which the refresh is shown.
+    ///
+    /// The timeline's position is a function of the player's clock alone, so the picture
+    /// of the timeline and the sound cannot part, and a refresh that comes late or not at
+    /// all changes nothing of where the next one puts it. Only the position is written at
+    /// each refresh. The time, the info and the picture change when the moment comes to
+    /// another second or to the next frame recorded (`PlaybackMoments`). What the player
+    /// says of sound it played before it was last asked to play does not move the timeline.
+    func followPlayback(at hostTime: TimeInterval) {
+        guard isFollowingPlayback, let end = playbackEnd,
+              let playing = services.playback.playing(at: hostTime), playing.turn == playbackTurn else { return }
+        // The player counts in samples; the end of the sound is the moment asked for.
+        let date = playing.hasEnded ? end : playing.date
+        let offset = layout.offset(for: date)
+        stripView.follow(offset)
+        playheadOffset = offset
+        if playbackMoments.isDue(at: date) { playheadDidMove(to: offset, isStepOfPlayback: true) }
+        if playing.hasEnded {
+            playbackEnd = nil
+            updatePlaybackFollowing()
+        }
     }
 
     // MARK: Search
