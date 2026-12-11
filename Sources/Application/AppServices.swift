@@ -24,6 +24,9 @@ final class AppServices {
     /// for what runs only while someone can look.
     let screen: ScreenSource
     let announcements: SystemAnnouncements
+    /// The languages the user prefers, as they are set at the time of the call, for what
+    /// reads text in pictures.
+    let preferredLanguages: @Sendable () -> [String]
     let siteIcons: SiteIcons
     /// Answers agents while they are allowed; nothing listens otherwise.
     let agents: AgentServer
@@ -41,6 +44,7 @@ final class AppServices {
         self.library = library
         screen = system.screen
         announcements = system.announcements
+        preferredLanguages = system.preferredLanguages
         siteIcons = system.siteIcons(library)
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
@@ -85,7 +89,8 @@ final class AppServices {
         self.pictureSearch = pictureSearch
         let capture = CaptureController(
             library: library, seeds: seeds, preferences: preferences, permissions: permissions, screen: system.screen,
-            announcements: system.announcements, stateBox: captureState, onStateChange: { activity.captureStateDidChange() }
+            announcements: system.announcements, textReader: TextRecognizer(preferredLanguages: system.preferredLanguages),
+            stateBox: captureState, onStateChange: { activity.captureStateDidChange() }
         ) {
             await activity.frontWindow(at: $0)
         }

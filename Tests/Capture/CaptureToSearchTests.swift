@@ -79,6 +79,44 @@ import Testing
         #expect(try await library.identifierSeeds().frame == 3)
     }
 
+    /// Frames read by another reader, or by the same reader set another way, are read again
+    /// by the one in use, the text they showed before standing until then; text that no
+    /// frame shows any more goes, and a frame now read without text shows none.
+    @Test(.timeLimit(.minutes(1))) func framesReadByAnotherReaderAreReadAgain() async throws {
+        let (library, _) = try makeLibrary()
+        let before = TextIndexer(library: library, clock: TestClock(), reader: TestReader(provenance: "before"))
+        let pipeline = CapturePipeline(library: library, indexer: before, seeds: try await library.identifierSeeds()) { date in
+            try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
+        }
+        let start = Date()
+        for (index, line) in ["Gibberish reading", "Second frame"].enumerated() {
+            pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: [line]), displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+            await pipeline.seal()
+            await before.drain()
+        }
+        await pipeline.seal()
+        await before.drain()
+        #expect(try await library.search(SearchQuery(text: "gibberish")).count == 1)
+        // The same reader finds nothing to read again.
+        #expect(await before.readWaitingFrames())
+        #expect(try await library.textProgress() == (read: 2, total: 2))
+
+        let after = TextIndexer(library: library, clock: TestClock(), reader: TestReader(linesOfStoredFrames: ["冰镇馒头 read again"], provenance: "after"))
+        #expect(await after.readWaitingFrames())
+        #expect(try await library.textProgress() == (read: 2, total: 2))
+        #expect(try await library.search(SearchQuery(text: "gibberish")).isEmpty)
+        #expect(!(try await library.search(SearchQuery(text: "馒头")).isEmpty))
+        // Only the window's description and the new reading are left.
+        let frame = try #require(try await library.moment(at: start, reach: 1).frame)
+        #expect(frame.text?.passages.map(\.text) == ["冰镇馒头 read again"])
+
+        // A frame now read without text shows none.
+        let empty = TextIndexer(library: library, clock: TestClock(), reader: TestReader(provenance: "empty"))
+        #expect(await empty.readWaitingFrames())
+        #expect(try await library.moment(at: start, reach: 1).frame?.text == nil)
+        #expect(try await library.search(SearchQuery(text: "馒头")).isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func purgeRemovesOldChunksAndTheirRows() async throws {
         let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())

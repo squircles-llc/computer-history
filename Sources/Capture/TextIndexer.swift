@@ -30,18 +30,18 @@ actor TextIndexer {
     private let recognitionTimeLimit: Duration
     /// Measures the time limit.
     private let clock: any Clock<Duration>
-    private var reader: any TextReader
-    /// The languages setting the reader was last made ready with.
-    private var preparedLanguages: Bool?
+    private let reader: any TextReader
+    /// Whether the reader is ready and the library's text is the reader's (`prepare()`).
+    private var isPrepared = false
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
-    /// - Parameter reader: What reads the text; Vision unless a test gives its own.
+    /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
     init(
         library: Library, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
-        clock: any Clock<Duration> = ContinuousClock(), reader: any TextReader = TextRecognizer()
+        clock: any Clock<Duration> = ContinuousClock(), reader: any TextReader
     ) {
         self.library = library
         self.reader = reader
@@ -99,15 +99,11 @@ actor TextIndexer {
         await queue.drain()
     }
 
-    func setUsesAdditionalLanguages(_ usesAdditionalLanguages: Bool) {
-        reader.usesAdditionalLanguages = usesAdditionalLanguages
-    }
-
     private func index(_ job: Job) async {
         do {
             let recognized = try await recognize { try await $0.recognize(job.pixelBuffer) }
             guard !recognized.lines.isEmpty else {
-                try await library.setTextState(.read, forFrame: job.frameID)
+                try await library.setNoText(forFrame: job.frameID)
                 return
             }
             let content = recognized.partitioned(byFrontWindow: job.frontWindow)
@@ -128,6 +124,25 @@ actor TextIndexer {
     }
 
     private func readWaitingFrames(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+        // The reader is made ready first: that is when frames read by another reader start to wait.
+        do {
+            try await prepare()
+        } catch {
+            logger.notice("Could not get ready to read the frames that wait: \(error.localizedDescription)")
+            return .failed
+        }
+        let outcome = await readBatch(limit: limit, since: since, shouldStop: shouldStop)
+        // The text that frames read again showed before goes once for the batch.
+        do {
+            try await library.deleteReplacedText()
+        } catch {
+            logger.error("Could not delete the text that frames read again showed before: \(error.localizedDescription)")
+        }
+        return outcome
+    }
+
+    /// Reads the frames of one chunk that wait in the library.
+    private func readBatch(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         let waiting: [FrameAwaitingText]
         do {
             waiting = try await library.framesAwaitingText(limit: limit, since: since)
@@ -163,7 +178,7 @@ actor TextIndexer {
             do {
                 let recognized = try await recognize { try await $0.recognize(next.pixelBuffer) }
                 guard !recognized.lines.isEmpty else {
-                    try await library.setTextState(.read, forFrame: item.frame.id)
+                    try await library.setNoText(forFrame: item.frame.id)
                     continue
                 }
                 // Where the window lay on the display is known only if the display is
@@ -197,16 +212,22 @@ actor TextIndexer {
         }
     }
 
+    /// Has the reader get ready, without a time limit, and has the frames that another
+    /// reader read wait to be read by this one, once.
+    private func prepare() async throws {
+        guard !isPrepared else { return }
+        try await reader.prepare()
+        try await library.prepareText(for: reader.provenance)
+        isPrepared = true
+    }
+
     /// Recognizes the text of a frame within the time limit, once the reader is ready.
     private func recognize(
         _ work: @escaping @Sendable (any TextReader) async throws -> FrameContent
     ) async throws(RecognitionFailure) -> FrameContent {
         let reader = reader
         do {
-            if preparedLanguages != reader.usesAdditionalLanguages {
-                try await reader.prepare()
-                preparedLanguages = reader.usesAdditionalLanguages
-            }
+            try await prepare()
             return try await TimeLimit.run(recognitionTimeLimit, on: clock) { try await work(reader) }
         } catch {
             throw RecognitionFailure(reason: error)

@@ -7,13 +7,14 @@ import CoreVideo
 /// carries no record of them. Vision's own reading is tested in `TextRecognizerTests`; its
 /// models fail at times while other work keeps the Neural Engine busy.
 nonisolated struct TestReader: TextReader {
-    var usesAdditionalLanguages = false
     /// What a frame decoded from its chunk says.
     var linesOfStoredFrames: [String] = []
     /// How long a reading takes; a reading is cancelled when it is given up on.
     var duration: Duration = .zero
     /// Told when a reading begins.
     var started: AsyncStream<Void>.Continuation?
+    /// Which reader it stands for: frames read under another name are read again.
+    var provenance = "test-reader"
 
     func prepare() async throws {}
 

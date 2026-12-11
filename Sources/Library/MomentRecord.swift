@@ -16,7 +16,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
         let pixelHeight: Int
         /// Whether its text was read, waits to be read, or could not be read.
         let textState: TextState
-        /// The text recognized in it; `nil` until it was read or when none was found.
+        /// The text recognized in it, also while it waits to be read again; `nil` until it was
+        /// read or when none was found.
         let text: TextReading?
     }
 

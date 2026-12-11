@@ -162,16 +162,7 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
         exclude.orientation = .vertical
         exclude.alignment = .leading
 
-        let languages = NSPopUpButton()
-        languages.addItems(withTitles: ["Standard", "Additional Languages"])
-        languages.selectItem(at: services.preferences.usesAdditionalLanguages ? 1 : 0)
-        languages.target = self
-        languages.action = #selector(languagesDidChange(_:))
-        let recognition = NSStackView(views: [languages, makeNote("Additional language support uses more system resources.")])
-        recognition.orientation = .vertical
-        recognition.alignment = .leading
-
-        let form = makeForm([[makeLabel("Exclude Apps:"), exclude], [makeLabel("Text Recognition:"), recognition]])
+        let form = makeForm([[makeLabel("Exclude Apps:"), exclude]])
         let stack = NSStackView(views: [headline, form])
         stack.orientation = .vertical
         stack.spacing = 18
@@ -215,10 +206,6 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
         let bundleID = applications[sender.tag].bundleID
         if sender.state == .on { excluded.insert(bundleID) } else { excluded.remove(bundleID) }
         services.preferences.excludedBundleIDs = excluded
-    }
-
-    @objc private func languagesDidChange(_ sender: NSPopUpButton) {
-        services.preferences.usesAdditionalLanguages = sender.indexOfSelectedItem == 1
     }
 }
 

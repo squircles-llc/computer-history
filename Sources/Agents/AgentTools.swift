@@ -354,8 +354,9 @@ nonisolated struct AgentTools: Sendable {
                 shown["bundleID"] = .string(frame.reference.bundleID)
                 shown["window"] = JSONValue(frame.reference.windowTitle)
                 shown["url"] = JSONValue(frame.reference.url)
+                // A frame that waits to be read again keeps the text it was read with before.
                 switch frame.textState {
-                case .read: shown["text"] = Self.text(of: frame.text)
+                case _ where frame.text != nil, .read: shown["text"] = Self.text(of: frame.text)
                 case .notRead, .unfinished: shown["text"] = "Not read yet."
                 case .unreadable: shown["text"] = "Could not be read."
                 }

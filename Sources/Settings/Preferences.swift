@@ -57,7 +57,6 @@ final class Preferences {
         static let isAudioCaptureEnabled = "isAudioCaptureEnabled"
         static let captureInterval = "captureInterval"
         static let excludedBundleIDs = "excludedBundleIDs"
-        static let usesAdditionalLanguages = "usesAdditionalLanguages"
         static let retentionPeriod = "retentionPeriod"
         static let showsInDock = "showsInDock"
         static let opensWithScrollGesture = "opensWithScrollGesture"
@@ -93,11 +92,6 @@ final class Preferences {
     var excludedBundleIDs: Set<String> {
         get { Set(defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []) }
         set { set(newValue.sorted(), for: Key.excludedBundleIDs) }
-    }
-
-    var usesAdditionalLanguages: Bool {
-        get { defaults.bool(forKey: Key.usesAdditionalLanguages) }
-        set { set(newValue, for: Key.usesAdditionalLanguages) }
     }
 
     var retentionPeriod: RetentionPeriod {

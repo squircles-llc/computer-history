@@ -35,6 +35,9 @@ actor Library {
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
     private var entryRemovalCount = 0
+    /// Whether a frame was given other text than it had since the text that no frame shows
+    /// any more was last deleted (`deleteReplacedText()`).
+    private var hasReplacedText = false
     private let logger = Logger(subsystem: "Library", category: "Library")
     /// How long after its first change a transaction of gathered changes is committed; `nil`
     /// to leave every commit to the caller of `commit()`.
@@ -1417,16 +1420,46 @@ actor Library {
         }
     }
 
-    private func show(readingID: Int64, inFrame frameID: Int64) throws {
-        try Self.makeEntries(ofReading: readingID, in: database)
+    private func show(readingID: Int64?, inFrame frameID: Int64) throws {
+        if let readingID { try Self.makeEntries(ofReading: readingID, in: database) }
+        let former = try database.query("SELECT readingID FROM frame WHERE id = ?", [frameID]) { $0.optionalInteger(0) }.first ?? nil
+        if let former, former != readingID { hasReplacedText = true }
         try database.run(
             "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, TextState.read.rawValue, frameID
         )
     }
 
-    /// Notes that a frame was read and had no text, or that reading it was given up.
+    /// Notes that a frame was read and has no text: text it showed before goes.
+    func setNoText(forFrame frameID: Int64) throws {
+        try change { try show(readingID: nil, inFrame: frameID) }
+    }
+
+    /// Notes that reading a frame was given up, or that it cannot be read. Text it showed
+    /// before stays: it is the best there is of the frame.
     func setTextState(_ state: TextState, forFrame frameID: Int64) throws {
         try change { try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID) }
+    }
+
+    /// Deletes the text that frames showed before they were read again and no frame or span
+    /// shows any more, once a batch of frames was read again. The deletion goes through every
+    /// reading (0.3 s for a library of 50,000 frames), so it is not done for each frame.
+    func deleteReplacedText() throws {
+        guard hasReplacedText else { return }
+        try change(commit: .atOnce) { try deleteOrphanedRows() }
+        hasReplacedText = false
+    }
+
+    /// Makes the stored text of frames that which `provenance` reads: every frame that was
+    /// read waits to be read again, the newest first, before the frames whose reading did
+    /// not finish. Its text stays until it is read again. Frames that cannot be read stay so.
+    func prepareText(for provenance: String) throws {
+        let current = try database.query("SELECT value FROM property WHERE name = 'textProvenance'") { $0.text(0) }.first
+        guard current != provenance else { return }
+        try change(commit: .atOnce) {
+            // A frame whose reading did not finish waits already.
+            try database.run("UPDATE frame SET textState = ? WHERE textState = ?", TextState.notRead.rawValue, TextState.read.rawValue)
+            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('textProvenance', ?)", provenance)
+        }
     }
 
     /// Viewable frames whose text is still to be read, from one chunk, in the order the chunk

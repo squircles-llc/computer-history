@@ -313,18 +313,21 @@ struct MomentDescription: Equatable {
         }
         if let frame = moment.frame {
             let title = "In the Picture"
-            switch frame.textState {
-            case .notRead, .unfinished:
-                texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Not read yet"))
-            case .unreadable:
-                texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Could not be read"))
-            case .read:
-                let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
-                if !text.isEmpty {
-                    texts.append(Text(
-                        symbolName: "text.viewfinder", title: title, name: "the picture", value: Self.lineCount(text),
-                        fullText: FullText(title: "Text in the Picture", text: text)
-                    ))
+            // A frame that waits to be read again keeps the text it was read with before.
+            let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
+            if !text.isEmpty {
+                texts.append(Text(
+                    symbolName: "text.viewfinder", title: title, name: "the picture", value: Self.lineCount(text),
+                    fullText: FullText(title: "Text in the Picture", text: text)
+                ))
+            } else {
+                switch frame.textState {
+                case .notRead, .unfinished:
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Not read yet"))
+                case .unreadable:
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Could not be read"))
+                case .read:
+                    break
                 }
             }
         }
