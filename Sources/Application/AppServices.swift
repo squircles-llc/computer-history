@@ -177,7 +177,7 @@ final class AppServices {
 
     private static func askForContacts(permissions: PermissionMonitor, library: Library) async {
         guard permissions.state(of: .contacts) == .notDecided, (try? await library.hasPersonHandles()) == true else { return }
-        await permissions.askForContacts()
+        await permissions.ask(.contacts)
     }
 
     /// Downloads the models that are missing and that the user did not stop or delete, one

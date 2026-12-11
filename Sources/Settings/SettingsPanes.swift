@@ -388,7 +388,7 @@ private final class RestoreButton: NSButton {
 }
 
 final class PermissionsSettingsViewController: SettingsPaneViewController {
-    private var rows: [(permission: Permission, status: NSTextField, symbol: NSImageView, button: NSButton)] = []
+    private var rows: [(permission: Permission, status: NSTextField, symbol: NSImageView, note: NSTextField, button: NSButton)] = []
 
     /// What each row shows, for tests.
     var statuses: [String] { rows.map(\.status.stringValue) }
@@ -421,7 +421,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
             stack.spacing = 4
             stack.setCustomSpacing(10, after: note)
             grid.addRow(with: [symbol, stack])
-            rows.append((permission, status, symbol, button))
+            rows.append((permission, status, symbol, note, button))
         }
         let place = [SystemSettingsNames.systemSettings, SystemSettingsNames.privacyAndSecurity].compactMap { $0 }.joined(separator: ", ")
         let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each permission is given in \(place).")
@@ -451,13 +451,15 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
                 systemSymbolName: isGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil
             )
             row.symbol.contentTintColor = isGranted ? .systemGreen : .systemOrange
-            // Allowing asks the system first; what is allowed is taken away in System Settings.
+            row.note.stringValue = [row.permission.purpose, isGranted ? nil : row.permission.howToAllow].compactMap { $0 }.joined(separator: " ")
+            // Allowing shows the system's request where it still shows one, else the list in
+            // System Settings; what is allowed is taken away there.
             row.button.title = isGranted ? "Open \(SystemSettingsNames.systemSettings)" : "Allow…"
         }
     }
 
     @objc private func allow(_ sender: NSButton) {
-        services.permissions.request(Permission.allCases[sender.tag])
+        services.permissions.allow(Permission.allCases[sender.tag])
     }
 }
 

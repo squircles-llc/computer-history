@@ -47,17 +47,23 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// is said in Settings only.
     var isForReading: Bool { self == .fullDiskAccess || self == .contacts }
 
+    /// Whether the user lets the app have the permission, as the system says now. Where the
+    /// public call says only whether it is given, the permission service tells a permission
+    /// never asked about from one turned off; it is asked only when the permission is not
+    /// given, since that is the only case where the two differ.
     var state: PermissionState {
         switch self {
-        case .screenRecording: CGPreflightScreenCaptureAccess() ? .allowed : .refused
-        case .accessibility: AXIsProcessTrusted() ? .allowed : .refused
+        case .screenRecording: CGPreflightScreenCaptureAccess() ? .allowed : PermissionService.preflight(self) == .notDecided ? .notDecided : .refused
+        case .accessibility: AXIsProcessTrusted() ? .allowed : PermissionService.preflight(self) == .notDecided ? .notDecided : .refused
         case .microphone:
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: .allowed
             case .notDetermined: .notDecided
             default: .refused
             }
-        case .systemAudio: Self.systemAudioState()
+        // No public call reports it. Without the service it is taken as not decided: the
+        // tap that records the Mac's sound shows the system's request when it starts.
+        case .systemAudio: PermissionService.preflight(self) ?? .notDecided
         case .fullDiskAccess: BiomeStore.real.access
         case .contacts:
             switch CNContactStore.authorizationStatus(for: .contacts) {
@@ -101,13 +107,32 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .screenRecording: "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text."
         case .accessibility: "Records what you type and click, the text of windows, what you select and the address of web pages."
         case .microphone: "Records the microphone while Audio is on, so you can search what was said."
-        case .systemAudio: "Records the sound the Mac plays while Audio is on, so you can search what was said in calls and videos."
+        case .systemAudio:
+            // The tap of Core Audio needs this permission of its own. Sound recorded with the
+            // screen comes only through a screen stream, which macOS treats as sharing the
+            // screen ("Lessons.md", "An open screen stream silences notifications").
+            "Records the sound the Mac plays while Audio is on, so you can search what was said in calls and videos. "
+                + "It is asked for apart from \(Self.screenRecording.settingsPlace) because Computer History records the sound on its own: "
+                + "recording it with the screen would make macOS treat the screen as shared and silence notifications."
         case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
         case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
         }
     }
 
-    /// The place in System Settings where the permission is given.
+    /// What the user does in System Settings to allow the permission, where the system does
+    /// not put the app in the list. Full Disk Access has no request, so the app is not in its
+    /// list until the user adds it; and on macOS 27.3 its anchor opens Privacy & Security on
+    /// the list's row, not the list.
+    var howToAllow: String? {
+        guard self == .fullDiskAccess else { return nil }
+        let pane = SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings
+        return "To allow it, click \(settingsPlace) in \(pane), click the Add button (+), then choose Computer History."
+    }
+
+    /// The list in System Settings where the permission is given, by the anchor System
+    /// Settings' own shortcuts open it with. On macOS 27.3 each opens its list, but Full
+    /// Disk Access's only scrolls Privacy & Security to the list's row; the System Audio
+    /// Recording permission is a part of the Screen & System Audio Recording list.
     var settingsURL: URL {
         let anchor = switch self {
         case .screenRecording: "Privacy_ScreenCapture"
@@ -117,56 +142,53 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .fullDiskAccess: "Privacy_AllFiles"
         case .contacts: "Privacy_Contacts"
         }
-        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+        return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
     }
 
-    /// Asks for a permission not given, or shows the list where it is given, to take it
-    /// away. Asking puts the app in the list in System Settings. Where the system still
-    /// shows a request of its own, that request is shown, which offers to open the list;
-    /// otherwise the list is opened.
-    @MainActor func request() {
-        switch (self, state) {
-        case (.accessibility, .refused):
+    /// A step of what allowing a permission does.
+    enum Step: Equatable {
+        /// The system's request: Allow and Don't Allow, or a button that opens the list.
+        case ask
+        /// The list in System Settings where the permission is given, with the app in it.
+        case openSettings
+    }
+
+    /// What allowing the permission does in a state, so that it always shows the user
+    /// something. While the user has not decided, the system shows its request, which also
+    /// puts the app in the list; once the user decided, the system asks no more, and the
+    /// list is opened, where the app already is. Full Disk Access has no request: the user
+    /// adds the app to its list. Accessibility's request is not shown on macOS 27.3 (the
+    /// system logs that it chose not to show it, and puts the app in no list), so the list
+    /// is opened as well.
+    func steps(in state: PermissionState) -> [Step] {
+        guard state == .notDecided, self != .fullDiskAccess else { return [.openSettings] }
+        return self == .accessibility ? [.ask, .openSettings] : [.ask]
+    }
+
+    /// Shows the system's request for the permission, if the user has not decided.
+    /// Returns once the request is answered where the system says when; the requests of the
+    /// screen and of Accessibility are shown without waiting.
+    func ask() async {
+        switch self {
+        case .screenRecording:
+            _ = CGRequestScreenCaptureAccess()
+        case .accessibility:
             // The value of `kAXTrustedCheckOptionPrompt`, which Swift 6 does not let be read
             // as a global from here.
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        case (.microphone, .notDecided):
-            Task { await Self.askForMicrophone() }
-        case (.contacts, .notDecided):
-            Task { await Self.askForContacts() }
-        case (.screenRecording, .refused):
-            // The system shows its request only the first time it is asked.
-            _ = CGRequestScreenCaptureAccess()
-            NSWorkspace.shared.open(settingsURL)
-        default:
-            NSWorkspace.shared.open(settingsURL)
-        }
-    }
-
-    /// Shows the system's request for the microphone when the user has not decided.
-    static func askForMicrophone() async {
-        guard microphone.state == .notDecided else { return }
-        _ = await AVCaptureDevice.requestAccess(for: .audio)
-    }
-
-    /// Shows the system's request for the user's contacts when the user has not decided.
-    static func askForContacts() async {
-        guard contacts.state == .notDecided else { return }
-        _ = try? await CNContactStore().requestAccess(for: .contacts)
-    }
-
-    /// The permission to record what the Mac plays. The system has no public call that
-    /// reads it without asking, so this asks the private one that System Settings is built
-    /// on. Where that is not there, the permission is taken as not decided.
-    private static func systemAudioState() -> PermissionState {
-        guard let framework = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_NOW),
-              let symbol = dlsym(framework, "TCCAccessPreflight") else { return .notDecided }
-        typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
-        switch unsafeBitCast(symbol, to: Preflight.self)("kTCCServiceAudioCapture" as CFString, nil) {
-        case 0: return .allowed
-        case 1: return .refused
-        default: return .notDecided
+            var options: [CFString: Any] = ["AXTrustedCheckOptionPrompt" as CFString: true]
+            // From macOS 27.3 an app asks to control every app, or the apps it names.
+            if #available(macOS 27.3, *) {
+                options[kAXTrustedCheckOptionTargetBundleIdentifier] = kAXTrustedCheckTargetAllApplications
+            }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        case .microphone:
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+        case .systemAudio:
+            await PermissionService.request(self)
+        case .contacts:
+            _ = try? await CNContactStore().requestAccess(for: .contacts)
+        case .fullDiskAccess:
+            break
         }
     }
 }

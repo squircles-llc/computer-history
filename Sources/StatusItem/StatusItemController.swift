@@ -191,7 +191,7 @@ final class StatusItemController: NSObject {
     @objc private func openSettings() { onOpenSettings?() }
 
     @objc private func allowPermission(_ sender: NSMenuItem) {
-        (sender.representedObject as? String).flatMap(Permission.init(rawValue:)).map(services.permissions.request)
+        (sender.representedObject as? String).flatMap(Permission.init(rawValue:)).map(services.permissions.allow)
     }
 }
 

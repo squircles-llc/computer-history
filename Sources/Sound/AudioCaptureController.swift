@@ -91,7 +91,7 @@ final class AudioCaptureController {
             observeDevicesAndProcesses()
             checkTask = Task { [weak self, permissions] in
                 // Asking for the microphone shows the system's request once.
-                await permissions.askForMicrophone()
+                await permissions.ask(.microphone)
                 while !Task.isCancelled {
                     self?.updateMicrophones()
                     try? await Task.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)

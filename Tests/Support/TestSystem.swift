@@ -5,8 +5,7 @@ extension PermissionSystem {
     /// Permissions that `isGranted` decides. Nothing asks the system or the user.
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool) -> PermissionSystem {
         PermissionSystem(
-            state: { isGranted($0) ? .allowed : .refused }, askForScreenRecording: { isGranted(.screenRecording) },
-            askForMicrophone: {}, askForContacts: {}, request: { _ in }, isSettingsOpen: { false }
+            state: { isGranted($0) ? .allowed : .refused }, ask: { _ in }, openSettings: { _ in }, isSettingsOpen: { false }
         )
     }
 }

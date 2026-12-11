@@ -232,7 +232,8 @@ final class CaptureController {
             state = .displaysAsleep
             return
         }
-        guard permissions.isGranted(.screenRecording) || permissions.askForScreenRecording() else {
+        // The first time, this shows the system's request for the screen.
+        guard await permissions.ask(.screenRecording) == .allowed else {
             isTakingImages = false
             state = .needsPermission
             return

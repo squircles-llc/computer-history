@@ -16,10 +16,8 @@ import Testing
         let listCount = Mutex(0)
         let areDisplaysAsleep = Mutex(false)
         var system = SystemSources.test { _ in isGranted }
-        system.permissions.askForScreenRecording = {
-            requestCount += 1
-            return false
-        }
+        system.permissions.state = { _ in isGranted ? .allowed : .notDecided }
+        system.permissions.ask = { _ in requestCount += 1 }
         system.screen = ScreenSource(
             displays: { _ in
                 listCount.withLock { $0 += 1 }

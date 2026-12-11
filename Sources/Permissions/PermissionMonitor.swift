@@ -89,29 +89,36 @@ final class PermissionMonitor {
         states.isGranted(permission)
     }
 
-    /// Shows the system's request for the screen, which the system shows only the first
-    /// time, and says whether the permission is given.
-    func askForScreenRecording() -> Bool {
-        let isGranted = system.askForScreenRecording()
-        check()
-        return isGranted
+    /// Shows the system's request for a permission the user has not decided, as last
+    /// asked, and says what the user lets the app have then. The requests of the screen and
+    /// of Accessibility are shown without waiting, so for them this is what holds while the
+    /// request is up.
+    @discardableResult
+    func ask(_ permission: Permission) async -> PermissionState {
+        if state(of: permission) == .notDecided {
+            await system.ask(permission)
+            check()
+        }
+        return state(of: permission)
     }
 
-    /// Shows the system's request for the microphone when the user has not decided.
-    func askForMicrophone() async {
-        await system.askForMicrophone()
+    /// Allows a permission: the system's request while the system still shows one, and
+    /// otherwise the list in System Settings where it is given (`Permission.steps(in:)`).
+    /// For a permission given, the list is where it is taken away.
+    func allow(_ permission: Permission) {
+        // What was last asked can be a minute old; the user acts on what holds now.
         check()
-    }
-
-    /// Shows the system's request for the user's contacts when the user has not decided.
-    func askForContacts() async {
-        await system.askForContacts()
-        check()
-    }
-
-    /// Asks for a permission not given, or shows the list in System Settings where it is given.
-    func request(_ permission: Permission) {
-        system.request(permission)
+        for step in permission.steps(in: state(of: permission)) {
+            switch step {
+            case .ask:
+                Task {
+                    await system.ask(permission)
+                    check()
+                }
+            case .openSettings:
+                system.openSettings(permission)
+            }
+        }
     }
 
     /// Asks about every permission again, and says so when any changed.

@@ -99,6 +99,74 @@ import Testing
         #expect(monitor.checkInterval == PermissionMonitor.interval)
     }
 
+    /// Allowing always shows the user something: the system's request while the system
+    /// still shows one, the list in System Settings otherwise.
+    @Test func allowingAsksWhileTheSystemStillAsksAndOpensTheListOtherwise() {
+        for permission in Permission.allCases {
+            #expect(permission.steps(in: .allowed) == [.openSettings])
+            #expect(permission.steps(in: .refused) == [.openSettings])
+        }
+        for permission: Permission in [.screenRecording, .microphone, .systemAudio, .contacts] {
+            #expect(permission.steps(in: .notDecided) == [.ask])
+        }
+        // macOS 27.3 does not show Accessibility's request; Full Disk Access has none.
+        #expect(Permission.accessibility.steps(in: .notDecided) == [.ask, .openSettings])
+        #expect(Permission.fullDiskAccess.steps(in: .notDecided) == [.openSettings])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func allowingActsOnWhatHoldsNow() async {
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
+        let record = Record()
+        var states = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, PermissionState.allowed) })
+        var system = PermissionSystem.test { _ in true }
+        system.state = { states[$0] ?? .refused }
+        system.ask = { permission in
+            record.asked.append(permission)
+            // Answering the request decides.
+            states[permission] = .allowed
+        }
+        system.openSettings = { record.opened.append($0) }
+        let monitor = PermissionMonitor(system: system, workspace: NotificationCenter())
+
+        // The monitor last heard "allowed"; the microphone has since been reset to not decided.
+        states[.microphone] = .notDecided
+        monitor.allow(.microphone)
+        while record.asked.isEmpty { await Task.yield() }
+        #expect(record.asked == [.microphone] && record.opened.isEmpty)
+        while monitor.state(of: .microphone) != .allowed { await Task.yield() }
+
+        // Turned off: the system asks no more, so the list is opened.
+        states[.screenRecording] = .refused
+        monitor.allow(.screenRecording)
+        #expect(record.opened == [.screenRecording] && record.asked == [.microphone])
+
+        // Allowed: the list is where it is taken away.
+        monitor.allow(.contacts)
+        #expect(record.opened == [.screenRecording, .contacts])
+
+        // Full Disk Access is never asked for.
+        states[.fullDiskAccess] = .notDecided
+        monitor.allow(.fullDiskAccess)
+        #expect(record.opened.last == .fullDiskAccess && !record.asked.contains(.fullDiskAccess))
+
+        // What asks on its own asks only while the user has not decided.
+        states[.contacts] = .refused
+        monitor.check()
+        #expect(await monitor.ask(.contacts) == .refused)
+        states[.systemAudio] = .notDecided
+        monitor.check()
+        #expect(await monitor.ask(.systemAudio) == .allowed)
+        #expect(record.asked == [.microphone, .systemAudio])
+    }
+
+    /// The permission service tells the states apart as System Settings shows them.
+    @Test(.liveSystem) func thePermissionServiceAnswers() {
+        for permission: Permission in [.screenRecording, .accessibility, .systemAudio] {
+            #expect(PermissionService.preflight(permission) != nil)
+        }
+        #expect(PermissionService.preflight(.microphone) == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func thePaneSaysWhatIsAllowed() async throws {
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
