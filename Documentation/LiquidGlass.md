@@ -209,7 +209,7 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 - The timeline is not on glass. It runs along the bottom edge of the screen on a soft edge, a progressive blur with a veil (`TimelineEdgeEffectView`), built from the private parts of the system's own scroll edge effect because AppKit offers that effect only for accessories over a scroll view (open question 10).
 - The bars of app sessions are tinted clear glass. Bars are content rather than controls, and each is tinted, where the guidance keeps glass for controls and tint for one primary action. The tint does carry meaning: it is the app's color.
 
-**Search panel.** One untinted regular `NSGlassEffectView` with a 22-point radius; the field and filter buttons sit on it as ordinary controls, and results scroll under a hairline to the panel's edges. The panel and the Search button are one object in two states and morph into each other; with Reduce Motion the swap is immediate.
+**Search panel.** One untinted regular `NSGlassEffectView` with a 22-point radius; the field and filter buttons sit on it as ordinary controls, and results scroll to the panel's edges, under a hairline wherever a row of the panel stands between them and an edge (the system's scroll edge effect is not offered for a scroll view inside a custom view). The panel and the Search button are one object in two states and morph into each other; with Reduce Motion the swap is immediate.
 
 **Popovers and menus.** Popovers are standard `NSPopover`s with no backgrounds of their own. Menus are plain `NSMenu`s; the menu bar item uses a template symbol.
 

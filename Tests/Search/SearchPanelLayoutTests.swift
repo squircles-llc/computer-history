@@ -287,7 +287,7 @@ import Testing
         panel.showAtRest()
         #expect(panel.frame.width == 900)
         panel.showIndexing(0.4)
-        window.contentView?.layoutSubtreeIfNeeded()
+        await panel.settled()
         #expect(!bar.isHiddenOrHasHiddenAncestor)
         #expect(bar.doubleValue == 0.4)
         let barFrame = bar.convert(bar.bounds, to: panel)
@@ -311,10 +311,99 @@ import Testing
         }
 
         panel.showIndexing(nil)
-        window.contentView?.layoutSubtreeIfNeeded()
+        await panel.settled()
         #expect(bar.isHiddenOrHasHiddenAncestor)
         let restored = scrollView.convert(scrollView.bounds, to: panel)
         #expect(restored.minY == panel.bounds.minY || restored.maxY == panel.bounds.maxY)
+    }
+
+    /// Results never end at an invisible line. Each edge of the results is the panel's own
+    /// edge, or has a line along it with a row of the panel beyond: the field and the
+    /// filters above, and the indexing row below while it shows. Images of the scrolled
+    /// results with the row go to the preview folder when one is given.
+    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theResultsEndAtALineOrAtThePanelsEdge() async throws {
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        for id in Int64(1)...24 {
+            let date = start.addingTimeInterval(Double(id) * 600)
+            try await library.insert(frontWindow(
+                id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            let content = FrameContent(lines: [FrameContent.Line(text: "budget \(id)", box: CGRect(x: 0.1, y: 0.1, width: 0.03 * Double(id), height: 0.02))])
+            try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
+        }
+        let (panel, window) = try await makePanel(library: library, pictureEncoder: nil)
+        defer { close(window) }
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        func frame(of view: NSView) -> NSRect { view.convert(view.bounds, to: panel) }
+        let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
+        let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first { $0.style == .bar })
+        let filter = try #require(descendants(of: panel).compactMap { $0 as? NSButton }.first { $0.title == "Apps" })
+        /// The lines that show, each as wide as the panel. A separator draws its line in
+        /// its alignment rectangle, in the middle of a taller frame.
+        func lines() -> [NSRect] {
+            descendants(of: panel).compactMap { $0 as? NSBox }
+                .filter { $0.boxType == .separator && !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue == 1 }
+                .map { $0.convert($0.alignmentRect(forFrame: $0.bounds), to: panel) }
+                .filter { $0.minX == panel.bounds.minX && $0.maxX == panel.bounds.maxX }
+        }
+        /// Whether a line lies along the results' top or bottom edge, inside the results.
+        func hasLine(alongTop isTop: Bool) -> Bool {
+            let results = frame(of: scrollView)
+            return lines().contains { $0.height == 1 && (isTop ? $0.maxY == results.maxY : $0.minY == results.minY) }
+        }
+        func search(_ text: String) async {
+            field.stringValue = text
+            panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            await panel.settled()
+        }
+        panel.showAtRest()
+        await search("budget")
+        panel.showIndexing(nil)
+        await panel.settled()
+        let collectionView = try #require(scrollView.documentView as? NSCollectionView)
+        #expect(collectionView.numberOfItems(inSection: 0) == 24)
+        #expect(collectionView.frame.height > scrollView.contentSize.height, "the results scroll")
+
+        // No indexing row: the filters stand above the results, and nothing below.
+        #expect(!scrollView.isHidden && frame(of: filter).minY > frame(of: scrollView).maxY)
+        #expect(hasLine(alongTop: true), "lines \(lines()), results \(frame(of: scrollView))")
+        #expect(frame(of: scrollView).minY == panel.bounds.minY)
+        #expect(lines().count == 1)
+
+        // The indexing row shows: it stands below the results, across a line.
+        panel.showIndexing(0.4)
+        await panel.settled()
+        #expect(!bar.isHiddenOrHasHiddenAncestor && frame(of: bar).maxY < frame(of: scrollView).minY)
+        #expect(hasLine(alongTop: true) && hasLine(alongTop: false))
+        #expect(lines().count == 2)
+        collectionView.scroll(NSPoint(x: 0, y: 70))
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try PreviewImage.write(panel, appearance: appearance, name: "search-results-above-indexing-\(name)")
+        }
+
+        // Nothing found: there are no results to end anywhere, and no lines.
+        await search("zebra")
+        panel.showIndexing(0.4)
+        await panel.settled()
+        #expect(scrollView.isHidden && !bar.isHiddenOrHasHiddenAncestor)
+        #expect(lines().isEmpty)
+
+        // The row goes: the results end at the panel's edge again, and the line goes with it.
+        await search("budget")
+        panel.showIndexing(nil)
+        await panel.settled()
+        #expect(bar.isHiddenOrHasHiddenAncestor)
+        #expect(frame(of: scrollView).minY == panel.bounds.minY)
+        #expect(hasLine(alongTop: true) && lines().count == 1)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try PreviewImage.write(panel, appearance: appearance, name: "search-results-\(name)")
+        }
     }
 
     /// The indicator spins from the moment the query changes, through the pause for typing,

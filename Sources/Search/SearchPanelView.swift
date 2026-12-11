@@ -67,13 +67,19 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let indexingRow = NSStackView()
     private let indexingProgress = NSProgressIndicator()
     private var indexingTask: Task<Void, Never>?
+    /// Whether the indexing row shows or is on its way in; it is hidden once it has faded out.
+    private var isIndexingShown = false
     /// The results end at the panel's bottom edge, or above the indexing row while it shows.
     private var resultsBottom: NSLayoutConstraint?
     private var resultsBottomAboveIndexing: NSLayoutConstraint?
     private let fieldRow = NSStackView()
     private let filterRow = NSStackView()
-    /// The line between the search field and the results, where results scroll under.
-    private let resultsDivider = NSBox()
+    /// The lines along the results' top and bottom edges. Results scroll out of sight under
+    /// a line wherever a row of the panel stands beyond their edge: the field and the filters
+    /// above, always, and the indexing row below, while it shows. Where no row stands beyond
+    /// an edge, that edge is the panel's own.
+    private let resultsTopEdge = NSBox()
+    private let resultsBottomEdge = NSBox()
     private var results: [SearchResult] = []
     /// The query the results shown were found for.
     private var resultsQuery: SearchQuery?
@@ -191,14 +197,18 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         collectionView.backgroundColors = [.clear]
         scrollView.documentView = collectionView
         scrollView.hasVerticalScroller = true
-        // Results are content, not controls: they sit on an opaque surface that fills the
-        // panel below the search field, so they scroll out of sight at the panel's own
-        // edges and under the hairline at the top, never at an invisible line.
+        // Results are content, not controls: they sit on an opaque surface, so they scroll
+        // out of sight at the panel's own edges or under a line (`resultsTopEdge`), never at
+        // an invisible one.
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .controlBackgroundColor
         scrollView.isHidden = true
-        resultsDivider.boxType = .separator
-        resultsDivider.isHidden = true
+        for edge in [resultsTopEdge, resultsBottomEdge] {
+            edge.boxType = .separator
+            edge.isHidden = true
+        }
+        // The bottom line comes and goes with the indexing row.
+        resultsBottomEdge.alphaValue = 0
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
@@ -219,7 +229,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         indexingRow.setViews([indexingLabel], in: .leading)
         indexingRow.setViews([indexingProgress], in: .trailing)
         indexingRow.isHidden = true
-        for subview in [fieldRow, filterRow, scrollView, resultsDivider, emptyLabel, indexingRow] {
+        indexingRow.alphaValue = 0
+        for subview in [fieldRow, filterRow, scrollView, resultsTopEdge, resultsBottomEdge, emptyLabel, indexingRow] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(subview)
         }
@@ -229,6 +240,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         func yielding(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
             constraint.priority = NSLayoutConstraint.Priority(999)
             return constraint
+        }
+        for edge in [resultsTopEdge, resultsBottomEdge] {
+            NSLayoutConstraint.activate([
+                edge.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                yielding(edge.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
+                edge.heightAnchor.constraint(equalToConstant: 1),
+            ])
         }
         NSLayoutConstraint.activate([
             fieldRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
@@ -247,10 +265,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             yielding(indexingRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.padding)),
             yielding(indexingRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.rowSpacing)),
             indexingProgress.widthAnchor.constraint(equalToConstant: 120),
-            resultsDivider.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            resultsDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            yielding(resultsDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor)),
-            resultsDivider.heightAnchor.constraint(equalToConstant: 1),
+            resultsTopEdge.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            resultsBottomEdge.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
             emptyLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             emptyLabel.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding + 48),
         ])
@@ -633,7 +649,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         let isSameQuery = resultsQuery == query && !oldResults.isEmpty && !newResults.isEmpty
         resultsQuery = query
         scrollView.isHidden = newResults.isEmpty
-        resultsDivider.isHidden = newResults.isEmpty
+        for edge in [resultsTopEdge, resultsBottomEdge] { edge.isHidden = newResults.isEmpty }
         guard isSameQuery, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             results = newResults
             updateFrame(animated: true)
@@ -714,15 +730,24 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         return await recentIndexing.progress()
     }
 
-    /// Shows the indexing row with its bar at `fraction`, or hides it when `nil`.
+    /// Shows the indexing row with its bar at `fraction`, or hides it when `nil`. The row
+    /// fades while the results make room for it or take its room, and the line along the
+    /// results' bottom edge fades with it.
     func showIndexing(_ fraction: Double?) {
         let isShown = fraction != nil
         if let fraction { indexingProgress.doubleValue = fraction }
-        guard indexingRow.isHidden == isShown else { return }
-        indexingRow.isHidden = !isShown
-        // Deactivated first, so that the two are never both in force.
-        (isShown ? resultsBottom : resultsBottomAboveIndexing)?.isActive = false
-        (isShown ? resultsBottomAboveIndexing : resultsBottom)?.isActive = true
+        guard isIndexingShown != isShown else { return }
+        isIndexingShown = isShown
+        if isShown { indexingRow.isHidden = false }
+        animate(duration: 0.22) {
+            for view in [indexingRow, resultsBottomEdge] { view.alphaValue = isShown ? 1 : 0 }
+            // Deactivated first, so that the two are never both in force.
+            (isShown ? resultsBottom : resultsBottomAboveIndexing)?.isActive = false
+            (isShown ? resultsBottomAboveIndexing : resultsBottom)?.isActive = true
+        } completion: {
+            // Shown again since: the row stays.
+            if !self.isIndexingShown { self.indexingRow.isHidden = true }
+        }
     }
 
     // MARK: Results
