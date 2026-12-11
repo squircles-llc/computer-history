@@ -36,4 +36,31 @@ struct LibraryLockTests {
         // A folder that is not there cannot be taken.
         #expect(throws: POSIXError.self) { try LibraryLock(directory: directory.appending(path: "Missing")) }
     }
+
+    /// A process being started refers to every open file of this one until it runs its
+    /// program, the folder's included; the folder is free as soon as it is released all the same.
+    @Test(.timeLimit(.minutes(1))) func aReleasedFolderIsFreeWhileProcessesStart() async throws {
+        let directory = TemporaryFolder.current.appending(path: "LibraryLockTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let starting = Task.detached {
+            while !Task.isCancelled {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+                try process.run()
+                process.waitUntilExit()
+            }
+        }
+        defer { starting.cancel() }
+        var refused = 0
+        for _ in 0..<20_000 {
+            do {
+                try LibraryLock(directory: directory).release()
+            } catch LibraryLock.Failure.held {
+                refused += 1
+            }
+        }
+        #expect(refused == 0)
+        starting.cancel()
+        try await starting.value
+    }
 }

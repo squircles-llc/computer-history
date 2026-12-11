@@ -25,7 +25,7 @@ nonisolated final class LibraryLock: Sendable {
 
     /// Takes the folder, or throws `Failure.held` when an open library has it.
     init(directory: URL) throws {
-        // Not passed on to a process this one starts, which would keep the lock after it.
+        // Not passed on to a program this process runs, which would keep the lock after it.
         let descriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
@@ -37,10 +37,14 @@ nonisolated final class LibraryLock: Sendable {
         self.descriptor = Mutex(descriptor)
     }
 
-    /// Gives the folder up: closing the descriptor ends the lock. Once only.
+    /// Gives the folder up, at once. Once only.
     func release() {
         descriptor.withLock { descriptor in
             guard descriptor >= 0 else { return }
+            // Unlocked before it is closed: closing ends the lock only when nothing else refers
+            // to the open folder, and a process being started anywhere in this one refers to
+            // every open file, `O_CLOEXEC` or not, until it runs its program.
+            flock(descriptor, LOCK_UN)
             close(descriptor)
             descriptor = -1
         }
