@@ -29,6 +29,8 @@ actor Library {
 
         var all: [HashIndex] { [passages, readings, pictures] }
     }
+    /// The library's hold on its folder, for as long as the library is there.
+    private let lock: LibraryLock
     private let wordIndex: WordIndex
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
@@ -60,6 +62,7 @@ actor Library {
         self.location = location
         self.commitInterval = commitInterval
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        lock = try LibraryLock(directory: location.directory)
         database = try SQLiteDatabase(url: location.databaseURL)
         // Before anything is written: a library from a newer build has tables and rows in
         // shapes this build does not know, and writing in its own shapes would damage it.
@@ -989,7 +992,7 @@ actor Library {
         } catch {
             try? database.run("ROLLBACK TO change")
             try? database.run("RELEASE change")
-            hashes.all.forEach { $0.forget() }
+            forgetStoredRows()
             throw error
         }
         if commit == .atOnce { try self.commit() }
@@ -1004,21 +1007,46 @@ actor Library {
         guard isGathering else { return }
         isGathering = false
         do {
-            // With the changes, in their transaction: the rows that still hold their values,
-            // once they hold a block's worth, give them to a block.
-            try blocks.pack(.passageText)
-            try blocks.pack(.readingLayout)
-            for index in hashes.all { try index.moveIfDue() }
+            keepUp()
             try database.run("COMMIT")
         } catch {
             try? database.run("ROLLBACK")
-            blocks.forgetAll()
-            hashes.all.forEach { $0.forget() }
+            forgetStoredRows()
             // The pictures of the changes that are gone have their vectors in the files still.
             try? reconcilePictureVectors()
             throw error
         }
         if database.logPageCount >= Self.checkpointPageCount { try database.checkpoint() }
+    }
+
+    /// Packs the new values that hold a block's worth and moves the hashes that are due,
+    /// with the changes, in their transaction. The rows read the same before it and after,
+    /// so when it fails it is undone alone and the changes are committed without it; the
+    /// next commit does it again.
+    private func keepUp() {
+        do {
+            try database.run("SAVEPOINT upkeep")
+            do {
+                try blocks.pack(.passageText)
+                try blocks.pack(.readingLayout)
+                for index in hashes.all { try index.moveIfDue() }
+                try database.run("RELEASE upkeep")
+            } catch {
+                try? database.run("ROLLBACK TO upkeep")
+                try? database.run("RELEASE upkeep")
+                forgetStoredRows()
+                throw error
+            }
+        } catch {
+            logger.fault("Could not pack the new values or move the hashes: \(String(describing: error))")
+        }
+    }
+
+    /// Forgets what is held in memory of the blocks and of the rows by hash, after the
+    /// changes it was read from were undone.
+    private func forgetStoredRows() {
+        blocks.forgetAll()
+        hashes.all.forEach { $0.forget() }
     }
 
     /// Commits the changes gathered and brings the vectors of the pictures to the disk, before
@@ -1301,7 +1329,7 @@ actor Library {
         let passages = try database.query(
             """
             SELECT use.part, \(inBlocks ? BlockedColumn.passageText.value(of: "use.passageID") : "passage.text")
-            FROM readingPassage AS use JOIN passage ON passage.id = use.passageID
+            FROM readingPassage AS use\(inBlocks ? "" : " JOIN passage ON passage.id = use.passageID")
             WHERE use.readingID = ? ORDER BY use.position
             """,
             [id]
@@ -1976,21 +2004,30 @@ actor Library {
             holding = Set(uses.filter { entries.contains($0.1) }.map(\.0))
         }
         guard !holding.isEmpty else { return [:] }
-        var readings: [Int64: (layout: Data, passages: [TextReading.Passage])] = [:]
-        _ = try database.query(
+        // The frames' readings and the passages of each, then the layouts and the text of
+        // all of them in one read of the blocks: frames near in time hold the same passages.
+        let shown = try database.query(
             """
-            SELECT frame.id, \(Self.layout(of: "reading")), use.part, \(BlockedColumn.passageText.value(of: "use.passageID"))
+            SELECT frame.id, frame.readingID, use.part, use.passageID
             FROM json_each(?) AS asked JOIN frame ON frame.id = asked.value
-            JOIN reading ON reading.id = frame.readingID JOIN readingPassage AS use ON use.readingID = reading.id
-            JOIN passage ON passage.id = use.passageID
+            JOIN readingPassage AS use ON use.readingID = frame.readingID
             ORDER BY frame.id, use.position
             """,
             [Self.jsonArray(Array(holding))]
-        ) { row in
-            let passage = TextReading.Passage(part: TextReading.Part(rawValue: row.integer(2)) ?? .elsewhere, text: row.text(3))
-            readings[row.integer(0), default: (row.data(1), [])].passages.append(passage)
+        ) { (frame: $0.integer(0), reading: $0.integer(1), part: TextReading.Part(rawValue: $0.integer(2)) ?? .elsewhere, passage: $0.integer(3)) }
+        let layouts = try blocks.values(of: .readingLayout, rows: Set(shown.map(\.reading))) { Data($0) }
+        let texts = try passageTexts(Set(shown.map(\.passage)))
+        var readings: [Int64: (layout: Data, passages: [TextReading.Passage])] = [:]
+        for use in shown {
+            guard let text = texts[use.passage] else { throw ValueBlocks.MissingValue(table: BlockedColumn.passageText.recent, row: use.passage) }
+            readings[use.frame, default: (layouts[use.reading] ?? Data(), [])].passages.append(TextReading.Passage(part: use.part, text: text))
         }
         return readings.mapValues { TextReading(source: .recognition, passages: $0.passages, layout: $0.layout) }
+    }
+
+    /// The text of some passages, by passage.
+    private func passageTexts(_ passages: Set<Int64>) throws -> [Int64: String] {
+        try blocks.values(of: .passageText, rows: passages) { String(decoding: $0, as: UTF8.self) }
     }
 
     /// The moment each reading stands for: the last frame of the apps asked for that showed
@@ -2199,42 +2236,44 @@ actor Library {
 
     /// The text of the entries after an identifier and up to another, in order.
     func entryTexts(after identifier: Int64, upTo last: Int64, limit: Int) throws -> [EntryText] {
-        try database.query(
-            "\(Self.entryTextQuery) WHERE entry.id > ? AND entry.id <= ? ORDER BY entry.id LIMIT ?", [identifier, last, limit], map: Self.entryText
-        )
+        try entryTexts("WHERE entry.id > ? AND entry.id <= ? ORDER BY entry.id LIMIT ?", [identifier, last, limit])
     }
 
     /// The text of each of the entries that is still there.
     func entryTexts(identifiers: [Int64]) throws -> [EntryText] {
-        try database.query(
-            "\(Self.entryTextQuery) JOIN json_each(?) AS asked ON asked.value = entry.id", [Self.jsonArray(identifiers)], map: Self.entryText
-        )
+        try entryTexts("JOIN json_each(?) AS asked ON asked.value = entry.id", [Self.jsonArray(identifiers)])
     }
 
     func entryIdentifiers(after identifier: Int64, upTo last: Int64, limit: Int) throws -> [Int64] {
         try database.query("SELECT id FROM entry WHERE id > ? AND id <= ? ORDER BY id LIMIT ?", [identifier, last, limit]) { $0.integer(0) }
     }
 
-    /// An entry with the parts of its text: the title, address and file of its document,
-    /// each kept as a passage of the description, and its own passage.
-    private static let entryTextQuery = """
-        SELECT entry.id, \(descriptionPart(.title)), \(descriptionPart(.address)), \(descriptionPart(.document)),
-            \(BlockedColumn.passageText.value(of: "entry.passageID"))
-        FROM entry
-        """
-
-    private static func descriptionPart(_ part: TextReading.Part) -> String {
-        """
-        (SELECT \(BlockedColumn.passageText.value(of: "use.passageID")) FROM readingPassage AS use
-         WHERE use.readingID = entry.descriptionID AND use.part = \(part.rawValue))
-        """
+    /// Entries with the parts of their text: the title, address and file of each one's
+    /// document, each kept as a passage of the description, and its own passage. The
+    /// entries name their passages, and the text of all of them is read at once.
+    /// - Parameter chosen: The rest of the statement, which says which entries and in what order.
+    private func entryTexts(_ chosen: String, _ bindings: [(any SQLiteBindable)?]) throws -> [EntryText] {
+        let entries = try database.query(
+            """
+            SELECT entry.id, \(Self.descriptionPart(.title)), \(Self.descriptionPart(.address)), \(Self.descriptionPart(.document)), entry.passageID
+            FROM entry \(chosen)
+            """,
+            bindings
+        ) { row in (id: row.integer(0), parts: (1...4).map { row.optionalInteger($0) }) }
+        let texts = try passageTexts(Set(entries.flatMap { $0.parts.compactMap(\.self) }))
+        return try entries.map { entry in
+            let parts = try entry.parts.map { passage -> String? in
+                guard let passage else { return nil }
+                guard let text = texts[passage] else { throw ValueBlocks.MissingValue(table: BlockedColumn.passageText.recent, row: passage) }
+                return text
+            }
+            return EntryText(id: entry.id, title: parts[0], address: parts[1], document: parts[2], passage: parts[3])
+        }
     }
 
-    private static func entryText(_ row: SQLiteRow) -> EntryText {
-        EntryText(
-            id: row.integer(0), title: row.optionalText(1), address: row.optionalText(2), document: row.optionalText(3),
-            passage: row.optionalText(4)
-        )
+    /// The passage that is one part of an entry's description, in SQL.
+    private static func descriptionPart(_ part: TextReading.Part) -> String {
+        "(SELECT use.passageID FROM readingPassage AS use WHERE use.readingID = entry.descriptionID AND use.part = \(part.rawValue))"
     }
 
     func passages(identifiers: [Int64]) throws -> [(id: Int64, text: String)] {

@@ -100,12 +100,17 @@ nonisolated struct SQLiteFunctionCall {
     func isNull(_ argument: Int) -> Bool { sqlite3_value_type(arguments[argument]) == SQLITE_NULL }
     func integer(_ argument: Int) -> Int64 { sqlite3_value_int64(arguments[argument]) }
 
-    func answer(text: Data) {
-        text.withUnsafeBytes { sqlite3_result_text64(context, $0.baseAddress, UInt64($0.count), transientDestructor, UInt8(SQLITE_UTF8)) }
+    /// Answers with text in UTF-8, which SQLite copies.
+    func answer(text: UnsafeRawBufferPointer) {
+        // No bytes at no address would be no value.
+        if text.isEmpty { return sqlite3_result_text64(context, "", 0, transientDestructor, UInt8(SQLITE_UTF8)) }
+        sqlite3_result_text64(context, text.baseAddress, UInt64(text.count), transientDestructor, UInt8(SQLITE_UTF8))
     }
 
-    func answer(blob: Data) {
-        blob.withUnsafeBytes { sqlite3_result_blob64(context, $0.baseAddress, UInt64($0.count), transientDestructor) }
+    /// Answers with bytes, which SQLite copies.
+    func answer(blob: UnsafeRawBufferPointer) {
+        // No bytes at no address would be no value.
+        if blob.isEmpty { sqlite3_result_zeroblob(context, 0) } else { sqlite3_result_blob64(context, blob.baseAddress, UInt64(blob.count), transientDestructor) }
     }
 
     func answerNull() { sqlite3_result_null(context) }

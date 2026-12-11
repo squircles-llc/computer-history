@@ -12,6 +12,11 @@ import Foundation
 /// each page of the table is written once for all the rows that fall on it. The part in
 /// memory needs no file: it is the rows after the last one moved (`property`), read again
 /// when the library is opened.
+///
+/// No constraint of the database keeps a hash to one row: a constraint is an index, with
+/// the cost this one avoids. The library keeps it instead, by looking before it stores,
+/// which holds while the library is its folder's only writer (`LibraryLock`). Were two
+/// rows to hold one hash all the same, the index gives the first of them and stays whole.
 nonisolated final class HashIndex {
     /// The table of the rows: `id` and `hash`.
     let table: String
@@ -41,7 +46,8 @@ nonisolated final class HashIndex {
     private func loaded() throws -> [Data: Int64] {
         if let recent { return recent }
         var rows: [Data: Int64] = [:]
-        _ = try database.query("SELECT hash, id FROM \(table) WHERE id > ?", [try moved()]) { rows[$0.data(0)] = $0.integer(1) }
+        // Newest first, so that the first row of a hash is the one kept.
+        _ = try database.query("SELECT hash, id FROM \(table) WHERE id > ? ORDER BY id DESC", [try moved()]) { rows[$0.data(0)] = $0.integer(1) }
         movedCount = try database.query("SELECT COUNT(*) FROM \(hashes)", map: { Int($0.integer(0)) }).first ?? 0
         recent = rows
         return rows
@@ -64,7 +70,9 @@ nonisolated final class HashIndex {
     func moveIfDue() throws {
         let rows = try loaded()
         guard !rows.isEmpty, rows.count * Self.sizeRatio >= movedCount else { return }
-        try database.run("INSERT INTO \(hashes) (hash, id) SELECT hash, id FROM \(table) WHERE id > ? ORDER BY hash", try moved())
+        try database.run(
+            "INSERT INTO \(hashes) (hash, id) SELECT hash, id FROM \(table) WHERE id > ? ORDER BY hash, id ON CONFLICT (hash) DO NOTHING", try moved()
+        )
         try database.run(
             "INSERT INTO property (name, value) VALUES (?1, (SELECT CAST(COALESCE(MAX(id), 0) AS TEXT) FROM \(table))) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
             property

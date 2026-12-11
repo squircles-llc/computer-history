@@ -61,7 +61,7 @@ struct ValueBlockTests {
     /// oldest are packed, and every reading reads as before.
     @Test(.timeLimit(.minutes(1))) func rowsArePackedOnceTheyHoldABlocksWorth() async throws {
         let location = makeLocation()
-        let library = try Library(location: location, commitInterval: nil)
+        var library: Library! = try Library(location: location, commitInterval: nil)
         let database = try SQLiteDatabase(url: location.databaseURL)
         try await record(1...2, in: library)
         #expect(try database.query("SELECT COUNT(*) FROM passageTextBlock") { $0.integer(0) } == [0])
@@ -91,9 +91,134 @@ struct ValueBlockTests {
 
         // The library opened again reads the same.
         try await library.prepareToClose()
+        library = nil
         let reopened = try Library(location: location)
         #expect(try await stored(1, in: reopened) == content(1).reading)
         #expect(try await stored(60, in: reopened) == content(60).reading)
+    }
+
+    /// Packing is upkeep: when it fails, the changes it came with are committed without
+    /// it and read as before, and the next commit packs.
+    @Test(.timeLimit(.minutes(1))) func aFailedPackingLeavesTheChangesCommitted() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location, commitInterval: nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER noBlock BEFORE INSERT ON passageTextBlock BEGIN SELECT RAISE(ABORT, 'no block'); END")
+        try await record(1...60, in: library)
+        #expect(try database.query("SELECT COUNT(*) FROM frame WHERE readingID IS NOT NULL") { $0.integer(0) } == [60])
+        #expect(try database.query("SELECT COUNT(*) FROM passageTextBlock") { $0.integer(0) } == [0])
+        // The layouts, which came after the passages in the same upkeep, were not packed either.
+        #expect(try database.query("SELECT COUNT(*) FROM readingLayoutBlock") { $0.integer(0) } == [0])
+        for screen in [1, 30, 60] { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
+
+        try database.execute("DROP TRIGGER noBlock")
+        try await record(61...61, in: library)
+        #expect(try database.query("SELECT COUNT(*) FROM passageTextBlock") { $0.integer(0) }.first ?? 0 >= 1)
+        #expect(try database.query("SELECT COUNT(*) FROM readingLayoutBlock") { $0.integer(0) }.first ?? 0 >= 1)
+        for screen in [1, 30, 61] { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
+    }
+
+    /// A change that took values out of blocks, read from them and then failed is undone
+    /// with what was held of the blocks: the rows it brings back read as before.
+    @Test(.timeLimit(.minutes(1))) func aChangeUndoneAfterItsRemovalsReadsAsBefore() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location, commitInterval: nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // Two chunks whose frames take turns, so that each block holds readings of both.
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(1000)))
+        for screen in 1...60 {
+            let isOld = !screen.isMultiple(of: 2)
+            let date = start.addingTimeInterval(Double(screen) + (isOld ? 0 : 1000))
+            try await library.insert(FrameRecord(id: Int64(screen), date: date, chunkID: isOld ? 1 : 2, chunkIndex: screen / 2, windowSpanID: nil))
+            try await library.setReading(content(screen).reading, forFrame: Int64(screen))
+        }
+        try await library.sealChunk(id: 1, frameCount: 30, byteCount: 1)
+        try await library.sealChunk(id: 2, frameCount: 31, byteCount: 1)
+        #expect(try database.query("SELECT COUNT(*) FROM readingLayoutBlock") { $0.integer(0) }.first ?? 0 >= 1)
+        // The purge deletes the old readings and takes their layouts out of the blocks, then
+        // the passages; there it reads a layout that stays, and is stopped.
+        try database.execute(
+            """
+            CREATE TRIGGER stop AFTER DELETE ON passage BEGIN
+                SELECT RAISE(ABORT, 'stopped') WHERE readingLayout((SELECT readingID FROM frame WHERE id = 2)) IS NOT NULL;
+            END
+            """
+        )
+        await #expect(throws: (any Error).self) { try await library.purge(before: start.addingTimeInterval(500)) }
+        for screen in 1...60 { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
+
+        // The library's transaction is ended, so that the trigger can be dropped.
+        try await library.commit()
+        try database.execute("DROP TRIGGER stop")
+        try await library.purge(before: start.addingTimeInterval(500))
+        for screen in 1...60 {
+            #expect(try await stored(Int64(screen), in: library) == (screen.isMultiple(of: 2) ? content(screen).reading : nil))
+        }
+    }
+
+    /// A reading's row may take the identifier of a deleted one whose layout was in a
+    /// block. Its layout is the new one, and the blocks stay in the order of their rows.
+    @Test(.timeLimit(.minutes(1))) func aRowWithTheIdentifierOfADeletedOneHasItsOwnValue() async throws {
+        let location = makeLocation()
+        var library: Library! = try Library(location: location, commitInterval: nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // The chunk that is older holds the readings stored last.
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(1000)))
+        func record(_ screens: ClosedRange<Int>, chunk: Int64, firstFrame: Int64) async throws {
+            for (index, screen) in screens.enumerated() {
+                let frame = firstFrame + Int64(index)
+                let date = start.addingTimeInterval(Double(index) + (chunk == 2 ? 1000 : 0))
+                try await library.insert(FrameRecord(id: frame, date: date, chunkID: chunk, chunkIndex: Int(frame), windowSpanID: nil))
+                try await library.setReading(content(screen).reading, forFrame: frame)
+            }
+            try await library.commit()
+        }
+        try await record(1...20, chunk: 2, firstFrame: 1)
+        try await record(21...70, chunk: 1, firstFrame: 100)
+        let lastKept = try #require(try database.query("SELECT readingID FROM frame WHERE id = 20") { $0.integer(0) }.first)
+        #expect(try database.query("SELECT MAX(firstID) FROM readingLayoutBlock") { $0.integer(0) }.first ?? 0 > lastKept)
+        try await library.sealChunk(id: 1, frameCount: 1000, byteCount: 1)
+        try await library.purge(before: start.addingTimeInterval(500))
+        #expect(try database.query("SELECT MAX(id) FROM reading") { $0.integer(0) } == [lastKept])
+
+        try await record(71...130, chunk: 2, firstFrame: 200)
+        #expect(try database.query("SELECT readingID FROM frame WHERE id = 200") { $0.integer(0) } == [lastKept + 1])
+        func expectAllRead() async throws {
+            for screen in 1...20 { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
+            for screen in 71...130 { #expect(try await stored(Int64(200 + screen - 71), in: library) == content(screen).reading) }
+        }
+        try await expectAllRead()
+        for column in [BlockedColumn.passageText, .readingLayout] {
+            let firsts = try database.query("SELECT firstID FROM \(column.blocks) ORDER BY rowid") { $0.integer(0) }
+            #expect(firsts == firsts.sorted() && Set(firsts).count == firsts.count)
+        }
+        try await library.prepareToClose()
+        library = nil
+        library = try Library(location: location, commitInterval: nil)
+        try await expectAllRead()
+    }
+
+    /// A passage whose text is gone fails to read; it does not read as an empty text. A
+    /// reading stored without a layout has none.
+    @Test(.timeLimit(.minutes(1))) func aPassageWithoutItsTextFailsToRead() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location, commitInterval: nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        let reading = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "a passage"), .init(part: .elsewhere, text: "another")])
+        let id = try await library.setReading(reading, forFrame: 1)
+        try await library.commit()
+        #expect(try await library.reading(id: id) == reading)
+        #expect(try await library.passage(hash: reading.passages[0].hash)?.text == "a passage")
+
+        try database.run("DELETE FROM passageText WHERE id = (SELECT id FROM passageHash WHERE hash = ?)", reading.passages[0].hash)
+        await #expect(throws: (any Error).self) { try await library.passage(hash: reading.passages[0].hash) }
+        await #expect(throws: (any Error).self) { try await library.reading(id: id) }
+        await #expect(throws: (any Error).self) { try await library.entryTexts(after: 0, upTo: .max, limit: 10) }
+        #expect(try await library.passage(hash: reading.passages[1].hash)?.text == "another")
     }
 
     /// What is deleted is taken out of the blocks, and a block with nothing left goes.

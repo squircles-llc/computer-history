@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// The values of neighbouring rows of one column, kept together and compressed as one.
@@ -12,10 +13,13 @@ nonisolated struct ValueBlock: Sendable {
     /// where they are kept for size.
     static let size = 61_440
 
-    /// The values side by side.
-    private var bytes: Data
-    /// Where the value of each row is in `bytes`.
-    private var ranges: [Int64: Range<Int>]
+    /// The rows whose values the block holds, in order.
+    let rows: [Int64]
+    /// Where the value of each row ends in `bytes`, counted from `start`.
+    private let ends: [Int]
+    /// The block's bytes as they are before compression; the values begin at `start`.
+    private let bytes: [UInt8]
+    private let start: Int
 
     enum FormatError: Error {
         /// The bytes are not a block's, or not whole.
@@ -27,61 +31,96 @@ nonisolated struct ValueBlock: Sendable {
         case lzfse = 1
     }
 
+    /// The bytes before the compressed ones: the format, and how many bytes they decompress to.
+    private static let prefixSize = 1 + MemoryLayout<UInt32>.size
+    /// More bytes than a block ever holds: a count beyond it is not believed, and no memory is asked for it.
+    private static let greatestLength = 1 << 30
+    /// The bytes that say which row a value is of and how long it is.
+    private static let entrySize = MemoryLayout<Int64>.size + MemoryLayout<UInt32>.size
+
     init(values: [Int64: Data]) {
-        bytes = Data()
-        ranges = [:]
-        for (identifier, value) in values.sorted(by: { $0.key < $1.key }) {
-            ranges[identifier] = bytes.count..<bytes.count + value.count
-            bytes.append(value)
+        let ordered = values.sorted { $0.key < $1.key }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(MemoryLayout<UInt32>.size + ordered.reduce(0) { $0 + Self.entrySize + $1.value.count })
+        withUnsafeBytes(of: UInt32(ordered.count).littleEndian) { bytes.append(contentsOf: $0) }
+        var ends: [Int] = []
+        var end = 0
+        for (row, value) in ordered {
+            withUnsafeBytes(of: row.littleEndian) { bytes.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(value.count).littleEndian) { bytes.append(contentsOf: $0) }
+            end += value.count
+            ends.append(end)
         }
+        start = bytes.count
+        for (_, value) in ordered { bytes.append(contentsOf: value) }
+        rows = ordered.map(\.key)
+        self.ends = ends
+        self.bytes = bytes
     }
 
     /// Reads a block as `data` gives it.
     init(data: Data) throws {
-        guard data.count >= 5, Format(rawValue: data[data.startIndex]) == .lzfse else { throw FormatError.damaged }
-        let plain: Data
-        do {
-            plain = try (data.dropFirst() as NSData).decompressed(using: .lzfse) as Data
-        } catch {
-            throw FormatError.damaged
+        guard data.count > Self.prefixSize, Format(rawValue: data[data.startIndex]) == .lzfse else { throw FormatError.damaged }
+        let length = Int(UInt32(littleEndian: data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1, as: UInt32.self) }))
+        guard length <= Self.greatestLength else { throw FormatError.damaged }
+        // The length is known, so the bytes are decompressed once, into their place.
+        let bytes = [UInt8](unsafeUninitializedCapacity: length) { buffer, count in
+            count = data.withUnsafeBytes { packed in
+                guard let target = buffer.baseAddress, let source = packed.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(target, length, source + Self.prefixSize, packed.count - Self.prefixSize, nil, COMPRESSION_LZFSE)
+            }
         }
-        // The count, then the identifier and length of each value, then the values side by side.
-        func integer<T: FixedWidthInteger>(at offset: Int, as type: T.Type) throws -> T {
-            guard offset >= 0, offset + MemoryLayout<T>.size <= plain.count else { throw FormatError.damaged }
-            return T(littleEndian: plain.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: T.self) })
+        guard bytes.count == length, length >= MemoryLayout<UInt32>.size else { throw FormatError.damaged }
+        // The count, then the row and the length of each value, then the values side by side.
+        func integer<T: FixedWidthInteger>(at offset: Int, as type: T.Type) -> T {
+            T(littleEndian: bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: T.self) })
         }
-        let count = Int(try integer(at: 0, as: UInt32.self))
-        let entrySize = MemoryLayout<Int64>.size + MemoryLayout<UInt32>.size
-        guard count <= plain.count / entrySize else { throw FormatError.damaged }
-        let start = MemoryLayout<UInt32>.size + count * entrySize
-        var offset = 0
-        var ranges: [Int64: Range<Int>] = [:]
-        ranges.reserveCapacity(count)
+        let count = Int(integer(at: 0, as: UInt32.self))
+        guard count <= (length - MemoryLayout<UInt32>.size) / Self.entrySize else { throw FormatError.damaged }
+        var rows: [Int64] = []
+        var ends: [Int] = []
+        rows.reserveCapacity(count)
+        ends.reserveCapacity(count)
+        var end = 0
         for index in 0..<count {
-            let entry = MemoryLayout<UInt32>.size + index * entrySize
-            let identifier = try integer(at: entry, as: Int64.self)
-            let length = Int(try integer(at: entry + MemoryLayout<Int64>.size, as: UInt32.self))
-            guard start + offset + length <= plain.count else { throw FormatError.damaged }
-            ranges[identifier] = offset..<offset + length
-            offset += length
+            let entry = MemoryLayout<UInt32>.size + index * Self.entrySize
+            let row = integer(at: entry, as: Int64.self)
+            // The rows are in order, which is how a value is found among them.
+            if let last = rows.last, row <= last { throw FormatError.damaged }
+            rows.append(row)
+            end += Int(integer(at: entry + MemoryLayout<Int64>.size, as: UInt32.self))
+            ends.append(end)
         }
-        bytes = plain.subdata(in: plain.startIndex + start..<plain.startIndex + start + offset)
-        self.ranges = ranges
+        start = MemoryLayout<UInt32>.size + count * Self.entrySize
+        guard start + end == length else { throw FormatError.damaged }
+        self.rows = rows
+        self.ends = ends
+        self.bytes = bytes
     }
 
-    var isEmpty: Bool { ranges.isEmpty }
+    var isEmpty: Bool { rows.isEmpty }
 
-    /// The rows whose values the block holds.
-    var rows: Dictionary<Int64, Range<Int>>.Keys { ranges.keys }
+    /// Gives `body` the bytes of the value of a row, where they are; `nil` when the block
+    /// does not hold the row.
+    func withValue<T>(ofRow row: Int64, _ body: (UnsafeRawBufferPointer) throws -> T) rethrows -> T? {
+        var (low, high) = (0, rows.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if rows[middle] < row { low = middle + 1 } else { high = middle }
+        }
+        guard low < rows.count, rows[low] == row else { return nil }
+        let range = start + (low > 0 ? ends[low - 1] : 0)..<start + ends[low]
+        return try bytes.withUnsafeBytes { try body(UnsafeRawBufferPointer(rebasing: $0[range])) }
+    }
 
     /// The value of a row; `nil` when the block does not hold it.
     func value(ofRow row: Int64) -> Data? {
-        ranges[row].map { bytes.subdata(in: bytes.startIndex + $0.lowerBound..<bytes.startIndex + $0.upperBound) }
+        withValue(ofRow: row) { Data($0) }
     }
 
     /// The values with the identifiers of their rows.
     var values: [Int64: Data] {
-        Dictionary(uniqueKeysWithValues: ranges.keys.map { ($0, value(ofRow: $0) ?? Data()) })
+        Dictionary(uniqueKeysWithValues: rows.map { ($0, value(ofRow: $0) ?? Data()) })
     }
 
     /// The block without the values of some rows.
@@ -91,19 +130,13 @@ nonisolated struct ValueBlock: Sendable {
         return ValueBlock(values: values)
     }
 
-    /// The block as it is stored: its values in the order of their rows, compressed as one.
+    /// The block as it is stored: the format, the count of its bytes, and the bytes
+    /// compressed as one.
     var data: Data {
         get throws {
-            let ordered = ranges.keys.sorted().map { (key: $0, value: value(ofRow: $0) ?? Data()) }
-            var plain = Data(capacity: 4 + ordered.reduce(0) { $0 + 12 + $1.value.count })
-            withUnsafeBytes(of: UInt32(ordered.count).littleEndian) { plain.append(contentsOf: $0) }
-            for (identifier, value) in ordered {
-                withUnsafeBytes(of: identifier.littleEndian) { plain.append(contentsOf: $0) }
-                withUnsafeBytes(of: UInt32(value.count).littleEndian) { plain.append(contentsOf: $0) }
-            }
-            for (_, value) in ordered { plain.append(value) }
             var data = Data([Format.lzfse.rawValue])
-            data.append(try (plain as NSData).compressed(using: .lzfse) as Data)
+            withUnsafeBytes(of: UInt32(bytes.count).littleEndian) { data.append(contentsOf: $0) }
+            data.append(try (Data(bytes) as NSData).compressed(using: .lzfse) as Data)
             return data
         }
     }

@@ -40,7 +40,7 @@ struct HashIndexTests {
 
     @Test(.timeLimit(.minutes(1))) func rowsAreKeptOnceThroughCommitsAndLaunches() async throws {
         let location = makeLocation()
-        var library = try Library(location: location, commitInterval: nil)
+        var library: Library! = try Library(location: location, commitInterval: nil)
         let database = try SQLiteDatabase(url: location.databaseURL)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         for screen in 1...40 { try await record(screen, asFrame: Int64(screen), in: library) }
@@ -63,6 +63,7 @@ struct HashIndexTests {
         // And after a launch, when the newest are read again from their rows.
         try await record(41, asFrame: 200, in: library)
         try await library.prepareToClose()
+        library = nil
         library = try Library(location: location, commitInterval: nil)
         for screen in 1...41 { try await record(screen, asFrame: Int64(300 + screen), in: library) }
         #expect(try database.query("SELECT COUNT(*) FROM passage") { $0.integer(0) } == [42])
@@ -117,5 +118,49 @@ struct HashIndexTests {
         #expect(try database.query("SELECT COUNT(*) FROM framePicture JOIN picture ON picture.id = framePicture.pictureID") { $0.integer(0) } == [1])
         #expect(try await library.knownPictures(amongHashes: [Data([7]), Data([8])]) == [Data([7])])
         try expectWhole("picture", in: database)
+    }
+
+    /// Nothing but the library keeps a hash to one row. A row that something else stored
+    /// with the hash of another does not stop the commits, and the first row keeps the hash.
+    @Test(.timeLimit(.minutes(1))) func aHashStoredTwiceDoesNotStopTheCommits() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location, commitInterval: nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        for screen in 1...30 { try await record(screen, asFrame: Int64(screen), in: library) }
+        // A second row for a hash that is in the table and one for a hash that is in memory
+        // only, as a second writer would leave them.
+        var screen = 30
+        var newest: (id: Int64, hash: Data)?
+        while newest == nil {
+            screen += 1
+            try await record(screen, asFrame: Int64(screen), in: library)
+            newest = try database.query(
+                "SELECT id, hash FROM passage WHERE id > (SELECT CAST(value AS INTEGER) FROM property WHERE name = 'passageHashRow') ORDER BY id DESC LIMIT 1"
+            ) { ($0.integer(0), $0.data(1)) }.first
+        }
+        let inMemory = try #require(newest)
+        let twice = [(hash: reading(1).passages[0].hash, text: "the text of screen 1"), (hash: inMemory.hash, text: "the text of screen \(screen)")]
+        #expect(reading(screen).passages[0].hash == inMemory.hash)
+        for (hash, text) in twice {
+            try database.run("INSERT INTO passage (hash) VALUES (?)", hash)
+            try database.run("INSERT INTO passageText (id, text) VALUES (?, ?)", database.lastInsertedRowID, text)
+        }
+        // Enough new rows for the hashes in memory to be moved, more than once.
+        for later in (screen + 1)...120 { try await record(later, asFrame: Int64(later), in: library) }
+        #expect(try database.query("SELECT COUNT(*) FROM frame WHERE readingID IS NOT NULL") { $0.integer(0) } == [120])
+        // The rows stored twice were among those moved, and the move kept the first of each.
+        #expect(try database.query("SELECT CAST(value AS INTEGER) FROM property WHERE name = 'passageHashRow'") { $0.integer(0) }.first ?? 0 > inMemory.id + 2)
+        for (hash, text) in twice {
+            #expect(try database.query("SELECT COUNT(*) FROM passage WHERE hash = ?", [hash]) { $0.integer(0) } == [2])
+            let first = try database.query("SELECT MIN(id) FROM passage WHERE hash = ?", [hash]) { $0.integer(0) }
+            #expect(try database.query("SELECT id FROM passageHash WHERE hash = ?", [hash]) { $0.integer(0) } == first)
+            #expect(try await library.passage(hash: hash)?.text == text)
+        }
+        #expect(try await library.passage(hash: reading(120).passages[0].hash)?.text == "the text of screen 120")
+        // Stored again, the text takes no third row.
+        try await record(screen, asFrame: 200, in: library)
+        try await record(1, asFrame: 201, in: library)
+        #expect(try database.query("SELECT COUNT(*) FROM passage") { $0.integer(0) } == [123])
     }
 }
