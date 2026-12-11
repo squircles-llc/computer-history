@@ -10,6 +10,25 @@ import OSLog
 actor Library {
     nonisolated let location: LibraryLocation
     private let database: SQLiteDatabase
+    /// The values that are kept in blocks: the passages' text and the readings' layouts.
+    private let blocks: ValueBlocks
+    /// How passages, readings and pictures are found by their hashes.
+    private let hashes: Hashes
+
+    /// The indexes of the rows that the library keeps once, by their hashes.
+    private struct Hashes {
+        let passages: HashIndex
+        let readings: HashIndex
+        let pictures: HashIndex
+
+        init(database: SQLiteDatabase) {
+            passages = HashIndex(table: "passage", database: database)
+            readings = HashIndex(table: "reading", database: database)
+            pictures = HashIndex(table: "picture", database: database)
+        }
+
+        var all: [HashIndex] { [passages, readings, pictures] }
+    }
     private let wordIndex: WordIndex
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
@@ -65,6 +84,8 @@ actor Library {
         if try database.query("PRAGMA auto_vacuum", map: { $0.integer(0) }) != [2] {
             try database.execute("VACUUM")
         }
+        blocks = try ValueBlocks(database: database, columns: [.passageText, .readingLayout])
+        hashes = Hashes(database: database)
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
         // A migration may have deleted much.
         try Self.giveBackFreePages(of: database)
@@ -550,18 +571,150 @@ actor Library {
         ALTER TABLE readingPassage ADD COLUMN entryID INTEGER REFERENCES entry(id);
         CREATE INDEX readingPassage_entryID ON readingPassage(entryID) WHERE entryID IS NOT NULL;
         """,
+        // The values of neighbouring rows are nearly the same bytes, and are kept together:
+        // a passage's text and a reading's layout are in a table of the new values, and are
+        // then packed with their neighbours' into a block (`ValueBlocks`). A block holds the
+        // values of the rows from its first row to the next block's first.
+        // `keepValuesInBlocks` makes the tables, packs what is stored and makes `passage`
+        // and `reading` again without the values.
+        //
+        // A use of a passage names its entry, which names the passage, so the uses of a
+        // passage are found through its entries. Only the parts of a window's description
+        // have no entry, and the index of uses by passage holds only those: the index of all
+        // of them took a place for every passage of every reading stored. The table is made
+        // again without the constraint on its passage, which needed that index to look for
+        // a deleted passage's uses; a passage goes only when no entry and no description
+        // holds it (`deleteOrphanedRows`).
+        """
+        CREATE TABLE readingPassageNew (
+            readingID INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            passageID INTEGER NOT NULL,
+            part INTEGER NOT NULL,
+            entryID INTEGER REFERENCES entry(id),
+            PRIMARY KEY (readingID, position)
+        ) WITHOUT ROWID;
+        INSERT INTO readingPassageNew (readingID, position, passageID, part, entryID)
+        SELECT readingID, position, passageID, part, entryID FROM readingPassage ORDER BY readingID, position;
+        DROP TABLE readingPassage;
+        ALTER TABLE readingPassageNew RENAME TO readingPassage;
+        CREATE INDEX readingPassage_entryID ON readingPassage(entryID) WHERE entryID IS NOT NULL;
+        CREATE INDEX readingPassage_passageWithoutEntry ON readingPassage(passageID) WHERE entryID IS NULL;
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
     /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
-    private static let tableRebuilds: Set<Int> = [15, 28]
+    private static let tableRebuilds: Set<Int> = [15, 28, 30]
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
     private static let dataMoves: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [
         12: { database, _ in try moveTextToReadings(database) }, 14: { database, _ in try moveTitlesToWindowDescriptions(database) },
         23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
-        28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments,
+        28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
     ]
+
+    /// Packs the text of the passages and the layouts of the readings into blocks, in the
+    /// order of their rows; the newest, which are less than a block, are the new values.
+    /// Tables `passage` and `reading` are made again without the values. A row keeps its
+    /// identifier, and `passage` counts on from where the old table was.
+    private static func keepValuesInBlocks(_ database: SQLiteDatabase) throws {
+        try database.execute(
+            """
+            CREATE TABLE passageNew (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hash BLOB NOT NULL
+            );
+            INSERT INTO passageNew (id, hash) SELECT id, hash FROM passage ORDER BY id;
+            DELETE FROM sqlite_sequence WHERE name = 'passageNew';
+            INSERT INTO sqlite_sequence (name, seq) SELECT 'passageNew', seq FROM sqlite_sequence WHERE name = 'passage';
+            CREATE TABLE readingNew (
+                id INTEGER PRIMARY KEY,
+                hash BLOB NOT NULL,
+                source TEXT NOT NULL,
+                descriptionID INTEGER REFERENCES reading(id)
+            );
+            CREATE TABLE pictureNew (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hash BLOB NOT NULL
+            );
+            INSERT INTO pictureNew (id, hash) SELECT id, hash FROM picture ORDER BY id;
+            DELETE FROM sqlite_sequence WHERE name = 'pictureNew';
+            INSERT INTO sqlite_sequence (name, seq) SELECT 'pictureNew', seq FROM sqlite_sequence WHERE name = 'picture';
+            INSERT INTO readingNew (id, hash, source, descriptionID) SELECT id, hash, source, descriptionID FROM reading ORDER BY id;
+            CREATE TABLE passageTextBlock (
+                firstID INTEGER PRIMARY KEY,
+                data BLOB NOT NULL
+            );
+            CREATE TABLE readingLayoutBlock (
+                firstID INTEGER PRIMARY KEY,
+                data BLOB NOT NULL
+            );
+            """
+        )
+        // The values that are less than a block, kept until the tables they belong in are made.
+        var recent: [(column: BlockedColumn, values: [Int64: Data])] = []
+        for (column, table) in [(BlockedColumn.passageText, "passage"), (.readingLayout, "reading")] {
+            var last: Int64 = .min
+            var values: [Int64: Data] = [:]
+            var size = 0
+            while true {
+                let rows = try database.query(
+                    "SELECT id, \(column.value) FROM \(table) WHERE id > ? AND \(column.value) IS NOT NULL ORDER BY id LIMIT 1024", [last]
+                ) { (identifier: $0.integer(0), value: $0.data(1)) }
+                guard let newest = rows.last else { break }
+                last = newest.identifier
+                for row in rows {
+                    values[row.identifier] = row.value
+                    size += row.value.count
+                    guard size >= ValueBlock.size, let first = values.keys.min() else { continue }
+                    try database.run("INSERT INTO \(column.blocks) (firstID, data) VALUES (?, ?)", first, try ValueBlock(values: values).data)
+                    (values, size) = ([:], 0)
+                }
+            }
+            recent.append((column, values))
+        }
+        try database.execute(
+            """
+            DROP TABLE passage;
+            ALTER TABLE passageNew RENAME TO passage;
+            DROP TABLE reading;
+            ALTER TABLE readingNew RENAME TO reading;
+            DROP TABLE picture;
+            ALTER TABLE pictureNew RENAME TO picture;
+            CREATE INDEX reading_descriptionID ON reading(descriptionID) WHERE descriptionID IS NOT NULL;
+            CREATE TABLE passageText (
+                id INTEGER PRIMARY KEY REFERENCES passage(id) ON DELETE CASCADE,
+                text TEXT NOT NULL
+            );
+            CREATE TABLE readingLayout (
+                id INTEGER PRIMARY KEY REFERENCES reading(id) ON DELETE CASCADE,
+                layout BLOB NOT NULL
+            );
+            """
+        )
+        for (column, values) in recent {
+            for (row, value) in values.sorted(by: { $0.key < $1.key }) {
+                try ValueBlocks.insert(value, of: column, row: row, in: database)
+            }
+        }
+        // The rows by hash (`HashIndex`), every row stored in them, in the order of the hashes.
+        for table in ["passage", "reading", "picture"] {
+            try database.execute(
+                """
+                CREATE TABLE \(table)Hash (
+                    hash BLOB PRIMARY KEY,
+                    id INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                INSERT INTO \(table)Hash (hash, id) SELECT hash, id FROM \(table) ORDER BY hash;
+                INSERT INTO property (name, value) SELECT '\(table)HashRow', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM \(table);
+                CREATE TRIGGER \(table)_afterDelete AFTER DELETE ON \(table) BEGIN
+                    DELETE FROM \(table)Hash WHERE hash = old.hash AND id = old.id;
+                END;
+                """
+            )
+        }
+    }
 
     /// Moves the vectors of the pictures from their rows into a store of vectors, and the
     /// stores of the passages' vectors into the folder of their kind. The names of the
@@ -662,7 +815,7 @@ actor Library {
             let staysWithoutDocument = described.count < descriptions.count
             // Copies first, while the row still has the hash of its text alone.
             for description in described.dropFirst(staysWithoutDocument ? 0 : 1) {
-                let copy = try reading(readingID, under: description, in: database)
+                let copy = try reading(readingID, under: description, in: database, hashes: nil)
                 copies[readingID, default: [:]][description] = copy
                 try database.run(
                     """
@@ -744,7 +897,7 @@ actor Library {
                     source: reading.source, passages: [TextReading.Passage(part: .title, text: title)] + reading.passages, layout: reading.layout
                 )
             }
-            let readingID = try store(reading, in: database)
+            let readingID = try store(reading, in: database, hashes: nil)
             try database.run("INSERT INTO contentReading (contentID, readingID) VALUES (?, ?)", id, readingID)
         }
         let spans = try database.query("SELECT id FROM span WHERE kind = 'windowContent'") { $0.integer(0) }
@@ -757,7 +910,7 @@ actor Library {
                 [id]
             ) { $0.text(0) }
             let lines = blocks.flatMap { $0.components(separatedBy: "\n") }
-            let readingID = try store(TextReading(windowLines: lines), in: database)
+            let readingID = try store(TextReading(windowLines: lines), in: database, hashes: nil)
             try database.run(
                 "UPDATE span SET value = json_set(json_remove(value, '$.blocks'), '$.reading', ?) WHERE id = ?", readingID, id
             )
@@ -836,6 +989,7 @@ actor Library {
         } catch {
             try? database.run("ROLLBACK TO change")
             try? database.run("RELEASE change")
+            hashes.all.forEach { $0.forget() }
             throw error
         }
         if commit == .atOnce { try self.commit() }
@@ -850,9 +1004,16 @@ actor Library {
         guard isGathering else { return }
         isGathering = false
         do {
+            // With the changes, in their transaction: the rows that still hold their values,
+            // once they hold a block's worth, give them to a block.
+            try blocks.pack(.passageText)
+            try blocks.pack(.readingLayout)
+            for index in hashes.all { try index.moveIfDue() }
             try database.run("COMMIT")
         } catch {
             try? database.run("ROLLBACK")
+            blocks.forgetAll()
+            hashes.all.forEach { $0.forget() }
             // The pictures of the changes that are gone have their vectors in the files still.
             try? reconcilePictureVectors()
             throw error
@@ -932,7 +1093,7 @@ actor Library {
     private static func moveTitlesToWindowDescriptions(_ database: SQLiteDatabase) throws {
         let spans = try database.query("SELECT id, value FROM span WHERE kind = ?", [SpanRecord.windowKind]) { ($0.integer(0), $0.text(1)) }
         for (id, value) in spans {
-            let described = try describing(value, in: database)
+            let described = try describing(value, in: database, hashes: nil)
             if described != value { try database.run("UPDATE span SET value = ? WHERE id = ?", described, id) }
         }
         let titled = try database.query(
@@ -940,9 +1101,9 @@ actor Library {
             [TextReading.Part.title.rawValue, TextReading.Source.recognition.rawValue]
         ) { $0.integer(0) }
         for id in titled {
-            guard var reading = try reading(id: id, in: database) else { continue }
+            guard var reading = try reading(id: id, in: database, inBlocks: false) else { continue }
             reading = TextReading(source: reading.source, passages: reading.passages.filter { $0.part != .title }, layout: reading.layout)
-            let untitled = try store(reading, in: database)
+            let untitled = try store(reading, in: database, hashes: nil)
             try database.run("UPDATE frame SET readingID = ? WHERE readingID = ?", untitled, id)
             try database.run("DELETE FROM reading WHERE id = ?", id)
         }
@@ -951,29 +1112,55 @@ actor Library {
 
     /// The value of a window span with the reading of the window's description stored and
     /// named in it. A value that is not a window's is returned as it is.
-    private static func describing(_ value: String, in database: SQLiteDatabase) throws -> String {
+    private static func describing(_ value: String, in database: SQLiteDatabase, hashes: Hashes?) throws -> String {
         guard var window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)) else { return value }
-        window.reading = try window.descriptionReading.map { try store($0, in: database) }
+        window.reading = try window.descriptionReading.map { try store($0, in: database, hashes: hashes) }
         return StateReading.encoded(window)
     }
 
     /// Stores a reading, it and each of its passages once, and returns its row.
     /// - Parameter description: The row of the description of the window the text was read
     ///   in; `nil` for text read in no document, and for a description itself.
-    private static func store(_ reading: TextReading, under description: Int64? = nil, in database: SQLiteDatabase) throws -> Int64 {
+    /// - Parameter hashes: `nil` at a schema from before values were kept in blocks, where
+    ///   a passage's text and a reading's layout are in their rows and the tables find
+    ///   their rows by hash themselves.
+    private static func store(
+        _ reading: TextReading, under description: Int64? = nil, in database: SQLiteDatabase, hashes: Hashes?
+    ) throws -> Int64 {
         var passageIDs: [Int64] = []
         var uses: [(part: Int64, hash: Data)] = []
         for passage in reading.passages {
             let hash = passage.hash
-            try database.run("INSERT OR IGNORE INTO passage (hash, text) VALUES (?, ?)", hash, passage.text)
-            passageIDs.append(try database.query("SELECT id FROM passage WHERE hash = ?", [hash]) { $0.integer(0) }.first ?? 0)
+            if let hashes {
+                if let id = try hashes.passages.row(withHash: hash) {
+                    passageIDs.append(id)
+                } else {
+                    try database.run("INSERT INTO passage (hash) VALUES (?)", hash)
+                    let id = database.lastInsertedRowID
+                    try hashes.passages.add(row: id, hash: hash)
+                    try ValueBlocks.insert(Data(passage.text.utf8), of: .passageText, row: id, in: database)
+                    passageIDs.append(id)
+                }
+            } else {
+                try database.run("INSERT OR IGNORE INTO passage (hash, text) VALUES (?, ?)", hash, passage.text)
+                passageIDs.append(try database.query("SELECT id FROM passage WHERE hash = ?", [hash]) { $0.integer(0) }.first ?? 0)
+            }
             uses.append((passage.part.rawValue, hash))
         }
         var hash = identity(source: reading.source.rawValue, uses: uses, layout: reading.layout)
         if let description { hash = identity(hash, under: description) }
-        if let id = try database.query("SELECT id FROM reading WHERE hash = ?", [hash], map: { $0.integer(0) }).first { return id }
-        try database.run("INSERT INTO reading (hash, source, layout) VALUES (?, ?, ?)", hash, reading.source.rawValue, reading.layout)
-        let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+        let id: Int64
+        if let hashes {
+            if let id = try hashes.readings.row(withHash: hash) { return id }
+            try database.run("INSERT INTO reading (hash, source) VALUES (?, ?)", hash, reading.source.rawValue)
+            id = database.lastInsertedRowID
+            try hashes.readings.add(row: id, hash: hash)
+            if let layout = reading.layout { try ValueBlocks.insert(layout, of: .readingLayout, row: id, in: database) }
+        } else {
+            if let id = try database.query("SELECT id FROM reading WHERE hash = ?", [hash], map: { $0.integer(0) }).first { return id }
+            try database.run("INSERT INTO reading (hash, source, layout) VALUES (?, ?, ?)", hash, reading.source.rawValue, reading.layout)
+            id = database.lastInsertedRowID
+        }
         // Apart from the row's other values: the migrations that store text at a schema
         // without documents store it without one.
         if let description { try database.run("UPDATE reading SET descriptionID = ? WHERE id = ?", description, id) }
@@ -1008,9 +1195,12 @@ actor Library {
 
     /// The reading that holds the text of a stored reading in another document (in none,
     /// for `nil`), made when it is missing. The stored reading stays as it is.
-    private static func reading(_ readingID: Int64, under description: Int64?, in database: SQLiteDatabase) throws -> Int64 {
+    /// - Parameter hashes: `nil` at a schema from before values were kept in blocks.
+    private static func reading(
+        _ readingID: Int64, under description: Int64?, in database: SQLiteDatabase, hashes: Hashes?
+    ) throws -> Int64 {
         guard let (source, layout, current) = try database.query(
-            "SELECT source, layout, descriptionID FROM reading WHERE id = ?", [readingID],
+            "SELECT source, \(layout(of: "reading", inBlocks: hashes != nil)), descriptionID FROM reading WHERE id = ?", [readingID],
             map: { ($0.text(0), $0.isNull(1) ? nil : $0.data(1), $0.optionalInteger(2)) }
         ).first, current != description else { return readingID }
         let uses = try database.query(
@@ -1022,9 +1212,18 @@ actor Library {
         ) { (part: $0.integer(0), hash: $0.data(1)) }
         var hash = identity(source: source, uses: uses, layout: layout)
         if let description { hash = identity(hash, under: description) }
-        if let id = try database.query("SELECT id FROM reading WHERE hash = ?", [hash], map: { $0.integer(0) }).first { return id }
-        try database.run("INSERT INTO reading (hash, source, layout, descriptionID) VALUES (?, ?, ?, ?)", hash, source, layout, description)
-        let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+        let id: Int64
+        if let hashes {
+            if let id = try hashes.readings.row(withHash: hash) { return id }
+            try database.run("INSERT INTO reading (hash, source, descriptionID) VALUES (?, ?, ?)", hash, source, description)
+            id = database.lastInsertedRowID
+            try hashes.readings.add(row: id, hash: hash)
+            if let layout { try ValueBlocks.insert(layout, of: .readingLayout, row: id, in: database) }
+        } else {
+            if let id = try database.query("SELECT id FROM reading WHERE hash = ?", [hash], map: { $0.integer(0) }).first { return id }
+            try database.run("INSERT INTO reading (hash, source, layout, descriptionID) VALUES (?, ?, ?, ?)", hash, source, layout, description)
+            id = database.lastInsertedRowID
+        }
         try database.run(
             """
             INSERT INTO readingPassage (readingID, position, passageID, part)
@@ -1085,13 +1284,24 @@ actor Library {
         try Self.reading(id: id, in: database)
     }
 
-    private static func reading(id: Int64, in database: SQLiteDatabase) throws -> TextReading? {
-        guard let (source, layout) = try database.query("SELECT source, layout FROM reading WHERE id = ?", [id], map: {
-            (TextReading.Source(rawValue: $0.text(0)), $0.isNull(1) ? nil : $0.data(1))
-        }).first, let source else { return nil }
+    /// The layout of a reading, in SQL. Only recognized text has one, so no other reading
+    /// is looked for among the layouts.
+    /// - Parameter inBlocks: `false` at a schema from before values were kept in blocks.
+    private static func layout(of reading: String, inBlocks: Bool = true) -> String {
+        guard inBlocks else { return "\(reading).layout" }
+        return "CASE WHEN \(reading).source = '\(TextReading.Source.recognition.rawValue)' THEN \(BlockedColumn.readingLayout.value(of: "\(reading).id")) END"
+    }
+
+    /// - Parameter inBlocks: `false` at a schema from before values were kept in blocks.
+    private static func reading(id: Int64, in database: SQLiteDatabase, inBlocks: Bool = true) throws -> TextReading? {
+        guard let (source, layout) = try database.query(
+            "SELECT source, \(layout(of: "reading", inBlocks: inBlocks)) FROM reading WHERE id = ?", [id],
+            map: { (TextReading.Source(rawValue: $0.text(0)), $0.isNull(1) ? nil : $0.data(1)) }
+        ).first, let source else { return nil }
         let passages = try database.query(
             """
-            SELECT use.part, passage.text FROM readingPassage AS use JOIN passage ON passage.id = use.passageID
+            SELECT use.part, \(inBlocks ? BlockedColumn.passageText.value(of: "use.passageID") : "passage.text")
+            FROM readingPassage AS use JOIN passage ON passage.id = use.passageID
             WHERE use.readingID = ? ORDER BY use.position
             """,
             [id]
@@ -1103,7 +1313,7 @@ actor Library {
     @discardableResult
     func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64 {
         try change {
-            let id = try Self.store(reading, under: try Self.description(ofFrame: frameID, in: database), in: database)
+            let id = try Self.store(reading, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
             try show(readingID: id, inFrame: frameID)
             return id
         }
@@ -1114,7 +1324,7 @@ actor Library {
     /// window when the stored one was read in another.
     func setReading(id readingID: Int64, forFrame frameID: Int64) throws {
         try change {
-            let id = try Self.reading(readingID, under: try Self.description(ofFrame: frameID, in: database), in: database)
+            let id = try Self.reading(readingID, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
             try show(readingID: id, inFrame: frameID)
         }
     }
@@ -1750,11 +1960,11 @@ actor Library {
             """
             SELECT frame.id, use.entryID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
             JOIN reading ON reading.id = frame.readingID JOIN readingPassage AS use ON use.readingID = reading.id
-            WHERE reading.source = ?2 AND reading.layout IS NOT NULL AND use.entryID IS NOT NULL
+            WHERE reading.source = ?2 AND use.entryID IS NOT NULL
             UNION ALL
             SELECT frame.id, entry.id FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
             JOIN reading ON reading.id = frame.readingID JOIN entry ON entry.descriptionID = reading.descriptionID
-            WHERE reading.source = ?2 AND reading.layout IS NOT NULL AND entry.passageID IS NULL
+            WHERE reading.source = ?2 AND entry.passageID IS NULL
             """,
             [Self.jsonArray(frameIDs), TextReading.Source.recognition.rawValue]
         ) { ($0.integer(0), $0.integer(1)) }
@@ -1769,7 +1979,8 @@ actor Library {
         var readings: [Int64: (layout: Data, passages: [TextReading.Passage])] = [:]
         _ = try database.query(
             """
-            SELECT frame.id, reading.layout, use.part, passage.text FROM json_each(?) AS asked JOIN frame ON frame.id = asked.value
+            SELECT frame.id, \(Self.layout(of: "reading")), use.part, \(BlockedColumn.passageText.value(of: "use.passageID"))
+            FROM json_each(?) AS asked JOIN frame ON frame.id = asked.value
             JOIN reading ON reading.id = frame.readingID JOIN readingPassage AS use ON use.readingID = reading.id
             JOIN passage ON passage.id = use.passageID
             ORDER BY frame.id, use.position
@@ -2007,13 +2218,14 @@ actor Library {
     /// An entry with the parts of its text: the title, address and file of its document,
     /// each kept as a passage of the description, and its own passage.
     private static let entryTextQuery = """
-        SELECT entry.id, \(descriptionPart(.title)), \(descriptionPart(.address)), \(descriptionPart(.document)), passage.text
-        FROM entry LEFT JOIN passage ON passage.id = entry.passageID
+        SELECT entry.id, \(descriptionPart(.title)), \(descriptionPart(.address)), \(descriptionPart(.document)),
+            \(BlockedColumn.passageText.value(of: "entry.passageID"))
+        FROM entry
         """
 
     private static func descriptionPart(_ part: TextReading.Part) -> String {
         """
-        (SELECT described.text FROM readingPassage AS use JOIN passage AS described ON described.id = use.passageID
+        (SELECT \(BlockedColumn.passageText.value(of: "use.passageID")) FROM readingPassage AS use
          WHERE use.readingID = entry.descriptionID AND use.part = \(part.rawValue))
         """
     }
@@ -2027,7 +2239,7 @@ actor Library {
 
     func passages(identifiers: [Int64]) throws -> [(id: Int64, text: String)] {
         try database.query(
-            "SELECT passage.id, passage.text FROM json_each(?) AS asked JOIN passage ON passage.id = asked.value",
+            "SELECT passage.id, \(BlockedColumn.passageText.value(of: "passage.id")) FROM json_each(?) AS asked JOIN passage ON passage.id = asked.value",
             [Self.jsonArray(identifiers)]
         ) { ($0.integer(0), $0.text(1)) }
     }
@@ -2051,6 +2263,7 @@ actor Library {
             pictureVectors = nil
             try change(commit: .atOnce) {
                 try database.execute("DELETE FROM picture")
+                try hashes.pictures.rowsWereDeleted()
                 try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
                 try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
             }
@@ -2086,13 +2299,14 @@ actor Library {
                 )
                 try database.run("DELETE FROM picture WHERE id = ?", id)
             }
+            try hashes.pictures.rowsWereDeleted()
         }
     }
 
     /// Which of the hashes belong to pictures that are stored.
     func knownPictures(amongHashes hashes: [Data]) throws -> Set<Data> {
         var known = Set<Data>()
-        for hash in Set(hashes) where try !database.query("SELECT 1 FROM picture WHERE hash = ?", [hash], map: { _ in true }).isEmpty {
+        for hash in Set(hashes) where try self.hashes.pictures.row(withHash: hash) != nil {
             known.insert(hash)
         }
         return known
@@ -2109,7 +2323,7 @@ actor Library {
             var state = FramePictureState.lookedAt
             var new: [(identifier: Int64, vector: Data)] = []
             func identifier(of picture: FramePicture) throws -> Int64? {
-                try database.query("SELECT id FROM picture WHERE hash = ?", [picture.hash], map: { $0.integer(0) }).first
+                try hashes.pictures.row(withHash: picture.hash)
             }
             try database.run("DELETE FROM framePicture WHERE frameID = ?", frameID)
             for picture in pictures {
@@ -2117,6 +2331,7 @@ actor Library {
                 if id == nil, let vector = picture.vector {
                     try database.run("INSERT INTO picture (hash) VALUES (?)", picture.hash)
                     id = database.lastInsertedRowID
+                    try hashes.pictures.add(row: database.lastInsertedRowID, hash: picture.hash)
                     new.append((database.lastInsertedRowID, vector))
                 }
                 guard let id else {
@@ -2324,7 +2539,7 @@ actor Library {
                 sound.id, window.track.rawValue, start, end
             )
             for heard in speech {
-                let readingID = try Self.store(TextReading(speech: heard.text), in: database)
+                let readingID = try Self.store(TextReading(speech: heard.text), in: database, hashes: hashes)
                 try Self.makeEntries(ofReading: readingID, in: database)
                 let value = SpeechValue(reading: readingID, sound: sound.id, provenance: provenance.description, echoCanceller: heard.echoCanceller)
                 try database.run(
@@ -2333,7 +2548,7 @@ actor Library {
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.resolution, heard.track.rawValue,
-                    StateReading.encoded(value), source, UUID()
+                    StateReading.encoded(value), source, UUID.timeOrdered()
                 )
             }
             try database.run(
@@ -2398,7 +2613,7 @@ actor Library {
                 // A window's description is text like any other: it is stored as a reading,
                 // which the span names, and is an entry by itself, so that search finds the
                 // window by it.
-                value = try Self.describing(span.value, in: database)
+                value = try Self.describing(span.value, in: database, hashes: hashes)
                 try database.run(
                     "INSERT OR IGNORE INTO entry (descriptionID) SELECT json_extract(?1, '$.reading') WHERE json_extract(?1, '$.reading') IS NOT NULL",
                     value
@@ -2408,7 +2623,7 @@ actor Library {
                     "SELECT \(Self.frontWindowDescription(ofApp: "?1", at: "?2"))", [content.bundleID, span.startDate],
                     map: { $0.optionalInteger(0) }
                 ).first ?? nil
-                let readingID = try Self.store(text, under: description, in: database)
+                let readingID = try Self.store(text, under: description, in: database, hashes: hashes)
                 try Self.makeEntries(ofReading: readingID, in: database)
                 content.reading = readingID
                 value = StateReading.encoded(content)
@@ -2486,7 +2701,7 @@ actor Library {
                 VALUES (?, ?, ?, ?, ?, ?, '{"reason":"notRunning"}', ?, ?)
                 """,
                 SpanRecord.unavailableKind, deviceID, checkpoint.date, date, checkpoint.resolution, ActivityRecorder.logIdentifier, source,
-                UUID()
+                UUID.timeOrdered()
             )
         }
     }
@@ -2544,10 +2759,18 @@ actor Library {
 
     /// A passage by the hash of its text, with the first and last moments it was there.
     func passage(hash: Data) throws -> PassageRecord? {
-        guard let (id, text) = try database.query("SELECT id, text FROM passage WHERE hash = ?", [hash], map: {
-            ($0.integer(0), $0.text(1))
-        }).first else { return nil }
-        let readings = try database.query("SELECT DISTINCT readingID FROM readingPassage WHERE passageID = ?", [id]) { $0.integer(0) }
+        guard let id = try hashes.passages.row(withHash: hash),
+              let text = try database.query("SELECT \(BlockedColumn.passageText.value(of: "?1"))", [id], map: { $0.text(0) }).first
+        else { return nil }
+        // The readings that hold it: through its entries, and as a part of a window's description.
+        let readings = try database.query(
+            """
+            SELECT use.readingID FROM entry JOIN readingPassage AS use ON use.entryID = entry.id WHERE entry.passageID = ?1
+            UNION
+            SELECT readingID FROM readingPassage WHERE passageID = ?1 AND entryID IS NULL
+            """,
+            [id]
+        ) { $0.integer(0) }
         let identifiers = Self.jsonArray(readings)
         let frames = try database.query(
             "SELECT MIN(date), MAX(date) FROM frame WHERE readingID IN (SELECT value FROM json_each(?))", [identifiers]
@@ -2758,13 +2981,15 @@ actor Library {
         let namedBySpans = "SELECT json_extract(value, '$.reading') FROM span WHERE json_extract(value, '$.reading') IS NOT NULL"
         let entryCount = try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) }.first ?? 0
         // The readings read in a document first, so that a description goes with the last of them.
-        try database.run(
+        let readings = try database.query(
             """
             DELETE FROM reading WHERE source != ? AND id NOT IN (SELECT readingID FROM frame WHERE readingID IS NOT NULL)
                 AND id NOT IN (\(namedBySpans))
+            RETURNING id
             """,
-            TextReading.Source.window.rawValue
+            [TextReading.Source.window.rawValue], map: { $0.integer(0) }
         )
+        try blocks.removeValues(of: .readingLayout, rows: readings)
         try database.run(
             """
             DELETE FROM reading WHERE source = ? AND id NOT IN (\(namedBySpans))
@@ -2776,12 +3001,23 @@ actor Library {
             """
             DELETE FROM entry WHERE passageID IS NULL AND descriptionID NOT IN (\(namedBySpans));
             DELETE FROM entry WHERE passageID IS NOT NULL AND id NOT IN (SELECT entryID FROM readingPassage WHERE entryID IS NOT NULL);
-            DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM readingPassage);
             """
         )
+        // A reading holds a passage through an entry of the passage, or, in a window's
+        // description, by itself.
+        let passages = try database.query(
+            """
+            DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM entry WHERE passageID IS NOT NULL)
+                AND id NOT IN (SELECT passageID FROM readingPassage WHERE entryID IS NULL)
+            RETURNING id
+            """,
+            map: { $0.integer(0) }
+        )
+        try blocks.removeValues(of: .passageText, rows: passages)
         // The indexes of entries hold what was removed until they compare themselves again.
         if try database.query("SELECT COUNT(*) FROM entry", map: { $0.integer(0) }).first ?? 0 != entryCount { entryRemovalCount += 1 }
         try database.execute("DELETE FROM picture WHERE id NOT IN (SELECT pictureID FROM framePicture)")
+        for index in hashes.all { try index.rowsWereDeleted() }
         try database.run(
             """
             DELETE FROM application
@@ -2802,10 +3038,12 @@ actor Library {
     func deleteAll() throws {
         try change(commit: .atOnce) {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
-            for table in ["frame", "reading", "passage", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
+            for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }
+            for index in hashes.all { try index.rowsWereDeleted() }
         }
+        blocks.forgetAll()
         entryRemovalCount += 1
         try reconcilePictureVectors()
         // No picture model is in use, so no store is open: the files go as they are.

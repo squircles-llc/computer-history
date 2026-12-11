@@ -34,7 +34,8 @@ nonisolated struct SpanRecord: Sendable, Equatable, Identifiable {
     var source: String
     /// What names the span outside the app (`LibraryLink.span`). It is made with the span and
     /// never changes, whatever becomes of the row's identifier in later versions of the library.
-    var uuid = UUID()
+    /// It begins with the time it was made at, so that the index of spans by it grows at its end.
+    var uuid = UUID.timeOrdered()
 }
 
 /// Something that happened at one moment and has no duration.

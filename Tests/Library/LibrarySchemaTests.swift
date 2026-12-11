@@ -58,7 +58,7 @@ struct LibrarySchemaTests {
             let database = try SQLiteDatabase(url: location.databaseURL)
             try database.execute("PRAGMA auto_vacuum = NONE; VACUUM")
             try Self.insertPassages(1_000, into: database)
-            try database.execute("DELETE FROM passage WHERE id > 10")
+            try database.execute("DELETE FROM passageText WHERE id > 10; DELETE FROM passage WHERE id > 10")
             #expect(try database.query("PRAGMA auto_vacuum") { $0.integer(0) } == [0])
             #expect(try Self.freePages(of: database) > 100)
         }
@@ -93,7 +93,8 @@ struct LibrarySchemaTests {
         try database.transaction {
             for index in 0..<count {
                 let text = String(repeating: "passage \(index) ", count: 150)
-                try database.run("INSERT INTO passage (hash, text) VALUES (?, ?)", Data(SHA256.hash(data: Data(text.utf8))), text)
+                try database.run("INSERT INTO passage (hash) VALUES (?)", Data(SHA256.hash(data: Data(text.utf8))))
+                try database.run("INSERT INTO passageText (id, text) VALUES (?, ?)", database.lastInsertedRowID, text)
             }
         }
     }

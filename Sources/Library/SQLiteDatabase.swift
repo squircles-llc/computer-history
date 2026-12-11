@@ -91,6 +91,35 @@ nonisolated struct SQLiteRow {
     }
 }
 
+/// One call of a function that the app defines for its statements (`SQLiteDatabase.define`):
+/// the values it was given, and the way to answer.
+nonisolated struct SQLiteFunctionCall {
+    fileprivate let context: OpaquePointer
+    fileprivate let arguments: UnsafeMutablePointer<OpaquePointer?>
+
+    func isNull(_ argument: Int) -> Bool { sqlite3_value_type(arguments[argument]) == SQLITE_NULL }
+    func integer(_ argument: Int) -> Int64 { sqlite3_value_int64(arguments[argument]) }
+
+    func answer(text: Data) {
+        text.withUnsafeBytes { sqlite3_result_text64(context, $0.baseAddress, UInt64($0.count), transientDestructor, UInt8(SQLITE_UTF8)) }
+    }
+
+    func answer(blob: Data) {
+        blob.withUnsafeBytes { sqlite3_result_blob64(context, $0.baseAddress, UInt64($0.count), transientDestructor) }
+    }
+
+    func answerNull() { sqlite3_result_null(context) }
+
+    /// Fails the statement that called the function.
+    func fail(_ message: String) { sqlite3_result_error(context, message, -1) }
+}
+
+/// Holds the body of a function for as long as the connection has the function.
+private nonisolated final class SQLiteFunctionBody {
+    let body: (SQLiteFunctionCall) -> Void
+    init(_ body: @escaping (SQLiteFunctionCall) -> Void) { self.body = body }
+}
+
 /// A thin wrapper over one SQLite connection. Not thread-safe; its owner serializes access.
 nonisolated final class SQLiteDatabase {
     private let handle: OpaquePointer
@@ -174,6 +203,21 @@ nonisolated final class SQLiteDatabase {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Gives the connection's statements a function of the app's own. The body may run
+    /// statements of its own on the connection, to read.
+    func define(function name: String, argumentCount: Int32, _ body: @escaping (SQLiteFunctionCall) -> Void) throws {
+        try check(sqlite3_create_function_v2(
+            handle, name, argumentCount, SQLITE_UTF8, Unmanaged.passRetained(SQLiteFunctionBody(body)).toOpaque(),
+            { context, _, arguments in
+                guard let context, let arguments else { return }
+                let held = Unmanaged<SQLiteFunctionBody>.fromOpaque(sqlite3_user_data(context)).takeUnretainedValue()
+                held.body(SQLiteFunctionCall(context: context, arguments: arguments))
+            },
+            nil, nil,
+            { held in held.map { Unmanaged<SQLiteFunctionBody>.fromOpaque($0).release() } }
+        ))
     }
 
     /// Moves the pages of the log of writes into the database file. The log reaches the disk
