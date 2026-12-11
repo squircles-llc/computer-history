@@ -58,12 +58,12 @@ struct SemanticSearchTests {
 
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
     /// an installed one; the model is too large to keep with the tests. Passages and queries
-    /// are embedded on the units the app uses for each: passages where Core ML chooses, queries
+    /// are embedded on the units the app uses for each: passages on the Neural Engine, queries
     /// on the processor.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
     func theModelPlacesTextNearQueriesAboutIt() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
-        let embedder = TextEmbedder(directory: directory, inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .all)
+        let embedder = TextEmbedder(directory: directory, inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .cpuAndNeuralEngine)
         let queryEmbedder = TextEmbedder(directory: directory, inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .cpuOnly)
         let passages = [
             (title: "Recipes", text: "Feed the sourdough starter twice a day and keep it warm"),
@@ -85,6 +85,15 @@ struct SemanticSearchTests {
             let elsewhere = try await embedder.embed(query: query)
             let cosine = zip(vector, elsewhere).reduce(0) { $0 + $1.0 * $1.1 }
             #expect(cosine > 0.999, "\(query): \(cosine)")
+        }
+        // Texts of every length the model's file has a function for: each function loads, and
+        // gives on the processor the vector it gives on the Neural Engine.
+        for count in [6, 12, 30] {
+            let text = String(repeating: "The departure board lists every flight from Lisbon this afternoon. ", count: count)
+            let vector = try await queryEmbedder.embed(query: text)
+            let elsewhere = try await embedder.embed(query: text)
+            let cosine = zip(vector, elsewhere).reduce(0) { $0 + $1.0 * $1.1 }
+            #expect(cosine > 0.999, "\(count) sentences: \(cosine)")
         }
         // A passage longer than the model reads at once is read in windows, and what stands
         // at its end is found as well as what stands at its start.

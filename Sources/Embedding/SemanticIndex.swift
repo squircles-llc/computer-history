@@ -28,8 +28,10 @@ actor SemanticIndex {
     private static let identifierPageSize = 100_000
 
     private let library: Library
-    /// Makes the vectors of entries, in the background, on the units Core ML chooses: the
-    /// Neural Engine for this model, where many vectors cost the least energy.
+    /// Makes the vectors of entries, in the background, on the Neural Engine, where many
+    /// vectors cost the least energy. The GPU is not offered: Core ML never chose it for
+    /// this model, and with it offered the first load of a function can crash inside Core
+    /// ML (`Lessons.md`, "Tests and tools").
     private var entryEmbedder: TextEmbedder?
     /// Makes the vector of a search's query, on the processor. On the Neural Engine a query
     /// waited for whatever other work held it, this app's indexing or other processes'
@@ -75,7 +77,7 @@ actor SemanticIndex {
             let others = (try? FileManager.default.contentsOfDirectory(at: library.location.entryVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
-            entryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .all)
+            entryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
             queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
