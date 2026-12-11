@@ -32,10 +32,22 @@ nonisolated final class QueueTaskExecutor: TaskExecutor {
         queue.async(qos: qos) { job.runSynchronously(on: executor) }
     }
 
+    /// Raises the queue to `priority` until what it runs now and what waits in it are done,
+    /// as a piece of that priority given behind them does. For a task raised while its piece
+    /// runs here: the runtime tells no executor of a raise, and the task's handler of raises
+    /// (`withTaskPriorityEscalationHandler`) passes it on with this.
+    func raise(to priority: TaskPriority) {
+        queue.async(qos: Self.qualityOfService(of: priority.rawValue)) {}
+    }
+
     /// The quality of service that a task's priority stands for: Swift's priorities are the
     /// system's quality-of-service classes by value.
     static func qualityOfService(of priority: JobPriority) -> DispatchQoS {
-        guard let qosClass = DispatchQoS.QoSClass(rawValue: qos_class_t(rawValue: UInt32(priority.rawValue))) else { return .unspecified }
+        qualityOfService(of: priority.rawValue)
+    }
+
+    private static func qualityOfService(of priority: UInt8) -> DispatchQoS {
+        guard let qosClass = DispatchQoS.QoSClass(rawValue: qos_class_t(rawValue: UInt32(priority))) else { return .unspecified }
         return DispatchQoS(qosClass: qosClass, relativePriority: 0)
     }
 }

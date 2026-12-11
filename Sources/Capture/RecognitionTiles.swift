@@ -59,8 +59,12 @@ nonisolated struct RecognitionTiles: Equatable {
         while (length + (count - 1) * overlap + count - 1) / count > sideLimit { count += 1 }
         let tileLength = Double(length + (count - 1) * overlap) / Double(count)
         let step = tileLength - Double(overlap), side = Double(length)
+        // Each tile starts on a whole pixel and is a whole number of pixels long, both rounded
+        // down (the last can end a pixel short of the edge), so that Vision reads the same
+        // pixels whatever way it rounds a region of interest.
         return (0..<count).map { index in
-            let start = Double(index) * step, end = start + tileLength
+            let start = (Double(index) * step).rounded(.down)
+            let end = start + tileLength.rounded(.down)
             // A zone ends in the middle of the overlap with the next tile.
             let zoneStart = index == 0 ? 0 : start + Double(overlap) / 2
             let zoneEnd = index == count - 1 ? side : end - Double(overlap) / 2

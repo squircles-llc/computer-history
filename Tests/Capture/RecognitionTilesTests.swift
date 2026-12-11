@@ -10,18 +10,23 @@ struct RecognitionTilesTests {
     }
 
     /// A 5K frame is three columns and two rows of tiles of one size, each at most 2,048
-    /// pixels a side, overlapping by 400 pixels; the zones meet in the middle of each overlap
-    /// and cover the frame once.
+    /// pixels a side, on whole pixels, overlapping by about 400 pixels; the zones meet in the
+    /// middle of each overlap and cover the frame once. A tile holds its zone, but for the last
+    /// pixel of the frame where the tiles' length is rounded down.
     @Test func aLargerFrameIsEvenTilesThatOverlap() {
         let tiles = RecognitionTiles(pixelWidth: 5120, pixelHeight: 2880).tiles
         #expect(tiles.count == 6)
         for tile in tiles {
             #expect(tile.rect.width * 5120 <= 2048 && tile.rect.height * 2880 <= 2048)
-            #expect(tile.rect.contains(tile.zone))
+            for edge in [tile.rect.minX * 5120, tile.rect.maxX * 5120, tile.rect.minY * 2880, tile.rect.maxY * 2880] {
+                #expect(abs(edge - edge.rounded()) < 0.000_1)
+            }
+            #expect(tile.zone.minX >= tile.rect.minX && tile.zone.minY >= tile.rect.minY)
+            #expect((tile.zone.maxX - tile.rect.maxX) * 5120 <= 1.000_1 && (tile.zone.maxY - tile.rect.maxY) * 2880 <= 1.000_1)
         }
         let columns = tiles.prefix(3)
         for (left, right) in zip(columns, columns.dropFirst()) {
-            #expect(abs((left.rect.maxX - right.rect.minX) * 5120 - 400) < 0.001)
+            #expect(abs((left.rect.maxX - right.rect.minX) * 5120 - 400) <= 1)
             #expect(abs(left.zone.maxX - right.zone.minX) < 0.000_001)
         }
         let area = tiles.reduce(0) { $0 + $1.zone.width * $1.zone.height }
