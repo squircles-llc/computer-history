@@ -589,7 +589,7 @@ struct MomentDescription: Equatable {
         case InputIdleSource.kind: return StateLine(symbolName: "hourglass", text: "No input · \(since)")
         case AudioStateSource.inputUseKind: return StateLine(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
         case AudioStateSource.outputUseKind: return StateLine(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")
-        case CameraStateSource.kind: return StateLine(symbolName: "video", text: name.map { "Camera in use by \($0)" } ?? "Camera in use")
+        case CameraStateSource.kind: return StateLine(symbolName: "web.camera", text: name.map { "Camera in use by \($0)" } ?? "Camera in use")
         case SystemStateSource.powerKind where value["isLowPowerModeEnabled"] as? Bool == true:
             return StateLine(symbolName: "bolt.badge.automatic", text: "Low Power Mode")
         default: return nil

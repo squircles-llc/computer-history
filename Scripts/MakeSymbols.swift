@@ -15,8 +15,10 @@ import AppKit
 /// Each symbol, by what draws it at one weight.
 ///
 /// The menu bar icon's states are the base and the parts added to it. Each part is taken from
-/// a system symbol that has it, with its cut-out. With sound recorded and something needing
-/// the user, both badges show: the "!" stands clear of the waveform's bars.
+/// a system symbol that has it, with its cut-out, and that is free to modify: one without an
+/// entry in the system's `symbol_restrictions.strings`, which lists the symbols that may only
+/// stand for a product of Apple's, unchanged. With sound recorded and something needing the
+/// user, both badges show: the "!" stands clear of the waveform's bars.
 let symbols: [String: (Parts) -> Drawing] = [
     "backward.fill": { $0.status.drawing(adding: []) },
     "backward.badge.waveform.fill": { $0.status.drawing(adding: $0.status.waveform) },
@@ -138,17 +140,16 @@ struct StatusParts {
         let drawn = systemGlyph(named: "backward.fill", weight: weight, scale: .medium, pointSize: 13).rect("alignmentRectUnrounded")
         pointsPerUnit = drawn.width / base.layers.ink.width
         let box = base.layers[0].path.boundingBoxOfPath
-        // The waveform badge of message.badge.waveform.fill: its bars at `Self.waveformScale`
-        // times their size about the base's bottom right corner, so that their offset from the
-        // corner grows with them, and its cut-out around them as wide as the system's, not
-        // scaled with them.
-        let message = Glyph(named: "message.badge.waveform.fill", weight: weight)
-        let corner = message.layers[0].path.boundingBoxOfPath
-        var transform = CGAffineTransform(translationX: box.maxX, y: box.maxY)
+        // The waveform badge of bell.badge.waveform: its bars at `Self.waveformScale` times
+        // their size, their middle on the base's right edge and their bottom below the
+        // base's, and its cut-out around them as wide as the system's, not scaled with them.
+        let badge = Glyph(named: "bell.badge.waveform", weight: weight).added
+        let ink = badge.ink
+        var transform = CGAffineTransform(translationX: box.maxX, y: box.maxY + Self.waveformDrop[weight]!)
             .scaledBy(x: Self.waveformScale, y: Self.waveformScale)
-            .translatedBy(x: -corner.maxX, y: -corner.maxY)
-        let bars = message.badge.layers.filter { !$0.isCutOut }.map { Layer(path: $0.path.copy(using: &transform)!, isCutOut: false, level: $0.level) }
-        let gap = message.badge.layers.ink.minX - message.badge.layers.first(where: \.isCutOut)!.path.boundingBoxOfPath.minX
+            .translatedBy(x: -ink.midX, y: -ink.maxY)
+        let bars = badge.filter { !$0.isCutOut }.map { Layer(path: $0.path.copy(using: &transform)!, isCutOut: false, level: $0.level) }
+        let gap = ink.minX - badge.first(where: \.isCutOut)!.path.boundingBoxOfPath.minX
         // The system's cut-out is each bar's outline grown by the gap, joined; here each grown
         // outline is a figure of one layer, which fills as their union.
         let cutOut = CGMutablePath()
@@ -156,16 +157,12 @@ struct StatusParts {
             let grown = bar.path.boundingBoxOfPath.insetBy(dx: -gap, dy: -gap)
             cutOut.addRoundedRect(in: grown, cornerWidth: grown.width / 2, cornerHeight: grown.width / 2)
         }
-        let badge = [Layer(path: cutOut, isCutOut: true, level: "primary")] + bars
-        // The middle of the bars stands on the base's right edge.
-        waveform = badge.moved(x: box.maxX - badge.filter { !$0.isCutOut }.ink.midX, y: 0)
-        // The "!" badge of iphone.badge.exclamationmark. It stands at the top right, where a
-        // slash leaves room, as far past the top as it is past the bottom there.
-        let mark = Glyph(named: "iphone.badge.exclamationmark", weight: weight).badge
-        exclamationMark = mark.layers.moved(
-            x: box.maxX + mark.offset.width - mark.layers.ink.maxX,
-            y: box.minY - mark.offset.height - mark.layers.ink.minY
-        )
+        waveform = [Layer(path: cutOut, isCutOut: true, level: "primary")] + bars
+        // The "!" badge of externaldrive.badge.exclamationmark. It stands at the top right,
+        // where a slash leaves room.
+        let mark = Glyph(named: "externaldrive.badge.exclamationmark", weight: weight).added
+        let reach = Self.exclamationMarkReach[weight]!
+        exclamationMark = mark.moved(x: box.maxX + reach.right - mark.ink.maxX, y: box.minY - reach.up - mark.ink.minY)
         // With the waveform, the "!" moves right, at the same height, until its cut-out leaves
         // every bar whole: over the waveform's shorter bars at its right end. No system
         // symbol has two badges, so this is the app's own composition of the system's parts.
@@ -174,8 +171,8 @@ struct StatusParts {
         var markShift: CGFloat = 0
         while removedShare(of: allBars, by: [exclamationMark.moved(x: markShift, y: 0)[0].path]) > 0 { markShift += 0.5 }
         exclamationMarkBesideWaveform = exclamationMark.moved(x: markShift, y: 0)
-        // The slash of video.slash.fill, centred on the base.
-        let slash = Array(Glyph(named: "video.slash.fill", weight: weight).layers.dropFirst())
+        // The slash of house.slash.fill, centred on the base.
+        let slash = Glyph(named: "house.slash.fill", weight: weight).added
         self.slash = slash.moved(x: box.midX - slash.ink.midX, y: box.midY - slash.ink.midY)
     }
 
@@ -224,6 +221,14 @@ struct StatusParts {
     /// The system draws its badges for symbols larger than the menu bar's; at 1.35 times
     /// their size the waveform's bars stand apart at 13 points.
     static let waveformScale: CGFloat = 1.35
+
+    /// Where the badges stand on the base is the app's own choice, since no system symbol has
+    /// a badge on this base. It is given for each weight a template holds, in the template's
+    /// units: how far the waveform's bars reach below the base's bottom, and how far the "!"
+    /// badge reaches past the base's right edge and past its top. The lighter the weight,
+    /// the smaller the badge and the further out it stands.
+    static let waveformDrop: [Int: CGFloat] = [1: 16.08, 4: 11.40, 9: 10.42]
+    static let exclamationMarkReach: [Int: (right: CGFloat, up: CGFloat)] = [1: (17.24, 5.71), 4: (16.21, 4.88), 9: (12.35, 2.44)]
 }
 
 // MARK: Reading the system's symbols
@@ -265,12 +270,9 @@ struct Glyph {
         margins = (-alignment.minX, -alignment.minX + content.width)
     }
 
-    /// The layers after the base, and how far the badge stands past the base's bottom
-    /// right corner.
-    var badge: (layers: [Layer], offset: CGSize) {
-        let base = layers[0].path.boundingBoxOfPath, badge = Array(layers.dropFirst())
-        return (badge, CGSize(width: badge.ink.maxX - base.maxX, height: badge.ink.maxY - base.maxY))
-    }
+    /// The layers after the base: what the symbol adds to it, a badge or a slash, with its
+    /// cut-out.
+    var added: [Layer] { Array(layers.dropFirst()) }
 }
 
 enum SymbolScale: Int { case small = 1, medium = 2 }

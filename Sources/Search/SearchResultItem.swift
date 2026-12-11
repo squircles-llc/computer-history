@@ -51,7 +51,7 @@ final class SearchResultItem: NSCollectionViewItem {
         thumbnailTask?.cancel()
         guard let frame = result.frame else {
             // An interaction that this Mac did not record has no picture: what it is stands in for one.
-            let symbol = result.interaction?.value.isCall == true ? "phone" : "message"
+            let symbol = result.interaction?.value.isCall == true ? "phone" : "bubble"
             thumbnailView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
             thumbnailView.imageScaling = .scaleNone
