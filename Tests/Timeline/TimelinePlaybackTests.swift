@@ -235,13 +235,20 @@ import Testing
         try await wait(overlay) { overlay.output.isStarted }
         // Two hundred seconds back, at once.
         let origin = overlay.strip.playheadOffset
+        let jumped = ContinuousClock.now
         overlay.controller.scrub(byPoints: 200 * 8)
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 200) < 1)
-        // The sound goes on from the new place: the timeline moves on from it, not back.
+        // The sound goes on from the new place: the timeline moves on from it, not back, and
+        // no faster than the clock. How far it has moved when the wait sees it depends on how
+        // long the main actor waited meanwhile, which other tests decide in a full run, so it
+        // is bounded by the time that passed, not by a fixed length.
         try await wait(overlay) { overlay.strip.playheadOffset - landed >= 0.5 }
-        let offset = overlay.strip.playheadOffset
-        #expect(offset - landed >= 0.5 && offset - landed < 3)
+        let moved = overlay.strip.playheadOffset - landed
+        let passed = (ContinuousClock.now - jumped) / .seconds(1)
+        #expect(moved >= 0.5)
+        // A point of the timeline is an eighth of a second, and the strip places it on a pixel.
+        #expect(moved <= passed + 1.0 / 8)
     }
 
     /// Moves the timeline as a scroll does: the scroll view's own position changes.
