@@ -31,7 +31,7 @@ struct WordIndexTests {
     }
 
     private func found(_ text: String, in library: Library) async throws -> [Int64] {
-        try await library.search(SearchQuery(text: text)).map(\.frame.id)
+        try await library.search(SearchQuery(text: text)).compactMap(\.frame?.id)
     }
 
     @Test(.timeLimit(.minutes(1))) func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
@@ -58,7 +58,7 @@ struct WordIndexTests {
         #expect(both.first?.matches.count == 2)
         // No line is marked when the frame's text does not hold every word.
         let some = try await library.search(SearchQuery(text: "zeppelins submarine"))
-        #expect(some.map(\.frame.id) == [1])
+        #expect(some.map(\.frame?.id) == [1])
         #expect(some.first?.matches.isEmpty == true)
     }
 

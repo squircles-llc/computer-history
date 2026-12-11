@@ -550,21 +550,24 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         queryDidChange(debounced: false)
     }
 
-    /// Reads what the field offers as tokens: the apps and sites recorded.
+    /// Reads what the field offers as tokens: the apps and sites recorded, and the people the
+    /// user had interactions with.
     private func loadCatalog() async {
         let apps = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
         let sites = (try? await library.sites()) ?? []
-        catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host))
+        let people = (try? await library.people()) ?? []
+        catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host), people: people)
         siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
     }
 
-    /// The picture of a token and of its suggestion: the app's icon, the site's icon, or a
-    /// calendar for days.
+    /// The picture of a token and of its suggestion: the app's icon, the site's icon, a
+    /// calendar for days, or a person.
     private func image(for token: SearchToken) -> NSImage? {
         let image: NSImage? = switch token {
         case .app(let bundleID, _): AppCatalog.shared.icon(for: bundleID)
         case .site(let host): siteIcons[host] ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         case .period: NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        case .person: NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
         }
         guard let image, !image.isTemplate else { return image }
         // A picture is drawn at the size of the text, as a symbol is.
@@ -775,7 +778,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// places of the new list that come, and for each result in both, its old place and its
     /// new one. Every result in both is named, also one whose place number stays: a batch
     /// update would otherwise take it to have shifted with the items removed and added before it.
-    nonisolated static func changes(from old: [Int64], to new: [Int64]) -> (deleted: [Int], inserted: [Int], moved: [(from: Int, to: Int)]) {
+    nonisolated static func changes<ID: Hashable>(from old: [ID], to new: [ID]) -> (deleted: [Int], inserted: [Int], moved: [(from: Int, to: Int)]) {
         let newPlaces = Dictionary(new.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let oldPlaces = Dictionary(old.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let deleted = old.indices.filter { newPlaces[old[$0]] == nil }
@@ -885,6 +888,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         return NSEdgeInsets(top: top, left: Self.padding, bottom: Self.padding, right: Self.padding)
     }
 
+    /// A result opens the timeline at its moment, which an interaction this Mac did not
+    /// record does not have.
+    func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt indexPaths: Set<IndexPath>) -> Set<IndexPath> {
+        indexPaths.filter { results[place(of: $0)].frame != nil }
+    }
+
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         guard let indexPath = indexPaths.first else { return }
         collectionView.deselectItems(at: indexPaths)
@@ -926,6 +935,7 @@ extension SearchPanelView: NSTextSuggestionsDelegate {
         case .period: "Dates"
         case .app: "Apps"
         case .site: "Websites"
+        case .person: "People"
         }
     }
 }

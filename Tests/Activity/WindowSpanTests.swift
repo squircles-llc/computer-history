@@ -159,11 +159,11 @@ import Testing
         // Every app that was recorded can still be searched for, and its frames name it.
         let bundleID = try #require(applications.first?.bundleID)
         let results = try await library.search(SearchQuery(bundleIDs: [bundleID]))
-        #expect(!results.isEmpty && results.allSatisfy { $0.frame.bundleID == bundleID })
+        #expect(!results.isEmpty && results.allSatisfy { $0.frame?.bundleID == bundleID })
         // A page that was recorded with its address is found by the address.
         if let host = windows.compactMap(\.url).compactMap({ URL(string: $0)?.host() }).last {
             let found = try await library.search(SearchQuery(text: host))
-            #expect(found.contains { $0.frame.url?.contains(host) == true })
+            #expect(found.contains { $0.frame?.url?.contains(host) == true })
         }
         // The vectors of its entries and of its pictures are in their stores, each as it was written.
         let location = LibraryLocation(directory: directory)
@@ -279,7 +279,7 @@ import Testing
         )
         #expect(await later.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
-        #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame.id == frame.id })
+        #expect(try await library.search(SearchQuery(text: "postponed")).contains { $0.frame?.id == frame.id })
     }
 
     /// A frame not read in time is unfinished, whether it was read as it was captured or

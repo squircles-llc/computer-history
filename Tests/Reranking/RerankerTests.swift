@@ -37,14 +37,14 @@ struct RerankerTests {
     @Test func aLookAlikeStandsBehindTheResultItLooksLike() {
         let candidates = [result(1, title: "A", entry: 1), result(500, title: "B", entry: 2), result(2, title: "A", entry: 3), result(3, title: "A", entry: 4)]
         let collapsed = Library.collapsing(candidates)
-        #expect(collapsed.map(\.frame.id) == [1, 500])
-        #expect(collapsed[0].others.map(\.frame.id) == [2, 3])
+        #expect(collapsed.map(\.frame?.id) == [1, 500])
+        #expect(collapsed[0].others.map(\.frame?.id) == [2, 3])
         // A result that a picture led to is its own thing to find.
         var picture = result(4, title: "A", entry: nil, picture: 0.9)
         picture.isFoundByPicture = true
-        #expect(Library.collapsing(candidates + [picture]).map(\.frame.id) == [1, 500, 4])
+        #expect(Library.collapsing(candidates + [picture]).map(\.frame?.id) == [1, 500, 4])
         // The limit counts results, not the moments behind them.
-        #expect(Library.collapsing(candidates, limit: 1).map(\.frame.id) == [1])
+        #expect(Library.collapsing(candidates, limit: 1).map(\.frame?.id) == [1])
         #expect(Library.collapsing(candidates, limit: 1)[0].others.count == 2)
     }
 
@@ -57,8 +57,8 @@ struct RerankerTests {
             result(200, title: "C", entry: 30),
         ]
         let ordered = RerankedOrder.order(results, probabilities: [10: 0.2, 11: 0.7, 20: 0.9])
-        #expect(ordered.map(\.frame.id) == [100, 2, 200])
-        #expect(ordered[1].others.map(\.frame.id) == [1])
+        #expect(ordered.map(\.frame?.id) == [100, 2, 200])
+        #expect(ordered[1].others.map(\.frame?.id) == [1])
     }
 
     @Test func visitsOfPicturesKeepTheirPlaces() {
@@ -70,7 +70,7 @@ struct RerankerTests {
         let ordered = RerankedOrder.order(results, probabilities: [10: 0.2, 30: 0.1, 40: 0.9])
         // The picture that led and the picture the model is sure of stay second and third;
         // the text's places are filled in the reranking model's order.
-        #expect(ordered.map(\.frame.id) == [400, 300, 200, 1])
+        #expect(ordered.map(\.frame?.id) == [400, 300, 200, 1])
         // The picture is called out only where it led.
         #expect(ordered.map(\.pictureBox) == [nil, box, nil, nil])
     }
@@ -79,7 +79,7 @@ struct RerankerTests {
         let results = [result(1, title: "A", entry: 10), result(100, title: "B", entry: 20, picture: 0.3), result(200, title: "C", entry: nil)]
         let ordered = RerankedOrder.order(results, probabilities: [10: 0.004, 20: 0.1])
         // Nothing answers the query, and every result is still shown, in the model's order.
-        #expect(ordered.map(\.frame.id) == [100, 1, 200])
+        #expect(ordered.map(\.frame?.id) == [100, 1, 200])
         // Each moment judged keeps the model's probability; one not judged has none.
         #expect(ordered.map(\.answerProbability) == [0.1, 0.004, nil])
     }
@@ -94,7 +94,7 @@ struct RerankerTests {
             result(100, title: "B", entry: 20), led, result(200, title: "C", entry: 30), result(400, title: "E", entry: nil),
         ]
         let ordered = RerankedOrder.order(results, probabilities: [10: 0.1, 20: 0.3, 30: 0.8])
-        #expect(ordered.map(\.frame.id) == [200, 300, 1, 100, 400])
+        #expect(ordered.map(\.frame?.id) == [200, 300, 1, 100, 400])
         #expect(ordered.map(\.isJudgedClose) == [true, true, false, false, false])
         // The model's own decision point: a "yes" more likely than a "no".
         var even = result(500, title: "F", entry: 50)

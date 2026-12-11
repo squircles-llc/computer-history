@@ -1,6 +1,6 @@
 import AppKit
 
-/// One cell of the search results grid: a thumbnail, the app, and when it was seen.
+/// One cell of the search results grid: a thumbnail, the app or the interaction, and when it was seen.
 final class SearchResultItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultItem")
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 34)
@@ -33,14 +33,26 @@ final class SearchResultItem: NSCollectionViewItem {
     }
 
     func configure(with result: SearchResult, imageProvider: FrameImageProvider) {
-        iconView.image = AppCatalog.shared.icon(for: result.frame.bundleID)
-        nameLabel.stringValue = result.frame.appName
+        let bundleID = result.interaction?.value.bundleID ?? result.frame?.bundleID
+        iconView.image = bundleID.map { AppCatalog.shared.icon(for: $0) }
+        nameLabel.stringValue = result.interaction?.value.title ?? result.frame?.appName ?? ""
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
-        thumbnailView.image = nil
         thumbnailTask?.cancel()
+        guard let frame = result.frame else {
+            // An interaction that this Mac did not record has no picture: what it is stands in for one.
+            let symbol = result.interaction?.value.isCall == true ? "phone" : "message"
+            thumbnailView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+            thumbnailView.imageScaling = .scaleNone
+            thumbnailView.contentTintColor = .secondaryLabelColor
+            return
+        }
+        thumbnailView.image = nil
+        thumbnailView.imageScaling = .scaleAxesIndependently
+        thumbnailView.contentTintColor = nil
         let scale = view.window?.backingScaleFactor ?? 2
         thumbnailTask = Task { [weak self] in
-            guard let image = try? await imageProvider.image(for: result.frame), !Task.isCancelled,
+            guard let image = try? await imageProvider.image(for: frame), !Task.isCancelled,
                   let thumbnail = await SearchThumbnail.render(
                       frame: image, matches: result.matches, pictureBox: result.pictureBox, scale: scale
                   ),

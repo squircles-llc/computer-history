@@ -77,7 +77,10 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
-            Give words, apps, sites, a period, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
+            Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
+            With people, the results are the messages and calls with any of them, from any of the user's devices, newest first; with words as well, they are \
+            what was on screen and what was said while those took place (during a call, or while a message's app was in front on this Mac) and the interactions the words name, best first. \
+            An interaction has a moment and window only when this Mac recorded its moment. \
             While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
             Those judged so come first; there may be none.
             """,
@@ -92,6 +95,10 @@ nonisolated struct AgentTools: Sendable {
                     "sites": [
                         "type": "array", "items": ["type": "string"],
                         "description": "Web sites to search in, by host, such as www.example.com or example.com, or by a page's address.",
+                    ],
+                    "people": [
+                        "type": "array", "items": ["type": "string"],
+                        "description": "People to search about, each by a handle as the system gave it in a message or call: a phone number, an address, or an app's own identifier of the person.",
                     ],
                     "from": time,
                     "to": time,
@@ -231,8 +238,11 @@ nonisolated struct AgentTools: Sendable {
         if let sites = arguments["sites"]?.array, !sites.isEmpty {
             query.hosts = try await hosts(of: sites.compactMap(\.string))
         }
+        if let people = arguments["people"]?.array, !people.isEmpty {
+            query.handles = try await handles(of: people.compactMap(\.string))
+        }
         query.period = try Self.period(arguments)
-        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to) or starred.") }
+        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or starred.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
         let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
             { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.entries }) }
@@ -247,21 +257,28 @@ nonisolated struct AgentTools: Sendable {
             isJudged = true
         }
         var kept: [SearchResult] = []
+        let excludedApps = Set(excluded.map { $0.lowercased() })
         for result in found where kept.count < limit {
-            guard !excluded.contains(result.frame.bundleID), try await !showsExcludedApp(at: result.frame.date, excluded) else { continue }
+            if let app = result.interaction?.value.bundleID, excludedApps.contains(app.lowercased()) { continue }
+            if let frame = result.frame {
+                guard !excluded.contains(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
+            }
             kept.append(result)
         }
         let hashes = try await library.passageHashes(identifiers: kept.compactMap(\.passageID))
         let texts = Dictionary(uniqueKeysWithValues: try await library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
         return ["results": .array(kept.map { result in
-            var item: [String: JSONValue] = [
-                "moment": link(.moment(of: result.date)),
-                "time": .string(Self.format(result.date)),
-                "app": .string(result.frame.appName),
-                "bundleID": .string(result.frame.bundleID),
-                "window": JSONValue(result.frame.windowTitle),
-                "url": JSONValue(result.frame.url),
-            ]
+            var item: [String: JSONValue] = ["time": .string(Self.format(result.date))]
+            if let frame = result.frame {
+                item["moment"] = link(.moment(of: result.date))
+                item["app"] = .string(frame.appName)
+                item["bundleID"] = .string(frame.bundleID)
+                item["window"] = JSONValue(frame.windowTitle)
+                item["url"] = JSONValue(frame.url)
+            }
+            if let interaction = result.interaction {
+                item["interaction"] = Self.description(of: interaction)
+            }
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
                 item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
             }
@@ -269,6 +286,35 @@ nonisolated struct AgentTools: Sendable {
             if isJudged { item["judgedClose"] = .bool(result.isJudgedClose) }
             return .object(item)
         })]
+    }
+
+    /// What an interaction is, as search gives it: what it was, by whom and to whom, in which
+    /// app, and how long a call lasted when the system said.
+    private static func description(of interaction: InteractionRecord) -> JSONValue {
+        let value = interaction.value
+        var description: [String: JSONValue] = [
+            "title": .string(value.title), "type": .string(value.type), "bundleID": JSONValue(value.bundleID), "direction": JSONValue(value.direction),
+            "people": .array(value.entities.filter { $0.type == "PersonHandle" }.map { entity in
+                ["role": .string(entity.role), "handle": JSONValue(entity.identifier), "name": JSONValue(entity.name)]
+            }),
+        ]
+        if let group = value.groupName { description["group"] = .string(group) }
+        if let end = interaction.endDate { description["end"] = .string(format(end)) }
+        return .object(description)
+    }
+
+    /// The handles of people given by handle: every handle of each person who has one of them
+    /// (`Library.people()`). A phone number or an address is compared as the system gave it, an
+    /// address without case.
+    private func handles(of names: [String]) async throws -> Set<PersonHandle> {
+        let people = try await library.people()
+        var found = Set<PersonHandle>()
+        for name in names {
+            let matches = people.filter { $0.handles.contains { $0.identifier.caseInsensitiveCompare(name) == .orderedSame } }
+            guard !matches.isEmpty else { throw Refusal("No message or call with \(name) was recorded.") }
+            found.formUnion(matches.flatMap(\.handles))
+        }
+        return found
     }
 
     /// The bundle identifiers of apps given by name or by identifier.

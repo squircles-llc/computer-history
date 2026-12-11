@@ -66,7 +66,7 @@ struct SearchRankingTests {
         let results = try await library.search(SearchQuery(text: "budget"))
         // The title by itself is the shortest text that holds the word. Text behind the window
         // in front stands in no document, so its entry is shorter than the same text under a title.
-        #expect(results.map(\.id) == [1, 3, 2])
+        #expect(results.map(\.frame?.id) == [1, 3, 2])
         // A match in the title alone has no line to point at.
         #expect(results[0].matches.isEmpty)
         #expect(results[2].matches.count == 1)
@@ -93,7 +93,7 @@ struct SearchRankingTests {
 
         let results = try await library.search(SearchQuery(text: "agenda"))
         #expect(results.count == 2)
-        #expect(Set(results.map(\.id)).contains(4))
+        #expect(Set(results.map(\.frame?.id)).contains(4))
 
         // Starred moments are all results, whatever they look like.
         for minutes in [0.0, 4, 60, 120] { try await library.addStar(at: start.addingTimeInterval(minutes * 60 + 1)) }
@@ -111,7 +111,7 @@ struct SearchRankingTests {
 
         let results = try await library.search(SearchQuery(isStarredOnly: true))
         #expect(results.map(\.date) == [moment])
-        #expect(results.first?.frame.id == 1)
+        #expect(results.first?.frame?.id == 1)
         // Together with text, only stars whose frame matches.
         #expect(try await library.search(SearchQuery(text: "first", isStarredOnly: true)).count == 1)
         #expect(try await library.search(SearchQuery(text: "second", isStarredOnly: true)).isEmpty)

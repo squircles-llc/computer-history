@@ -207,6 +207,85 @@ nonisolated struct InteractionValue: Sendable, Codable, Equatable {
     var entities: [Entity]
 }
 
+nonisolated extension InteractionValue {
+    /// Who and what, never more: the store holds no text of a message.
+    var title: String {
+        func people(_ roles: [String], handles: [String]) -> String? {
+            var names = entities.filter { roles.contains($0.role) }.compactMap { $0.name ?? $0.identifier }
+            if names.isEmpty { names = entities.filter { handles.contains($0.role) }.compactMap { $0.name ?? $0.identifier } }
+            return names.isEmpty ? nil : names.formatted(.list(type: .and))
+        }
+        switch type {
+        case "INSendMessageIntent":
+            if direction == "received", let sender = people(["sender"], handles: ["senderHandle"]) { return "Message from \(sender)" }
+            if direction == "sent", let recipients = people(["recipients"], handles: ["recipientHandles"]) { return "Message to \(recipients)" }
+            return "Message"
+        case "INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent":
+            let who = people(["contacts", "recipients"], handles: ["contactHandles", "recipientHandles"])
+            let word = direction == "received" ? "Call from" : direction == "sent" ? "Call to" : "Call with"
+            return who.map { "\(word) \($0)" } ?? "Call"
+        case "INPlayMediaIntent":
+            let title = entities.first { $0.role == "items" }?.title
+            return title.map { "Asked to play “\($0)”" } ?? "Asked to play"
+        default:
+            return type
+        }
+    }
+
+    /// The title with the app the system named.
+    var summary: String { title + (bundleID.map { " in \($0)" } ?? "") }
+
+    /// Whether the interaction is a call.
+    var isCall: Bool { ["INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent"].contains(type) }
+
+    /// The name of the group the interaction was in, when it was in a named one.
+    var groupName: String? { entities.first { $0.type == "MessageGroup" }?.name }
+}
+
+/// A handle of a person as the system gave it in an interaction: a phone number or an
+/// address, which holds in any app, or an app's own identifier of a user, which holds only in
+/// that app.
+nonisolated struct PersonHandle: Sendable, Hashable, Comparable, Codable {
+    let identifier: String
+    /// The bundle identifier of the app whose identifier it is, in lower case; `nil` for a
+    /// phone number or an address.
+    let app: String?
+
+    static func < (lhs: PersonHandle, rhs: PersonHandle) -> Bool {
+        (lhs.app ?? "", lhs.identifier) < (rhs.app ?? "", rhs.identifier)
+    }
+}
+
+/// Someone the user had interactions with: the handles the system gave for them, joined only
+/// where the system said that two handles are one contact's (`Library.people()`). Nothing is
+/// joined by its name.
+nonisolated struct Person: Sendable, Hashable {
+    /// In order: the first one names the person.
+    let handles: [PersonHandle]
+    /// The name the system gave last with one of the handles, when it gave one.
+    let name: String?
+    /// The latest interaction with them.
+    let lastDate: Date
+
+    /// The name, or the handle when the system gave no name.
+    var title: String { name ?? handles[0].identifier }
+}
+
+/// An interaction as search finds it: the span or event that holds it, with its value.
+nonisolated struct InteractionRecord: Sendable, Equatable {
+    enum Row: Sendable, Hashable {
+        case span(Int64)
+        case event(Int64)
+    }
+
+    let row: Row
+    let deviceID: Int64
+    let date: Date
+    /// The end of a call whose length the system gave; `nil` for an interaction without one.
+    let endDate: Date?
+    let value: InteractionValue
+}
+
 nonisolated extension SpanRecord {
     static let appFocusKind = "appFocus"
     static let nowPlayingKind = "nowPlaying"

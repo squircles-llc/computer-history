@@ -58,7 +58,7 @@ actor PictureSearch {
         do {
             let nearest = try await library.pictures(nearestTo: query, limit: limit, among: scope?.pictures)
             let appearances = try await library.appearances(
-                ofPictures: nearest.map(\.pictureID), windows: scope?.windows ?? WindowCondition(), period: scope?.period, limit: appearanceLimit
+                ofPictures: nearest.map(\.pictureID), windows: scope?.windows ?? WindowCondition(), periods: scope?.periods, limit: appearanceLimit
             )
             // A picture all of whose frames are in a chunk still being written cannot be shown yet.
             return nearest.compactMap { found in

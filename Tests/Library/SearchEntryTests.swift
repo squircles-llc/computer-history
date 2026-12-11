@@ -37,7 +37,7 @@ struct SearchEntryTests {
     }
 
     private func found(_ text: String, in library: Library) async throws -> [Int64] {
-        try await library.search(SearchQuery(text: text)).map(\.frame.id)
+        try await library.search(SearchQuery(text: text)).compactMap(\.frame?.id)
     }
 
     /// Counts rows through a connection of its own, which sees what the library has committed.
@@ -96,7 +96,7 @@ struct SearchEntryTests {
         try await open(1, in: library, minutes: 0, until: 5, title: "Ledger")
         try await library.insert(FrameRecord(id: 1, date: date(1), chunkID: 1, chunkIndex: 1, windowSpanID: 1))
         let results = try await library.search(SearchQuery(text: "ledger"))
-        #expect(results.map(\.frame.id) == [1])
+        #expect(results.map(\.frame?.id) == [1])
         #expect(results.first?.passageID == nil)
     }
 
@@ -148,7 +148,7 @@ struct SearchEntryTests {
         #expect(Set(try await found("copper anchor", in: library)) == [1, 2])
         // Inside an app or a period, the entries that hold any word are given when none inside holds every word.
         let late = DateInterval(start: date(15), end: date(40))
-        #expect(Set(try await library.search(SearchQuery(text: "copper kettle", period: late)).map(\.frame.id)) == [2, 3])
+        #expect(Set(try await library.search(SearchQuery(text: "copper kettle", period: late)).map(\.frame?.id)) == [2, 3])
     }
 
     /// Equal votes keep the order of arrival: the words' order before the meaning's, and

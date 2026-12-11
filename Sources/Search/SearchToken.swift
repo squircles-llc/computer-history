@@ -1,7 +1,7 @@
 import Foundation
 
-/// A thing a search is kept to, shown in the search field as a token: an app, a site or a
-/// period of whole days. The tokens of the field are the one place where these are set;
+/// A thing a search is kept to, shown in the search field as a token: an app, a site, a
+/// period of whole days or a person. The tokens of the field are the one place where these are set;
 /// the Apps popover adds and removes app tokens.
 nonisolated enum SearchToken: Sendable, Hashable {
     /// An app, by its bundle identifier, with the name it was recorded under.
@@ -11,10 +11,12 @@ nonisolated enum SearchToken: Sendable, Hashable {
     /// Whole days, from the start of the first to the start of the day after the last, in
     /// the Mac's calendar.
     case period(DateInterval)
+    /// Someone the user had interactions with (`Library.people()`).
+    case person(Person)
 
     enum Kind: Int, Sendable, CaseIterable, Comparable {
         // The order in which suggestions list the kinds.
-        case period, app, site
+        case period, app, site, person
 
         static func < (lhs: Kind, rhs: Kind) -> Bool { lhs.rawValue < rhs.rawValue }
     }
@@ -24,6 +26,7 @@ nonisolated enum SearchToken: Sendable, Hashable {
         case .app: .app
         case .site: .site
         case .period: .period
+        case .person: .person
         }
     }
 
@@ -33,16 +36,19 @@ nonisolated enum SearchToken: Sendable, Hashable {
         case .app(let bundleID, _): "app:\(bundleID)"
         case .site(let host): "site:\(host)"
         case .period(let period): "period:\(period.start.timeIntervalSinceReferenceDate):\(period.end.timeIntervalSinceReferenceDate)"
+        case .person(let person): "person:\(person.handles[0].app ?? ""):\(person.handles[0].identifier)"
         }
     }
 
     /// The token's words: the app's name, the site's host without the "www." most sites put
-    /// before their name, or the days as the app writes a day.
+    /// before their name, the days as the app writes a day, or the person's name, or their
+    /// handle when the system gave no name.
     func title(formatter: MomentFormatter) -> String {
         switch self {
         case .app(_, let name): name
         case .site(let host): SiteRecord.name(of: host)
         case .period(let period): formatter.days(period)
+        case .person(let person): person.title
         }
     }
 
@@ -55,6 +61,7 @@ nonisolated enum SearchToken: Sendable, Hashable {
             case .app(let bundleID, _): query.bundleIDs.insert(bundleID)
             case .site(let host): query.hosts.insert(host)
             case .period(let period): query.period = period
+            case .person(let person): query.handles.formUnion(person.handles)
             }
         }
         return query

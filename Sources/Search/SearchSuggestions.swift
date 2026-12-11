@@ -1,11 +1,12 @@
 import Foundation
 
-/// The tokens offered while a query is typed: the days, apps and sites that the last words
-/// typed begin to name.
+/// The tokens offered while a query is typed: the days, apps, sites and people that the last
+/// words typed begin to name.
 ///
-/// Apps and sites are matched by prefix against what the library recorded: the words typed
-/// at the end of the query begin the app's name or one of its words, or the site's host or a
-/// part of it after a dot; case and accents do not count. Each kind keeps the order it is
+/// Apps, sites and people are matched by prefix against what the library recorded: the words
+/// typed at the end of the query begin the app's name or one of its words, the site's host or
+/// a part of it after a dot, or the person's name or one of its words, or one of their
+/// handles; case and accents do not count. Each kind keeps the order it is
 /// given in, the one most recently in front first, as the system's own completions rank
 /// recent items first. Days are read from the words typed by Foundation's data detector,
 /// and "Today" and "Yesterday" are also offered as they are begun.
@@ -20,6 +21,8 @@ nonisolated struct SearchSuggestions: Sendable {
     var apps: [(bundleID: String, name: String)] = []
     /// The sites recorded, by host, the most recently in front first.
     var sites: [String] = []
+    /// The people the user had interactions with, the most recent first.
+    var people: [Person] = []
     /// How many of each kind are offered at most.
     static let limit = 5
     /// How many words at the end of a query are read as the start of a name.
@@ -53,6 +56,16 @@ nonisolated struct SearchSuggestions: Sendable {
             let ends = labels.indices.dropLast().map { labels[$0...].joined(separator: ".") }
             if ends.contains(where: { $0.hasPrefix(fragment.words) }) {
                 offer(Suggestion(token: .site(host: host), replacedCount: fragment.count))
+            }
+        }
+        for person in people {
+            let name = Self.folded(person.title)
+            let words = name.split(separator: " ").map(String.init)
+            let handles = person.handles.map { Self.folded($0.identifier) }
+            if let fragment = fragments.first(where: { fragment in
+                name.hasPrefix(fragment.words) || words.contains { $0.hasPrefix(fragment.words) } || handles.contains { $0.hasPrefix(fragment.words) }
+            }) {
+                offer(Suggestion(token: .person(person), replacedCount: fragment.count))
             }
         }
         return SearchToken.Kind.allCases.compactMap { kind in found[kind].map { (kind, $0) } }

@@ -26,7 +26,11 @@ struct SearchSuggestionsTests {
             (bundleID: "com.example.safe", name: "Safe Box"), (bundleID: "com.apple.Safari", name: "Safari"),
             (bundleID: "com.example.cut", name: "Final Cut Pro"), (bundleID: "com.example.notes", name: "Notes"),
         ],
-        sites: ["www.github.com", "gist.github.com", "news.example.org"]
+        sites: ["www.github.com", "gist.github.com", "news.example.org"],
+        people: [
+            Person(handles: [PersonHandle(identifier: "+15550001", app: nil)], name: "Ana Lima", lastDate: Date()),
+            Person(handles: [PersonHandle(identifier: "safe@example.com", app: nil)], name: nil, lastDate: Date()),
+        ]
     )
 
     private func suggestions(_ text: String, excluding: [SearchToken] = []) -> [SearchToken.Kind: [SearchSuggestions.Suggestion]] {
@@ -82,6 +86,19 @@ struct SearchSuggestionsTests {
         guard case .period(let days) = range else { Issue.record("Not a period: \(range)"); return }
         #expect(Self.calendar.dateComponents([.year, .month, .day], from: days.start) == DateComponents(year: 2025, month: 12, day: 1))
         #expect(days.duration == 3 * 86_400)
+    }
+
+    @Test func peopleAreSuggestedByTheirNameOrHandleAfterTheOtherKinds() {
+        let found = Self.catalog.suggestions(for: "lim", formatter: Self.formatter())
+        #expect(found.map(\.kind) == [.person])
+        #expect(found.first?.suggestions.map { $0.token.title(formatter: Self.formatter()) } == ["Ana Lima"])
+        // A person without a name is known by their handle; the kinds keep their order.
+        #expect(Self.catalog.suggestions(for: "saf", formatter: Self.formatter()).map(\.kind) == [.app, .person])
+        #expect(suggestions("+1555")[.person]?.count == 1)
+        #expect(SearchPanelView.title(of: .person) == "People")
+        // A person token keeps the search to all of their handles.
+        let person = Person(handles: [PersonHandle(identifier: "+1", app: nil), PersonHandle(identifier: "a@b.c", app: nil)], name: "A", lastDate: Date())
+        #expect(SearchToken.query(text: "", tokens: [.person(person)], isStarredOnly: false).handles == Set(person.handles))
     }
 
     @Test func tokensMakeTheQueryAndThereIsOnePeriod() {

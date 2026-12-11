@@ -670,7 +670,67 @@ actor Library {
         """
         CREATE INDEX span_logUnavailable ON span(deviceID, startDate) WHERE kind = 'unavailable' AND identifier = 'activity';
         """,
+        // The people each interaction was with, by the handle the system gave for them, so
+        // that a person's interactions are found without reading every interaction's value:
+        // the sender of a message, the recipients of one sent, the other side of a call. The
+        // recipients of a message received are not among them: they hold the user's own
+        // handle, which the system does not mark. A handle that is not a phone number or an
+        // address is an app's own identifier and holds only in that app (`app`, its bundle
+        // identifier in lower case, as the case of the system's names varies). `contact` is
+        // the system's identifier of the contact the handle belongs to, where the role has
+        // one handle and one contact, so that the two are known to go together. The rows
+        // are made by triggers from the value of each interaction stored, so that every way
+        // in (the import, a span cut in pieces) keeps them, and go with it.
+        """
+        CREATE TABLE interactionHandle (
+            spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
+            eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
+            handle TEXT NOT NULL,
+            app TEXT,
+            contact TEXT,
+            name TEXT
+        );
+        CREATE INDEX interactionHandle_handle ON interactionHandle(handle, app);
+        CREATE INDEX interactionHandle_contact ON interactionHandle(contact) WHERE contact IS NOT NULL;
+        CREATE INDEX interactionHandle_spanID ON interactionHandle(spanID) WHERE spanID IS NOT NULL;
+        CREATE INDEX interactionHandle_eventID ON interactionHandle(eventID) WHERE eventID IS NOT NULL;
+        CREATE TRIGGER span_interactionHandle AFTER INSERT ON span WHEN NEW.kind = 'interaction' BEGIN
+            INSERT INTO interactionHandle (spanID, handle, app, contact, name)
+            \(interactionHandles(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        CREATE TRIGGER event_interactionHandle AFTER INSERT ON event WHEN NEW.kind = 'interaction' BEGIN
+            INSERT INTO interactionHandle (eventID, handle, app, contact, name)
+            \(interactionHandles(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        INSERT INTO interactionHandle (spanID, handle, app, contact, name)
+        \(interactionHandles(id: "row.id", value: "row.value", from: "span AS row,", where: "row.kind = 'interaction' AND"));
+        INSERT INTO interactionHandle (eventID, handle, app, contact, name)
+        \(interactionHandles(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
+        """,
     ]
+
+    /// The statement of schema version 33 that reads the people of one interaction, or of
+    /// every row of `from`, from the value: one row for each handle of a counterpart.
+    private static func interactionHandles(id: String, value: String, from rows: String, where condition: String = "") -> String {
+        // The role of the contacts that go with a role of handles.
+        let people = "CASE json_extract(handle.value, '$.role') WHEN 'senderHandle' THEN 'sender' WHEN 'recipientHandles' THEN 'recipients' ELSE 'contacts' END"
+        func count(_ role: String) -> String {
+            "(SELECT COUNT(*) FROM json_each(\(value), '$.entities') AS other WHERE json_extract(other.value, '$.role') = \(role))"
+        }
+        return """
+            SELECT \(id), json_extract(handle.value, '$.identifier'),
+                CASE WHEN json_extract(handle.value, '$.handleType') IN ('phone', 'email') THEN NULL ELSE lower(json_extract(\(value), '$.bundleID')) END,
+                CASE WHEN \(count("json_extract(handle.value, '$.role')")) = 1 AND \(count(people)) = 1 THEN (
+                    SELECT json_extract(person.value, '$.identifier') FROM json_each(\(value), '$.entities') AS person
+                    WHERE json_extract(person.value, '$.role') = \(people) AND json_extract(person.value, '$.identifier') LIKE '%:ABPerson'
+                ) END,
+                json_extract(handle.value, '$.name')
+            FROM \(rows) json_each(\(value), '$.entities') AS handle
+            WHERE \(condition) json_extract(handle.value, '$.type') = 'PersonHandle' AND json_extract(handle.value, '$.identifier') IS NOT NULL
+                AND (json_extract(handle.value, '$.role') IN ('senderHandle', 'contactHandles')
+                    OR (json_extract(handle.value, '$.role') = 'recipientHandles' AND json_extract(\(value), '$.direction') = 'sent'))
+            """
+    }
 
     /// The schema versions whose entry makes a table again that other tables refer to.
     /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
@@ -1795,6 +1855,159 @@ actor Library {
         ) { ($0.text(0), $0.isNull(1) ? nil : $0.data(1)) }
     }
 
+    // MARK: People
+
+    /// The people the user had interactions with, the most recent first.
+    ///
+    /// A person is a handle the system gave for them, or several handles joined where the
+    /// system gave one contact for each, as one contact's phone number and address. Two
+    /// handles are never joined by their names: one name can be two people, and the system's
+    /// contacts are what says that two handles are one person's. The joins are the connected
+    /// parts of the graph of handles and contacts, found by union–find (Tarjan, 1975).
+    func people() throws -> [Person] {
+        let uses = try database.query(
+            """
+            SELECT used.handle, used.app, used.contact, used.name, MAX(COALESCE(span.startDate, event.date))
+            FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+            GROUP BY used.handle, used.app, used.contact, used.name
+            """
+        ) { row in
+            (handle: PersonHandle(identifier: row.text(0), app: row.optionalText(1)), contact: row.optionalText(2),
+             name: row.optionalText(3), date: row.date(4))
+        }
+        var places: [PersonHandle: Int] = [:]
+        var handles: [PersonHandle] = []
+        for use in uses where places[use.handle] == nil {
+            places[use.handle] = handles.count
+            handles.append(use.handle)
+        }
+        var parents = Array(handles.indices)
+        func root(_ place: Int) -> Int {
+            var place = place
+            while parents[place] != place {
+                parents[place] = parents[parents[place]]
+                place = parents[place]
+            }
+            return place
+        }
+        var contacts: [String: Int] = [:]
+        for use in uses {
+            guard let contact = use.contact, let place = places[use.handle] else { continue }
+            if let other = contacts[contact] { parents[root(place)] = root(other) } else { contacts[contact] = place }
+        }
+        var groups: [Int: (handles: Set<PersonHandle>, name: (String, Date)?, last: Date)] = [:]
+        for use in uses {
+            guard let place = places[use.handle] else { continue }
+            var group = groups[root(place)] ?? ([], nil, .distantPast)
+            group.handles.insert(use.handle)
+            group.last = max(group.last, use.date)
+            if let name = use.name, group.name.map({ use.date > $0.1 }) ?? true { group.name = (name, use.date) }
+            groups[root(place)] = group
+        }
+        return groups.values.map { Person(handles: $0.handles.sorted(), name: $0.name?.0, lastDate: $0.last) }
+            .sorted { $0.lastDate != $1.lastDate ? $0.lastDate > $1.lastDate : $0.handles[0] < $1.handles[0] }
+    }
+
+    /// The interactions with any of the handles, the newest first: those in the period when
+    /// one is given, of the apps when some are given, by bundle identifier in any case.
+    /// An interaction is of no site, so none is found when sites are asked for.
+    func interactions(with handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil) throws -> [InteractionRecord] {
+        guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
+        let asked = try JSONSerialization.data(withJSONObject: handles.sorted().map { [$0.identifier, $0.app.map { $0 as Any } ?? NSNull()] })
+        let apps = Set(windows.bundleIDs.map { $0.lowercased() })
+        let found = { (table: String) in
+            """
+            SELECT DISTINCT used.\(table)ID FROM json_each(?1) AS asked
+            JOIN interactionHandle AS used ON used.handle = json_extract(asked.value, '$[0]') AND used.app IS json_extract(asked.value, '$[1]')
+            WHERE used.\(table)ID IS NOT NULL
+            """
+        }
+        let interactions = try database.query(
+            """
+            SELECT 0, span.id, span.deviceID, span.startDate, span.endDate, span.value FROM span WHERE span.id IN (\(found("span")))
+                AND span.startDate BETWEEN ?2 AND ?3
+            UNION ALL
+            SELECT 1, event.id, event.deviceID, event.date, NULL, event.value FROM event WHERE event.id IN (\(found("event")))
+                AND event.date BETWEEN ?2 AND ?3
+            ORDER BY 4 DESC, 1, 2 DESC
+            """,
+            [String(decoding: asked, as: UTF8.self), period?.start ?? .distantPast, period?.end ?? .distantFuture]
+        ) { row -> InteractionRecord? in
+            guard let value = try? JSONDecoder().decode(InteractionValue.self, from: Data(row.text(5).utf8)) else { return nil }
+            return InteractionRecord(
+                row: row.integer(0) == 0 ? .span(row.integer(1)) : .event(row.integer(1)), deviceID: row.integer(2),
+                date: row.date(3), endDate: row.isNull(4) ? nil : row.date(4), value: value
+            )
+        }
+        return interactions.compactMap { $0 }.filter { apps.isEmpty || $0.value.bundleID.map { apps.contains($0.lowercased()) } == true }
+    }
+
+    /// The stretches about some interactions, in order and apart: what the user saw and heard
+    /// while they took place. A call whose length the system gave holds the whole call. Any
+    /// other interaction, a message, holds the stretch in which a window of its app was in
+    /// front on this Mac at its moment: the conversation the message is in, while it was open.
+    /// An interaction at a moment no window of its app was in front, such as one on another
+    /// device, has no stretch.
+    func stretches(of interactions: [InteractionRecord]) throws -> [DateInterval] {
+        var stretches = interactions.compactMap { interaction in
+            interaction.endDate.map { DateInterval(start: interaction.date, end: max($0, interaction.date)) }
+        }
+        let moments = interactions.filter { $0.endDate == nil }.compactMap { interaction in
+            interaction.value.bundleID.map { [interaction.date.timeIntervalSince1970, $0.lowercased()] as [Any] }
+        }
+        if !moments.isEmpty {
+            let asked = try JSONSerialization.data(withJSONObject: moments)
+            // Windows in front follow one another, so the latest begun at a moment is the one in front then.
+            stretches += try database.query(
+                """
+                SELECT window.startDate, COALESCE(window.endDate, ?2) FROM json_each(?1) AS asked
+                JOIN span AS window ON window.id = (
+                    SELECT id FROM span WHERE \(Self.isFrontWindow) AND startDate <= json_extract(asked.value, '$[0]')
+                    ORDER BY startDate DESC LIMIT 1
+                )
+                WHERE COALESCE(window.endDate, ?2) >= json_extract(asked.value, '$[0]')
+                    AND lower(json_extract(window.value, '$.bundleID')) = json_extract(asked.value, '$[1]')
+                """,
+                [String(decoding: asked, as: UTF8.self), Date()]
+            ) { DateInterval(start: $0.date(0), end: max($0.date(1), $0.date(0))) }
+        }
+        return Self.merged(stretches)
+    }
+
+    /// Stretches in order, those that touch or overlap made one.
+    nonisolated static func merged(_ stretches: [DateInterval]) -> [DateInterval] {
+        var merged: [DateInterval] = []
+        for stretch in stretches.sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, stretch.start <= last.end {
+                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, stretch.end))
+            } else {
+                merged.append(stretch)
+            }
+        }
+        return merged
+    }
+
+    /// The frame the timeline shows at each of the moments that this Mac recorded, by
+    /// moment: at a moment in a gap of the timeline (`TimelineLayout`) nothing was recorded,
+    /// and the moment has none. The timeline's own rule decides, over the front windows and
+    /// the stretches without recording around the moments.
+    func recordedFrames(at dates: [Date]) throws -> [Date: FrameReference] {
+        guard let first = dates.min(), let last = dates.max() else { return [:] }
+        let reach = TimelineLayout.gapThreshold
+        let now = min(Date(), last.addingTimeInterval(reach))
+        let start = first.addingTimeInterval(-reach)
+        let layout = TimelineLayout(
+            windows: try frontWindows(from: start, to: now),
+            unrecorded: try spans(from: start, to: now, kinds: ActivityController.unrecordedKinds).filter(ActivityController.isUnrecorded),
+            now: now
+        )
+        var frames: [Date: FrameReference] = [:]
+        for date in Set(dates) where date >= layout.start && date <= now && layout.gap(containing: layout.offset(for: date)) == nil {
+            frames[date] = try frame(at: date)
+        }
+        return frames
+    }
+
     /// The saved looks of recorded apps, by bundle identifier.
     func applicationAppearances() throws -> [String: ApplicationAppearance] {
         let rows = try database.query("SELECT bundleID, icon, red, green, blue FROM application") {
@@ -1859,6 +2072,12 @@ actor Library {
     /// Each order gives as many as `orderLength`. With apps or a period, what falls inside
     /// them is worked out first (`scope(of:withPictures:)`), each order ranks only that, and
     /// each result is the last moment inside them.
+    ///
+    /// With people, the results are about them. Without words, they are the interactions with
+    /// them, the newest first. With words, what is searched is kept to the stretches about
+    /// those interactions (`stretches(of:)`), and the interactions that the words name (the
+    /// kind, the people and the group) are one more order in the merge, the newest first. An interaction is shown with the frame of its moment when this Mac recorded it
+    /// (`recordedFrames(at:)`).
     /// - Parameter related: Gives the entries closest in meaning to the query, best first and
     ///   as many as asked for, among the entries of the scope when there is one, as the
     ///   semantic index finds them. It runs while the scope is worked out and the words are
@@ -1875,34 +2094,44 @@ actor Library {
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
+        let interactions = try self.interactions(with: query.handles, windows: query.windows, period: query.period)
+        // The stretches the moments found must fall in: the period, and those about the people.
+        let periods: [DateInterval]? = query.handles.isEmpty
+            ? query.period.map { [$0] }
+            : try stretches(of: interactions).compactMap { stretch in query.period.map { stretch.intersection(with: $0) } ?? stretch }
         var moments: [SearchMoment]
+        var votes: [Double] = []
         var uncertain: [SearchMoment] = []
+        var named: [InteractionRecord] = []
         if query.isStarredOnly {
-            moments = try await starredMoments(holding: terms, windows: query.windows, period: query.period, limit: limit)
+            moments = try await starredMoments(holding: terms, windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
+        } else if terms.isEmpty, !query.handles.isEmpty {
+            moments = []
+            named = interactions
         } else if terms.isEmpty {
-            moments = try latestFrameOfEachWindow(windows: query.windows, period: query.period, limit: limit)
+            moments = try latestFrameOfEachWindow(windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else {
             // The queries' vectors are made while the scope is worked out; the orders wait for it.
             // The closures are `@concurrent`, so that they start off the library's actor, which
             // is busy with the scope.
-            let working = Task { try self.scope(of: query, withPictures: pictures != nil) }
+            let working = Task { try self.scope(of: query, periods: periods, withPictures: pictures != nil) }
             let inside: Scope = { try await working.value }
             async let byMeaning = related?(Self.orderLength, inside) ?? []
             async let byPicture = pictures?(Self.orderLength, inside) ?? []
             let scope = try await working.value
             let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, in: self)
             let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
-            let votes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
+            let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
-            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, period: query.period)
+            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
             let found = readings.compactMap { reading in
                 shownMoments[reading.readingID].map {
                     (
                         moment: SearchMoment(frame: $0.frame, date: $0.date, entryID: reading.entryID, passageID: entryPassages[reading.entryID]),
-                        votes: votes[reading.entryID] ?? 0
+                        votes: entryVotes[reading.entryID] ?? 0
                     )
                 }
             }
@@ -1915,21 +2144,33 @@ actor Library {
                 }
             }
             let isSure = { (moment: SearchMoment) in (moment.picture?.probability ?? 0) >= Self.surePictureProbability }
-            moments = Self.fusing(text: found, pictures: shown.filter(isSure))
+            let fused = Self.fusing(text: found, pictures: shown.filter(isSure))
+            moments = fused.map(\.moment)
+            votes = fused.map(\.votes)
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
+            named = Self.interactions(interactions, naming: terms).prefix(Self.orderLength).map { $0 }
         }
         // Lines are marked in the frame shown, wherever the words were found, and only
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
         let marked = terms.isEmpty ? [:] : try await recognizedText(ofFrames: moments.map(\.frame.id), holdingEvery: terms)
         var seen = Set<Int64>()
-        let candidates = moments.filter { seen.insert($0.frame.id).inserted }.map { moment in
+        var candidates: [SearchResult] = []
+        var candidateVotes: [Double] = []
+        for (place, moment) in moments.enumerated() where seen.insert(moment.frame.id).inserted {
             let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
-            return SearchResult(
+            candidates.append(SearchResult(
                 frame: moment.frame, date: moment.date,
                 matches: WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box },
                 picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
-            )
+            ))
+            if place < votes.count { candidateVotes.append(votes[place]) }
+        }
+        if !named.isEmpty {
+            let shown = Array(named.prefix(limit))
+            let frames = try recordedFrames(at: shown.map(\.date))
+            let results = shown.map { SearchResult(interaction: $0, frame: frames[$0.date]) }
+            candidates = candidates.isEmpty ? results : Self.merging(candidates, votes: candidateVotes, with: results)
         }
         // The same thing often stays on screen across many frames. Starred moments are all
         // kept, each chosen on purpose, except that stars showing the same frame make one result.
@@ -1941,10 +2182,35 @@ actor Library {
         return results
     }
 
+    /// The interactions whose words hold every word of a query, in the order given: the
+    /// words of what the interaction is (`InteractionValue.title`: the kind and the people)
+    /// and the name of its group, each word of the query begun as a search begins it.
+    nonisolated static func interactions(_ interactions: [InteractionRecord], naming terms: [String]) -> [InteractionRecord] {
+        let texts = interactions.map { [$0.value.title, $0.value.groupName].compactMap(\.self).joined(separator: " ") }
+        var holding = Set(texts.indices)
+        for term in terms where !holding.isEmpty {
+            holding.formIntersection(WordIndex.lines(holdingAnyOf: [term], among: texts))
+        }
+        return interactions.indices.filter(holding.contains).map { interactions[$0] }
+    }
+
+    /// The results of the other orders and the interactions in one order, by reciprocal rank
+    /// fusion as the other orders are merged (`order(of:)`): each interaction votes by its
+    /// position among the interactions. Among equal votes the other results come first, as
+    /// the earlier order.
+    /// - Parameter votes: The votes of each of `results`, in their order.
+    nonisolated static func merging(_ results: [SearchResult], votes: [Double], with interactions: [SearchResult]) -> [SearchResult] {
+        let ranked = zip(results, votes).map { ($0, $1) } + interactions.enumerated().map { ($1, vote(at: $0)) }
+        // The sort is stable, so equal votes keep the order of arrival.
+        return ranked.enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+            .map(\.element.0)
+    }
+
     /// Results with one for each thing to find: a result that looks like one of the last
     /// `lookAlikeLookback` kept is put among that one's `others` instead of beside it, in
     /// the order the results come. Two pictures are two things to find, however alike the
-    /// windows around them, so a result that a picture led to is always kept.
+    /// windows around them, so a result that a picture led to is always kept, and so is an
+    /// interaction, which is a thing to find of its own.
     /// - Parameter limit: How many results are kept; what comes after is left out.
     nonisolated static func collapsing(_ candidates: [SearchResult], limit: Int = .max) -> [SearchResult] {
         var results: [SearchResult] = []
@@ -1952,8 +2218,10 @@ actor Library {
             var candidate = candidate
             let others = candidate.others
             candidate.others = []
-            let lead = candidate.isFoundByPicture ? nil : results.indices.suffix(lookAlikeLookback).last { place in
-                results[place].showsSameWindow(shortlyBeside: candidate.frame) || results[place].hasMatchOfSameSize(as: candidate)
+            let lead = candidate.isFoundByPicture || candidate.interaction != nil ? nil : candidate.frame.flatMap { frame in
+                results.indices.suffix(lookAlikeLookback).last { place in
+                    results[place].showsSameWindow(shortlyBeside: frame) || results[place].hasMatchOfSameSize(as: candidate)
+                }
             }
             if let lead {
                 results[lead].others += [candidate] + others
@@ -2002,7 +2270,8 @@ actor Library {
     /// - Parameters:
     ///   - text: The moments found by text, best first, each with the votes of its entry.
     ///   - pictures: The moments of the pictures, best first. A moment may come more than once.
-    nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [SearchMoment] {
+    /// - Returns: The moments, best first, each with its votes.
+    nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [(moment: SearchMoment, votes: Double)] {
         var moments: [SearchMoment] = []
         var votes: [Double] = []
         var places: [Int64: Int] = [:]
@@ -2027,7 +2296,7 @@ actor Library {
             }
         }
         // Equal votes keep the order of arrival: text before pictures.
-        return moments.indices.sorted { votes[$0] != votes[$1] ? votes[$0] > votes[$1] : $0 < $1 }.map { moments[$0] }
+        return moments.indices.sorted { votes[$0] != votes[$1] ? votes[$0] > votes[$1] : $0 < $1 }.map { (moments[$0], votes[$0]) }
     }
 
     /// Those of `others` whose frames are not among `moments` and differ from each other.
@@ -2084,21 +2353,22 @@ actor Library {
         ) { ($0.integer(0), $0.integer(1)) })
     }
 
-    /// What a search with apps, sites or a period is kept to: the readings, entries and, when
-    /// asked for, pictures that fall inside them. `nil` when the query has none of them, so that
-    /// nothing is worked out for a search of the whole library.
+    /// What a search with apps, sites or stretches of time is kept to: the readings, entries
+    /// and, when asked for, pictures that fall inside them. `nil` when the query has none of
+    /// them, so that nothing is worked out for a search of the whole library.
     ///
-    /// The readings are those of the frames of the windows asked for in the period, and those
-    /// that spans held in it: with windows asked for, those windows' descriptions and text,
+    /// The readings are those of the frames of the windows asked for in the stretches, and those
+    /// that spans held in them: with windows asked for, those windows' descriptions and text,
     /// found through the indexes of spans by app; with none, any span's. The entries are those
     /// the readings show (the entry of each passage they hold, and the entry that a
     /// description is by itself), and the pictures those the frames show, each read the
-    /// cheaper way (`values(of:in:whereKeyIsIn:)`). A period alone that holds every frame and
+    /// cheaper way (`values(of:in:whereKeyIsIn:)`). One stretch alone that holds every frame and
     /// the start of every span leaves nothing out, and is no scope.
-    func scope(of query: SearchQuery, withPictures: Bool) throws -> SearchScope? {
+    /// - Parameter periods: The stretches of time, in order and apart; `nil` for all time.
+    func scope(of query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) throws -> SearchScope? {
         let windows = query.windows
-        guard !windows.isEmpty || query.period != nil else { return nil }
-        if windows.isEmpty, let period = query.period {
+        guard !windows.isEmpty || periods != nil else { return nil }
+        if windows.isEmpty, let periods, periods.count == 1, let period = periods.first {
             let reach = try database.query(
                 """
                 SELECT MIN((SELECT MIN(date) FROM frame), (SELECT MIN(startDate) FROM span)),
@@ -2107,23 +2377,23 @@ actor Library {
             ) { row in row.isNull(0) || row.isNull(1) ? nil : (first: row.date(0), last: row.date(1)) }
             if let reach = reach.first ?? nil, period.start <= reach.first, period.end >= reach.last { return nil }
         }
-        // ?1 and ?2 are the period, ?3 the present (the end of a span still open), the windows' values after.
-        let period: [(any SQLiteBindable)?] = [query.period?.start ?? .distantPast, query.period?.end ?? .distantFuture]
-        let window = windows.sql(span: "window", firstParameter: 4)
-        let held = windows.sql(span: "held", firstParameter: 4)
-        let bindings = period + [Date()] + window.bindings
+        // ?1 is the stretches, ?2 the present (the end of a span still open), the windows' values after.
+        let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
+        let window = windows.sql(span: "window", firstParameter: 3)
+        let held = windows.sql(span: "held", firstParameter: 3)
+        let bindings = during + [Date()] + window.bindings
         var frames = IdentifierSet()
         var readings = IdentifierSet()
         _ = try database.query(
             windows.isEmpty
-                ? "SELECT id, readingID FROM frame WHERE date BETWEEN ?1 AND ?2"
+                ? "SELECT frame.id, frame.readingID FROM json_each(?1) AS during JOIN frame ON \(Self.isInside("frame.date", "during"))"
                 : """
-                SELECT frame.id, frame.readingID FROM span AS window JOIN frame ON frame.windowSpanID = window.id
-                WHERE window.kind = 'window' AND \(window.sql)
-                    AND window.startDate <= ?2 AND COALESCE(window.endDate, ?3) >= ?1 AND frame.date BETWEEN ?1 AND ?2
+                SELECT frame.id, frame.readingID FROM json_each(?1) AS during JOIN span AS window JOIN frame ON frame.windowSpanID = window.id
+                WHERE window.kind = 'window' AND \(window.sql) AND \(Self.overlaps("window.startDate", "COALESCE(window.endDate, ?2)", "during"))
+                    AND \(Self.isInside("frame.date", "during"))
                 """,
-            // The frames of any window need only the period.
-            windows.isEmpty ? period : bindings
+            // The frames of any window need only the stretches.
+            windows.isEmpty ? during : bindings
         ) { row in
             frames.insert(row.integer(0))
             if let reading = row.optionalInteger(1) { readings.insert(reading) }
@@ -2131,17 +2401,17 @@ actor Library {
         _ = try database.query(
             windows.isEmpty
                 ? """
-                SELECT json_extract(value, '$.reading') FROM span
-                WHERE startDate <= ?2 AND COALESCE(endDate, ?3) >= ?1 AND json_extract(value, '$.reading') IS NOT NULL
+                SELECT json_extract(span.value, '$.reading') FROM json_each(?1) AS during JOIN span
+                WHERE \(Self.overlaps("span.startDate", "COALESCE(span.endDate, ?2)", "during")) AND json_extract(span.value, '$.reading') IS NOT NULL
                 """
                 : ["window", WindowContentSource.kind].map { kind in
                     """
-                    SELECT json_extract(held.value, '$.reading') FROM span AS held
+                    SELECT json_extract(held.value, '$.reading') FROM json_each(?1) AS during JOIN span AS held
                     WHERE held.kind = '\(kind)' AND \(held.sql)
-                        AND held.startDate <= ?2 AND COALESCE(held.endDate, ?3) >= ?1 AND json_extract(held.value, '$.reading') IS NOT NULL
+                        AND \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?2)", "during")) AND json_extract(held.value, '$.reading') IS NOT NULL
                     """
                 }.joined(separator: " UNION ALL "),
-            bindings
+            windows.isEmpty ? during + [Date()] : bindings
         ) { readings.insert($0.integer(0)) }
         var entries = try values(of: "entryID", in: "readingPassage", whereKeyIsIn: readings, key: "readingID")
         // The descriptions by themselves are few beside the passages: one for each document.
@@ -2149,7 +2419,7 @@ actor Library {
             if readings.contains(row.integer(1)) { entries.insert(row.integer(0)) }
         }
         return SearchScope(
-            windows: windows, period: query.period, readings: readings, entries: entries,
+            windows: windows, periods: periods, readings: readings, entries: entries,
             pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil
         )
     }
@@ -2229,14 +2499,13 @@ actor Library {
 
     /// The moment each reading stands for: the last frame of the windows asked for that
     /// showed it, or the last moment such a window held it or was described by it, within the
-    /// period when one is asked for. A reading with no such moment that can be viewed is left out.
-    private func moments(of readingIDs: [Int64], windows: WindowCondition, period: DateInterval? = nil) throws -> [Int64: Candidate] {
+    /// stretches when some are asked for. A reading with no such moment that can be viewed is left out.
+    private func moments(of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]? = nil) throws -> [Int64: Candidate] {
         guard !readingIDs.isEmpty else { return [:] }
         let identifiers = Self.jsonArray(readingIDs)
         let now = Date()
-        let start = period?.start ?? .distantPast
-        let end = period?.end ?? .distantFuture
-        let shownWindow = windows.sql(span: "shownWindow", firstParameter: 4)
+        let during = Self.jsonPeriods(periods)
+        let shownWindow = windows.sql(span: "shownWindow", firstParameter: 3)
         var moments: [Int64: Candidate] = [:]
         let frames = try database.query(
             """
@@ -2244,54 +2513,63 @@ actor Library {
             JOIN frame ON frame.id = (
                 SELECT MAX(shown.id) FROM frame AS shown
                 \(windows.isEmpty ? "" : "JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID")
-                WHERE shown.readingID = found.value AND shown.date BETWEEN ?2 AND ?3 AND \(shownWindow.sql)
+                WHERE shown.readingID = found.value AND \(Self.isInsideAny("shown.date", parameter: "?2")) AND \(shownWindow.sql)
             )
             \(Self.frameJoins)
             """,
-            [identifiers, start, end] + shownWindow.bindings
+            [identifiers, during] + shownWindow.bindings
         ) { (Self.frameReference($0), $0.integer(Self.frameColumnCount)) }
         for (frame, readingID) in frames { moments[readingID] = (frame, frame.date) }
-        // Of the spans that name a reading, the latest of a window in front stands for it.
-        let held = windows.sql(span: "held", firstParameter: 5)
+        // Of the spans that name a reading, the latest of a window in front stands for it, at
+        // its last moment inside the stretches.
+        let held = windows.sql(span: "held", firstParameter: 4)
         let spans = try database.query(
             """
-            SELECT found.value, span.id, MIN(COALESCE(span.endDate, ?4), ?3) FROM json_each(?1) AS found
+            SELECT found.value, span.id, (
+                SELECT MAX(MIN(COALESCE(span.endDate, ?3), json_extract(during.value, '$[1]'))) FROM json_each(?2) AS during
+                WHERE \(Self.overlaps("span.startDate", "COALESCE(span.endDate, ?3)", "during"))
+            )
+            FROM json_each(?1) AS found
             JOIN span ON span.id = (
                 SELECT held.id FROM span AS held WHERE json_extract(held.value, '$.reading') = found.value
-                    AND held.startDate <= ?3 AND COALESCE(held.endDate, ?4) >= ?2 AND \(held.sql)
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(?2) AS during WHERE \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?3)", "during"))
+                    )
+                    AND \(held.sql)
                 ORDER BY COALESCE(json_extract(held.value, '$.isFront'), 0) DESC, held.id DESC LIMIT 1
             )
             """,
-            [identifiers, start, end, now] + held.bindings
+            [identifiers, during, now] + held.bindings
         ) { ($0.integer(0), $0.integer(1), $0.date(2)) }
+        let inside = { (date: Date) in periods?.contains { $0.contains(date) } ?? true }
         for (readingID, spanID, endDate) in spans where moments[readingID] == nil {
             // A window in front has frames of its own; any other was on screen at its end.
             let ownFrame = try database.query(
                 """
                 SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-                WHERE frame.windowSpanID = ? AND frame.date BETWEEN ? AND ? ORDER BY frame.id DESC LIMIT 1
+                WHERE frame.windowSpanID = ?1 AND \(Self.isInsideAny("frame.date", parameter: "?2")) ORDER BY frame.id DESC LIMIT 1
                 """,
-                [spanID, start, end], map: Self.frameReference
+                [spanID, during], map: Self.frameReference
             ).first
-            guard let frame = try ownFrame ?? frame(at: endDate), frame.date >= start else { continue }
+            guard let frame = try ownFrame ?? frame(at: endDate), inside(frame.date) else { continue }
             moments[readingID] = (frame, frame.date)
         }
         return moments
     }
 
     /// The latest frame of each stretch a window asked for (any window, when none is asked
-    /// for) was in front, within the period when one is given, newest first.
-    private func latestFrameOfEachWindow(windows: WindowCondition, period: DateInterval?, limit: Int) throws -> [Candidate] {
-        let latest = windows.sql(span: "latest", firstParameter: 4)
+    /// for) was in front, within the stretches when some are given, newest first.
+    private func latestFrameOfEachWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int) throws -> [Candidate] {
+        let latest = windows.sql(span: "latest", firstParameter: 3)
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM span AS latest
-            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id AND date BETWEEN ?1 AND ?2)
+            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id AND \(Self.isInsideAny("date", parameter: "?1")))
             \(Self.frameJoins)
-            WHERE latest.kind = 'window' AND latest.startDate <= ?2 AND COALESCE(latest.endDate, ?2) >= ?1 AND \(latest.sql)
-            ORDER BY frame.date DESC LIMIT ?3
+            WHERE latest.kind = 'window' AND \(latest.sql)
+            ORDER BY frame.date DESC LIMIT ?2
             """,
-            [period?.start ?? .distantPast, period?.end ?? .distantFuture, limit] + latest.bindings
+            [Self.jsonPeriods(periods), limit] + latest.bindings
         ) {
             let frame = Self.frameReference($0)
             return (frame, frame.date)
@@ -2302,10 +2580,10 @@ actor Library {
     /// only those whose text holds every word: the text is what was recognized in that
     /// frame, what the window in front held at that time, and that window's description.
     private func starredMoments(
-        holding terms: [String], windows: WindowCondition, period: DateInterval?, limit: Int
+        holding terms: [String], windows: WindowCondition, periods: [DateInterval]?, limit: Int
     ) async throws -> [Candidate] {
-        let window = windows.sql(span: "window", firstParameter: 3)
-        let during: [(any SQLiteBindable)?] = [period?.start ?? .distantPast, period?.end ?? .distantFuture]
+        let window = windows.sql(span: "window", firstParameter: 2)
+        let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
         let stars = try database.query(
             """
             SELECT \(Self.frameColumns), star.date, frame.readingID, json_extract(window.value, '$.reading'), (
@@ -2321,7 +2599,7 @@ actor Library {
                 ORDER BY shown.date DESC LIMIT 1
             )
             \(Self.frameJoins)
-            WHERE star.date BETWEEN ?1 AND ?2 AND \(window.sql)
+            WHERE \(Self.isInsideAny("star.date", parameter: "?1")) AND \(window.sql)
             ORDER BY star.date DESC
             """,
             during + window.bindings
@@ -2355,6 +2633,30 @@ actor Library {
     /// Identifiers as one JSON array, so that a statement is the same whatever their number.
     private static func jsonArray(_ identifiers: [Int64]) -> String {
         "[" + identifiers.map(String.init).joined(separator: ",") + "]"
+    }
+
+    /// Stretches of time as one JSON array of their starts and ends, as dates are stored, so
+    /// that a statement is the same whatever their number; one stretch of all time for `nil`.
+    nonisolated static func jsonPeriods(_ periods: [DateInterval]?) -> String {
+        let periods = periods ?? [DateInterval(start: .distantPast, end: .distantFuture)]
+        return "[" + periods.map { "[\($0.start.timeIntervalSince1970),\($0.end.timeIntervalSince1970)]" }.joined(separator: ",") + "]"
+    }
+
+    /// The SQL that holds when `column` falls in the stretch `period`, a row of `json_each`
+    /// over `jsonPeriods(_:)`. Joined to a table of dates, it reads each stretch by the index.
+    private static func isInside(_ column: String, _ period: String) -> String {
+        "\(column) BETWEEN json_extract(\(period).value, '$[0]') AND json_extract(\(period).value, '$[1]')"
+    }
+
+    /// The SQL that holds when the stretch from `start` to `end` meets the stretch `period`.
+    private static func overlaps(_ start: String, _ end: String, _ period: String) -> String {
+        "\(start) <= json_extract(\(period).value, '$[1]') AND \(end) >= json_extract(\(period).value, '$[0]')"
+    }
+
+    /// The SQL that holds when `column` falls in one of the stretches bound at `parameter`
+    /// (`jsonPeriods(_:)`).
+    private static func isInsideAny(_ column: String, parameter: String) -> String {
+        "EXISTS (SELECT 1 FROM json_each(\(parameter)) AS during WHERE \(isInside(column, "during")))"
     }
 
     /// The constant of reciprocal rank fusion: how quickly an order's vote falls with position
@@ -2625,19 +2927,20 @@ actor Library {
 
     /// The frames in sealed chunks that show each picture, the latest first, `limit` at most
     /// for each: of the windows asked for (any window, when none is asked for), within the
-    /// period when one is given.
+    /// stretches when some are given.
     func appearances(
-        ofPictures pictureIDs: [Int64], windows: WindowCondition = WindowCondition(), period: DateInterval? = nil, limit: Int
+        ofPictures pictureIDs: [Int64], windows: WindowCondition = WindowCondition(), periods: [DateInterval]? = nil, limit: Int
     ) throws -> [Int64: [PictureAppearance]] {
         var appearances: [Int64: [PictureAppearance]] = [:]
-        let window = windows.sql(span: "window", firstParameter: 5)
+        let window = windows.sql(span: "window", firstParameter: 4)
         for pictureID in pictureIDs {
             appearances[pictureID] = try database.query(
                 """
                 SELECT \(Self.frameColumns), shown.box FROM framePicture AS shown JOIN frame ON frame.id = shown.frameID \(Self.frameJoins)
-                WHERE shown.pictureID = ?1 AND frame.date BETWEEN ?2 AND ?3 AND \(window.sql) ORDER BY shown.frameID DESC LIMIT ?4
+                WHERE shown.pictureID = ?1 AND \(Self.isInsideAny("frame.date", parameter: "?2")) AND \(window.sql)
+                ORDER BY shown.frameID DESC LIMIT ?3
                 """,
-                [pictureID, period?.start ?? .distantPast, period?.end ?? .distantFuture, limit] + window.bindings
+                [pictureID, Self.jsonPeriods(periods), limit] + window.bindings
             ) { PictureAppearance(frame: Self.frameReference($0), box: FramePicture.unpacked($0.data(Self.frameColumnCount))) }
         }
         return appearances

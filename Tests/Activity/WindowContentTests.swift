@@ -129,14 +129,14 @@ import Testing
         let named = try #require(try JSONDecoder().decode(WindowValue.self, from: Data(stored.value.utf8)).reading)
         #expect(try await library.reading(id: named)?.passages.map(\.part) == [.title, .address])
         // The last frame of the window stands for it.
-        #expect(try await library.search(SearchQuery(text: "example.org")).map(\.frame.id) == [2])
-        #expect(try await library.search(SearchQuery(text: "zeppelin history")).map(\.frame.id) == [2])
-        #expect(try await library.search(SearchQuery(text: "airships")).map(\.frame.id) == [2])
-        #expect(try await library.search(SearchQuery(text: "mooring plan")).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "example.org")).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "zeppelin history")).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "airships")).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "mooring plan")).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "example.org", bundleIDs: ["com.example.other"])).isEmpty)
         // A star in the window's time is found by the address as well.
         try await library.addStar(at: date(25))
-        #expect(try await library.search(SearchQuery(text: "zeppelin", isStarredOnly: true)).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "zeppelin", isStarredOnly: true)).map(\.frame?.id) == [2])
         #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).isEmpty)
     }
 
@@ -163,17 +163,17 @@ import Testing
         try await library.addStar(at: date(1205))
 
         let both = try await library.search(SearchQuery(text: "zeppelin"))
-        try #require(Set(both.map(\.frame.id)) == [1, 3])
+        try #require(Set(both.map(\.frame?.id)) == [1, 3])
         // Lines are marked where the frame shows the word: in frame 1, not in frame 3.
-        #expect(both.first { $0.frame.id == 1 }?.matches.count == 1)
-        #expect(both.first { $0.frame.id == 3 }?.matches.isEmpty == true)
+        #expect(both.first { $0.frame?.id == 1 }?.matches.count == 1)
+        #expect(both.first { $0.frame?.id == 3 }?.matches.isEmpty == true)
         // Words that were never on screen are found too, also when they stood far apart.
-        #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame.id) == [3])
-        #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame?.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame?.id) == [3])
         // A starred moment is found by what its window held, and only by that.
-        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "mooring", isStarredOnly: true)).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "landed", isStarredOnly: true)).isEmpty)
-        #expect(try await library.search(SearchQuery(text: "zeppelin", bundleIDs: ["com.example.browser"])).map(\.frame.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "zeppelin", bundleIDs: ["com.example.browser"])).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "submarine")).isEmpty)
     }
 }

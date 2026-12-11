@@ -75,7 +75,7 @@ extension MomentDescription {
             default: "\(value.semanticType) Focus on"
             }
         case SpanRecord.interactionKind:
-            return decode(InteractionValue.self, span.value).map(interactionText)
+            return decode(InteractionValue.self, span.value).map(\.summary)
         default:
             return nil
         }
@@ -84,33 +84,8 @@ extension MomentDescription {
     private static func text(ofEvent event: EventRecord) -> String? {
         switch event.kind {
         case EventRecord.notificationKind: decode(NotificationValue.self, event.value).map { "Notification from \($0.bundleID)" }
-        case SpanRecord.interactionKind: decode(InteractionValue.self, event.value).map(interactionText)
+        case SpanRecord.interactionKind: decode(InteractionValue.self, event.value).map(\.summary)
         default: nil
-        }
-    }
-
-    /// Who and what, never more: the store holds no text of a message.
-    private static func interactionText(_ value: InteractionValue) -> String {
-        func people(_ roles: [String], handles: [String]) -> String? {
-            var names = value.entities.filter { roles.contains($0.role) }.compactMap { $0.name ?? $0.identifier }
-            if names.isEmpty { names = value.entities.filter { handles.contains($0.role) }.compactMap(\.identifier) }
-            return names.isEmpty ? nil : names.formatted(.list(type: .and))
-        }
-        let app = value.bundleID.map { " in \($0)" } ?? ""
-        switch value.type {
-        case "INSendMessageIntent":
-            if value.direction == "received", let sender = people(["sender"], handles: ["senderHandle"]) { return "Message from \(sender)\(app)" }
-            if value.direction == "sent", let recipients = people(["recipients"], handles: ["recipientHandles"]) { return "Message to \(recipients)\(app)" }
-            return "Message\(app)"
-        case "INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent":
-            let who = people(["contacts", "recipients"], handles: ["contactHandles", "recipientHandles"])
-            let word = value.direction == "received" ? "Call from" : value.direction == "sent" ? "Call to" : "Call with"
-            return who.map { "\(word) \($0)\(app)" } ?? "Call\(app)"
-        case "INPlayMediaIntent":
-            let title = value.entities.first { $0.role == "items" }?.title
-            return title.map { "Asked to play “\($0)”\(app)" } ?? "Asked to play\(app)"
-        default:
-            return "\(value.type)\(app)"
         }
     }
 

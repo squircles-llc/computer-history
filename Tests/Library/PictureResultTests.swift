@@ -22,13 +22,13 @@ struct PictureResultTests {
         // lower as one more reading of the first passage.
         let text = [(moment(1), 0.03), (moment(2), 0.03), (moment(3), 0.02), (moment(4), 0.025)]
             .map { (moment: $0.0, votes: $0.1) }
-        #expect(Library.fusing(text: text, pictures: []).map(\.frame.id) == [1, 2, 3, 4])
+        #expect(Library.fusing(text: text, pictures: []).map(\.moment.frame.id) == [1, 2, 3, 4])
     }
 
     @Test func aPictureVotesLikeAnOrderOfPassages() {
         let both = Library.vote(at: 0) + Library.vote(at: 0)
         let text = [(moment: moment(1), votes: both), (moment: moment(2), votes: Library.vote(at: 1)), (moment: moment(3), votes: Library.vote(at: 5))]
-        let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), moment(3, picture: true), moment(11, picture: true)])
+        let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), moment(3, picture: true), moment(11, picture: true)]).map(\.moment)
         // What two orders of text found stays first; the best picture stands above text
         // that one order found lower down; the moment that text and a picture both
         // found rises.
@@ -43,7 +43,7 @@ struct PictureResultTests {
         var whole = moment(10, picture: true)
         whole.picture = FoundPicture(box: other, probability: 1)
         let text = [(moment: moment(1), votes: Library.vote(at: 0) + Library.vote(at: 0)), (moment: moment(2), votes: Library.vote(at: 0))]
-        let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), whole, whole, moment(11, picture: true)])
+        let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), whole, whole, moment(11, picture: true)]).map(\.moment)
         // Three votes would lift the screen above what both orders of text found. With
         // one it stands where its best picture does, and the next moment takes the
         // second place among the pictures, not the fourth.
@@ -52,7 +52,7 @@ struct PictureResultTests {
         // Places among the pictures count moments: the second moment has the second
         // vote, which is more than text at the third place of one order has.
         let pictures = [moment(2, picture: true), moment(2, picture: true), moment(2, picture: true), moment(3, picture: true)]
-        let placed = Library.fusing(text: [(moment: moment(1), votes: Library.vote(at: 2))], pictures: pictures)
+        let placed = Library.fusing(text: [(moment: moment(1), votes: Library.vote(at: 2))], pictures: pictures).map(\.moment)
         #expect(placed.map(\.frame.id) == [2, 3, 1])
     }
 
@@ -97,18 +97,18 @@ struct PictureResultTests {
             try await match(3, frame: 4, probability: 0.2), try await match(4, frame: 1, probability: 0.1),
         ]
         let query = SearchQuery(text: "harbor")
-        #expect(Set(try await library.search(query).map(\.frame.id)) == [1, 2])
+        #expect(Set(try await library.search(query).map(\.frame?.id)) == [1, 2])
         let results = try await library.search(query, pictures: { _, _ in matches })
         // The screen that words and a sure picture both found is first; the sure picture
         // without the word is among the results; the uncertain picture comes last, and the
         // uncertain one of a screen already found is not repeated.
-        #expect(results.map(\.frame.id).first == 2)
-        #expect(Set(results.prefix(3).map(\.frame.id)) == [1, 2, 3])
-        #expect(results.map(\.frame.id).last == 4)
+        #expect(results.map(\.frame?.id).first == 2)
+        #expect(Set(results.prefix(3).map(\.frame?.id)) == [1, 2, 3])
+        #expect(results.map(\.frame?.id).last == 4)
         #expect(results.count == 4)
-        #expect(results.first { $0.frame.id == 3 }?.pictureBox == box)
-        #expect(results.first { $0.frame.id == 2 }?.matches.isEmpty == false)
-        #expect(results.first { $0.frame.id == 1 }?.pictureBox == nil)
+        #expect(results.first { $0.frame?.id == 3 }?.pictureBox == box)
+        #expect(results.first { $0.frame?.id == 2 }?.matches.isEmpty == false)
+        #expect(results.first { $0.frame?.id == 1 }?.pictureBox == nil)
 
         // With apps chosen, the picture search is asked for the pictures inside them, and
         // the words for the passages inside them.
@@ -117,7 +117,7 @@ struct PictureResultTests {
             return matches.filter { scope?.windows.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
         }
         let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: inside)
-        #expect(filtered.map(\.frame.id) == [3, 4])
+        #expect(filtered.map(\.frame?.id) == [3, 4])
         // The place a picture was last seen in an app is found however many later frames of
         // other apps show it.
         let hash = Data(repeating: 7, count: 32)
@@ -132,15 +132,15 @@ struct PictureResultTests {
         #expect(try await library.appearances(ofPictures: [pictureID], windows: WindowCondition(bundleIDs: ["a", "b"]), limit: 1)[pictureID]?.map(\.frame.id) == [2])
         #expect(try await library.appearances(ofPictures: [pictureID], windows: WindowCondition(bundleIDs: ["z"]), limit: 1)[pictureID]?.isEmpty == true)
         let beforeTheLast = DateInterval(start: start, end: start.addingTimeInterval(2.5 * 3600))
-        #expect(try await library.appearances(ofPictures: [pictureID], period: beforeTheLast, limit: 1)[pictureID]?.map(\.frame.id) == [3])
+        #expect(try await library.appearances(ofPictures: [pictureID], periods: [beforeTheLast], limit: 1)[pictureID]?.map(\.frame.id) == [3])
         // The scope holds the pictures that the frames inside it show.
-        let inApp = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), withPictures: true)
+        let inApp = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), periods: nil, withPictures: true)
         #expect(inApp?.pictures?.contains(pictureID) == true)
-        let elsewhere = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["z"]), withPictures: true)
+        let elsewhere = try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["z"]), periods: nil, withPictures: true)
         #expect(elsewhere?.pictures?.contains(pictureID) == false)
         let later = DateInterval(start: start.addingTimeInterval(4 * 3600), end: start.addingTimeInterval(5 * 3600))
-        #expect(try await library.scope(of: SearchQuery(text: "harbor", period: later), withPictures: true)?.pictures?.isEmpty == true)
+        #expect(try await library.scope(of: SearchQuery(text: "harbor"), periods: [later], withPictures: true)?.pictures?.isEmpty == true)
         // Pictures do not join a search among the starred moments or by app alone.
-        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _, _ in matches }).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(bundleIDs: ["a"]), pictures: { _, _ in matches }).map(\.frame?.id) == [1])
     }
 }

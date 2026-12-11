@@ -144,9 +144,13 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var isStarredOnly = false
     /// The stretch of time the moments found must fall in; `nil` for all time.
     var period: DateInterval?
+    /// The people the results must be about, by their handles; empty for anyone. Any one of
+    /// them will do. A result is an interaction with one of them, or a moment found by the
+    /// words in a stretch about one of them (`Library.stretches(of:)`).
+    var handles: Set<PersonHandle> = []
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isStarredOnly && period == nil
+        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isStarredOnly && period == nil && handles.isEmpty
     }
 
     /// The windows the moments found must be of.
@@ -160,19 +164,19 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     }
 }
 
-/// What a search with apps, sites or a period is kept to, worked out once for the search
-/// (`Library.scope(of:withPictures:)`), so that every order ranks only what falls inside it.
+/// What a search with apps, sites, a period or people is kept to, worked out once for the
+/// search (`Library.scope(of:withPictures:)`), so that every order ranks only what falls inside it.
 nonisolated struct SearchScope: Sendable {
     /// The windows; empty for every window.
     let windows: WindowCondition
-    /// The stretch of time; `nil` for all time.
-    let period: DateInterval?
-    /// The readings of the frames of those windows in the period, and those that spans held
-    /// in it: those windows' descriptions and text, or, with no windows asked for, any span's.
+    /// The stretches of time, in order and apart; `nil` for all time.
+    let periods: [DateInterval]?
+    /// The readings of the frames of those windows in the stretches, and those that spans held
+    /// in them: those windows' descriptions and text, or, with no windows asked for, any span's.
     let readings: IdentifierSet
     /// The entries that those readings show.
     let entries: IdentifierSet
-    /// The pictures that frames of those windows showed in the period; `nil` when not asked for.
+    /// The pictures that frames of those windows showed in the stretches; `nil` when not asked for.
     let pictures: IdentifierSet?
 }
 
@@ -243,9 +247,20 @@ nonisolated struct SiteRecord: Sendable, Equatable {
 }
 
 nonisolated struct SearchResult: Sendable, Identifiable {
-    let frame: FrameReference
-    /// The moment the result stands for: the star's time for a starred moment, otherwise
-    /// the frame's.
+    /// What a result is: a moment of a frame, or an interaction.
+    enum ID: Sendable, Hashable {
+        case frame(Int64)
+        case interaction(InteractionRecord.Row)
+    }
+
+    let id: ID
+    /// The frame the result shows. An interaction has one when this Mac recorded its moment
+    /// (`Library.recordedFrames(at:)`), and none otherwise.
+    let frame: FrameReference?
+    /// The interaction the result is, for a result that is one.
+    let interaction: InteractionRecord?
+    /// The moment the result stands for: the star's time for a starred moment, the
+    /// interaction's start for an interaction, otherwise the frame's.
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
     /// There are some only when the frame's text holds every word of the query.
@@ -268,7 +283,28 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// of the same visit, best first. Search shows one result for them all.
     var others: [SearchResult] = []
 
-    var id: Int64 { frame.id }
+    init(
+        frame: FrameReference, date: Date, matches: [CGRect], picture: FoundPicture? = nil, isFoundByPicture: Bool = false,
+        entryID: Int64? = nil, passageID: Int64? = nil
+    ) {
+        id = .frame(frame.id)
+        self.frame = frame
+        interaction = nil
+        self.date = date
+        self.matches = matches
+        self.picture = picture
+        self.isFoundByPicture = isFoundByPicture
+        self.entryID = entryID
+        self.passageID = passageID
+    }
+
+    init(interaction: InteractionRecord, frame: FrameReference?) {
+        id = .interaction(interaction.row)
+        self.frame = frame
+        self.interaction = interaction
+        date = interaction.date
+        matches = []
+    }
 
     /// Whether a model judged the moment shown to answer the query, each at its own decision
     /// point: the reranking model its text (`RerankedOrder.decisionProbability`), or the
@@ -292,7 +328,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
 
     /// Whether the frame shows the same window as this result within five minutes of it.
     func showsSameWindow(shortlyBeside other: FrameReference) -> Bool {
-        frame.bundleID == other.bundleID && frame.windowTitle == other.windowTitle
+        guard interaction == nil, let frame else { return false }
+        return frame.bundleID == other.bundleID && frame.windowTitle == other.windowTitle
             && abs(frame.date.timeIntervalSince(other.date)) <= 300
     }
 }

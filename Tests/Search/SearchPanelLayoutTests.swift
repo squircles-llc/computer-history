@@ -701,9 +701,9 @@ import Testing
         let results = try await library.search(SearchQuery(text: query), pictures: { try await PictureSearch(library: library, encoder: encoder).matches(for: query, in: $1, limit: $0) })
         // The screens with the word and the picture the model is sure of come first; the
         // other pictures follow, the likeliest first.
-        #expect(Set(results.prefix(3).map(\.frame.id)) == [1, 2, 3])
-        #expect(results.suffix(3).map(\.frame.id) == [4, 5, 6])
-        #expect(results.filter { $0.pictureBox != nil }.map(\.frame.id).sorted() == [3, 4, 5, 6])
+        #expect(Set(results.prefix(3).map(\.frame?.id)) == [1, 2, 3])
+        #expect(results.suffix(3).map(\.frame?.id) == [4, 5, 6])
+        #expect(results.filter { $0.pictureBox != nil }.compactMap(\.frame?.id).sorted() == [3, 4, 5, 6])
 
         if let preview = ProcessInfo.processInfo.environment["PREVIEW_DIRECTORY"] {
             for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

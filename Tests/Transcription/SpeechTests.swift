@@ -57,7 +57,7 @@ import os
         #expect(try await library.transcribedEnds(ofSound: sound.id) == [.microphone: 60 * rate, .system: 60 * rate])
         let spans = try await library.spans(from: start, to: start.addingTimeInterval(100), kinds: [SpanRecord.speechKind])
         #expect(spans.map(\.identifier) == ["microphone", "system", "microphone"])
-        #expect(try await library.search(SearchQuery(text: "budget thursday")).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "budget thursday")).map(\.frame?.id) == [1])
 
         // Transcribing a window again replaces what was said in it on its track, and nothing
         // else; the old text is gone from search.
@@ -66,13 +66,13 @@ import os
             track: .microphone, seconds: 0..<30
         ))
         #expect(try await library.search(SearchQuery(text: "thursday")).isEmpty)
-        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
-        #expect(try await library.search(SearchQuery(text: "slides")).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame?.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "slides")).map(\.frame?.id) == [1])
 
         // Speech from other models than the library's is not stored.
         let other = Provenance(identifier: "other", digest: testSpeechProvenance.digest, processingVersion: 1)
         #expect(try await !store([], track: .microphone, seconds: 0..<30, provenance: other))
-        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame?.id) == [1])
 
         // Once complete and transcribed to its end, it waits no more.
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(70), byteCount: 1000)
@@ -84,7 +84,7 @@ import os
         try await library.prepareSpeech(for: other)
         #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
         #expect(try await library.transcribedEnds(ofSound: sound.id).isEmpty)
-        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lunch")).map(\.frame?.id) == [1])
     }
 
     @Test(.timeLimit(.minutes(1))) func theMomentSaysWhetherItsSoundWasTranscribed() async throws {

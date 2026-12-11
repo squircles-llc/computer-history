@@ -167,16 +167,16 @@ struct AgentAccessTests {
         try await record(3, in: library, minutes: 120, app: "c", title: "Three", text: "unrelated")
 
         let all = try await library.search(SearchQuery(text: "budget"))
-        #expect(Set(all.map(\.id)) == [1, 2])
+        #expect(Set(all.map(\.frame?.id)) == [1, 2])
         let early = DateInterval(start: start.addingTimeInterval(-60), end: start.addingTimeInterval(30 * 60))
         let found = try await library.search(SearchQuery(text: "budget", period: early))
-        #expect(found.map(\.id) == [1])
+        #expect(found.map(\.frame?.id) == [1])
         // The passage that led to a result is named.
         let passageID = try #require(found.first?.passageID)
         #expect(try await library.passages(identifiers: [passageID]).first?.text == "budget for the spring")
         // A period alone gives the windows in front within it.
         let late = DateInterval(start: start.addingTimeInterval(50 * 60), end: start.addingTimeInterval(130 * 60))
-        #expect(try await library.search(SearchQuery(period: late)).map(\.id) == [3, 2])
+        #expect(try await library.search(SearchQuery(period: late)).map(\.frame?.id) == [3, 2])
     }
 
     @Test(.timeLimit(.minutes(1))) func appsAndAPeriodAreSearchedWhateverTheRestOfTheLibraryHolds() async throws {
@@ -188,18 +188,18 @@ struct AgentAccessTests {
         }
         #expect(try await library.search(SearchQuery(text: "harbor")).count == 100)
         let early = DateInterval(start: start, end: start.addingTimeInterval(105 * 60))
-        #expect(try await library.search(SearchQuery(text: "harbor", period: early)).map(\.id) == Array((1...10).reversed()))
-        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"])).map(\.id) == Array((1...5).reversed()))
-        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"], period: early)).map(\.id) == Array((1...5).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", period: early)).map(\.frame?.id) == Array((1...10).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"])).map(\.frame?.id) == Array((1...5).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", bundleIDs: ["a"], period: early)).map(\.frame?.id) == Array((1...5).reversed()))
         // A period that holds most of the library is read by passing over whole tables, not by
         // looking up each row, and finds the same.
         let most = DateInterval(start: start, end: start.addingTimeInterval(1495 * 60))
-        #expect(try await library.search(SearchQuery(text: "harbor", period: most)).map(\.id) == Array((50...149).reversed()))
+        #expect(try await library.search(SearchQuery(text: "harbor", period: most)).map(\.frame?.id) == Array((50...149).reversed()))
         // With neither apps nor a period, or with a period that holds everything, nothing is worked out.
-        #expect(try await library.scope(of: SearchQuery(text: "harbor"), withPictures: true) == nil)
+        #expect(try await library.scope(of: SearchQuery(text: "harbor"), periods: nil, withPictures: true) == nil)
         let all = DateInterval(start: start.addingTimeInterval(-60), end: start.addingTimeInterval(2000 * 60))
-        #expect(try await library.scope(of: SearchQuery(text: "harbor", period: all), withPictures: true) == nil)
-        let scope = try #require(try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), withPictures: false))
+        #expect(try await library.scope(of: SearchQuery(text: "harbor"), periods: [all], withPictures: true) == nil)
+        let scope = try #require(try await library.scope(of: SearchQuery(text: "harbor", bundleIDs: ["a"]), periods: nil, withPictures: false))
         #expect(scope.pictures == nil)
     }
 
@@ -209,11 +209,11 @@ struct AgentAccessTests {
         try await record(1, in: library, minutes: 0, app: "a", text: "lighthouse keeper")
         try await record(2, in: library, minutes: 60, app: "b", text: "lighthouse keeper")
         try await record(3, in: library, minutes: 120, app: "a", text: "lighthouse keeper")
-        #expect(try await library.search(SearchQuery(text: "lighthouse")).map(\.id) == [3])
-        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["b"])).map(\.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "lighthouse")).map(\.frame?.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["b"])).map(\.frame?.id) == [2])
         let first = DateInterval(start: start, end: start.addingTimeInterval(90 * 60))
-        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["a"], period: first)).map(\.id) == [1])
-        #expect(try await library.search(SearchQuery(text: "lighthouse", period: first)).map(\.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["a"], period: first)).map(\.frame?.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lighthouse", period: first)).map(\.frame?.id) == [2])
         #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["c"])).isEmpty)
     }
 
@@ -228,6 +228,28 @@ struct AgentAccessTests {
             #expect(found["results"]?.array?.compactMap { $0["url"]?.string } == ["https://www.example.org/a"])
         }
         let unknown = await tools.call("search", arguments: ["query": "budget", "sites": ["nowhere.test"]])
+        #expect(unknown["isError"] == true)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func agentsSearchAboutAPersonByHandle() async throws {
+        let (library, location) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "OTHER", model: "Test1,1")
+        let message = InteractionValue(
+            type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received",
+            entities: [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "ana@example.com", name: "Ana", handleType: "email")]
+        )
+        try await library.insert(EventRecord(
+            kind: SpanRecord.interactionKind, deviceID: device, date: start, identifier: "a", value: StateReading.encoded(message), source: "test"
+        ))
+        let tools = tools(library, location)
+        let found = try answer(await tools.call("search", arguments: ["people": ["ANA@example.com"]]))
+        let results = try #require(found["results"]?.array)
+        #expect(results.count == 1)
+        #expect(results.first?["interaction"]?["title"]?.string == "Message from Ana")
+        #expect(results.first?["interaction"]?["people"]?.array?.first?["handle"]?.string == "ana@example.com")
+        // Nothing was recorded at its moment on this Mac.
+        #expect(results.first?["moment"] == nil)
+        let unknown = await tools.call("search", arguments: ["people": ["nobody@example.com"]])
         #expect(unknown["isError"] == true)
     }
 

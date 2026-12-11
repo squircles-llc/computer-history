@@ -46,21 +46,21 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aSiteKeepsResultsToItsPages() async throws {
         let library = try await makeLibrary()
-        #expect(Set(try await library.search(SearchQuery(text: "budget")).map(\.frame.id)) == [1, 2, 3, 4])
-        #expect(Set(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org"])).map(\.frame.id)) == [1, 4])
+        #expect(Set(try await library.search(SearchQuery(text: "budget")).map(\.frame?.id)) == [1, 2, 3, 4])
+        #expect(Set(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org"])).map(\.frame?.id)) == [1, 4])
         // Several sites: any of them.
-        #expect(Set(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org", "news.example.net"])).map(\.frame.id)) == [1, 2, 4])
+        #expect(Set(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org", "news.example.net"])).map(\.frame?.id)) == [1, 2, 4])
         // Apps and sites both hold.
         #expect(try await library.search(SearchQuery(text: "budget", bundleIDs: ["com.example.notes"], hosts: ["www.example.org"])).isEmpty)
-        #expect(Set(try await library.search(SearchQuery(text: "budget", bundleIDs: ["com.example.browser"], hosts: ["news.example.net"])).map(\.frame.id)) == [2])
+        #expect(Set(try await library.search(SearchQuery(text: "budget", bundleIDs: ["com.example.browser"], hosts: ["news.example.net"])).map(\.frame?.id)) == [2])
         // With a period.
         let early = DateInterval(start: start, end: date(500))
-        #expect(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org"], period: early)).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "budget", hosts: ["www.example.org"], period: early)).map(\.frame?.id) == [1])
         // A site alone gives the latest frame of each stretch its pages were in front.
-        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"])).map(\.frame.id) == [4, 1])
+        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"])).map(\.frame?.id) == [4, 1])
         // A starred moment in a site's window.
         try await library.addStar(at: date(1015))
-        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isStarredOnly: true)).map(\.frame.id) == [2])
+        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isStarredOnly: true)).map(\.frame?.id) == [2])
         #expect(try await library.search(SearchQuery(hosts: ["www.example.org"], isStarredOnly: true)).isEmpty)
     }
 
