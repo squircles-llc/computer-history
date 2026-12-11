@@ -26,7 +26,8 @@ nonisolated protocol TextReader: Sendable {
 /// - It looks for text of any height (`minimumTextHeightFraction` of 0): Vision then reads
 ///   the picture at its full resolution. With the default, 1/32 of the picture's height,
 ///   it scales a frame down, and small text is misread or missed.
-/// - A frame wider or taller than Vision reads whole is read in tiles (`RecognitionTiles`).
+/// - A frame wider or taller than Vision reads well whole is read in tiles, all at once
+///   (`RecognitionTiles`).
 /// - No language correction: it pulls what was read towards words of a dictionary, and a
 ///   screen is full of names, paths, code and numbers that are in none.
 nonisolated struct TextRecognizer: TextReader {
@@ -106,22 +107,29 @@ nonisolated struct TextRecognizer: TextReader {
         return request
     }
 
-    /// The lines of a picture, read with `request`, a tile at a time where it is larger
-    /// than Vision reads whole.
+    /// The lines of a picture, read with `request`, in tiles where it is larger than Vision
+    /// reads well whole. The tiles are read at once, at the priority of the task that asks:
+    /// a request costs about as much processor time either way, and the frame is read in
+    /// about a quarter of the time, so the queue of frames keeps up with a busy hour.
     static func content(of pixelBuffer: CVReadOnlyPixelBuffer, with request: RecognizeTextRequest) async throws -> FrameContent {
         // Vision only reads the buffer, which nothing mutates once it has been captured.
         let buffer = pixelBuffer.withUnsafeBuffer { UnsafeBuffer(value: $0) }
         let tiles = RecognitionTiles(pixelWidth: CVPixelBufferGetWidth(buffer.value), pixelHeight: CVPixelBufferGetHeight(buffer.value))
-        var readings: [[RecognitionTiles.Reading]] = []
-        for tile in tiles.tiles {
-            var request = request
-            if tiles.tiles.count > 1 {
+        guard tiles.tiles.count > 1 else {
+            return FrameContent(lines: tiles.lines(from: [try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: tiles.tiles[0].rect) }]))
+        }
+        let readings = try await withThrowingTaskGroup(of: (Int, [RecognitionTiles.Reading]).self) { group in
+            for (index, tile) in tiles.tiles.enumerated() {
+                var request = request
                 // Vision's origin is the bottom-left corner.
                 request.regionOfInterest = NormalizedRect(
                     x: tile.rect.minX, y: 1 - tile.rect.maxY, width: tile.rect.width, height: tile.rect.height
                 )
+                group.addTask { (index, try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: tile.rect) }) }
             }
-            readings.append(try await request.perform(on: buffer.value).compactMap { reading(of: $0, in: tile.rect) })
+            var readings = [[RecognitionTiles.Reading]](repeating: [], count: tiles.tiles.count)
+            for try await (index, read) in group { readings[index] = read }
+            return readings
         }
         return FrameContent(lines: tiles.lines(from: readings))
     }

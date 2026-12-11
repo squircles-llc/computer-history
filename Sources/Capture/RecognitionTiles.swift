@@ -72,7 +72,7 @@ nonisolated struct RecognitionTiles: Equatable {
     /// into the next. The zones end 200 pixels from the edges of the tiles, so a character
     /// is kept from a tile that saw it with picture on both sides, also inside a word that
     /// is longer than the overlap.
-    struct Piece: Equatable {
+    struct Piece: Equatable, Sendable {
         let text: String
         /// Where it stands in the frame, as a unit rectangle with a top-left origin.
         let box: CGRect
@@ -81,7 +81,7 @@ nonisolated struct RecognitionTiles: Equatable {
     }
 
     /// A line as one tile read it.
-    struct Reading {
+    struct Reading: Sendable {
         let text: String
         /// Where it stands in the frame, as a unit rectangle with a top-left origin.
         let box: CGRect
