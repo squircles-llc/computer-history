@@ -63,8 +63,8 @@ struct SemanticSearchTests {
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"] != nil))
     func theModelPlacesTextNearQueriesAboutIt() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EMBEDDING_MODEL_DIRECTORY"]!)
-        let embedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .all)
-        let queryEmbedder = TextEmbedder(directory: directory, functionName: nil, computeUnits: .cpuOnly)
+        let embedder = TextEmbedder(directory: directory, inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .all)
+        let queryEmbedder = TextEmbedder(directory: directory, inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .cpuOnly)
         let passages = [
             (title: "Recipes", text: "Feed the sourdough starter twice a day and keep it warm"),
             (title: "zsh", text: "git rebase --interactive origin/main"),

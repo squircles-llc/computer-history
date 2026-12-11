@@ -75,8 +75,8 @@ actor SemanticIndex {
             let others = (try? FileManager.default.contentsOfDirectory(at: library.location.entryVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
-            entryEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .all)
-            queryEmbedder = TextEmbedder(directory: installed.directory, functionName: model.functionName, computeUnits: .cpuOnly)
+            entryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .all)
+            queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }
@@ -107,7 +107,7 @@ actor SemanticIndex {
     /// Loads the model for queries, so that the first query typed does not wait for it.
     func prepareForQueries() async {
         do {
-            try await queryEmbedder?.prepare()
+            try await queryEmbedder?.prepareForQueries()
         } catch {
             logger.error("Could not load the model for queries: \(error.localizedDescription)")
         }

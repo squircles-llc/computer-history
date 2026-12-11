@@ -7,8 +7,11 @@ nonisolated struct EmbeddingModel: Sendable {
     /// Names the model and its folder. Its vectors are kept under their provenance, which
     /// begins with the identifier.
     let identifier: String
-    /// The function to run, for a Core ML package that holds several.
-    let functionName: String?
+    /// The lengths of input, in tokens, that the model's file has a function for. The file
+    /// is one Core ML model with several functions that share its weights; each reads
+    /// inputs of one length, and a text is run by the shortest that holds it
+    /// (`TextEmbedder`).
+    let inputLengths: [Int]
     /// Where the model's files come from, when a source publishes them.
     let download: ModelPackage.Download?
 
@@ -36,7 +39,12 @@ nonisolated struct EmbeddingModel: Sendable {
 
     /// EmbeddingGemma 2's text encoder. No source publishes its files in the form the app
     /// takes, so it is used when its compiled model and tokenizer are in its folder.
-    static let standard = EmbeddingModel(identifier: "embeddinggemma-2-text", functionName: nil, download: nil)
+    static let standard = EmbeddingModel(identifier: "embeddinggemma-2-text", inputLengths: [64, 128, 256, 512], download: nil)
+
+    /// The name, in the model's file, of the function that reads inputs of `length` tokens.
+    static func functionName(forLength length: Int) -> String {
+        "length\(length)"
+    }
 
     /// The model as files on disk.
     var package: ModelPackage {

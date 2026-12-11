@@ -4,20 +4,21 @@ import OSLog
 
 /// Runs the embedding model: text in, a unit vector out.
 ///
-/// The model and its tokenizer take a few hundred megabytes while loaded, so they are
-/// loaded on first use, or ahead of it by `prepare()`, and released after a minute without
-/// any.
+/// The model's file holds one function for each length of input (`EmbeddingModel.inputLengths`),
+/// and the functions share the model's weights. A text is run by the function with the
+/// shortest input that holds it. The tokenizer and the functions take a few hundred megabytes
+/// while loaded, so each is loaded on first use, or ahead of it by `prepareForQueries()`, and
+/// all are released after a minute without any use.
 ///
 /// Each embedder runs one prediction at a time, on the compute units it was made with. Work
 /// that must not wait behind other work has an embedder of its own: a search's query does not
 /// queue behind the entries being indexed.
 actor TextEmbedder {
-    private struct Loaded {
+    /// One of the model's functions, loaded: it reads inputs of one length.
+    private struct Function {
         let model: MLModel
-        let tokenizer: TextTokenizer
-        let sequenceLength: Int
         let outputName: String
-        /// Inputs the model declares besides the tokens and their mask, fed with zeros.
+        /// Inputs the function declares besides the tokens and their mask, fed with zeros.
         let fillers: [String: MLMultiArray]
     }
 
@@ -33,54 +34,77 @@ actor TextEmbedder {
     private static let idleInterval: Duration = .seconds(60)
 
     private let directory: URL
-    private let functionName: String?
+    /// The lengths of input the model's file has a function for, the shortest first.
+    private let inputLengths: [Int]
     private let computeUnits: MLComputeUnits
-    private var loaded: Loaded?
+    private var tokenizer: TextTokenizer?
+    /// The functions in use, by the length of their input.
+    private var functions: [Int: Function] = [:]
     private var useCount = 0
     private let logger = Logger(subsystem: "Embedding", category: "TextEmbedder")
 
     /// - Parameters:
     ///   - directory: The folder of an installed model.
+    ///   - inputLengths: The lengths of input, in tokens, that the model's file has a function for.
     ///   - computeUnits: Where the model runs. The model gives the right vectors on every unit.
-    init(directory: URL, functionName: String?, computeUnits: MLComputeUnits) {
+    init(directory: URL, inputLengths: [Int], computeUnits: MLComputeUnits) {
+        precondition(!inputLengths.isEmpty)
         self.directory = directory
-        self.functionName = functionName
+        self.inputLengths = inputLengths.sorted()
         self.computeUnits = computeUnits
     }
 
-    /// Loads the model now, so that the next `embed` does not wait for it. Counts as a use.
-    func prepare() throws {
+    /// The most tokens of text the model reads at once: its longest input, less the two
+    /// tokens that mark the beginning and the end.
+    private var capacity: Int { inputLengths[inputLengths.count - 1] - 2 }
+
+    /// Loads the tokenizer and the function that a query runs now, so that the next query
+    /// does not wait for them. Counts as a use.
+    func prepareForQueries() throws {
         _ = try use()
+        _ = try function(forLength: inputLengths[0])
     }
 
     /// The vector of a query. A query longer than the model reads at once is read as far as
     /// it reads.
     func embed(query text: String) throws -> [Float] {
-        let loaded = try use()
-        return try vector(of: Array(loaded.tokenizer.encode(EmbeddingModel.queryPrefix + text).prefix(loaded.sequenceLength - 2)), in: loaded)
+        let tokenizer = try use()
+        return try vector(of: Array(tokenizer.encode(EmbeddingModel.queryPrefix + text).prefix(capacity)))
     }
 
-    /// The vectors of a text to be found, under its title: one when the model reads it at
-    /// once, and otherwise one for each window of the model's length, each window starting
-    /// half a window after the one before (the text split into overlapping windows and
-    /// scored by its best, as in Dai and Callan, "Deeper Text Understanding for IR with
-    /// Contextual Neural Language Modeling", SIGIR 2019). No part of the text goes unread.
-    /// Every window begins with the same prefix, which holds the title, and is as wide as
-    /// what the prefix leaves of the model's length.
+    /// The vectors of a text to be found, under its title: one for each row of
+    /// `rows(prefix:text:whole:capacity:)`.
     /// - Parameter title: The title of the document the text was read in; `nil` for none.
     func embed(passage text: String, title: String?) throws -> [[Float]] {
-        let loaded = try use()
-        let prefixText = EmbeddingModel.passagePrefix(title: title.map { Self.cut($0, toTokens: EmbeddingModel.titleTokenLimit, by: loaded.tokenizer) })
-        let whole = loaded.tokenizer.encode(prefixText + text)
-        if whole.count <= loaded.sequenceLength - 2 { return [try vector(of: whole, in: loaded)] }
-        let prefix = loaded.tokenizer.encode(prefixText)
-        let tokens = loaded.tokenizer.encode(text)
-        let width = loaded.sequenceLength - 2 - prefix.count
-        var vectors: [[Float]] = []
+        let tokenizer = try use()
+        let prefixText = EmbeddingModel.passagePrefix(title: title.map { Self.cut($0, toTokens: EmbeddingModel.titleTokenLimit, by: tokenizer) })
+        let rows = Self.rows(
+            prefix: tokenizer.encode(prefixText), text: tokenizer.encode(text), whole: tokenizer.encode(prefixText + text), capacity: capacity
+        )
+        return try rows.map { try vector(of: $0) }
+    }
+
+    /// The rows of tokens the model reads for a text under a prefix: one when the model
+    /// reads prefix and text at once, and otherwise one for each window of the text, each
+    /// window starting half a window after the one before (the text split into overlapping
+    /// windows and scored by its best, as in Dai and Callan, "Deeper Text Understanding for
+    /// IR with Contextual Neural Language Modeling", SIGIR 2019). No part of the text goes
+    /// unread. Every window begins with the prefix and is as wide as what the prefix leaves
+    /// of the capacity.
+    /// - Parameters:
+    ///   - prefix: The tokens of the prefix alone.
+    ///   - text: The tokens of the text alone.
+    ///   - whole: The tokens of prefix and text written as one string.
+    ///   - capacity: The most tokens a row may have; more than the prefix has.
+    static func rows(prefix: [Int32], text: [Int32], whole: [Int32], capacity: Int) -> [[Int32]] {
+        if whole.count <= capacity { return [whole] }
+        let width = capacity - prefix.count
+        precondition(width > 0)
+        var rows: [[Int32]] = []
         var start = 0
         while true {
-            vectors.append(try vector(of: prefix + tokens[start..<min(start + width, tokens.count)], in: loaded))
-            if start + width >= tokens.count { return vectors }
+            rows.append(prefix + text[start..<min(start + width, text.count)])
+            if start + width >= text.count { return rows }
             start += max(1, width / 2)
         }
     }
@@ -98,18 +122,24 @@ actor TextEmbedder {
         return String(text.prefix(fits))
     }
 
-    private func use() throws -> Loaded {
-        let loaded = try load()
+    /// The tokenizer, loaded when it is not. Counts as a use of the model.
+    private func use() throws -> TextTokenizer {
         useCount += 1
         scheduleRelease(after: useCount)
-        return loaded
+        if let tokenizer { return tokenizer }
+        let tokenizer = try TextTokenizer(contentsOf: EmbeddingModel.tokenizerURL(in: directory))
+        self.tokenizer = tokenizer
+        return tokenizer
     }
 
     /// The vector of tokens that fit the model, without the tokens that mark the sequence's
-    /// beginning and end.
-    private func vector(of content: [Int32], in loaded: Loaded) throws -> [Float] {
-        let length = loaded.sequenceLength
+    /// beginning and end. The tokens are run by the function with the shortest input that
+    /// holds them: the model's work grows with the length of its input, whatever part of
+    /// it the tokens fill.
+    private func vector(of content: [Int32]) throws -> [Float] {
         let tokens = [TextTokenizer.beginningToken] + content + [TextTokenizer.endToken]
+        guard let length = inputLengths.first(where: { $0 >= tokens.count }) else { throw CocoaError(.featureUnsupported) }
+        let function = try function(forLength: length)
         let shape = [1, NSNumber(value: length)]
         let identifiers = try MLMultiArray(shape: shape, dataType: .int32)
         let mask = try MLMultiArray(shape: shape, dataType: .int32)
@@ -120,11 +150,11 @@ actor TextEmbedder {
         mask.withUnsafeMutableBufferPointer(ofType: Int32.self) { buffer, _ in
             for index in 0..<length { buffer[index] = index < tokens.count ? 1 : 0 }
         }
-        var inputs: [String: MLMultiArray] = loaded.fillers
+        var inputs: [String: MLMultiArray] = function.fillers
         inputs["input_ids"] = identifiers
         inputs["attention_mask"] = mask
-        let output = try loaded.model.prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
-        guard let values = output.featureValue(for: loaded.outputName)?.multiArrayValue else {
+        let output = try function.model.prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
+        guard let values = output.featureValue(for: function.outputName)?.multiArrayValue else {
             throw CocoaError(.featureUnsupported)
         }
         // Copied out of the model's buffer at once: outputs are backed by system surfaces
@@ -135,18 +165,17 @@ actor TextEmbedder {
         return vector
     }
 
-    /// Loads the model and tokenizer. This holds the actor for as long as it takes (some
-    /// seconds the first time a model is used on this Mac), so that a second caller waits
-    /// for the same load instead of starting another.
-    private func load() throws -> Loaded {
-        if let loaded { return loaded }
+    /// The model's function for inputs of `length` tokens, loaded when it is not. This holds
+    /// the actor for as long as it takes (some seconds the first time a function is used on
+    /// this Mac), so that a second caller waits for the same load instead of starting another.
+    private func function(forLength length: Int) throws -> Function {
+        if let function = functions[length] { return function }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
-        if let functionName { configuration.functionName = functionName }
+        configuration.functionName = EmbeddingModel.functionName(forLength: length)
         let model = try MLModel(contentsOf: EmbeddingModel.compiledModelURL(in: directory), configuration: configuration)
-        let tokenizer = try TextTokenizer(contentsOf: EmbeddingModel.tokenizerURL(in: directory))
         let inputs = model.modelDescription.inputDescriptionsByName
-        guard let shape = inputs["input_ids"]?.multiArrayConstraint?.shape, let length = shape.last?.intValue, length > 2,
+        guard inputs["input_ids"]?.multiArrayConstraint?.shape.last?.intValue == length,
               let outputName = model.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
         else { throw CocoaError(.fileReadCorruptFile) }
         var fillers: [String: MLMultiArray] = [:]
@@ -156,17 +185,20 @@ actor TextEmbedder {
             memset(filler.dataPointer, 0, filler.count * constraint.dataType.byteCount)
             fillers[name] = filler
         }
-        let loaded = Loaded(model: model, tokenizer: tokenizer, sequenceLength: length, outputName: outputName, fillers: fillers)
-        self.loaded = loaded
-        logger.info("Loaded the embedding model")
-        return loaded
+        let function = Function(model: model, outputName: outputName, fillers: fillers)
+        functions[length] = function
+        logger.info("Loaded the embedding model for \(length) tokens")
+        return function
     }
 
     /// Releases the model unless it has been used again by the time the interval is over.
     private func scheduleRelease(after count: Int) {
         Task {
             try? await Task.sleep(for: Self.idleInterval)
-            if useCount == count { loaded = nil }
+            if useCount == count {
+                functions = [:]
+                tokenizer = nil
+            }
         }
     }
 }
