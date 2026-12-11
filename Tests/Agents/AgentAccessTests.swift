@@ -235,20 +235,32 @@ struct AgentAccessTests {
         let (library, location) = try await makeLibrary()
         let device = try await library.deviceID(identifier: "OTHER", model: "Test1,1")
         let message = InteractionValue(
-            type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received",
-            entities: [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "ana@example.com", name: "Ana", handleType: "email")]
+            type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received", groupIdentifier: "any;-;ana@example.com", isGroup: false,
+            entities: [
+                InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "ana@example.com", name: "Ana", handleType: "email"),
+                InteractionValue.Entity(role: "recipientHandles", type: "PersonHandle", identifier: "me@example.com", name: "Me", handleType: "email"),
+            ]
         )
+        // A note that names her, later.
+        try await record(1, in: library, minutes: 5, text: "call Ana about the lease")
         try await library.insert(EventRecord(
             kind: SpanRecord.interactionKind, deviceID: device, date: start, identifier: "a", value: StateReading.encoded(message), source: "test"
         ))
         let tools = tools(library, location)
         let found = try answer(await tools.call("search", arguments: ["people": ["ANA@example.com"]]))
         let results = try #require(found["results"]?.array)
-        #expect(results.count == 1)
+        #expect(results.count == 2)
         #expect(results.first?["interaction"]?["title"]?.string == "Message from Ana")
-        #expect(results.first?["interaction"]?["people"]?.array?.first?["handle"]?.string == "ana@example.com")
+        // The user's own handle is not among the people, here or in the list of people.
+        #expect(results.first?["interaction"]?["people"]?.array?.compactMap { $0["handle"]?.string } == ["ana@example.com"])
+        #expect(results.first?["interaction"]?["conversation"]?.string == "any;-;ana@example.com")
         // Nothing was recorded at its moment on this Mac.
         #expect(results.first?["moment"] == nil)
+        // What her name alone led to says so.
+        #expect(results.last?["nameMatch"] == ["name": "Ana", "in": "text", "nameIsShared": false])
+        #expect(results.last?["interaction"] == nil)
+        let people = try answer(await tools.call("people", arguments: [:]))
+        #expect(people["people"]?.array?.flatMap { $0["handles"]?.array ?? [] }.compactMap { $0["handle"]?.string } == ["ana@example.com"])
         let unknown = await tools.call("search", arguments: ["people": ["nobody@example.com"]])
         #expect(unknown["isError"] == true)
     }

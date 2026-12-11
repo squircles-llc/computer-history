@@ -46,7 +46,8 @@ final class SearchResultItem: NSCollectionViewItem {
         } else {
             iconView.image = result.frame.map { AppCatalog.shared.icon(for: $0.bundleID) }
         }
-        nameLabel.stringValue = result.interaction?.value.title ?? result.frame?.appName ?? ""
+        nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame?.appName ?? ""
+        view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? "More than one person has this name." : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         thumbnailTask?.cancel()
         guard let frame = result.frame else {
@@ -69,6 +70,16 @@ final class SearchResultItem: NSCollectionViewItem {
                   ),
                   !Task.isCancelled else { return }
             self?.thumbnailView.image = NSImage(cgImage: thumbnail, size: SearchThumbnail.pointSize)
+        }
+    }
+
+    /// What says that a result was found by a name and where the name stood, in the words
+    /// of Finder's search field ("Name matches:", "Content contains:"). It names the text
+    /// that matched and no person: two people can have one name.
+    static func text(of match: NameMatch) -> String {
+        switch match.place {
+        case .windowTitle: "Window title matches: \(match.name.name)"
+        case .text: "Text contains: \(match.name.name)"
         }
     }
 

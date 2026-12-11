@@ -144,10 +144,14 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var isLimitedToMarked = false
     /// The stretch of time the moments found must fall in; `nil` for all time.
     var period: DateInterval?
-    /// The people the results must be about, by their handles; empty for anyone. Any one of
-    /// them will do. A result is an interaction with one of them, or a moment found by the
-    /// words in a stretch about one of them (`Library.stretches(of:)`).
-    var handles: Set<PersonHandle> = []
+    /// The people the results must be about; empty for anyone. Any one of them will do. A
+    /// result is an interaction with one of them, a moment found by the words in a stretch
+    /// about one of them (`Library.stretches(ofInteractionsWith:windows:period:own:)`), or a moment found by one of their
+    /// names, which says so (`SearchResult.nameMatch`).
+    var people: [SearchPerson] = []
+
+    /// The handles of the people.
+    var handles: Set<PersonHandle> { people.reduce(into: []) { $0.formUnion($1.handles) } }
 
     var isEmpty: Bool {
         text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isLimitedToMarked && period == nil && handles.isEmpty
@@ -162,6 +166,46 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var terms: [String] {
         text.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }.map(String.init)
     }
+}
+
+/// A person a search is about: their handles, which are what the system's records know them
+/// by, and the name of their card of the user's contacts when one holds the handles.
+nonisolated struct SearchPerson: Sendable, Hashable {
+    var handles: Set<PersonHandle>
+    var name: String?
+}
+
+/// A name a person goes by (`Library.names(of:own:)`).
+nonisolated struct PersonName: Sendable, Hashable {
+    let name: String
+    /// Whether the system gave the name with a handle of someone else as well, so that the
+    /// name alone does not say which of them is meant.
+    let isShared: Bool
+}
+
+/// A stretch in which a window titled with a name of a person was in front
+/// (`Library.windows(titled:inApplicationsOf:)`).
+nonisolated struct TitledWindow: Sendable, Equatable {
+    /// The window's span.
+    let spanID: Int64
+    let stretch: DateInterval
+    /// The title, which is the name.
+    let name: String
+}
+
+/// Why a search about a person found a moment that no record of the system ties to them:
+/// the moment holds one of the person's names, as text. It is a match of a name, which two
+/// people can share, and never a statement of who the moment was with.
+nonisolated struct NameMatch: Sendable, Hashable {
+    enum Place: Sendable, Hashable {
+        /// The window in front was titled with the name, in an app the person has interactions in.
+        case windowTitle
+        /// The text seen or heard holds the words of the name.
+        case text
+    }
+
+    let place: Place
+    let name: PersonName
 }
 
 /// What a search with apps, sites, a period or people is kept to, worked out once for the
@@ -311,6 +355,9 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// The results that would look the same as this one and stand behind it: other moments
     /// of the same visit, best first. Search shows one result for them all.
     var others: [SearchResult] = []
+    /// The name that led a search about a person to the result, when no interaction and no
+    /// stretch about one did.
+    var nameMatch: NameMatch?
 
     init(
         frame: FrameReference, date: Date, matches: [CGRect], picture: FoundPicture? = nil, isFoundByPicture: Bool = false,

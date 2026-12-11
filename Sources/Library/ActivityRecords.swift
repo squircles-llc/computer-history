@@ -271,8 +271,8 @@ nonisolated extension InteractionValue {
         }
     }
 
-    /// The handles of the people the interaction was with, as the library keeps them
-    /// (`interactionHandle`): a phone number or address in any app, any other in its app.
+    /// The handles of the people the title names, as the library keeps handles
+    /// (`interactionParticipant`): a phone number or address in any app, any other in its app.
     var counterpartHandles: [PersonHandle] {
         let roles: [String] = switch (type, direction) {
         case ("INSendMessageIntent", "received"): ["senderHandle"]
@@ -280,12 +280,50 @@ nonisolated extension InteractionValue {
         case ("INStartCallIntent", _), ("INStartAudioCallIntent", _), ("INStartVideoCallIntent", _): ["contactHandles", "recipientHandles"]
         default: []
         }
-        return entities.compactMap { entity in
-            guard roles.contains(entity.role), entity.type == "PersonHandle", let identifier = entity.identifier else { return nil }
-            let isAnywhere = entity.handleType == "phone" || entity.handleType == "email"
-            return PersonHandle(identifier: identifier, app: isAnywhere ? nil : bundleID?.lowercased())
+        return entities.compactMap { roles.contains($0.role) ? Self.handle(of: $0, in: bundleID) : nil }
+    }
+
+    /// Every handle the interaction lists, as the library keeps them: the sender, the
+    /// recipients and the other side of a call. The recipients of a message received hold
+    /// the user's own handle.
+    var participantHandles: [PersonHandle] {
+        entities.compactMap { entity in
+            ["senderHandle", "recipientHandles", "contactHandles"].contains(entity.role) ? Self.handle(of: entity, in: bundleID) : nil
         }
     }
+
+    /// The names the record gives of the parties other than the user, and of its group: what
+    /// a window that shows this conversation may be titled with.
+    /// - Parameter own: The user's own handles (`Library.ownHandles()`).
+    func partyNames(apartFrom own: Set<PersonHandle>) -> Set<String> {
+        var names = Set<String>()
+        for entity in entities {
+            guard let name = entity.name else { continue }
+            switch (entity.type, entity.role) {
+            case ("MessageGroup", _), ("Person", "sender"), ("Person", "contacts"):
+                names.insert(name)
+            case ("Person", "recipients"):
+                // The people a message was sent to. Of a message received, only the handles
+                // tell the user from the others.
+                if direction != "received" { names.insert(name) }
+            case ("PersonHandle", "senderHandle"), ("PersonHandle", "recipientHandles"), ("PersonHandle", "contactHandles"):
+                if let handle = Self.handle(of: entity, in: bundleID), !own.contains(handle) { names.insert(name) }
+            default:
+                break
+            }
+        }
+        return names
+    }
+
+    private static func handle(of entity: Entity, in bundleID: String?) -> PersonHandle? {
+        guard entity.type == "PersonHandle", let identifier = entity.identifier else { return nil }
+        let isAnywhere = entity.handleType == "phone" || entity.handleType == "email"
+        return PersonHandle(identifier: identifier, app: isAnywhere ? nil : bundleID?.lowercased())
+    }
+
+    /// The conversation the interaction is in, as the system named it; `nil` when it gave
+    /// none, as for a message sent since the system stopped giving it.
+    var conversationIdentifier: String? { groupIdentifier.flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Who and what, never more: the store holds no text of a message.
     var title: String {

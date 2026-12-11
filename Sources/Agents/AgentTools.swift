@@ -80,8 +80,13 @@ nonisolated struct AgentTools: Sendable {
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
             Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
-            With people, the results are the messages and calls with any of them, from any of the user's devices, newest first; with words as well, they are \
-            what was on screen and what was said while those took place (during a call, or while a message's app was in front on this Mac) and the interactions the words name, best first. \
+            With people, the results are about any of them. The messages and calls that list one of their handles, from any of the user's devices, are the system's records: \
+            a message to a group they were in is among them, and each has its conversation when the system gave one (a message sent may have none). \
+            With words as well, the words are searched in what was on screen and what was said while those took place \
+            (during a call, or while the window of a message's conversation was in front on this Mac), and the interactions the words name are found. \
+            A result with nameMatch was found by a name of the person, not by a record of the system: \
+            the window in front was titled with the name (in: windowTitle), or the text holds the words of the name (in: text). \
+            nameIsShared says that the system gave the name with someone else's handle as well, so the name does not say which of them is meant. \
             An interaction has a moment and window only when this Mac recorded its moment. \
             While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
             Those judged so come first; there may be none.
@@ -175,7 +180,7 @@ nonisolated struct AgentTools: Sendable {
             "name": "people",
             "title": "People",
             "description": """
-            The people the user messaged or called, from any of the user's devices, most recent first. \
+            The people the user messaged or called or was in a group conversation with, from any of the user's devices, most recent first. The user's own handles are left out. \
             A person is one handle the system gave (a phone number, an address, or an app's own identifier of the person, with that app), \
             or, while the user lets Computer History read their contacts, every handle that one contact card holds, with the card's identifier and name. \
             Handles are never joined by name. Each handle has the name the system last gave with it, its app when it is the app's own, and its last interaction.
@@ -254,7 +259,7 @@ nonisolated struct AgentTools: Sendable {
             query.hosts = try await hosts(of: sites.compactMap(\.string))
         }
         if let people = arguments["people"]?.array, !people.isEmpty {
-            query.handles = try await handles(of: people.compactMap(\.string))
+            query.people = try await searchPeople(of: people.compactMap(\.string))
         }
         query.period = try Self.period(arguments)
         guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
@@ -280,6 +285,7 @@ nonisolated struct AgentTools: Sendable {
             }
             kept.append(result)
         }
+        let own = kept.contains { $0.interaction != nil } ? try await library.ownHandles() : []
         let hashes = try await library.passageHashes(identifiers: kept.compactMap(\.passageID))
         let texts = Dictionary(uniqueKeysWithValues: try await library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
         return ["results": .array(kept.map { result in
@@ -292,7 +298,13 @@ nonisolated struct AgentTools: Sendable {
                 item["url"] = JSONValue(frame.url)
             }
             if let interaction = result.interaction {
-                item["interaction"] = Self.description(of: interaction)
+                item["interaction"] = Self.description(of: interaction, own: own)
+            }
+            if let match = result.nameMatch {
+                item["nameMatch"] = [
+                    "name": .string(match.name.name), "in": match.place == .windowTitle ? "windowTitle" : "text",
+                    "nameIsShared": .bool(match.name.isShared),
+                ]
             }
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
                 item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
@@ -304,29 +316,35 @@ nonisolated struct AgentTools: Sendable {
     }
 
     /// What an interaction is, as search gives it: what it was, by whom and to whom, in which
-    /// app, and how long a call lasted when the system said.
-    private static func description(of interaction: InteractionRecord) -> JSONValue {
+    /// app and conversation, and how long a call lasted when the system said. The people
+    /// are every handle the record lists but the user's own.
+    /// - Parameter own: The user's own handles (`Library.ownHandles()`).
+    private static func description(of interaction: InteractionRecord, own: Set<PersonHandle>) -> JSONValue {
         let value = interaction.value
+        let others = zip(value.entities.filter { $0.type == "PersonHandle" }, value.participantHandles).filter { !own.contains($1) }
         var description: [String: JSONValue] = [
             "title": .string(value.title), "type": .string(value.type), "bundleID": JSONValue(value.bundleID), "direction": JSONValue(value.direction),
-            "people": .array(value.entities.filter { $0.type == "PersonHandle" }.map { entity in
+            "people": .array(others.map { entity, _ in
                 ["role": .string(entity.role), "handle": JSONValue(entity.identifier), "name": JSONValue(entity.name)]
             }),
         ]
+        if let conversation = value.conversationIdentifier { description["conversation"] = .string(conversation) }
         if let group = value.groupName { description["group"] = .string(group) }
         if let end = interaction.endDate { description["end"] = .string(format(end)) }
         return .object(description)
     }
 
-    /// The handles of people given by handle: every handle of each person who has one of them
-    /// (`PeopleDirectory`). A handle is compared as the system gave it, without case.
-    private func handles(of names: [String]) async throws -> Set<PersonHandle> {
+    /// The people given by handle: each person who has one of the handles, with every handle
+    /// of theirs (`PeopleDirectory`). A handle is compared as the system gave it, without case.
+    private func searchPeople(of names: [String]) async throws -> [SearchPerson] {
         let people = try await shownPeople()
-        var found = Set<PersonHandle>()
+        var found: [SearchPerson] = []
         for name in names {
             let matches = people.filter { $0.handles.contains { $0.handle.identifier.caseInsensitiveCompare(name) == .orderedSame } }
             guard !matches.isEmpty else { throw Refusal("No message or call with \(name) was recorded. The people tool lists those that were.") }
-            found.formUnion(matches.flatMap(\.personHandles))
+            for person in matches.map({ SearchPerson(handles: Set($0.personHandles), name: $0.card?.name) }) where !found.contains(person) {
+                found.append(person)
+            }
         }
         return found
     }

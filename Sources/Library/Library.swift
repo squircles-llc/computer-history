@@ -770,7 +770,128 @@ actor Library {
                         AND other.kind NOT IN ('audioInputInUse', 'audioOutputInUse', 'nowPlaying')
                 ) OR EXISTS (SELECT 1 FROM event WHERE json_extract(event.value, '$.bundleID') = app.bundleID AND event.kind != 'nowPlaying'));
         """,
+        // A conversation is a thing: the identifier the system gave of it, in its app, and
+        // whether the system calls it a group. A message belongs to one where the system
+        // gave the identifier with it (`interactionConversation`), and to none otherwise.
+        // Every handle an interaction lists is a participant of it, with its role (`sender`,
+        // `recipient` or `contact`) and the direction of the interaction, the recipients of
+        // a message received among them; this takes the place of `interactionHandle`, which
+        // left those out. The user's own handles are among the recipients, unmarked; they
+        // are worked out when asked (`ownHandles()`), by the index of the recipients of what
+        // was received. A handle that is not a phone number or an address is an app's own
+        // identifier and holds only in that app (`app`, its bundle identifier in lower case,
+        // as the case of the system's names varies). `contact` is the system's identifier
+        // of the contact the handle belongs to, where the role has one handle and one
+        // contact, so that the two are known to go together. The rows are made by triggers
+        // from the value of each interaction stored, so that every way in (the import, a
+        // span cut in pieces) keeps them, and go with it; a conversation goes with its last
+        // message.
+        """
+        DROP TRIGGER span_interactionHandle;
+        DROP TRIGGER event_interactionHandle;
+        DROP TABLE interactionHandle;
+        CREATE TABLE conversation (
+            id INTEGER PRIMARY KEY,
+            app TEXT NOT NULL,
+            identifier TEXT NOT NULL,
+            isGroup INTEGER,
+            UNIQUE (app, identifier)
+        );
+        CREATE TABLE interactionConversation (
+            spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
+            eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
+            conversationID INTEGER NOT NULL REFERENCES conversation(id)
+        );
+        CREATE INDEX interactionConversation_conversationID ON interactionConversation(conversationID);
+        CREATE INDEX interactionConversation_spanID ON interactionConversation(spanID) WHERE spanID IS NOT NULL;
+        CREATE INDEX interactionConversation_eventID ON interactionConversation(eventID) WHERE eventID IS NOT NULL;
+        CREATE TRIGGER interactionConversation_last AFTER DELETE ON interactionConversation
+        WHEN NOT EXISTS (SELECT 1 FROM interactionConversation WHERE conversationID = OLD.conversationID) BEGIN
+            DELETE FROM conversation WHERE id = OLD.conversationID;
+        END;
+        CREATE TABLE interactionParticipant (
+            spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
+            eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
+            handle TEXT NOT NULL,
+            app TEXT,
+            role TEXT NOT NULL,
+            direction TEXT,
+            contact TEXT,
+            name TEXT
+        );
+        CREATE INDEX interactionParticipant_handle ON interactionParticipant(handle, app);
+        CREATE INDEX interactionParticipant_spanID ON interactionParticipant(spanID) WHERE spanID IS NOT NULL;
+        CREATE INDEX interactionParticipant_eventID ON interactionParticipant(eventID) WHERE eventID IS NOT NULL;
+        CREATE INDEX interactionParticipant_received ON interactionParticipant(handle, app) WHERE role = 'recipient' AND direction = 'received';
+        CREATE INDEX interactionParticipant_name ON interactionParticipant(name) WHERE name IS NOT NULL;
+        CREATE TRIGGER span_interaction AFTER INSERT ON span WHEN NEW.kind = 'interaction' BEGIN
+            \(interactionConversations(column: "spanID", id: "NEW.id", value: "NEW.value", from: "", where: "1"));
+            INSERT INTO interactionParticipant (spanID, handle, app, role, direction, contact, name)
+            \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        CREATE TRIGGER event_interaction AFTER INSERT ON event WHEN NEW.kind = 'interaction' BEGIN
+            \(interactionConversations(column: "eventID", id: "NEW.id", value: "NEW.value", from: "", where: "1"));
+            INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
+            \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        \(interactionConversations(column: "spanID", id: "row.id", value: "row.value", from: "FROM span AS row", where: "row.kind = 'interaction'"));
+        \(interactionConversations(column: "eventID", id: "row.id", value: "row.value", from: "FROM event AS row", where: "row.kind = 'interaction'"));
+        INSERT INTO interactionParticipant (spanID, handle, app, role, direction, contact, name)
+        \(interactionParticipants(id: "row.id", value: "row.value", from: "span AS row,", where: "row.kind = 'interaction' AND"));
+        INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
+        \(interactionParticipants(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
+        """,
     ]
+
+    /// The statements of schema version 39 that keep the conversation of one message, or of
+    /// every message of `rows`: the conversation itself when it is not kept yet, with what the
+    /// first message stored says of it, and that the message belongs to it. A message has
+    /// one when the system gave its identifier.
+    private static func interactionConversations(column: String, id: String, value: String, from rows: String, where condition: String) -> String {
+        let app = "lower(json_extract(\(value), '$.bundleID'))"
+        let identifier = "json_extract(\(value), '$.groupIdentifier')"
+        let isOfConversation = """
+            \(condition) AND json_extract(\(value), '$.type') = 'INSendMessageIntent'
+                AND json_extract(\(value), '$.bundleID') IS NOT NULL AND COALESCE(\(identifier), '') != ''
+            """
+        let kept = "SELECT conversation.id FROM conversation WHERE conversation.app = \(app) AND conversation.identifier = \(identifier)"
+        // The statement does not lean on a conflict clause: inside a trigger, the clause of
+        // the statement that fired it would take its place.
+        let new = "SELECT \(app) AS app, \(identifier) AS identifier, json_extract(\(value), '$.isGroup') AS isGroup"
+        let unkept = "\(rows) WHERE \(isOfConversation) AND NOT EXISTS (\(kept))"
+        // Of many rows, each conversation once, as its first row has it: beside `MIN`, the
+        // other columns are those of the row that holds the least.
+        return """
+            INSERT INTO conversation (app, identifier, isGroup)
+            \(rows.isEmpty ? "\(new) \(unkept)" : "SELECT app, identifier, isGroup FROM (\(new), MIN(\(id)) \(unkept) GROUP BY 1, 2)");
+            INSERT INTO interactionConversation (\(column), conversationID)
+            SELECT \(id), (\(kept)) \(rows) WHERE \(isOfConversation)
+            """
+    }
+
+    /// The statement of schema version 39 that reads the participants of one interaction, or
+    /// of every row of `from`, from the value: one row for each handle it lists.
+    private static func interactionParticipants(id: String, value: String, from rows: String, where condition: String = "") -> String {
+        // The role of the contacts that go with a role of handles.
+        let people = "CASE json_extract(handle.value, '$.role') WHEN 'senderHandle' THEN 'sender' WHEN 'recipientHandles' THEN 'recipients' ELSE 'contacts' END"
+        func count(_ role: String) -> String {
+            "(SELECT COUNT(*) FROM json_each(\(value), '$.entities') AS other WHERE json_extract(other.value, '$.role') = \(role))"
+        }
+        return """
+            SELECT \(id), json_extract(handle.value, '$.identifier'),
+                CASE WHEN json_extract(handle.value, '$.handleType') IN ('phone', 'email') THEN NULL ELSE lower(json_extract(\(value), '$.bundleID')) END,
+                CASE json_extract(handle.value, '$.role') WHEN 'senderHandle' THEN 'sender' WHEN 'recipientHandles' THEN 'recipient' ELSE 'contact' END,
+                json_extract(\(value), '$.direction'),
+                CASE WHEN \(count("json_extract(handle.value, '$.role')")) = 1 AND \(count(people)) = 1 THEN (
+                    SELECT json_extract(person.value, '$.identifier') FROM json_each(\(value), '$.entities') AS person
+                    WHERE json_extract(person.value, '$.role') = \(people) AND json_extract(person.value, '$.identifier') LIKE '%:ABPerson'
+                ) END,
+                json_extract(handle.value, '$.name')
+            FROM \(rows) json_each(\(value), '$.entities') AS handle
+            WHERE \(condition) json_extract(handle.value, '$.type') = 'PersonHandle' AND json_extract(handle.value, '$.identifier') IS NOT NULL
+                AND json_extract(handle.value, '$.role') IN ('senderHandle', 'recipientHandles', 'contactHandles')
+            """
+    }
 
     /// The statement of schema version 33 that reads the people of one interaction, or of
     /// every row of `from`, from the value: one row for each handle of a counterpart.
@@ -1964,10 +2085,40 @@ actor Library {
 
     // MARK: People
 
+    /// The user's own handles, as the records say them: the recipients of a message received
+    /// in a conversation that the system gave and does not call a group. Such a conversation
+    /// has two sides, and the other one sent the message. Nothing else marks them, so they
+    /// are worked out here, each time, and not stored.
+    func ownHandles() throws -> Set<PersonHandle> {
+        // Each handle that received anything, once, by the index of those rows; it is the
+        // user's when one of the messages it received is of such a conversation. A message
+        // is looked up as an event and as a span apart, so that each uses its index.
+        let received = { (row: String) in
+            """
+            EXISTS (
+                SELECT 1 FROM interactionParticipant AS received
+                JOIN interactionConversation AS message ON message.\(row) = received.\(row)
+                JOIN conversation ON conversation.id = message.conversationID
+                WHERE received.handle = receiving.handle AND received.app IS receiving.app
+                    AND received.role = 'recipient' AND received.direction = 'received' AND conversation.isGroup = 0
+            )
+            """
+        }
+        return Set(try database.query(
+            """
+            SELECT receiving.handle, receiving.app FROM (
+                SELECT handle, app FROM interactionParticipant WHERE role = 'recipient' AND direction = 'received' GROUP BY handle, app
+            ) AS receiving
+            WHERE \(received("eventID")) OR \(received("spanID"))
+            """
+        ) { PersonHandle(identifier: $0.text(0), app: $0.optionalText(1)) })
+    }
+
     /// The handles of the people the user had interactions with, the most recently used
-    /// first, one record each. The library joins none of them: which handles are one
-    /// person's is for the user's contacts to say (`PeopleDirectory`), read when people are
-    /// shown, and never a name, which two people can share.
+    /// first, one record each, the user's own left out (`ownHandles()`). The library joins
+    /// none of them: which handles are one person's is for the user's contacts to say
+    /// (`PeopleDirectory`), read when people are shown, and never a name, which two people
+    /// can share.
     func personHandles() throws -> [PersonHandleRecord] {
         // One row for each name and contact a handle was given with, at its latest use; the
         // app is read only from the value of the handle's latest interaction.
@@ -1976,23 +2127,24 @@ actor Library {
             WITH uses AS (
                 SELECT used.handle, used.app, used.contact, used.name, MAX(COALESCE(span.startDate, event.date)) AS date,
                     used.spanID, used.eventID
-                FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+                FROM interactionParticipant AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
                 GROUP BY used.handle, used.app, used.contact, used.name
             )
             SELECT handle, app, contact, name, date,
                 CASE WHEN date = MAX(date) OVER (PARTITION BY handle, app) THEN json_extract(COALESCE(
                     (SELECT value FROM span WHERE id = uses.spanID), (SELECT value FROM event WHERE id = uses.eventID)
                 ), '$.bundleID') END
-            FROM uses ORDER BY date DESC
+            FROM uses ORDER BY date DESC, handle, app
             """
         ) { row in
             (handle: PersonHandle(identifier: row.text(0), app: row.optionalText(1)), contact: row.optionalText(2),
              name: row.optionalText(3), date: row.date(4), bundleID: row.optionalText(5))
         }
+        let own = try ownHandles()
         var records: [PersonHandle: (name: String?, last: Date, bundleID: String?, contacts: [String])] = [:]
         var order: [PersonHandle] = []
         // The uses come newest first, so the first of a handle is its latest.
-        for use in uses {
+        for use in uses where !own.contains(use.handle) {
             var record = records[use.handle] ?? {
                 order.append(use.handle)
                 return (nil, use.date, nil, [])
@@ -2009,7 +2161,7 @@ actor Library {
 
     /// Whether the library holds anyone the user had interactions with.
     func hasPersonHandles() throws -> Bool {
-        try database.query("SELECT EXISTS (SELECT 1 FROM interactionHandle)") { $0.bool(0) }.first ?? false
+        try database.query("SELECT EXISTS (SELECT 1 FROM interactionParticipant WHERE role != 'recipient' OR direction IS NOT 'received')") { $0.bool(0) }.first ?? false
     }
 
     /// The apps of the interactions with each handle, by bundle identifier in lower case.
@@ -2018,7 +2170,7 @@ actor Library {
         try database.query(
             """
             SELECT DISTINCT used.handle, used.app, lower(json_extract(COALESCE(span.value, event.value), '$.bundleID'))
-            FROM interactionHandle AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+            FROM interactionParticipant AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
             """
         ) { row in (PersonHandle(identifier: row.text(0), app: row.optionalText(1)), row.optionalText(2)) }
         .forEach { handle, app in
@@ -2027,30 +2179,30 @@ actor Library {
         return apps
     }
 
-    /// The interactions with any of the handles, the newest first: those in the period when
-    /// one is given, of the apps when some are given, by bundle identifier in any case.
+    /// The interactions that list any of the handles, as the sender, a recipient or the other
+    /// side of a call, the newest first: those in the period when one is given, of the apps
+    /// when some are given, by bundle identifier in any case. A message to a group that a
+    /// person received beside the user is among theirs.
     /// An interaction is of no site, so none is found when sites are asked for.
-    func interactions(with handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil) throws -> [InteractionRecord] {
+    /// - Parameter limit: How many are given, the newest; `nil` for all. Only those are read whole.
+    func interactions(
+        with handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil, limit: Int? = nil
+    ) throws -> [InteractionRecord] {
         guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
-        let asked = try JSONSerialization.data(withJSONObject: handles.sorted().map { [$0.identifier, $0.app.map { $0 as Any } ?? NSNull()] })
-        let apps = Set(windows.bundleIDs.map { $0.lowercased() })
-        let found = { (table: String) in
-            """
-            SELECT DISTINCT used.\(table)ID FROM json_each(?1) AS asked
-            JOIN interactionHandle AS used ON used.handle = json_extract(asked.value, '$[0]') AND used.app IS json_extract(asked.value, '$[1]')
-            WHERE used.\(table)ID IS NOT NULL
-            """
-        }
+        // The rows are chosen by their dates alone, and the values read of those chosen.
         let interactions = try database.query(
             """
-            SELECT 0, span.id, span.deviceID, span.startDate, span.endDate, span.value FROM span WHERE span.id IN (\(found("span")))
-                AND span.startDate BETWEEN ?2 AND ?3
-            UNION ALL
-            SELECT 1, event.id, event.deviceID, event.date, NULL, event.value FROM event WHERE event.id IN (\(found("event")))
-                AND event.date BETWEEN ?2 AND ?3
+            WITH listed AS (
+                SELECT 0 AS isEvent, span.id AS id, span.startDate AS date FROM span WHERE \(Self.lists("span"))
+                UNION ALL
+                SELECT 1, event.id, event.date FROM event WHERE \(Self.lists("event"))
+                ORDER BY 3 DESC, 1, 2 DESC LIMIT ?5
+            )
+            SELECT listed.isEvent, listed.id, COALESCE(span.deviceID, event.deviceID), listed.date, span.endDate, COALESCE(span.value, event.value)
+            FROM listed LEFT JOIN span ON listed.isEvent = 0 AND span.id = listed.id LEFT JOIN event ON listed.isEvent = 1 AND event.id = listed.id
             ORDER BY 4 DESC, 1, 2 DESC
             """,
-            [String(decoding: asked, as: UTF8.self), period?.start ?? .distantPast, period?.end ?? .distantFuture]
+            try Self.listBindings(handles: handles, windows: windows, period: period) + [limit ?? -1]
         ) { row -> InteractionRecord? in
             guard let value = try? JSONDecoder().decode(InteractionValue.self, from: Data(row.text(5).utf8)) else { return nil }
             return InteractionRecord(
@@ -2058,39 +2210,120 @@ actor Library {
                 date: row.date(3), endDate: row.isNull(4) ? nil : row.date(4), value: value
             )
         }
-        return interactions.compactMap { $0 }.filter { apps.isEmpty || $0.value.bundleID.map { apps.contains($0.lowercased()) } == true }
+        return interactions.compactMap { $0 }
     }
 
-    /// The stretches about some interactions, in order and apart: what the user saw and heard
-    /// while they took place. A call whose length the system gave holds the whole call. Any
-    /// other interaction, a message, holds the stretch in which a window of its app was in
-    /// front on this Mac at its moment: the conversation the message is in, while it was open.
-    /// An interaction at a moment no window of its app was in front, such as one on another
-    /// device, has no stretch.
-    func stretches(of interactions: [InteractionRecord]) throws -> [DateInterval] {
-        var stretches = interactions.compactMap { interaction in
-            interaction.endDate.map { DateInterval(start: interaction.date, end: max($0, interaction.date)) }
-        }
-        let moments = interactions.filter { $0.endDate == nil }.compactMap { interaction in
-            interaction.value.bundleID.map { [interaction.date.timeIntervalSince1970, $0.lowercased()] as [Any] }
-        }
-        if !moments.isEmpty {
-            let asked = try JSONSerialization.data(withJSONObject: moments)
-            // Windows in front follow one another, so the latest begun at a moment is the one in front then.
-            stretches += try database.query(
-                """
-                SELECT window.startDate, COALESCE(window.endDate, ?2) FROM json_each(?1) AS asked
-                JOIN span AS window ON window.id = (
-                    SELECT id FROM span WHERE \(Self.isFrontWindow) AND startDate <= json_extract(asked.value, '$[0]')
-                    ORDER BY startDate DESC LIMIT 1
-                )
-                WHERE COALESCE(window.endDate, ?2) >= json_extract(asked.value, '$[0]')
-                    AND lower(json_extract(window.value, '$.bundleID')) = json_extract(asked.value, '$[1]')
-                """,
-                [String(decoding: asked, as: UTF8.self), Date()]
-            ) { DateInterval(start: $0.date(0), end: max($0.date(1), $0.date(0))) }
-        }
+    /// The SQL that holds for a row of `table`, `span` or `event`, that is an interaction
+    /// which lists one of the handles bound at `?1`, begins within `?2` to `?3` and is of
+    /// one of the apps bound at `?4` when some are (`listBindings(handles:windows:period:)`).
+    private static func lists(_ table: String) -> String {
+        """
+        \(table).id IN (
+            SELECT used.\(table)ID FROM json_each(?1) AS asked
+            JOIN interactionParticipant AS used ON used.handle = json_extract(asked.value, '$[0]') AND used.app IS json_extract(asked.value, '$[1]')
+            WHERE used.\(table)ID IS NOT NULL
+        ) AND \(table).\(table == "span" ? "startDate" : "date") BETWEEN ?2 AND ?3
+            AND (?4 IS NULL OR lower(json_extract(\(table).value, '$.bundleID')) IN (SELECT value FROM json_each(?4)))
+        """
+    }
+
+    private static func listBindings(handles: Set<PersonHandle>, windows: WindowCondition, period: DateInterval?) throws -> [(any SQLiteBindable)?] {
+        let asked = try JSONSerialization.data(withJSONObject: handles.sorted().map { [$0.identifier, $0.app.map { $0 as Any } ?? NSNull()] })
+        let apps = windows.bundleIDs.isEmpty ? nil : String(
+            decoding: try JSONSerialization.data(withJSONObject: Set(windows.bundleIDs.map { $0.lowercased() }).sorted()), as: UTF8.self
+        )
+        return [String(decoding: asked, as: UTF8.self), period?.start ?? .distantPast, period?.end ?? .distantFuture, apps]
+    }
+
+    /// The stretches about the interactions that list any of the handles, in order and apart:
+    /// what the user saw and heard while they took place. A call whose length the system
+    /// gave holds the whole call. A message holds the stretch in which a window of its app
+    /// was in front on this Mac at its moment, when the window's title is a name that the
+    /// same record gives of a party or of its group
+    /// (`InteractionValue.partyNames(apartFrom:)`): the window then shows that conversation,
+    /// and not another of the same app. A message at a moment no such window was in front,
+    /// such as one on another device, has no stretch. The interactions are those of
+    /// `interactions(with:windows:period:limit:)`; only the messages with a window of their
+    /// app in front are read whole.
+    /// - Parameter own: The user's own handles (`ownHandles()`).
+    func stretches(
+        ofInteractionsWith handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil, own: Set<PersonHandle>
+    ) throws -> [DateInterval] {
+        guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
+        let bindings = try Self.listBindings(handles: handles, windows: windows, period: period)
+        var stretches = try database.query(
+            "SELECT span.startDate, span.endDate FROM span WHERE \(Self.lists("span")) AND span.endDate IS NOT NULL", bindings
+        ) { DateInterval(start: $0.date(0), end: max($0.date(1), $0.date(0))) }
+        // Windows in front follow one another, so the latest begun at a moment is the one in front then.
+        let shown = try database.query(
+            """
+            SELECT event.value, window.startDate, COALESCE(window.endDate, ?5), json_extract(window.value, '$.title') FROM event
+            JOIN span AS window ON window.id = (
+                SELECT id FROM span WHERE \(Self.isFrontWindow) AND startDate <= event.date ORDER BY startDate DESC LIMIT 1
+            )
+            WHERE \(Self.lists("event")) AND COALESCE(window.endDate, ?5) >= event.date AND json_extract(window.value, '$.title') IS NOT NULL
+                AND lower(json_extract(window.value, '$.bundleID')) = lower(json_extract(event.value, '$.bundleID'))
+            """,
+            bindings + [Date()]
+        ) { (value: $0.text(0), stretch: DateInterval(start: $0.date(1), end: max($0.date(2), $0.date(1))), title: $0.text(3)) }
+        stretches += shown.filter { window in
+            (try? JSONDecoder().decode(InteractionValue.self, from: Data(window.value.utf8)))?.partyNames(apartFrom: own).contains(window.title) == true
+        }.map(\.stretch)
         return Self.merged(stretches)
+    }
+
+    /// The names a person goes by: the name of their card of the user's contacts, and each
+    /// name the system gave with one of their handles. A name is shared when the system
+    /// gave it with a handle that is not theirs, nor the user's own, as well.
+    /// - Parameter own: The user's own handles (`ownHandles()`).
+    func names(of person: SearchPerson, own: Set<PersonHandle>) throws -> [PersonName] {
+        let asked = try JSONSerialization.data(withJSONObject: person.handles.sorted().map { [$0.identifier, $0.app.map { $0 as Any } ?? NSNull()] })
+        var names = try database.query(
+            """
+            SELECT DISTINCT used.name FROM json_each(?1) AS asked
+            JOIN interactionParticipant AS used ON used.handle = json_extract(asked.value, '$[0]') AND used.app IS json_extract(asked.value, '$[1]')
+            WHERE used.name IS NOT NULL ORDER BY used.name
+            """,
+            [String(decoding: asked, as: UTF8.self)]
+        ) { $0.text(0) }
+        if let name = person.name, !names.contains(name) { names.insert(name, at: 0) }
+        names = names.filter { name in name.contains { $0.isLetter || $0.isNumber } }
+        return try names.map { name in
+            let holders = try database.query("SELECT DISTINCT handle, app FROM interactionParticipant WHERE name = ?", [name]) {
+                PersonHandle(identifier: $0.text(0), app: $0.optionalText(1))
+            }
+            return PersonName(name: name, isShared: holders.contains { !person.handles.contains($0) && !own.contains($0) })
+        }
+    }
+
+    /// The stretches in which a window titled with exactly one of the names was in front, in
+    /// an app in which one of the handles has interactions, in order, each with the name and
+    /// the window's span: a window that an app names for a conversation carries the name of
+    /// the person or the group. This matches a title and a name as text, and says nothing of
+    /// who the window showed. Apps are compared by bundle identifier without case.
+    func windows(titled names: [String], inApplicationsOf handles: Set<PersonHandle>) throws -> [TitledWindow] {
+        guard !names.isEmpty, !handles.isEmpty else { return [] }
+        let titled = try database.query(
+            """
+            SELECT id, startDate, COALESCE(endDate, ?2), json_extract(value, '$.title'), lower(json_extract(value, '$.bundleID')) FROM span
+            WHERE \(Self.isFrontWindow) AND json_extract(value, '$.title') IN (SELECT value FROM json_each(?1))
+            ORDER BY startDate
+            """,
+            [String(decoding: try JSONSerialization.data(withJSONObject: names), as: UTF8.self), Date()]
+        ) { (window: TitledWindow(spanID: $0.integer(0), stretch: DateInterval(start: $0.date(1), end: max($0.date(2), $0.date(1))), name: $0.text(3)), app: $0.text(4)) }
+        // Few windows carry such a title, so the apps are asked about one by one, and only theirs.
+        let bindings = try Self.listBindings(handles: handles, windows: WindowCondition(), period: nil)
+        var hasInteractions: [String: Bool] = [:]
+        for app in Set(titled.map(\.app)) {
+            hasInteractions[app] = try database.query(
+                """
+                SELECT EXISTS (SELECT 1 FROM event WHERE \(Self.lists("event")) AND lower(json_extract(event.value, '$.bundleID')) = ?5)
+                    OR EXISTS (SELECT 1 FROM span WHERE \(Self.lists("span")) AND lower(json_extract(span.value, '$.bundleID')) = ?5)
+                """,
+                bindings + [app]
+            ) { $0.bool(0) }.first ?? false
+        }
+        return titled.filter { hasInteractions[$0.app] == true }.map(\.window)
     }
 
     /// Stretches in order, those that touch or overlap made one.
@@ -2258,11 +2491,22 @@ actor Library {
     /// them is worked out first (`scope(of:withPictures:)`), each order ranks only that, and
     /// each result is the last moment inside them.
     ///
-    /// With people, the results are about them. Without words, they are the interactions with
-    /// them, the newest first. With words, what is searched is kept to the stretches about
-    /// those interactions (`stretches(of:)`), and the interactions that the words name (the
-    /// kind, the people and the group) are one more order in the merge, the newest first. An interaction is shown with the frame of its moment when this Mac recorded it
-    /// (`recordedFrames(at:)`).
+    /// With people, the results are about them, and of three kinds. The interactions that
+    /// list one of their handles are the system's own records. The stretches about those
+    /// (`stretches(ofInteractionsWith:windows:period:own:)`) are tied to them by a record too. Then come two matches of a
+    /// name, each marked as one (`SearchResult.nameMatch`): the stretches in which a window
+    /// titled with a name of theirs was in front, in an app they have interactions in
+    /// (`windows(titled:inApplicationsOf:)`), and the entries that hold the words of a name
+    /// (`mentions(of:with:query:limit:)`), so that a search about a person finds what their
+    /// name typed as words finds. Without words, the interactions and the titled windows
+    /// are one order, the newest first, and the entries that hold a name another. With
+    /// words, the words, the meaning and the pictures are searched within the stretches of
+    /// both kinds, the interactions that the words name (the kind, the people and the
+    /// group) are one more order, the newest first, and the entries that hold a name and
+    /// are found by the words another. The orders are merged by their votes
+    /// (`merging(_:)`); among equal votes the interactions come first and the entries that
+    /// hold a name last. An interaction is shown with the frame of its moment when this Mac
+    /// recorded it (`recordedFrames(at:)`).
     /// - Parameter related: Gives the entries closest in meaning to the query, best first and
     ///   as many as asked for, among the entries of the scope when there is one, as the
     ///   semantic index finds them. It runs while the scope is worked out and the words are
@@ -2279,11 +2523,24 @@ actor Library {
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
-        let interactions = try self.interactions(with: query.handles, windows: query.windows, period: query.period)
+        let isAboutPeople = !query.handles.isEmpty && !query.isLimitedToMarked
+        // Without words only the interactions shown are read; with words, all, for the words to name them.
+        let interactions = try self.interactions(
+            with: query.handles, windows: query.windows, period: query.period, limit: terms.isEmpty && isAboutPeople ? limit : nil
+        )
+        // What ties moments to the people: the stretches about their interactions, by the
+        // system's records, and the windows titled with a name of theirs, by the name alone.
+        let own = query.handles.isEmpty ? [] : try ownHandles()
+        var names: [PersonName] = []
+        for person in query.people {
+            for name in try self.names(of: person, own: own) where !names.contains(where: { $0.name == name.name }) { names.append(name) }
+        }
+        let about = try stretches(ofInteractionsWith: query.handles, windows: query.windows, period: query.period, own: own)
+        let titled = try windows(titled: names.map(\.name), inApplicationsOf: query.handles)
         // The stretches the moments found must fall in: the period, and those about the people.
         let periods: [DateInterval]? = query.handles.isEmpty
             ? query.period.map { [$0] }
-            : try stretches(of: interactions).compactMap { stretch in query.period.map { stretch.intersection(with: $0) } ?? stretch }
+            : Self.merged(about + titled.map(\.stretch)).compactMap { stretch in query.period.map { stretch.intersection(with: $0) } ?? stretch }
         var moments: [SearchMoment]
         var votes: [Double] = []
         var uncertain: [SearchMoment] = []
@@ -2292,7 +2549,12 @@ actor Library {
             moments = try await momentsAtMarkers(holding: terms, windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else if terms.isEmpty, !query.handles.isEmpty {
-            moments = []
+            // The windows titled with a name stand among the interactions by their time. One
+            // that a stretch about an interaction covers is shown by that interaction.
+            let apart = titled.filter { window in !about.contains { $0.intersects(window.stretch) } }
+            moments = apart.isEmpty ? [] : try latestFrameOfEachWindow(
+                windows: query.windows, periods: query.period.map { [$0] }, limit: limit, among: apart.map(\.spanID)
+            ).map { SearchMoment(frame: $0.frame, date: $0.date) }
             named = interactions
         } else if terms.isEmpty {
             moments = try latestFrameOfEachWindow(windows: query.windows, periods: periods, limit: limit)
@@ -2335,27 +2597,75 @@ actor Library {
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
             named = Self.interactions(interactions, naming: terms).prefix(Self.orderLength).map { $0 }
         }
+        let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit) : []
         // Lines are marked in the frame shown, wherever the words were found, and only
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
-        let marked = terms.isEmpty ? [:] : try await recognizedText(ofFrames: moments.map(\.frame.id), holdingEvery: terms)
+        // A moment found by a name alone is marked at the name.
+        var texts = terms.isEmpty ? [:] : try await recognizedText(ofFrames: (moments + mentions.map(\.moment)).map(\.frame.id), holdingEvery: terms)
+        var nameWords: [Int64: [String]] = [:]
+        if terms.isEmpty {
+            for (name, found) in Dictionary(grouping: mentions, by: \.name) {
+                let words = SearchQuery(text: name.name).terms
+                for (frameID, text) in try await recognizedText(ofFrames: found.map(\.moment.frame.id), holdingEvery: words) where texts[frameID] == nil {
+                    texts[frameID] = text
+                    nameWords[frameID] = words
+                }
+            }
+        }
+        let marked = texts
+        let markedTerms = nameWords
         var seen = Set<Int64>()
+        let result = { (moment: SearchMoment) -> SearchResult in
+            let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
+            return SearchResult(
+                frame: moment.frame, date: moment.date,
+                matches: WordIndex.lines(holdingAnyOf: markedTerms[moment.frame.id] ?? terms, among: lines.map(\.text)).map { lines[$0].box },
+                picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
+            )
+        }
         var candidates: [SearchResult] = []
         var candidateVotes: [Double] = []
-        for (place, moment) in moments.enumerated() where seen.insert(moment.frame.id).inserted {
-            let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
-            candidates.append(SearchResult(
-                frame: moment.frame, date: moment.date,
-                matches: WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box },
-                picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
-            ))
+        for (place, moment) in moments.enumerated() {
+            guard seen.insert(moment.frame.id).inserted else { continue }
+            var result = result(moment)
+            // Within a stretch about an interaction the moment is tied to the people by a
+            // record; within a window titled with a name, by the name.
+            if !query.handles.isEmpty, !about.contains(where: { $0.contains(moment.date) }), let window = titled.first(where: { $0.stretch.contains(moment.date) }),
+               let name = names.first(where: { $0.name == window.name }) {
+                result.nameMatch = NameMatch(place: .windowTitle, name: name)
+            }
+            candidates.append(result)
             if place < votes.count { candidateVotes.append(votes[place]) }
         }
-        if !named.isEmpty {
+        if isAboutPeople {
             let shown = Array(named.prefix(limit))
             let frames = try recordedFrames(at: shown.map(\.date))
-            let results = shown.map { SearchResult(interaction: $0, frame: frames[$0.date]) }
-            candidates = candidates.isEmpty ? results : Self.merging(candidates, votes: candidateVotes, with: results)
+            var records = shown.map { SearchResult(interaction: $0, frame: frames[$0.date]) }
+            var seenRecords = candidates
+            if terms.isEmpty {
+                // Without words nothing ranks the records and the titled windows but their time.
+                records = (records + candidates).sorted { $0.date > $1.date }
+                seenRecords = []
+            }
+            var held: [SearchResult] = []
+            for mention in mentions {
+                // Within a stretch about an interaction, a record ties the moment to the people,
+                // and the name adds nothing; without words, the interaction itself shows the stretch.
+                let isAbout = about.contains { $0.contains(mention.moment.date) }
+                guard !(isAbout && terms.isEmpty), seen.insert(mention.moment.frame.id).inserted else { continue }
+                var result = result(mention.moment)
+                if !isAbout {
+                    let window = titled.first { $0.stretch.contains(mention.moment.date) }
+                    let titleName = window.flatMap { window in names.first { $0.name == window.name } }
+                    result.nameMatch = titleName.map { NameMatch(place: .windowTitle, name: $0) } ?? NameMatch(place: .text, name: mention.name)
+                }
+                held.append(result)
+            }
+            let byPlace = { (results: [SearchResult]) in results.enumerated().map { ($1, Self.vote(at: $0)) } }
+            candidates = Self.merging([
+                byPlace(records), seenRecords.isEmpty ? [] : Array(zip(seenRecords, candidateVotes)), byPlace(held),
+            ])
         }
         // The same thing often stays on screen across many frames. The moments at markers are
         // all kept, each chosen on purpose, except that markers showing the same frame make one result.
@@ -2365,6 +2675,38 @@ actor Library {
             results.append(SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true))
         }
         return results
+    }
+
+    /// The moments whose text holds a name, best first, each with the name: the entries that
+    /// the word index finds for the words of the name with the words of the query after
+    /// them, as it would were the name typed before the query, kept when they hold every
+    /// word of the name. Each name is an order, and the orders are merged as any others
+    /// (`order(of:)`). The apps, sites and period of the query hold; the stretches about
+    /// the people do not, since a name can stand in any text.
+    private func mentions(of names: [PersonName], with terms: [String], query: SearchQuery, limit: Int) async throws -> [(moment: SearchMoment, name: PersonName)] {
+        guard !names.isEmpty else { return [] }
+        let periods = query.period.map { [$0] }
+        let scope = try self.scope(of: query, periods: periods, withPictures: false)
+        var orders: [[Int64]] = []
+        var nameOfEntry: [Int64: PersonName] = [:]
+        for name in names {
+            let words = SearchQuery(text: name.name).terms
+            var entries = try await wordIndex.entries(rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, in: self)
+            for word in words where !entries.isEmpty {
+                let holding = try await wordIndex.entries(holding: word, asPrefix: false, among: entries, in: self)
+                entries = entries.filter(holding.contains)
+            }
+            orders.append(entries)
+            for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
+        }
+        let order = Self.order(of: orders).map(\.identifier)
+        let readings = try readings(showing: order, among: scope?.readings, limit: limit)
+        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
+        let passages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
+        return readings.compactMap { reading in
+            guard let moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
+            return (SearchMoment(frame: moment.frame, date: moment.date, entryID: reading.entryID, passageID: passages[reading.entryID]), name)
+        }
     }
 
     /// The interactions whose words hold every word of a query, in the order given: the
@@ -2379,16 +2721,21 @@ actor Library {
         return interactions.indices.filter(holding.contains).map { interactions[$0] }
     }
 
-    /// The results of the other orders and the interactions in one order, by reciprocal rank
-    /// fusion as the other orders are merged (`order(of:)`): each interaction votes by its
-    /// position among the interactions. Among equal votes the other results come first, as
-    /// the earlier order.
-    /// - Parameter votes: The votes of each of `results`, in their order.
-    nonisolated static func merging(_ results: [SearchResult], votes: [Double], with interactions: [SearchResult]) -> [SearchResult] {
-        let ranked = zip(results, votes).map { ($0, $1) } + interactions.enumerated().map { ($1, vote(at: $0)) }
+    /// Orders of results in one, by reciprocal rank fusion as the orders of entries are
+    /// merged (`order(of:)`): a result has the votes given with it, and one that several
+    /// orders hold has the votes of each. Among equal votes, what arrived first comes
+    /// first: an earlier order before a later one, and inside an order by position.
+    nonisolated static func merging(_ orders: [[(result: SearchResult, votes: Double)]]) -> [SearchResult] {
+        var votes: [SearchResult.ID: Double] = [:]
+        var arrivals: [SearchResult] = []
+        for order in orders {
+            for (result, vote) in order {
+                if votes[result.id] == nil { arrivals.append(result) }
+                votes[result.id, default: 0] += vote
+            }
+        }
         // The sort is stable, so equal votes keep the order of arrival.
-        return ranked.enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
-            .map(\.element.0)
+        return arrivals.sorted { (votes[$0.id] ?? 0) > (votes[$1.id] ?? 0) }
     }
 
     /// Results with one for each thing to find: a result that looks like one of the last
@@ -2744,17 +3091,18 @@ actor Library {
 
     /// The latest frame of each stretch a window asked for (any window, when none is asked
     /// for) was in front, within the stretches when some are given, newest first.
-    private func latestFrameOfEachWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int) throws -> [Candidate] {
-        let latest = windows.sql(span: "latest", firstParameter: 3)
+    /// - Parameter spanIDs: When given, only these windows' spans are looked at.
+    private func latestFrameOfEachWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int, among spanIDs: [Int64]? = nil) throws -> [Candidate] {
+        let latest = windows.sql(span: "latest", firstParameter: spanIDs == nil ? 3 : 4)
         return try database.query(
             """
-            SELECT \(Self.frameColumns) FROM span AS latest
+            SELECT \(Self.frameColumns) FROM \(spanIDs == nil ? "" : "json_each(?3) AS asked JOIN") span AS latest \(spanIDs == nil ? "" : "ON latest.id = asked.value")
             JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id AND \(Self.isInsideAny("date", parameter: "?1")))
             \(Self.frameJoins)
             WHERE latest.kind = 'window' AND \(latest.sql)
             ORDER BY frame.date DESC LIMIT ?2
             """,
-            [Self.jsonPeriods(periods), limit] + latest.bindings
+            [Self.jsonPeriods(periods), limit] + (spanIDs.map { [Self.jsonArray($0)] } ?? []) + latest.bindings
         ) {
             let frame = Self.frameReference($0)
             return (frame, frame.date)

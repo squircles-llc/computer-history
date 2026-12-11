@@ -63,7 +63,7 @@ nonisolated enum SearchToken: Sendable, Hashable {
             case .app(let bundleID, _): query.bundleIDs.insert(bundleID)
             case .site(let host): query.hosts.insert(host)
             case .period(let period): query.period = period
-            case .person(let person): query.handles.formUnion(person.personHandles)
+            case .person(let person): query.people.append(SearchPerson(handles: Set(person.personHandles), name: person.card?.name))
             }
         }
         return query
