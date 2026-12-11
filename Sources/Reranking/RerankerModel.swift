@@ -4,7 +4,7 @@ import Foundation
 ///
 /// It reads the query and the text in one prompt and answers "yes" or "no"; its score is the
 /// probability of "yes", as its publisher scores it. The model is not part of the app: it is
-/// compiled for this Mac and kept beside the library.
+/// downloaded and kept beside the library.
 nonisolated struct RerankerModel: Sendable {
     /// Names the model and its folder.
     let identifier: String
@@ -16,8 +16,7 @@ nonisolated struct RerankerModel: Sendable {
     private static let compiledModelName = "Model.mlmodelc"
     private static let tokenizerName = "tokenizer.json"
 
-    /// Qwen3-Reranker-0.6B. No source publishes its files in the form the app takes, so it is
-    /// used when its compiled model and tokenizer are in its folder.
+    /// Qwen3-Reranker-0.6B.
     static let standard = RerankerModel(identifier: "qwen3-reranker-0.6b", inputLengths: [256, 384, 512])
 
     /// The prompt of the publisher's example, in which the instruction, the query and the
@@ -56,7 +55,7 @@ nonisolated struct RerankerModel: Sendable {
 
     /// The model as files on disk.
     var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], download: nil)
+        ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], archives: [ModelRelease.ranking])
     }
 
     static func compiledModelURL(in directory: URL) -> URL {

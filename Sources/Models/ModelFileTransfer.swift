@@ -31,23 +31,14 @@ nonisolated final class ModelFileTransfer: NSObject, URLSessionDataDelegate, Sen
     private let destination: URL
     private let offset: Int64
     private let onPosition: @Sendable (Int64) -> Void
-    private let onWaiting: @Sendable (Bool) -> Void
-    private let isNetworkAvailable: @Sendable () async -> Bool
 
     /// - Parameters:
     ///   - offset: How many bytes of the file `destination` already holds.
     ///   - onPosition: Told how many bytes of the file are on disk, as they arrive.
-    ///   - onWaiting: Told when the request waits for a network connection, and when it stops waiting.
-    ///   - isNetworkAvailable: Whether this Mac has a network connection at all.
-    init(
-        destination: URL, offset: Int64, onPosition: @escaping @Sendable (Int64) -> Void, onWaiting: @escaping @Sendable (Bool) -> Void,
-        isNetworkAvailable: @escaping @Sendable () async -> Bool
-    ) {
+    init(destination: URL, offset: Int64, onPosition: @escaping @Sendable (Int64) -> Void) {
         self.destination = destination
         self.offset = offset
         self.onPosition = onPosition
-        self.onWaiting = onWaiting
-        self.isNetworkAvailable = isNetworkAvailable
     }
 
     func run(from url: URL, configuration: URLSessionConfiguration) async -> Outcome {
@@ -76,7 +67,6 @@ nonisolated final class ModelFileTransfer: NSObject, URLSessionDataDelegate, Sen
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
-        onWaiting(false)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         let decision: Outcome? = state.withLock { state in
             do {
@@ -126,25 +116,7 @@ nonisolated final class ModelFileTransfer: NSObject, URLSessionDataDelegate, Sen
         if let position { onPosition(position) } else { dataTask.cancel() }
     }
 
-    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
-        // The session waits when it cannot connect, whether the Mac has no network or the
-        // server does not answer. Only the first is waited out here; the second is a failure.
-        Task {
-            if await isNetworkAvailable() {
-                let isFirst = state.withLock { state in
-                    guard state.outcome == nil else { return false }
-                    state.outcome = .failed(URLError(.cannotConnectToHost))
-                    return true
-                }
-                if isFirst { task.cancel() }
-            } else if state.withLock({ $0.outcome == nil && $0.continuation != nil }) {
-                onWaiting(true)
-            }
-        }
-    }
-
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        onWaiting(false)
         let (continuation, outcome): (CheckedContinuation<Outcome, Never>?, Outcome) = state.withLock { state in
             try? state.handle?.close()
             state.handle = nil

@@ -4,8 +4,8 @@ import Foundation
 /// canceller, which takes the Mac's own sound out of the microphone's track, and the
 /// transcriber.
 ///
-/// The models are not part of the app. They are used when their compiled files are in the
-/// library's folder; without them sound is recorded but not transcribed, and it waits. They
+/// The models are not part of the app. They are used when their files are in the library's
+/// folder; without them sound is recorded but not transcribed, and it waits. They
 /// count as one model: one identifier, one folder.
 nonisolated enum TranscriptionModel {
     /// Names the models and their folder: Cohere Transcribe 2 Nano with DTLN-aec 512. What is
@@ -28,9 +28,9 @@ nonisolated enum TranscriptionModel {
         encoderName, decoderName, vocabularyName, alignmentHeadName, alignmentTokenizerName, echoMaskName, echoBlockName,
     ]
 
-    /// The models as files on disk. No source publishes them in the form the app takes.
+    /// The models as files on disk.
     static var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: productNames, download: nil)
+        ModelPackage(identifier: identifier, productNames: productNames, archives: [ModelRelease.transcription])
     }
 
     /// What makes the stored speech with the files installed in `directory`: every file of

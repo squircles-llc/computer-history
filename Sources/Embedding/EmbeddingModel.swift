@@ -2,7 +2,7 @@ import Foundation
 
 /// The model that turns text into vectors.
 ///
-/// The model is not part of the app: it is compiled for this Mac and kept beside the library.
+/// The model is not part of the app: it is downloaded and kept beside the library.
 nonisolated struct EmbeddingModel: Sendable {
     /// Names the model and its folder. Its vectors are kept under their provenance, which
     /// begins with the identifier.
@@ -12,8 +12,6 @@ nonisolated struct EmbeddingModel: Sendable {
     /// inputs of one length, and a text is run by the shortest that holds it
     /// (`TextEmbedder`).
     let inputLengths: [Int]
-    /// Where the model's files come from, when a source publishes them.
-    let download: ModelPackage.Download?
 
     /// What the model expects in front of a search query.
     static let queryPrefix = "task: search result | query: "
@@ -37,9 +35,8 @@ nonisolated struct EmbeddingModel: Sendable {
     private static let compiledModelName = "Model.mlmodelc"
     private static let tokenizerName = "tokenizer.json"
 
-    /// EmbeddingGemma 2's text encoder. No source publishes its files in the form the app
-    /// takes, so it is used when its compiled model and tokenizer are in its folder.
-    static let standard = EmbeddingModel(identifier: "embeddinggemma-2-text", inputLengths: [64, 128, 256, 512], download: nil)
+    /// EmbeddingGemma 2's text encoder.
+    static let standard = EmbeddingModel(identifier: "embeddinggemma-2-text", inputLengths: [64, 128, 256, 512])
 
     /// The name, in the model's file, of the function that reads inputs of `length` tokens.
     static func functionName(forLength length: Int) -> String {
@@ -48,7 +45,7 @@ nonisolated struct EmbeddingModel: Sendable {
 
     /// The model as files on disk.
     var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], download: download)
+        ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], archives: [ModelRelease.text])
     }
 
     /// What makes the vectors of entries with the files installed in `directory`: the

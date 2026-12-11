@@ -3,8 +3,8 @@ import Foundation
 /// The models that find the pictures on a screen and turn pictures and words into vectors
 /// that can be compared, and where their files live.
 ///
-/// The models are not part of the app. They are used when their compiled files are in the
-/// library's folder; without them no picture is indexed and none is found. They count as
+/// The models are not part of the app. They are used when their files are in the library's
+/// folder; without them no picture is indexed and none is found. They count as
 /// one model: one identifier, one folder, one download.
 nonisolated struct PictureModel: Sendable {
     /// Names the models and their folder. What is stored from them is kept under its
@@ -23,13 +23,11 @@ nonisolated struct PictureModel: Sendable {
     /// into the probability that they belong together: sigmoid(scale * cosine + bias).
     let logitScale: Float
     let logitBias: Float
-    /// Where the models' files come from, when a source publishes them.
-    let download: ModelPackage.Download?
 
     /// SigLIP 2 (base, patch 16, 256 pixels) with PP-DocLayoutV4 as the finder of pictures.
     static let standard = PictureModel(
         identifier: "siglip2-base-patch16-256", vectorRanges: VectorRanges(resource: "PictureVectorRanges"), side: 256, sequenceLength: 64,
-        logitScale: 112.90117645263672, logitBias: -16.77180290222168, download: nil
+        logitScale: 112.90117645263672, logitBias: -16.77180290222168
     )
 
     /// The probability, as the model was trained to give it, that a picture and a text
@@ -50,7 +48,7 @@ nonisolated struct PictureModel: Sendable {
         ModelPackage(
             identifier: identifier,
             productNames: [Self.imageEncoderName, Self.textEncoderName, Self.layoutFinderName, Self.tokenizerName],
-            download: download
+            archives: [ModelRelease.pictures]
         )
     }
 

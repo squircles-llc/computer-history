@@ -9,7 +9,7 @@ The files in this folder and in `Sources` under it are not under the licence of 
 Each file says at its top what was changed in it. The changes are kept few, and the code is not restyled, so that the files can be compared with FluidAudio's:
 
 - The types are marked `nonisolated`, because this app's declarations are isolated to the main actor unless they say otherwise, and one protocol type is written with `any`.
-- The models' download source is left out: the app does not download models.
+- The models' download source is left out: the app downloads its models from its own source.
 - The decode loop gives each token's log-probability and the probability of the no-speech token, and can draw tokens at a temperature from a seeded generator. The app's `DecodingFallback` decides with them when a window is decoded again.
 
 How a change of FluidAudio's is noticed and brought over is in `Documentation/Dependencies.md`.

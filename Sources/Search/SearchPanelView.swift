@@ -572,7 +572,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         case .notDownloaded:
             modelButton.title = "Search Model"
             modelButton.isHidden = false
-        case .downloading(let fraction), .waiting(let fraction):
+        case .waiting(_, .constrainedNetwork), .waiting(_, .expensiveNetwork):
+            modelButton.title = "Download Paused"
+            modelButton.isHidden = false
+        case .downloading(let fraction), .waiting(let fraction, _):
             modelButton.title = "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))"
             modelButton.isHidden = false
         case .installing:

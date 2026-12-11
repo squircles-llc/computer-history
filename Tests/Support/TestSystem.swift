@@ -36,7 +36,8 @@ extension SystemSources {
             // A socket's path holds about 100 characters, so it is kept short.
             agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
             biomeStore: BiomeStore(directory: nil),
-            preferredLanguages: { ["en-US"] }
+            preferredLanguages: { ["en-US"] },
+            modelDownloads: .test(network: .none)
         )
     }
 }
@@ -82,4 +83,25 @@ nonisolated final class NoSoundOutput: SoundOutput {
     func enqueue(_ samples: [Float]) {}
     var waitingSampleCount: Int { .max }
     func heardSampleCount(at hostTime: TimeInterval) -> Double { 0 }
+}
+
+extension ModelDownloader.Conditions {
+    /// A Mac whose network stays in one state, whose disk has the room given (or says
+    /// nothing of it), and which does not wait between tries but notes each wait it was asked
+    /// for, taken whole.
+    static func test(
+        network: ModelDownloader.NetworkState = .unlimited, availableSpace: Int64? = nil, onPause: @escaping @Sendable (Duration) -> Void = { _ in }
+    ) -> ModelDownloader.Conditions {
+        test(networkStates: { AsyncStream { $0.yield(network) } }, availableSpace: availableSpace, onPause: onPause)
+    }
+
+    /// The same with the network's states given by a stream made for each wait.
+    static func test(
+        networkStates: @escaping @Sendable () -> AsyncStream<ModelDownloader.NetworkState>, availableSpace: Int64? = nil,
+        onPause: @escaping @Sendable (Duration) -> Void = { _ in }
+    ) -> ModelDownloader.Conditions {
+        ModelDownloader.Conditions(
+            availableSpace: { _ in availableSpace }, networkStates: networkStates, pause: { onPause($0) }, jitter: { $0 }
+        )
+    }
 }

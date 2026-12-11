@@ -77,6 +77,7 @@ final class Preferences {
         static let remindsWhenPaused = "remindsWhenPaused"
         static let openMomentInfoGroups = "openMomentInfoGroups"
         static let allowsAgents = "allowsAgents"
+        static let stoppedModels = "stoppedModels"
         /// Each setting that was stored under another name, with that name.
         static let formerNames = [("isCaptureEnabled", isRecordingEnabled), ("isAudioCaptureEnabled", isAudioRecordingEnabled)]
     }
@@ -174,6 +175,13 @@ final class Preferences {
     var openMomentInfoGroups: Set<String> {
         get { Set(defaults.stringArray(forKey: Key.openMomentInfoGroups) ?? []) }
         set { defaults.set(newValue.sorted(), forKey: Key.openMomentInfoGroups) }
+    }
+
+    /// The models, by identifier, whose download the user stopped or that the user deleted.
+    /// They are not downloaded again until the user asks.
+    var stoppedModels: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.stoppedModels) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: Key.stoppedModels) }
     }
 
     private func set(_ value: Any, for key: String) {

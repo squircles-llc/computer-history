@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.activity.start()
         services.capture.restart(after: .zero)
         services.scheduleWaitingWork()
+        services.downloadModels()
         services.audio.synchronize()
         Task { [importer = services.importer] in await importer.start() }
 

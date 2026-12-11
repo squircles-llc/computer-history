@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Synchronization
 import Testing
@@ -7,14 +6,18 @@ import Testing
 /// Downloads from a server in the test process, which fails in the ways a real one can.
 @Suite(.timeLimit(.minutes(2)), .temporaryFolder)
 nonisolated struct ModelDownloaderTests {
-    /// A server with two files, a folder to download into, and a downloader that does not
-    /// really wait between tries but notes how long it was asked to wait.
+    /// A server with a model's archive, a folder to download into, and downloaders that do not
+    /// really wait between tries but note how long they were asked to wait.
     private final class Scene: Sendable {
         let server: TestHTTPServer
         let directory: URL
         let weights: Data
         let tokenizer = Data("{\"model\": \"words\"}".utf8)
+        /// The archive's bytes, as the server has them.
+        let archive: Data
         let pauses = Mutex<[Duration]>([])
+
+        static let archiveName = "test-model.aar"
 
         init() async throws {
             server = try await TestHTTPServer()
@@ -22,8 +25,11 @@ nonisolated struct ModelDownloaderTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var generator = SystemRandomNumberGenerator()
             weights = Data((0..<300_000).map { _ in UInt8.random(in: 0...255, using: &generator) })
-            server.setFile(weights, at: "model/weights.bin")
-            server.setFile(tokenizer, at: "tokenizer.json")
+            let file = directory.appending(path: Self.archiveName)
+            try TestArchive.make(["Model.mlmodelc/weights/weight.bin": weights, "tokenizer.json": tokenizer], at: file)
+            archive = try Data(contentsOf: file)
+            try FileManager.default.removeItem(at: file)
+            server.setFile(archive, at: Self.archiveName)
         }
 
         deinit {
@@ -31,87 +37,76 @@ nonisolated struct ModelDownloaderTests {
         }
 
         var staging: URL { directory.appending(path: "staging") }
-        var part: URL { staging.appending(path: "model/weights.bin.part") }
+        var part: URL { staging.appending(path: "\(Self.archiveName).part") }
         var location: LibraryLocation { LibraryLocation(directory: directory.appending(path: "library")) }
 
-        func download(weightsSHA256: String? = nil) -> ModelPackage.Download {
-            ModelPackage.Download(
-                source: server.baseURL,
-                files: [
-                    ModelPackage.File(path: "model/weights.bin", byteCount: Int64(weights.count), sha256: weightsSHA256 ?? Self.sha256(weights)),
-                    ModelPackage.File(path: "tokenizer.json", byteCount: Int64(tokenizer.count), sha256: Self.sha256(tokenizer)),
-                ],
-                products: [
-                    ModelPackage.Product(name: "Weights.bin", path: "model/weights.bin", isCompiled: false),
-                    ModelPackage.Product(name: "tokenizer.json", path: "tokenizer.json", isCompiled: false),
-                ]
+        func package(sha256: String? = nil, productNames: [String] = ["Model.mlmodelc", "tokenizer.json"]) -> ModelPackage {
+            let archive = TestArchive.description(
+                of: archive, at: server.baseURL.appending(path: Self.archiveName), unpackedByteCount: Int64(weights.count + tokenizer.count),
+                sha256: sha256
+            )
+            return ModelPackage(identifier: "test-model", productNames: productNames, archives: [archive])
+        }
+
+        func downloader(
+            network: ModelDownloader.NetworkState = .unlimited, availableSpace: Int64? = nil, allowsLimitedNetwork: Bool = false
+        ) -> ModelDownloader {
+            ModelDownloader(
+                conditions: .test(network: network, availableSpace: availableSpace) { [self] duration in pauses.withLock { $0.append(duration) } },
+                allowsLimitedNetwork: allowsLimitedNetwork
             )
         }
 
-        func package(_ download: ModelPackage.Download) -> ModelPackage {
-            ModelPackage(identifier: "test-model", productNames: download.products.map(\.name), download: download)
-        }
+        func archiveRequests() -> [TestHTTPServer.Request] { server.requests.filter { $0.path == Self.archiveName } }
 
-        func downloader(availableSpace: Int64? = nil, isNetworkAvailable: Bool = true) -> ModelDownloader {
-            var conditions = ModelDownloader.Conditions()
-            conditions.isNetworkAvailable = { isNetworkAvailable }
-            conditions.pause = { [self] duration in pauses.withLock { $0.append(duration) } }
-            if let availableSpace { conditions.availableSpace = { _ in availableSpace } }
-            return ModelDownloader(conditions: conditions)
-        }
-
-        func weightsRequests() -> [TestHTTPServer.Request] { server.requests.filter { $0.path == "model/weights.bin" } }
-
-        static func sha256(_ data: Data) -> String {
-            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        func writePart(_ data: Data) throws {
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            try data.write(to: part)
         }
     }
 
-    @Test func aModelIsDownloadedCheckedAndInstalledWhole() async throws {
+    @Test func aModelIsDownloadedCheckedAndUnpackedWhole() async throws {
         let scene = try await Scene()
-        let download = scene.download()
-        let package = scene.package(download)
+        let package = scene.package()
         #expect(!package.isInstalled(in: scene.location))
         let downloader = scene.downloader()
-        try await downloader.install(package, download: download, in: scene.location)
+        try await downloader.install(package, in: scene.location)
 
         let directory = package.directory(in: scene.location)
         #expect(package.isInstalled(in: scene.location))
-        #expect(try Data(contentsOf: directory.appending(path: "Weights.bin")) == scene.weights)
+        #expect(try Data(contentsOf: directory.appending(path: "Model.mlmodelc/weights/weight.bin")) == scene.weights)
         #expect(try Data(contentsOf: directory.appending(path: "tokenizer.json")) == scene.tokenizer)
-        #expect(downloader.receivedByteCount == download.byteCount)
+        #expect(downloader.receivedByteCount == package.byteCount)
         // Nothing of the download is left beside the model.
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path) == ["test-model"])
     }
 
     @Test func aFileThatIsPartlyThereIsContinued() async throws {
         let scene = try await Scene()
-        try FileManager.default.createDirectory(at: scene.part.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try scene.weights.prefix(100_000).write(to: scene.part)
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(try Data(contentsOf: scene.staging.appending(path: "model/weights.bin")) == scene.weights)
-        #expect(scene.weightsRequests() == [TestHTTPServer.Request(path: "model/weights.bin", rangeStart: 100_000)])
+        try scene.writePart(scene.archive.prefix(100_000))
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+        #expect(scene.archiveRequests() == [TestHTTPServer.Request(path: Scene.archiveName, rangeStart: 100_000)])
 
         // A file that is whole and intact is not asked for again.
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(scene.server.requests.count == 2)
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(scene.server.requests.count == 1)
     }
 
     @Test func aServerThatSendsTheWholeFileInsteadOfTheRestIsAccepted() async throws {
         let scene = try await Scene()
-        try FileManager.default.createDirectory(at: scene.part.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try scene.weights.prefix(100_000).write(to: scene.part)
-        scene.server.addFaults([.ignoreRange], at: "model/weights.bin")
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(try Data(contentsOf: scene.staging.appending(path: "model/weights.bin")) == scene.weights)
+        try scene.writePart(scene.archive.prefix(100_000))
+        scene.server.addFaults([.ignoreRange], at: Scene.archiveName)
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
     }
 
     @Test func aConnectionThatDropsMidFileIsPickedUpWhereItStopped() async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.dropAfter(120_000)], at: "model/weights.bin")
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(try Data(contentsOf: scene.staging.appending(path: "model/weights.bin")) == scene.weights)
-        let requests = scene.weightsRequests()
+        scene.server.addFaults([.dropAfter(120_000)], at: Scene.archiveName)
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+        let requests = scene.archiveRequests()
         #expect(requests.count == 2)
         #expect(requests.first?.rangeStart == nil)
         let resumed = try #require(requests.last?.rangeStart)
@@ -121,13 +116,12 @@ nonisolated struct ModelDownloaderTests {
 
     @Test func aFileThatIsNotTheOneDescribedIsRefused() async throws {
         let scene = try await Scene()
-        let download = scene.download(weightsSHA256: String(repeating: "0", count: 64))
-        let package = scene.package(download)
-        await #expect(throws: ModelDownloadError.damaged(path: "model/weights.bin")) {
-            try await scene.downloader().install(package, download: download, in: scene.location)
+        let package = scene.package(sha256: String(repeating: "0", count: 64))
+        await #expect(throws: ModelDownloadError.damaged(path: Scene.archiveName)) {
+            try await scene.downloader().install(package, in: scene.location)
         }
         // It came whole in one piece, so asking again would bring the same file.
-        #expect(scene.weightsRequests().count == 1)
+        #expect(scene.archiveRequests().count == 1)
         #expect(!FileManager.default.fileExists(atPath: package.directory(in: scene.location).path))
         #expect(!package.isInstalled(in: scene.location))
     }
@@ -135,86 +129,137 @@ nonisolated struct ModelDownloaderTests {
     @Test func aFileMadeOfWrongPiecesIsFetchedWholeOnce() async throws {
         let scene = try await Scene()
         // What an earlier download left is not the start of the file the server has now.
-        try FileManager.default.createDirectory(at: scene.part.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(repeating: 7, count: 100_000).write(to: scene.part)
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(try Data(contentsOf: scene.staging.appending(path: "model/weights.bin")) == scene.weights)
-        #expect(scene.weightsRequests().map(\.rangeStart) == [100_000, nil])
+        try scene.writePart(Data(repeating: 7, count: 100_000))
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+        #expect(scene.archiveRequests().map(\.rangeStart) == [100_000, nil])
+    }
+
+    @Test func anArchiveThatLacksAProductLeavesNoModel() async throws {
+        let scene = try await Scene()
+        let package = scene.package(productNames: ["Model.mlmodelc", "tokenizer.json", "vocab.json"])
+        await #expect(throws: ModelDownloadError.damaged(path: "vocab.json")) {
+            try await scene.downloader().install(package, in: scene.location)
+        }
+        let directory = package.directory(in: scene.location)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathExtension("install").path))
+    }
+
+    @Test func aFileThatIsNotAnArchiveLeavesNoModel() async throws {
+        let scene = try await Scene()
+        let notAnArchive = Data("not an archive".utf8)
+        scene.server.setFile(notAnArchive, at: Scene.archiveName)
+        let archive = TestArchive.description(of: notAnArchive, at: scene.server.baseURL.appending(path: Scene.archiveName), unpackedByteCount: 10)
+        let package = ModelPackage(identifier: "test-model", productNames: ["tokenizer.json"], archives: [archive])
+        await #expect {
+            try await scene.downloader().install(package, in: scene.location)
+        } throws: { error in
+            if case .failed = error as? ModelDownloadError { true } else { false }
+        }
+        let directory = package.directory(in: scene.location)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathExtension("install").path))
     }
 
     @Test func aFileTheSourceDoesNotHaveEndsTheDownloadAtOnce() async throws {
         let scene = try await Scene()
-        scene.server.setFile(nil, at: "model/weights.bin")
-        let download = scene.download()
-        let package = scene.package(download)
+        scene.server.setFile(nil, at: Scene.archiveName)
+        let package = scene.package()
         await #expect(throws: ModelDownloadError.unavailable(status: 404)) {
-            try await scene.downloader().install(package, download: download, in: scene.location)
+            try await scene.downloader().install(package, in: scene.location)
         }
         #expect(scene.server.requests.count == 1)
         #expect(scene.pauses.withLock { $0 }.isEmpty)
         #expect(!package.isInstalled(in: scene.location))
     }
 
-    @Test func aBusyServerIsTriedAgain() async throws {
+    @Test func aBusyServerIsTriedAgainAfterTheWaitItAsksFor() async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.status(503), .status(503), .status(429, headers: ["Retry-After": "7"])], at: "model/weights.bin")
-        try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        #expect(try Data(contentsOf: scene.staging.appending(path: "model/weights.bin")) == scene.weights)
-        #expect(scene.weightsRequests().count == 4)
-        // The wait doubles, and a wait the server names is taken as named.
-        #expect(scene.pauses.withLock { $0 } == [.seconds(1), .seconds(2), .seconds(7)])
+        scene.server.addFaults(
+            [.status(503), .status(503), .status(429, headers: ["Retry-After": "7"]), .status(503, headers: ["Retry-After": "86400"])],
+            at: Scene.archiveName
+        )
+        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+        #expect(scene.archiveRequests().count == 5)
+        // The wait doubles, and a wait the server names is taken as named, however long.
+        #expect(scene.pauses.withLock { $0 } == [.seconds(1), .seconds(2), .seconds(7), .seconds(86400)])
     }
 
-    @Test func aServerThatStaysBusyEndsTheDownload() async throws {
+    @Test func aSourceThatDoesNotAnswerIsTriedAgainWithLongerWaits() async throws {
         let scene = try await Scene()
-        scene.server.addFaults(Array(repeating: .status(503), count: 10), at: "model/weights.bin")
-        await #expect(throws: ModelDownloadError.unavailable(status: 503)) {
-            try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        }
-        #expect(scene.weightsRequests().count == 6)
-
-        // A server that asks for a longer wait than anyone would sit through ends it too.
-        scene.server.addFaults([.status(503, headers: ["Retry-After": "86400"])], at: "tokenizer.json")
-        scene.server.setFile(nil, at: "model/weights.bin")
-        try FileManager.default.createDirectory(at: scene.part.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try scene.weights.write(to: scene.part)
-        await #expect(throws: ModelDownloadError.unavailable(status: 503)) {
-            try await scene.downloader().fetch(scene.download(), into: scene.staging)
-        }
-    }
-
-    @Test func aSourceThatDoesNotAnswerEndsTheDownload() async throws {
-        let scene = try await Scene()
-        let download = scene.download()
+        let package = scene.package()
         scene.server.stop()
-        await #expect(throws: ModelDownloadError.unreachable) {
-            try await scene.downloader().fetch(download, into: scene.staging)
+        let pauses = Mutex<[Duration]>([])
+        var conditions = ModelDownloader.Conditions.test()
+        // The test ends the download once it has seen the waits grow to their longest.
+        conditions.pause = { duration in
+            if pauses.withLock({ $0.append(duration); return $0.count }) == 12 { throw CancellationError() }
         }
-        #expect(scene.pauses.withLock { $0 }.count == 5)
+        await #expect(throws: CancellationError.self) {
+            try await ModelDownloader(conditions: conditions, allowsLimitedNetwork: false).fetch(package, into: scene.staging)
+        }
+        #expect(pauses.withLock { $0 } == [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 600].map { .seconds($0) })
+    }
+
+    @Test func theWaitBetweenTriesIsDrawnUpToTheDoubledWait() {
+        let jitter = ModelDownloader.Conditions.real.jitter
+        let draws = (0..<200).map { _ in jitter(.seconds(8)) }
+        #expect(draws.allSatisfy { $0 >= .zero && $0 <= .seconds(8) })
+        #expect(Set(draws).count > 100)
     }
 
     @Test func aDownloadWaitsWhileThereIsNoNetwork() async throws {
         let scene = try await Scene()
-        let download = scene.download()
-        scene.server.stop()
-        let downloader = scene.downloader(isNetworkAvailable: false)
-        let task = Task { try await downloader.fetch(download, into: scene.staging) }
-        while !downloader.isWaiting { try await Task.sleep(for: .milliseconds(10)) }
-        // It does not count as a failure, and it can still be cancelled.
+        let package = scene.package()
+        let downloader = scene.downloader(network: .none)
+        let task = Task { try await downloader.fetch(package, into: scene.staging) }
+        while downloader.wait != .network { try await Task.sleep(for: .milliseconds(10)) }
+        // Nothing is asked and nothing counts as a failure, and it can still be cancelled.
         try await Task.sleep(for: .milliseconds(300))
-        #expect(downloader.isWaiting)
+        #expect(downloader.wait == .network)
+        #expect(scene.server.requests.isEmpty)
         #expect(scene.pauses.withLock { $0 }.isEmpty)
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
-    @Test func aCancelledDownloadGoesOnAfterARelaunch() async throws {
+    @Test func aDownloadGoesOnWhenTheNetworkComesBack() async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.stallAfter(150_000)], at: "model/weights.bin")
-        let download = scene.download()
-        let package = scene.package(download)
+        let package = scene.package()
+        let network = AsyncStream<ModelDownloader.NetworkState>.makeStream()
+        network.continuation.yield(.none)
+        let downloader = ModelDownloader(conditions: .test(networkStates: { network.stream }), allowsLimitedNetwork: false)
+        let task = Task { try await downloader.fetch(package, into: scene.staging) }
+        while downloader.wait != .network { try await Task.sleep(for: .milliseconds(10)) }
+        network.continuation.yield(.unlimited)
+        try await task.value
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+    }
+
+    @Test(arguments: [(ModelDownloader.NetworkState.constrained, ModelDownloader.Wait.constrainedNetwork), (.expensive, .expensiveNetwork)])
+    func aLimitedNetworkIsUsedOnlyWhenAllowed(network: ModelDownloader.NetworkState, wait: ModelDownloader.Wait) async throws {
+        let scene = try await Scene()
+        let package = scene.package()
+        let downloader = scene.downloader(network: network)
+        let task = Task { try await downloader.fetch(package, into: scene.staging) }
+        while downloader.wait != wait { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(scene.server.requests.isEmpty)
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+
+        try await scene.downloader(network: network, allowsLimitedNetwork: true).fetch(package, into: scene.staging)
+        #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
+    }
+
+    @Test func aDownloadStoppedByQuittingGoesOnAfterARelaunch() async throws {
+        let scene = try await Scene()
+        scene.server.addFaults([.stallAfter(150_000)], at: Scene.archiveName)
+        let package = scene.package()
         let first = scene.downloader()
-        let task = Task { try await first.install(package, download: download, in: scene.location) }
+        let task = Task { try await first.install(package, in: scene.location) }
         while first.receivedByteCount < 150_000 { try await Task.sleep(for: .milliseconds(10)) }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
@@ -223,69 +268,108 @@ nonisolated struct ModelDownloaderTests {
 
         // A new downloader, as after the app was quit and opened again, asks for the rest only.
         let second = scene.downloader()
-        try await second.install(package, download: download, in: scene.location)
-        #expect(scene.weightsRequests().map(\.rangeStart) == [nil, 150_000])
-        #expect(try Data(contentsOf: package.directory(in: scene.location).appending(path: "Weights.bin")) == scene.weights)
-        #expect(second.receivedByteCount == download.byteCount)
+        try await second.install(package, in: scene.location)
+        #expect(scene.archiveRequests().map(\.rangeStart) == [nil, 150_000])
+        #expect(try Data(contentsOf: package.directory(in: scene.location).appending(path: "tokenizer.json")) == scene.tokenizer)
+        #expect(second.receivedByteCount == package.byteCount)
     }
 
-    @Test func aDownloadDoesNotStartWithoutRoomForIt() async throws {
+    @Test func aDownloadDoesNotStartWithoutRoomForItAndTheModelUnpacked() async throws {
         let scene = try await Scene()
-        let download = scene.download()
-        await #expect(throws: ModelDownloadError.insufficientSpace(needed: download.byteCount, available: 1000)) {
-            try await scene.downloader(availableSpace: 1000).fetch(download, into: scene.staging)
+        let package = scene.package()
+        // Room for the archive is not enough: the model is unpacked beside it.
+        let roomForArchive = package.byteCount + 1000
+        await #expect(throws: ModelDownloadError.insufficientSpace(needed: package.byteCount + package.unpackedByteCount, available: roomForArchive)) {
+            try await scene.downloader(availableSpace: roomForArchive).fetch(package, into: scene.staging)
         }
         #expect(scene.server.requests.isEmpty)
 
         // What is already there does not have to fit again.
-        try FileManager.default.createDirectory(at: scene.part.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try scene.weights.prefix(299_500).write(to: scene.part)
-        try await scene.downloader(availableSpace: 1000).fetch(download, into: scene.staging)
+        try scene.writePart(scene.archive.prefix(Int(package.byteCount) - 500))
+        try await scene.downloader(availableSpace: package.unpackedByteCount + 1000).fetch(package, into: scene.staging)
     }
 
-    @Test func aStoreSaysWhyADownloadEndedAndUsesTheModelWhenItCame() async throws {
+    @Test @MainActor func aStoreDownloadsOnItsOwnSaysWhyADownloadEndedAndUsesTheModelWhenItCame() async throws {
         let scene = try await Scene()
-        let download = scene.download()
-        scene.server.addFaults([.status(404)], at: "model/weights.bin")
-        var conditions = ModelDownloader.Conditions()
-        conditions.pause = { _ in }
+        let package = scene.package()
+        scene.server.addFaults([.status(404)], at: Scene.archiveName)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
         let installed = Mutex<[URL]>([])
         let deleted = Mutex(0)
-        let store = await ModelStore(
-            package: scene.package(download), location: scene.location, conditions: conditions,
+        let store = ModelStore(
+            package: package, location: scene.location, conditions: .test(), preferences: preferences,
             onInstalled: { url in installed.withLock { $0.append(url) } }, onDeleted: { deleted.withLock { $0 += 1 } }
         )
-        #expect(await store.state == .notDownloaded)
-        #expect(await store.canDownload)
+        #expect(store.state == .notDownloaded)
 
-        await store.download()
-        while await store.state != .notDownloaded { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(await store.lastError == .unavailable(status: 404))
+        await store.downloadAutomatically()
+        #expect(store.state == .notDownloaded)
+        #expect(store.lastError == .unavailable(status: 404))
         #expect(installed.withLock { $0 }.isEmpty)
 
-        await store.download()
-        #expect(await store.lastError == nil)
-        while await store.state != .installed { try await Task.sleep(for: .milliseconds(10)) }
+        await store.downloadAutomatically()
+        #expect(store.lastError == nil)
+        #expect(store.state == .installed)
         while installed.withLock({ $0 }).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(installed.withLock { $0 } == [scene.package(download).directory(in: scene.location)])
+        #expect(installed.withLock { $0 } == [package.directory(in: scene.location)])
 
         // A store made later finds the model there.
-        let later = await ModelStore(package: scene.package(download), location: scene.location, onInstalled: { _ in }, onDeleted: {})
-        #expect(await later.state == .installed)
+        let later = ModelStore(package: package, location: scene.location, conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {})
+        #expect(later.state == .installed)
 
-        await store.delete()
-        #expect(await store.state == .notDownloaded)
-        #expect(!scene.package(download).isInstalled(in: scene.location))
+        // A model the user deleted is not downloaded again until the user asks.
+        store.delete()
+        #expect(store.state == .notDownloaded)
+        #expect(!package.isInstalled(in: scene.location))
         while deleted.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let requests = scene.server.requests.count
+        await store.downloadAutomatically()
+        #expect(store.state == .notDownloaded)
+        #expect(scene.server.requests.count == requests)
+        store.download()
+        await store.downloadAutomatically()
+        #expect(store.state == .installed)
+    }
 
-        // A model no source has cannot be downloaded.
-        let sourceless = await ModelStore(
-            package: ModelPackage(identifier: "other", productNames: ["a"], download: nil), location: scene.location,
+    @Test @MainActor func aStoppedDownloadIsNotStartedOnItsOwn() async throws {
+        let scene = try await Scene()
+        scene.server.addFaults([.stallAfter(150_000)], at: Scene.archiveName)
+        let package = scene.package()
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
+        let store = ModelStore(
+            package: package, location: scene.location, conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
+        )
+        store.download()
+        while case .downloading(let fraction) = store.state, fraction == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        store.cancelDownload()
+        await store.downloadAutomatically()
+        #expect(store.state == .notDownloaded)
+        #expect(store.lastError == nil)
+
+        // As at the next launch.
+        let next = ModelStore(
+            package: package, location: scene.location, conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
+        )
+        await next.downloadAutomatically()
+        #expect(next.state == .notDownloaded)
+        #expect(scene.archiveRequests().count == 1)
+    }
+
+    @Test @MainActor func aDownloadPausedForLowDataModeGoesOnWhenTheUserResumesIt() async throws {
+        let scene = try await Scene()
+        let package = scene.package()
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
+        let store = ModelStore(
+            package: package, location: scene.location, conditions: .test(network: .constrained), preferences: preferences,
             onInstalled: { _ in }, onDeleted: {}
         )
-        #expect(await !sourceless.canDownload)
-        await sourceless.download()
-        #expect(await sourceless.state == .notDownloaded)
+        let done = Task { await store.downloadAutomatically() }
+        while store.state != .waiting(0, .constrainedNetwork) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(scene.server.requests.isEmpty)
+        store.resume()
+        await done.value
+        #expect(store.state == .installed)
+        #expect(scene.archiveRequests().count == 1)
     }
 
     @Test func aServersHeadersAreRead() {

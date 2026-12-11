@@ -1,7 +1,7 @@
 import AppKit
 
-/// Says what a model adds and whether it is on this Mac, and offers to download, cancel
-/// or delete it. Shown in the search panel's popover and in Settings.
+/// Says what a model adds and whether it is on this Mac, and offers to download, cancel,
+/// resume or delete it. Shown in the search panel's popover and in Settings.
 final class ModelStatusView: NSView {
     /// The words for one model.
     struct Wording {
@@ -9,8 +9,6 @@ final class ModelStatusView: NSView {
         let name: String
         /// What the app does without the model and what downloading it adds. `%@` stands for the size.
         let offer: String
-        /// The same when no source has the model.
-        let withoutSource: String
         /// What the app does with the model.
         let installed: String
         let deleteTitle: String
@@ -18,28 +16,24 @@ final class ModelStatusView: NSView {
         static let search = Wording(
             name: "search model",
             offer: "Search finds the words you type. To also find text with a similar meaning, download the search model (%@).",
-            withoutSource: "Search finds the words you type. The search model, which also finds text with a similar meaning, is not available to download.",
             installed: "Search finds the words you type and text with a similar meaning.",
             deleteTitle: "Delete Search Model"
         )
         static let pictures = Wording(
             name: "picture model",
             offer: "To also find pictures by what they show, download the picture model (%@).",
-            withoutSource: "The picture model, which finds pictures by what they show, is not available to download.",
             installed: "Search finds pictures by what they show.",
             deleteTitle: "Delete Picture Model"
         )
         static let ranking = Wording(
             name: "ranking model",
             offer: "To show the results that best answer your search first, download the ranking model (%@).",
-            withoutSource: "The ranking model, which shows the results that best answer your search first, is not available to download.",
             installed: "Search shows the results that best answer it first.",
             deleteTitle: "Delete Ranking Model"
         )
         static let transcription = Wording(
             name: "transcription model",
             offer: "To also find what was said in recorded audio, download the transcription model (%@).",
-            withoutSource: "The transcription model, which finds what was said in recorded audio, is not available to download.",
             installed: "Search finds what was said in recorded audio.",
             deleteTitle: "Delete Transcription Model"
         )
@@ -48,7 +42,6 @@ final class ModelStatusView: NSView {
         func message(for error: ModelDownloadError) -> String {
             switch error {
             case .insufficientSpace: "There is not enough disk space available to download the \(name)."
-            case .unreachable: "The \(name) could not be downloaded. Make sure your network connection is active and try again."
             case .unavailable: "The \(name) could not be downloaded. Please try again later."
             case .damaged: "The \(name) could not be verified. It may be damaged."
             case .failed(let description): "The \(name) could not be downloaded. \(description)"
@@ -61,6 +54,8 @@ final class ModelStatusView: NSView {
     private let note = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator()
     private let button = NSButton(title: "", target: nil, action: nil)
+    /// Lets a download paused for the network's limits go on over it.
+    private let resumeButton = NSButton(title: "Resume", target: nil, action: nil)
     /// Whether an installed model can be deleted from here.
     private let offersDeletion: Bool
 
@@ -81,7 +76,12 @@ final class ModelStatusView: NSView {
         button.target = self
         button.action = #selector(buttonPressed)
         button.setContentHuggingPriority(.required, for: .horizontal)
-        let row = NSStackView(views: [progress, button])
+        resumeButton.bezelStyle = .push
+        resumeButton.controlSize = .small
+        resumeButton.target = self
+        resumeButton.action = #selector(resumePressed)
+        resumeButton.setContentHuggingPriority(.required, for: .horizontal)
+        let row = NSStackView(views: [progress, resumeButton, button])
         row.spacing = 8
         let stack = NSStackView(views: [note, row])
         stack.orientation = .vertical
@@ -107,23 +107,30 @@ final class ModelStatusView: NSView {
     // In a form the label beside this view lines up with the first line of the note.
     override var firstBaselineOffsetFromTop: CGFloat { note.firstBaselineOffsetFromTop }
 
-    /// The note and the button's title, for a state of the store.
+    /// The note and the buttons, for a state of the store.
     private func update() {
-        let size = ByteCountFormatter.string(fromByteCount: store.package.download?.byteCount ?? 0, countStyle: .file)
+        let size = ByteCountFormatter.string(fromByteCount: store.package.byteCount, countStyle: .file)
         progress.isHidden = true
         progress.stopAnimation(nil)
         button.isHidden = false
+        resumeButton.isHidden = true
         switch store.state {
         case .notDownloaded:
-            var text = store.canDownload ? String(format: wording.offer, size) : wording.withoutSource
+            var text = String(format: wording.offer, size)
             if let error = store.lastError { text = wording.message(for: error) + "\n\n" + text }
             note.stringValue = text
             button.title = "Download"
-            button.isHidden = !store.canDownload
-        case .downloading(let fraction), .waiting(let fraction):
-            if case .waiting = store.state {
+        case .downloading(let fraction), .waiting(let fraction, _):
+            switch store.state {
+            case .waiting(_, .constrainedNetwork):
+                note.stringValue = "The download is paused while in Low Data Mode to reduce network data usage."
+                resumeButton.isHidden = false
+            case .waiting(_, .expensiveNetwork):
+                note.stringValue = "The download is paused to save cellular data."
+                resumeButton.isHidden = false
+            case .waiting:
                 note.stringValue = "Waiting…"
-            } else {
+            default:
                 note.stringValue = "Downloading the \(wording.name) (\(size))…"
             }
             progress.isHidden = false
@@ -139,11 +146,14 @@ final class ModelStatusView: NSView {
         case .installed:
             note.stringValue = wording.installed
             button.title = wording.deleteTitle
-            // A model that no source has could not be brought back, so it is not offered for deletion.
-            button.isHidden = !(offersDeletion && store.canDownload)
+            button.isHidden = !offersDeletion
         }
         // A row with nothing in it would leave a gap under the note.
         button.superview?.isHidden = progress.isHidden && button.isHidden
+    }
+
+    @objc private func resumePressed() {
+        store.resume()
     }
 
     @objc private func buttonPressed() {

@@ -107,7 +107,7 @@ final class AppServices {
         let logger = Logger(subsystem: "Models", category: "AppServices")
         let embeddingModel = EmbeddingModel.standard
         searchModel = ModelStore(
-            package: embeddingModel.package, location: library.location,
+            package: embeddingModel.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { directory in
                 do {
                     let provenance = try await embeddingModel.provenance(in: directory)
@@ -121,7 +121,7 @@ final class AppServices {
         )
         let pictures = PictureModel.standard
         pictureModel = ModelStore(
-            package: pictures.package, location: library.location,
+            package: pictures.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { directory in
                 // Nothing uses the old models while the pictures stored from other files or by
                 // other code go.
@@ -144,7 +144,7 @@ final class AppServices {
         let reranker = Reranker(model: .standard)
         self.reranker = reranker
         rerankerModel = ModelStore(
-            package: RerankerModel.standard.package, location: library.location,
+            package: RerankerModel.standard.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { await reranker.setModel(directory: $0) },
             onDeleted: { await reranker.setModel(directory: nil) }
         )
@@ -153,7 +153,7 @@ final class AppServices {
             exclusions: agentExclusions
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(
-            package: TranscriptionModel.package, location: library.location,
+            package: TranscriptionModel.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { directory in
                 do {
                     let provenance = try await TranscriptionModel.provenance(in: directory)
@@ -165,6 +165,16 @@ final class AppServices {
             },
             onDeleted: { speechIndexer.setModel(nil) }
         )
+    }
+
+    /// Downloads the models that are missing and that the user did not stop or delete, one
+    /// at a time: the search model first, since search depends on it most, then the picture
+    /// model, the ranking model and the transcription model.
+    func downloadModels() {
+        let stores = [searchModel, pictureModel, rerankerModel, transcriptionModel]
+        Task {
+            for store in stores { await store.downloadAutomatically() }
+        }
     }
 
     /// Has the work that waits in the library done, at times the system chooses, for as long

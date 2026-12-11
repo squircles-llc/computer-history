@@ -1,13 +1,13 @@
 import AppKit
-import CryptoKit
 import Testing
 @testable import App
 
 @Suite(.temporaryFolder) @MainActor struct ModelStatusViewTests {
     private func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
 
+    /// The note and the button for the model itself (the other one, Resume, stands before it).
     private func parts(of view: ModelStatusView) throws -> (note: NSTextField, button: NSButton) {
-        (try #require(descendants(of: view).compactMap { $0 as? NSTextField }.first), try #require(descendants(of: view).compactMap { $0 as? NSButton }.first))
+        (try #require(descendants(of: view).compactMap { $0 as? NSTextField }.first), try #require(descendants(of: view).compactMap { $0 as? NSButton }.last))
     }
 
     /// What the row in Settings says in each state a store can be in. Images go to the
@@ -18,25 +18,33 @@ import Testing
         let server = try await TestHTTPServer()
         defer { server.stop() }
 
-        // A model no source has: nothing to press.
-        let sourceless = ModelStore(package: PictureModel.standard.package, location: location, onInstalled: { _ in }, onDeleted: {})
-        let pictures = ModelStatusView(store: sourceless, wording: .pictures, width: 380, offersDeletion: true)
-        #expect(try parts(of: pictures).note.stringValue == "The picture model, which finds pictures by what they show, is not available to download.")
-        #expect(try parts(of: pictures).button.isHiddenOrHasHiddenAncestor)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelStatusViewTests-\(UUID().uuidString)")))
 
-        // A model a source has, whose download fails and then succeeds.
-        let contents = Data("words".utf8)
-        let download = ModelPackage.Download(
-            source: server.baseURL,
-            files: [ModelPackage.File(path: "tokenizer.json", byteCount: Int64(contents.count), sha256: SHA256.hash(data: contents).map { String(format: "%02x", $0) }.joined())],
-            products: [ModelPackage.Product(name: "tokenizer.json", path: "tokenizer.json", isCompiled: false)]
-        )
-        let store = ModelStore(
-            package: ModelPackage(identifier: "test-model", productNames: ["tokenizer.json"], download: download), location: location,
+        // A download paused because the network is in Low Data Mode, which the user can resume.
+        let paused = ModelStore(
+            package: PictureModel.standard.package, location: location, conditions: .test(network: .constrained), preferences: preferences,
             onInstalled: { _ in }, onDeleted: {}
         )
+        let pictures = ModelStatusView(store: paused, wording: .pictures, width: 380, offersDeletion: true)
+        paused.download()
+        while paused.state != .waiting(0, .constrainedNetwork) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try parts(of: pictures).note.stringValue == "The download is paused while in Low Data Mode to reduce network data usage.")
+        let pausedButtons = descendants(of: pictures).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
+        #expect(pausedButtons == ["Resume", "Cancel"])
+
+        // A model whose download fails and then succeeds.
+        let archiveFolder = TemporaryFolder.current.appending(path: "archive-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: archiveFolder, withIntermediateDirectories: true)
+        try TestArchive.make(["tokenizer.json": Data("words".utf8)], at: archiveFolder.appending(path: "test-model.aar"))
+        let contents = try Data(contentsOf: archiveFolder.appending(path: "test-model.aar"))
+        let archive = TestArchive.description(of: contents, at: server.baseURL.appending(path: "test-model.aar"), unpackedByteCount: 5)
+        let store = ModelStore(
+            package: ModelPackage(identifier: "test-model", productNames: ["tokenizer.json"], archives: [archive]), location: location,
+            conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
+        )
         let search = ModelStatusView(store: store, wording: .search, width: 380, offersDeletion: true)
-        #expect(try parts(of: search).note.stringValue == "Search finds the words you type. To also find text with a similar meaning, download the search model (5 bytes).")
+        let size = ByteCountFormatter.string(fromByteCount: archive.byteCount, countStyle: .file)
+        #expect(try parts(of: search).note.stringValue == "Search finds the words you type. To also find text with a similar meaning, download the search model (\(size)).")
         #expect(try parts(of: search).button.title == "Download")
         #expect(try !parts(of: search).button.isHiddenOrHasHiddenAncestor)
 
@@ -59,11 +67,12 @@ import Testing
             try PreviewImage.write(stack, appearance: appearance, name: "model-status-\(name)")
         }
 
-        server.setFile(contents, at: "tokenizer.json")
+        server.setFile(contents, at: "test-model.aar")
         store.download()
         while store.state != .installed { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try parts(of: search).note.stringValue == "Search finds the words you type and text with a similar meaning.")
         #expect(try parts(of: search).button.title == "Delete Search Model")
         #expect(try !parts(of: search).button.isHiddenOrHasHiddenAncestor)
+        paused.cancelDownload()
     }
 }
