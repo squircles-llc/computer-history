@@ -15,7 +15,7 @@ nonisolated enum PermissionService {
         case .screenRecording: "kTCCServiceScreenCapture"
         case .accessibility: "kTCCServiceAccessibility"
         case .systemAudio: "kTCCServiceAudioCapture"
-        case .microphone, .fullDiskAccess, .contacts: nil
+        case .microphone, .fullDiskAccess, .contacts, .notifications: nil
         }
     }
 

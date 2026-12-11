@@ -7,7 +7,8 @@ import Foundation
 /// wanted at all. What the app reads of what the system keeps is not reported: macOS
 /// keeps its records of the user's devices for weeks or more, and they are read when the
 /// permission is given, and the contacts are read only when people are shown, so a stretch
-/// without either permission lost nothing.
+/// without either permission lost nothing. Nor are notifications: nothing is recorded with
+/// them.
 nonisolated struct PermissionStateSource: StateSource {
     private struct Value: Encodable {
         let reason = "permissionMissing"
@@ -18,7 +19,7 @@ nonisolated struct PermissionStateSource: StateSource {
     let kinds: Set<String> = [SpanRecord.unavailableKind]
 
     func read() async -> [StateReading] {
-        Permission.allCases.filter { !$0.isForSound && !$0.isForReading && !isGranted($0) }.map {
+        Permission.allCases.filter { !$0.isForSound && $0.isForRecording && !isGranted($0) }.map {
             StateReading(kind: SpanRecord.unavailableKind, identifier: $0.identifier, value: Value())
         }
     }

@@ -392,6 +392,8 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
 
     /// What each row shows, for tests.
     var statuses: [String] { rows.map(\.status.stringValue) }
+    /// What each row says under its name, for tests.
+    var notes: [String] { rows.map(\.note.stringValue) }
     /// Each row's button, for tests.
     var allowButtons: [NSButton] { rows.map(\.button) }
     private var observer: (any NSObjectProtocol)?
@@ -425,8 +427,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
             grid.addRow(with: [symbol, stack])
             rows.append((permission, status, symbol, note, button))
         }
-        let place = [SystemSettingsNames.systemSettings, SystemSettingsNames.privacyAndSecurity].compactMap { $0 }.joined(separator: ", ")
-        let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each permission is given in \(place).")
+        let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each permission is given in \(SystemSettingsNames.systemSettings).")
         footnote.preferredMaxLayoutWidth = 470
         let stack = NSStackView(views: [grid, footnote])
         stack.orientation = .vertical
@@ -453,7 +454,8 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
                 systemSymbolName: isGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil
             )
             row.symbol.contentTintColor = isGranted ? .systemGreen : .systemOrange
-            row.note.stringValue = [row.permission.purpose, isGranted ? nil : row.permission.howToAllow].compactMap { $0 }.joined(separator: " ")
+            let advice = row.permission.advice(in: services.permissions.state(of: row.permission))
+            row.note.stringValue = [row.permission.purpose, advice].compactMap { $0 }.joined(separator: " ")
             // Allowing shows the system's request where it still shows one, else the list in
             // System Settings; what is allowed is taken away there.
             row.button.title = isGranted ? "Open \(SystemSettingsNames.systemSettings)" : "Allow…"

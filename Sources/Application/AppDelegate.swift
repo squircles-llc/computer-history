@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         applyPreferences()
-        pauseReminder = PauseReminder(preferences: preferences, scheduler: .system)
+        pauseReminder = PauseReminder(preferences: preferences, permissions: services.permissions, scheduler: .system)
         pauseReminder?.onResume = { [preferences] in preferences.isRecordingEnabled = true }
         // The log starts first, so the first frame finds the window in front on record.
         services.activity.start()

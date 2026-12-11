@@ -3,13 +3,20 @@ import AppKit
 import AVFoundation
 import Contacts
 import CoreGraphics
+import UserNotifications
 
 /// Whether the user lets the app have a permission.
 nonisolated enum PermissionState: String, Sendable, Codable {
     case allowed
+    /// Allowed, but the user gets less of it than the app asks for: notifications that are
+    /// delivered and not shown on the desktop.
+    case limited
     case refused
     /// The user has not been asked yet. Only some permissions tell this apart from refused.
     case notDecided
+
+    /// Whether the app may use the permission, fully or not.
+    var isGranted: Bool { self == .allowed || self == .limited }
 }
 
 /// A permission that the user grants the app in System Settings, Privacy & Security, and
@@ -35,6 +42,8 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// that holds a phone number, address or profile someone wrote or called from, and
     /// which of those handles are one person's.
     case contacts
+    /// The notifications the app sends, such as the reminder that recording is paused.
+    case notifications
 
     /// How the activity log names the permission in a span that says it was missing.
     var identifier: String { rawValue }
@@ -42,10 +51,15 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// Whether the permission is needed only while Audio is on.
     var isForSound: Bool { self == .microphone || self == .systemAudio }
 
-    /// Whether the permission is for what the app reads of what the system keeps, not for
-    /// what the app records itself. Without it the recording lacks nothing, so its absence
-    /// is said in Settings only.
-    var isForReading: Bool { self == .fullDiskAccess || self == .contacts }
+    /// Whether the app records something with the permission. The others are for what the
+    /// app reads of what the system keeps and for what it tells the user: without one of
+    /// them the recording lacks nothing, so its absence is said in Settings only.
+    var isForRecording: Bool {
+        switch self {
+        case .screenRecording, .accessibility, .microphone, .systemAudio: true
+        case .fullDiskAccess, .contacts, .notifications: false
+        }
+    }
 
     /// Whether the user lets the app have the permission, as the system says now. Where the
     /// public call says only whether it is given, the permission service tells a permission
@@ -72,10 +86,37 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             case .notDetermined: .notDecided
             default: .refused
             }
+        case .notifications: Self.notificationState
         }
     }
 
-    var isGranted: Bool { state == .allowed }
+    var isGranted: Bool { state.isGranted }
+
+    /// What the system's notification centre says of the app's notifications. The centre
+    /// answers only through a completion handler, on a queue of its own, so the answer is
+    /// waited for: like the other states it is a message to a service of the system.
+    private static var notificationState: PermissionState {
+        let answered = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var state = PermissionState.notDecided
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            state = notificationState(authorization: settings.authorizationStatus, alertStyle: settings.alertStyle)
+            answered.signal()
+        }
+        answered.wait()
+        return state
+    }
+
+    /// What the user lets the app have of notifications. Allowed without an alert style,
+    /// or only on trial, they are delivered to Notification Center and not shown on the
+    /// desktop as they arrive.
+    static func notificationState(authorization: UNAuthorizationStatus, alertStyle: UNAlertStyle) -> PermissionState {
+        switch authorization {
+        case .notDetermined: .notDecided
+        case .authorized: alertStyle == .none ? .limited : .allowed
+        case .provisional: .limited
+        default: .refused
+        }
+    }
 
     /// The list in System Settings, Privacy & Security, where the permission is given, by
     /// the name System Settings itself shows; `nil` when it has none.
@@ -84,9 +125,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     }
 
     /// Where the user gives the permission, by the most exact name System Settings has:
-    /// the list, else the pane, else System Settings.
+    /// the list, else the pane the list is in, else System Settings. Notifications is a
+    /// pane of its own.
     var settingsPlace: String {
-        settingsName ?? SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings
+        settingsName ?? (self == .notifications ? nil : SystemSettingsNames.privacyAndSecurity) ?? SystemSettingsNames.systemSettings
     }
 
     /// What the app cannot record without the permission, said to the user.
@@ -98,6 +140,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .systemAudio: "The sound the Mac plays is not being recorded."
         case .fullDiskAccess: "Activity that macOS reports from your devices is not being added."
         case .contacts: "People are shown by what each message or call named, not by your contacts."
+        case .notifications: "Computer History cannot send you notifications."
         }
     }
 
@@ -114,17 +157,31 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
                 + "macOS lists it apart from \(Self.screenRecording.settingsPlace) because Computer History records sound separately from the screen."
         case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
         case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
+        case .notifications: "Sends you notifications, such as a reminder when recording has been paused for an hour."
         }
     }
 
-    /// What the user does in System Settings to allow the permission, where the system does
-    /// not put the app in the list. Full Disk Access has no request, so the app is not in a
+    /// What the user does in System Settings about the permission in a state, where its
+    /// row has more to say than what it is for.
+    ///
+    /// Full Disk Access not given: the system has no request for it, so the app is not in a
     /// list until the user adds it. The steps are those of the page `settingsURL` opens:
     /// a list of apps that says of each what it may read, with an Add button under it.
-    var howToAllow: String? {
-        guard self == .fullDiskAccess else { return nil }
-        let list = SystemSettingsNames.filesAndFolders.map { "the list in \($0)" } ?? "the list"
-        return "To allow it, click the Add button (+) below \(list), choose Computer History, then turn on \(settingsPlace)."
+    ///
+    /// Notifications allowed without being shown: what the user does not see, and the
+    /// checkbox of the app's page in Notifications that shows them.
+    func advice(in state: PermissionState) -> String? {
+        switch self {
+        case .fullDiskAccess where !state.isGranted:
+            let list = SystemSettingsNames.filesAndFolders.map { "the list in \($0)" } ?? "the list"
+            return "To allow it, click the Add button (+) below \(list), choose Computer History, then turn on \(settingsPlace)."
+        case .notifications where state == .limited:
+            let shown = "Notifications from Computer History are not shown on the desktop when they arrive."
+            guard let desktop = SystemSettingsNames.notificationsOnDesktop else { return shown }
+            return "\(shown) To see them, select \(desktop) for Computer History in \(settingsPlace)."
+        default:
+            return nil
+        }
     }
 
     /// The list in System Settings where the permission is given, by the anchor System
@@ -132,16 +189,20 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// Access is given in Files & Folders, the list of apps with what each may read: its own
     /// anchor (`Privacy_AllFiles`) only scrolls Privacy & Security to a row. The System
     /// Audio Recording permission is a part of the Screen & System Audio Recording list.
+    /// Notifications are allowed on the app's own page in Notifications, which opens by the
+    /// app's bundle identifier.
     var settingsURL: URL {
-        let anchor = switch self {
-        case .screenRecording: "Privacy_ScreenCapture"
-        case .accessibility: "Privacy_Accessibility"
-        case .microphone: "Privacy_Microphone"
-        case .systemAudio: "Privacy_AudioCapture"
-        case .fullDiskAccess: "Privacy_FilesAndFolders"
-        case .contacts: "Privacy_Contacts"
+        func list(_ anchor: String) -> String { "com.apple.settings.PrivacySecurity.extension?\(anchor)" }
+        let page = switch self {
+        case .screenRecording: list("Privacy_ScreenCapture")
+        case .accessibility: list("Privacy_Accessibility")
+        case .microphone: list("Privacy_Microphone")
+        case .systemAudio: list("Privacy_AudioCapture")
+        case .fullDiskAccess: list("Privacy_FilesAndFolders")
+        case .contacts: list("Privacy_Contacts")
+        case .notifications: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"
         }
-        return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
+        return URL(string: "x-apple.systempreferences:\(page)")!
     }
 
     /// A step of what allowing a permission does.
@@ -186,6 +247,8 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             await PermissionService.request(self)
         case .contacts:
             _ = try? await CNContactStore().requestAccess(for: .contacts)
+        case .notifications:
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         case .fullDiskAccess:
             break
         }

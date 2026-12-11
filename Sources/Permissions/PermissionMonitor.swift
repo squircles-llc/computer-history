@@ -20,7 +20,7 @@ nonisolated final class PermissionStates: Sendable {
     }
 
     func isGranted(_ permission: Permission) -> Bool {
-        state(of: permission) == .allowed
+        state(of: permission).isGranted
     }
 
     /// Stores what was asked just now and returns whether it differs from what was known.
@@ -66,7 +66,7 @@ final class PermissionMonitor {
         self.system = system
         let asked = Self.ask(system)
         states = PermissionStates(asked)
-        missing = Set(asked.filter { $0.value != .allowed }.keys)
+        missing = Set(asked.filter { !$0.value.isGranted }.keys)
         schedule()
         observe(.default, NSApplication.didBecomeActiveNotification) { $0.check() }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -125,7 +125,7 @@ final class PermissionMonitor {
     func check() {
         let asked = Self.ask(system)
         guard states.set(asked) else { return }
-        missing = Set(asked.filter { $0.value != .allowed }.keys)
+        missing = Set(asked.filter { !$0.value.isGranted }.keys)
         NotificationCenter.default.post(name: .permissionsDidChange, object: self)
     }
 

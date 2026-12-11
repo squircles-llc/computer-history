@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import UserNotifications
 @testable import App
 
 /// The permissions the app asks for: how they are named, how a change is noticed, and
@@ -22,6 +23,8 @@ import Testing
             #expect(Permission.systemAudio.settingsName == "System Audio Recording Only")
             #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
             #expect(SystemSettingsNames.filesAndFolders == "Files & Folders")
+            #expect(Permission.notifications.settingsName == "Notifications")
+            #expect(SystemSettingsNames.notificationsOnDesktop == "Desktop")
             #expect(SystemSettingsNames.systemSettings == "System Settings")
         }
     }
@@ -34,7 +37,7 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
-        var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio, .fullDiskAccess, .contacts]
+        var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio, .fullDiskAccess, .contacts, .notifications]
         let monitor = PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }
@@ -107,7 +110,7 @@ import Testing
             #expect(permission.steps(in: .allowed) == [.openSettings])
             #expect(permission.steps(in: .refused) == [.openSettings])
         }
-        for permission: Permission in [.screenRecording, .microphone, .systemAudio, .contacts] {
+        for permission: Permission in [.screenRecording, .microphone, .systemAudio, .contacts, .notifications] {
             #expect(permission.steps(in: .notDecided) == [.ask])
         }
         // macOS 27.3 does not show Accessibility's request; Full Disk Access has none.
@@ -124,8 +127,104 @@ import Testing
         let list = try #require(SystemSettingsNames.filesAndFolders)
         #expect(list != SystemSettingsNames.filesAndFoldersSource.key)
         let name = try #require(Permission.fullDiskAccess.settingsName)
-        #expect(Permission.fullDiskAccess.howToAllow == "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(name).")
-        #expect(Permission.allCases.filter { $0.howToAllow != nil } == [.fullDiskAccess])
+        let steps = "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(name)."
+        #expect(Permission.fullDiskAccess.advice(in: .refused) == steps && Permission.fullDiskAccess.advice(in: .notDecided) == steps)
+        #expect(Permission.fullDiskAccess.advice(in: .allowed) == nil)
+        #expect(Permission.allCases.filter { $0.advice(in: .refused) != nil } == [.fullDiskAccess])
+    }
+
+    /// Notifications are a permission like the others: their state is what the system's
+    /// notification centre says, and one that is allowed without being shown is said so.
+    @Test func notificationsAreAllowedShownOrNot() throws {
+        let state = Permission.notificationState
+        #expect(state(.notDetermined, .none) == .notDecided && state(.notDetermined, .banner) == .notDecided)
+        #expect(state(.denied, .banner) == .refused)
+        #expect(state(.authorized, .banner) == .allowed && state(.authorized, .alert) == .allowed)
+        // Allowed with nothing shown on the desktop, or on trial: delivered, not shown.
+        #expect(state(.authorized, .none) == .limited)
+        #expect(state(.provisional, .banner) == .limited)
+        #expect(PermissionState.limited.isGranted && PermissionState.allowed.isGranted)
+        #expect(!PermissionState.refused.isGranted && !PermissionState.notDecided.isGranted)
+
+        // The request while the user has not decided; the app's page in Notifications otherwise.
+        #expect(Permission.notifications.steps(in: .notDecided) == [.ask])
+        for decided: PermissionState in [.allowed, .limited, .refused] {
+            #expect(Permission.notifications.steps(in: decided) == [.openSettings])
+        }
+        let identifier = try #require(Bundle.main.bundleIdentifier)
+        #expect(Permission.notifications.settingsURL.absoluteString == "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(identifier)")
+
+        // Nothing is recorded with them, so only Settings says they are missing.
+        #expect(Permission.allCases.filter { !$0.isForRecording } == [.fullDiskAccess, .contacts, .notifications])
+        let place = try #require(Permission.notifications.settingsName)
+        let desktop = try #require(SystemSettingsNames.notificationsOnDesktop)
+        #expect(Permission.notifications.advice(in: .limited) == "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select \(desktop) for Computer History in \(place).")
+        #expect(Permission.allCases.filter { $0.advice(in: .limited) != nil } == [.notifications])
+        #expect(Permission.notifications.advice(in: .allowed) == nil && Permission.notifications.advice(in: .refused) == nil)
+    }
+
+    /// The monitor counts notifications that are delivered without being shown as given,
+    /// the menu and the icon say nothing of notifications, and Settings says both.
+    @Test(.timeLimit(.minutes(1))) func notificationsMissingOrNotShownAreSaidInSettingsOnly() async throws {
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
+        let record = Record()
+        var notifications = PermissionState.notDecided
+        var system = SystemSources.test()
+        system.permissions.state = { $0 == .notifications ? notifications : .allowed }
+        system.permissions.ask = { record.asked.append($0) }
+        system.permissions.openSettings = { record.opened.append($0) }
+        let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
+        let window = NSWindow(contentViewController: pane)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let index = try #require(Permission.allCases.firstIndex(of: .notifications))
+        let button = try #require(pane.allowButtons.last)
+        #expect(index == Permission.allCases.count - 1)
+
+        // Not decided: missing, said in Settings, where the button shows the system's request.
+        pane.viewWillAppear()
+        #expect(services.permissions.missing == [.notifications])
+        #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
+        #expect(pane.statuses[index] == "Not Allowed" && button.title == "Allow…")
+        #expect(pane.notes[index] == Permission.notifications.purpose)
+        button.sendAction(button.action, to: button.target)
+        while record.asked.isEmpty { await Task.yield() }
+        #expect(record.asked == [.notifications] && record.opened.isEmpty)
+
+        // Allowed but not shown: given, and the row says what the user does not see.
+        notifications = .limited
+        services.permissions.check()
+        #expect(services.permissions.missing.isEmpty && services.permissions.isGranted(.notifications))
+        #expect(pane.statuses[index] == "Allowed" && button.title == "Open \(SystemSettingsNames.systemSettings)")
+        #expect(pane.notes[index] == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
+
+        // Turned off: the button opens the app's page in Notifications.
+        notifications = .refused
+        services.permissions.check()
+        #expect(pane.statuses[index] == "Not Allowed" && pane.notes[index] == Permission.notifications.purpose)
+        #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
+        button.sendAction(button.action, to: button.target)
+        #expect(record.opened == [.notifications] && record.asked == [.notifications])
+        for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            notifications = .limited
+            services.permissions.check()
+            window.setContentSize(pane.view.fittingSize)
+            try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-notifications-not-shown-\(appearanceName)")
+        }
+    }
+
+    /// The system's notification centre answers, off the main thread, without a request.
+    @Test(.liveSystem, .timeLimit(.minutes(1))) func theNotificationCentreAnswers() {
+        let clock = ContinuousClock()
+        var state = PermissionState.notDecided
+        let first = clock.measure { state = Permission.notifications.state }
+        let later = clock.measure { for _ in 0..<20 { _ = Permission.notifications.state } } / 20
+        print("Notifications: \(state), first read \(first), later reads \(later) each")
     }
 
     /// The row of the Mac's sound says what is recorded, and why macOS lists it apart from

@@ -3,6 +3,11 @@ import UserNotifications
 /// Reminds the user, once, an hour after they paused recording, with a button that
 /// resumes it. The reminder is set when recording is paused and taken back when it is
 /// resumed, so it is the system that delivers it, also while the app is not running.
+///
+/// It is a notification, so it is set only while the user allows the app's notifications
+/// (`Permission.notifications`). The permission monitor has the user asked at the first
+/// pause, when what the notifications are for is plain; a reminder is set once they are
+/// allowed, and none is while they are not.
 final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
     /// How long recording stays paused before the reminder.
     static let delay: TimeInterval = 3600
@@ -22,34 +27,57 @@ final class PauseReminder: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private let preferences: Preferences
+    private let permissions: PermissionMonitor
     private let scheduler: Scheduler
-    /// Whether recording was paused when last looked at.
-    private var wasPaused: Bool?
+    /// Whether a reminder was wanted when last looked at: recording paused, and reminders on.
+    private var wasWanted: Bool?
+    /// Whether notifications were allowed when last looked at.
+    private var wasAllowed = false
+    private var observers: [any NSObjectProtocol] = []
     var onResume: (() -> Void)?
 
-    init(preferences: Preferences, scheduler: Scheduler) {
+    /// - Parameter permissions: Asked whether notifications are allowed, and to ask the user.
+    init(preferences: Preferences, permissions: PermissionMonitor, scheduler: Scheduler) {
         self.preferences = preferences
+        self.permissions = permissions
         self.scheduler = scheduler
         super.init()
         scheduler.prepare(self)
-        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.update() }
+        for (name, object) in [(Notification.Name.preferencesDidChange, preferences as AnyObject), (.permissionsDidChange, permissions)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            })
         }
         update()
+    }
+
+    isolated deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
     }
 
     /// Sets the reminder when recording was just paused, and takes it back when recording
     /// was resumed or reminders were turned off. At launch, a reminder already set for a
     /// pause that goes on is left as it is, so that it still comes an hour after the pause.
+    /// Notifications allowed during a pause set it then, an hour ahead.
     private func update() {
-        let isPaused = !preferences.isRecordingEnabled
-        defer { wasPaused = isPaused }
-        guard isPaused, preferences.remindsWhenPaused else {
+        let isWanted = !preferences.isRecordingEnabled && preferences.remindsWhenPaused
+        let isAllowed = permissions.isGranted(.notifications)
+        defer { (wasWanted, wasAllowed) = (isWanted, isAllowed) }
+        guard isWanted else {
             scheduler.remove()
             return
         }
-        guard wasPaused != true else { return }
-        scheduler.set(Self.delay, wasPaused != nil)
+        if wasWanted != true {
+            if isAllowed {
+                scheduler.set(Self.delay, wasWanted != nil)
+            } else {
+                // Shown only while the user has not decided. The answer comes back here as a
+                // change of the permissions.
+                Task { [permissions] in await permissions.ask(.notifications) }
+            }
+        } else if isAllowed, !wasAllowed {
+            scheduler.set(Self.delay, false)
+        }
     }
 
     // MARK: UNUserNotificationCenterDelegate
@@ -77,8 +105,6 @@ extension PauseReminder.Scheduler {
             set: { delay, replacing in
                 Task {
                     let center = UNUserNotificationCenter.current()
-                    // Asked for at the first pause, when what it is for is plain.
-                    guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
                     if !replacing, await center.pendingNotificationRequests().contains(where: { $0.identifier == identifier }) { return }
                     let content = UNMutableNotificationContent()
                     content.title = "Recording Paused"
