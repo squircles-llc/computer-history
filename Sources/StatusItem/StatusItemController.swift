@@ -38,6 +38,7 @@ final class StatusItemController: NSObject {
         // Each item says itself whether it can be chosen: Audio cannot while recording is
         // off, though it has an action.
         menu.autoenablesItems = false
+        menu.delegate = self
         statusItem?.menu = menu
         NotificationCenter.default.addObserver(
             forName: .captureStateDidChange, object: services.capture, queue: .main
@@ -104,8 +105,10 @@ final class StatusItemController: NSObject {
         toggleItems[1].isEnabled = preferences.isRecordingEnabled
         audioRow.update(isOn: preferences.isAudioRecordingEnabled)
 
-        // The items under them are replaced only when they differ, so that an open menu does
-        // not lose its selection to an update that changes nothing in them.
+        // The items under them are replaced only when they differ, and never while the menu is
+        // open: AppKit's open menu keeps a row for each item it opened with, and an item put in
+        // or taken out under it leaves its rows on the wrong items. They follow when it closes.
+        guard !isMenuOpen else { return }
         let items = otherItems
         let shown = menu.items.dropFirst(toggleItems.count)
         let same = items.count == shown.count && zip(items, shown).allSatisfy { new, old in
@@ -116,6 +119,9 @@ final class StatusItemController: NSObject {
         while menu.items.count > toggleItems.count { menu.removeItem(at: toggleItems.count) }
         items.forEach(menu.addItem)
     }
+
+    /// Whether the menu is open now; tests set it through the menu's delegate.
+    private var isMenuOpen = false
 
     /// The items under the header and Audio.
     private var otherItems: [NSMenuItem] {
@@ -186,5 +192,16 @@ final class StatusItemController: NSObject {
 
     @objc private func allowPermission(_ sender: NSMenuItem) {
         (sender.representedObject as? String).flatMap(Permission.init(rawValue:)).map(services.permissions.request)
+    }
+}
+
+extension StatusItemController: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        updateMenu()
     }
 }

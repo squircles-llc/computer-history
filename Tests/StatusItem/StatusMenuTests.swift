@@ -142,6 +142,37 @@ import Testing
         }
     }
 
+    /// While the menu is open its items stay the same objects in the same order, whatever is
+    /// turned: AppKit's open menu keeps a row for each item it opened with, and logs "rep
+    /// returned item view with wrong item" when items are put in or taken out under it. The
+    /// header and Audio change in place; the rows under them follow when the menu closes.
+    @Test func anOpenMenuKeepsItsItems() throws {
+        let (services, preferences) = try services { $0 != .microphone }
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let menu = controller.menu
+        let allowMicrophone = "Allow \(try #require(Permission.microphone.settingsName))…"
+        controller.menuWillOpen(menu)
+        let opened = menu.items
+        #expect(!opened.contains { $0.title == allowMicrophone })
+        // Audio on needs the microphone, which is not allowed: a row to allow it is due.
+        controller.audioRow.toggle()
+        #expect(preferences.isAudioRecordingEnabled)
+        #expect(controller.audioRow.isOn)
+        #expect(holds(menu, opened))
+        controller.header.toggle()
+        #expect(!preferences.isRecordingEnabled)
+        #expect(controller.header.statusLine == "Not Recording")
+        #expect(!opened[1].isEnabled)
+        #expect(holds(menu, opened))
+        controller.header.toggle()
+        #expect(opened[1].isEnabled)
+        #expect(holds(menu, opened))
+
+        controller.menuDidClose(menu)
+        #expect(menu.items[0] === opened[0] && menu.items[1] === opened[1])
+        #expect(menu.items.contains { $0.title == allowMicrophone })
+    }
+
     /// A menu's window never becomes key; while the header is in it, the window has the key
     /// appearance, so that its switch draws in the accent colour.
     @Test func theHeadersWindowDrawsItsControlsAsActive() throws {

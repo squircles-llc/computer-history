@@ -2,14 +2,17 @@ import AppKit
 
 /// A menu row with a symbol in a circle, a title and a subtitle, turned on and off by choosing
 /// it, as the system's menu bar menus show their networks and sound outputs. It is laid out as
-/// AppKit lays out a menu item with a subtitle and an image; while its item cannot be chosen,
-/// it is dimmed as such an item is.
+/// AppKit lays out a menu item with a subtitle and an image, with more space between the two;
+/// while its item cannot be chosen, it is dimmed as such an item is.
 final class CircleToggleRowView: MenuToggleRowView {
     /// The height AppKit gives a menu item with a subtitle.
     static let height: CGFloat = 36
-    /// Where AppKit places a 26-point image in a menu item, and the item's title beside it.
+    /// Where AppKit places a 26-point image in a menu item.
     static let imageX: CGFloat = 15
-    static let titleX: CGFloat = 46
+    /// The space between the circle and the text. AppKit's menu item leaves 5 points between
+    /// such an image and its title, which crowds a filled circle, and the system's spacing
+    /// between sibling views is 8; Control Center's rows of networks and outputs leave about 10.
+    static let textSpacing: CGFloat = 10
     /// The space AppKit leaves after the text.
     static let trailingMargin: CGFloat = 14
 
@@ -40,7 +43,7 @@ final class CircleToggleRowView: MenuToggleRowView {
             circle.centerYAnchor.constraint(equalTo: centerYAnchor),
             circle.widthAnchor.constraint(equalToConstant: CircleSymbol.diameter),
             circle.heightAnchor.constraint(equalToConstant: CircleSymbol.diameter),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.titleX),
+            label.leadingAnchor.constraint(equalTo: circle.trailingAnchor, constant: Self.textSpacing),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.trailingMargin),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -65,7 +68,7 @@ final class CircleToggleRowView: MenuToggleRowView {
         label.attributedStringValue = text
         setAccessibilityValue(NSNumber(value: isOn))
         setAccessibilityEnabled(isEnabled)
-        setContentWidth(Self.titleX + label.intrinsicContentSize.width + Self.trailingMargin)
+        setContentWidth(fittingSize.width)
         needsDisplay = true
     }
 }
