@@ -12,8 +12,8 @@ APP_LINK_SCHEME = computer-history
 APP_LINK_SCHEME[config=Debug] = computer-history-debug
 // The build number is a whole number that rises by one with every released build and
 // never starts over, whatever the marketing version does.
-MARKETING_VERSION = 0.2
-CURRENT_PROJECT_VERSION = 3
+MARKETING_VERSION = 0.3
+CURRENT_PROJECT_VERSION = 4
 
 SDKROOT = macosx
 SUPPORTED_PLATFORMS = macosx
