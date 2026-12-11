@@ -80,15 +80,23 @@ nonisolated struct TextRecognizer: TextReader {
     /// compiled for the Neural Engine, which takes from a few seconds to a minute while
     /// other work keeps the Neural Engine busy. Throws `NotReady` when the line was not read.
     func prepare() async throws {
-        let lines = Self.content(of: try await request.perform(on: Self.sampleImage)).lines
+        let lines = Self.content(of: try await request.perform(on: Self.sample.value)).lines
         guard lines.contains(where: { $0.text == Self.sampleText }) else { throw NotReady() }
     }
 
-    private static let sampleImage: CGImage = {
+    /// A pixel buffer, as every frame is: Vision converts an image it is given as a `CGImage`
+    /// through Core Image (`Documentation/Lessons.md`).
+    private static let sample: UnsafeBuffer = {
         let width = 512, height = 96
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &made)
+        let buffer = made!
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         )!
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -100,7 +108,7 @@ nonisolated struct TextRecognizer: TextReader {
         context.setFillColor(gray: 0, alpha: 1)
         context.textPosition = CGPoint(x: 24, y: 32)
         CTLineDraw(CTLineCreateWithAttributedString(text), context)
-        return context.makeImage()!
+        return UnsafeBuffer(value: buffer)
     }()
 
     func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8) async throws -> FrameText {
