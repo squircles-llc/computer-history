@@ -217,6 +217,20 @@ struct AgentAccessTests {
         #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["c"])).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func agentsSearchWithinSites() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, app: "browser", url: "https://www.example.org/a", text: "budget for the spring")
+        try await record(2, in: library, minutes: 10, app: "browser", url: "https://news.example.net/b", text: "budget review")
+        let tools = tools(library, location)
+        // By host, by the site's name without "www." or by a page's address.
+        for site in ["www.example.org", "example.org", "https://www.example.org/elsewhere"] {
+            let found = try answer(await tools.call("search", arguments: ["query": "budget", "sites": [.string(site)]]))
+            #expect(found["results"]?.array?.compactMap { $0["url"]?.string } == ["https://www.example.org/a"])
+        }
+        let unknown = await tools.call("search", arguments: ["query": "budget", "sites": ["nowhere.test"]])
+        #expect(unknown["isError"] == true)
+    }
+
     // MARK: Protocol
 
     private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {

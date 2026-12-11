@@ -18,6 +18,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     var onAnchorChange: ((CGPoint) -> Void)?
 
     private(set) var query = SearchQuery()
+    /// The tokens in the field, in their order: the apps, sites and period the search is kept
+    /// to. The Apps popover adds and removes app tokens; the field removes any.
+    private var tokens: [SearchToken] = []
+    /// What the field offers as tokens while a query is typed, read from the library each time
+    /// the field gets the keyboard.
+    private var catalog = SearchSuggestions()
+    /// The icons the library holds of the sites in `catalog`, by host.
+    private var siteIcons: [String: NSImage] = [:]
     var anchor = CGPoint.zero { didSet { updateFrame() } }
     /// Space kept free at the bottom of the superview, where other glass controls live.
     var bottomInset: CGFloat = 0
@@ -152,6 +160,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.delegate = self
+        if TextFieldTokens.isAvailable { field.suggestionsDelegate = self }
 
         let collapseButton = NSButton(
             image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: "Collapse"),
@@ -488,6 +497,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     func focus() {
         window?.makeFirstResponder(field)
+        Task { await loadCatalog() }
         // The models for queries are loaded before a query is typed, so that the first search
         // does not wait for them.
         Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.prepareForQueries() }
@@ -511,16 +521,56 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     func clear() {
-        field.stringValue = ""
-        query = SearchQuery()
         starredButton.state = .off
-        appsButton.title = "Apps"
-        queryDidChange(debounced: false)
+        setTokens([], text: "")
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        query.text = field.stringValue
+        // The field removes tokens; it never adds one.
+        let keys = Set(TextFieldTokens.keys(in: field))
+        tokens.removeAll { !keys.contains($0.key) }
+        updateQuery()
         queryDidChange(debounced: true)
+    }
+
+    /// The query of what the field and the Starred button hold.
+    private func updateQuery() {
+        query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isStarredOnly: starredButton.state == .on)
+    }
+
+    /// Puts these tokens in the field, and the text after them when given, with the insertion
+    /// point at the end, and searches.
+    private func setTokens(_ newTokens: [SearchToken], text: String? = nil) {
+        tokens = newTokens
+        let formatter = MomentFormatter()
+        TextFieldTokens.set(tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter), image: image(for: $0)) }, in: field)
+        if let text { TextFieldTokens.setText(text, in: field) }
+        if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0) }
+        updateQuery()
+        queryDidChange(debounced: false)
+    }
+
+    /// Reads what the field offers as tokens: the apps and sites recorded.
+    private func loadCatalog() async {
+        let apps = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
+        let sites = (try? await library.sites()) ?? []
+        catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host))
+        siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
+    }
+
+    /// The picture of a token and of its suggestion: the app's icon, the site's icon, or a
+    /// calendar for days.
+    private func image(for token: SearchToken) -> NSImage? {
+        let image: NSImage? = switch token {
+        case .app(let bundleID, _): AppCatalog.shared.icon(for: bundleID)
+        case .site(let host): siteIcons[host] ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        case .period: NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        }
+        guard let image, !image.isTemplate else { return image }
+        // A picture is drawn at the size of the text, as a symbol is.
+        let sized = image.copy() as? NSImage
+        sized?.size = NSSize(width: 16, height: 16)
+        return sized
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -551,7 +601,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     @objc private func toggleStarred() {
-        query.isStarredOnly = starredButton.state == .on
+        updateQuery()
         queryDidChange(debounced: false)
     }
 
@@ -599,17 +649,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             guard let self else { return }
             let applications = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
             let controller = AppFilterViewController(applications: applications, selection: query.bundleIDs)
-            controller.onChange = { [weak self] in
-                self?.query.bundleIDs = $0
-                self?.appsDidChange()
+            controller.onChange = { [weak self] chosen in
+                guard let self else { return }
+                // The apps ticked are the app tokens: those unticked go, those ticked are added after the rest.
+                var next = tokens.filter { token in
+                    guard case .app(let bundleID, _) = token else { return true }
+                    return chosen.contains(bundleID)
+                }
+                for application in applications where chosen.contains(application.bundleID) {
+                    next = SearchToken.adding(.app(bundleID: application.bundleID, name: application.name), to: next)
+                }
+                setTokens(next)
             }
             appFilterPopover.show(controller, relativeTo: appsButton.bounds, of: appsButton, preferredEdge: .minY)
         }
-    }
-
-    private func appsDidChange() {
-        appsButton.title = query.bundleIDs.isEmpty ? "Apps" : "Apps (\(query.bundleIDs.count))"
-        queryDidChange(debounced: false)
     }
 
     private func queryDidChange(debounced: Bool) {
@@ -836,5 +889,43 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         guard let indexPath = indexPaths.first else { return }
         collectionView.deselectItems(at: indexPaths)
         onSelectResult?(results[place(of: indexPath)])
+    }
+}
+
+// MARK: - Suggestions
+
+extension SearchPanelView: NSTextSuggestionsDelegate {
+    typealias SuggestionItemType = SearchSuggestions.Suggestion
+
+    func textField(_ textField: NSTextField, provideUpdatedSuggestions responseHandler: @escaping (ItemResponse) -> Void) {
+        let formatter = MomentFormatter()
+        let sections = catalog.suggestions(for: TextFieldTokens.text(in: field), excluding: tokens, formatter: formatter)
+        responseHandler(ItemResponse(itemSections: sections.map { section in
+            ItemSection(title: Self.title(of: section.kind), items: section.suggestions.map { suggestion in
+                var item = Item(representedValue: suggestion, title: suggestion.token.title(formatter: formatter))
+                item.image = image(for: suggestion.token)
+                return item
+            })
+        }))
+    }
+
+    /// The words typed stay as typed while the suggestions are gone through: a suggestion
+    /// becomes a token only once chosen.
+    func textField(_ textField: NSTextField, textCompletionFor item: Item) -> String? { nil }
+
+    /// A suggestion chosen becomes a token in place of the words that began it.
+    func textField(_ textField: NSTextField, didSelect item: Item) {
+        let suggestion = item.representedValue
+        let text = String(TextFieldTokens.text(in: field).dropLast(suggestion.replacedCount))
+        setTokens(SearchToken.adding(suggestion.token, to: tokens), text: String(text.reversed().drop(while: \.isWhitespace).reversed()))
+    }
+
+    /// The heading of the suggestions of a kind.
+    nonisolated static func title(of kind: SearchToken.Kind) -> String {
+        switch kind {
+        case .period: "Dates"
+        case .app: "Apps"
+        case .site: "Websites"
+        }
     }
 }

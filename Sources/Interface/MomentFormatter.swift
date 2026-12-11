@@ -44,6 +44,40 @@ nonisolated struct MomentFormatter: Sendable {
         date.formatted(style.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute().second())
     }
 
+    /// Whole days, from the start of the first to the start of the day after the last: one day
+    /// in the words a time's day is written in ("Today", "Yesterday", "Monday", "Dec 3",
+    /// "Dec 3, 2025"), several as the locale writes a range of dates ("Dec 3 – 5").
+    func days(_ period: DateInterval) -> String {
+        let first = calendar.startOfDay(for: period.start)
+        let last = calendar.startOfDay(for: period.end.addingTimeInterval(-1))
+        guard last > first else { return day(first) }
+        let isThisYear = calendar.isDate(first, equalTo: now, toGranularity: .year) && calendar.isDate(last, equalTo: now, toGranularity: .year)
+        var interval = Date.IntervalFormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        if !isThisYear { interval = interval.year() }
+        return (first..<last).formatted(interval)
+    }
+
+    /// A day alone, in the words `dayAndTime` gives a day.
+    func day(_ date: Date) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
+        switch days {
+        case 0, 1:
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.doesRelativeDateFormatting = true
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            return formatter.string(from: date)
+        case 2...6: return date.formatted(style.weekday(.wide))
+        default:
+            let isThisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+            let day = style.month(.abbreviated).day()
+            return date.formatted(isThisYear ? day : day.year())
+        }
+    }
+
     private var style: Date.FormatStyle {
         Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
     }

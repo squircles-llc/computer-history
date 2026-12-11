@@ -136,14 +136,21 @@ nonisolated struct FrameReference: Sendable, Identifiable, Equatable {
 
 nonisolated struct SearchQuery: Sendable, Equatable {
     var text = ""
+    /// The apps whose windows the moments found must be of; empty for every app.
     var bundleIDs: Set<String> = []
+    /// The sites, by host, whose pages the windows of the moments found must show; empty for
+    /// any window.
+    var hosts: Set<String> = []
     var isStarredOnly = false
     /// The stretch of time the moments found must fall in; `nil` for all time.
     var period: DateInterval?
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && !isStarredOnly && period == nil
+        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isStarredOnly && period == nil
     }
+
+    /// The windows the moments found must be of.
+    var windows: WindowCondition { WindowCondition(bundleIDs: bundleIDs, hosts: hosts) }
 
     /// The query's words as typed, between spaces, for the word index, which splits and
     /// folds them by its own rules: the case of a word and the characters that join a name
@@ -153,19 +160,19 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     }
 }
 
-/// What a search with apps or a period is kept to, worked out once for the search
+/// What a search with apps, sites or a period is kept to, worked out once for the search
 /// (`Library.scope(of:withPictures:)`), so that every order ranks only what falls inside it.
 nonisolated struct SearchScope: Sendable {
-    /// The apps, by bundle identifier; empty for every app.
-    let bundleIDs: Set<String>
+    /// The windows; empty for every window.
+    let windows: WindowCondition
     /// The stretch of time; `nil` for all time.
     let period: DateInterval?
-    /// The readings of the frames of those apps in the period, and those that spans held in
-    /// it: their windows' descriptions and text, or, with no apps, any span's.
+    /// The readings of the frames of those windows in the period, and those that spans held
+    /// in it: those windows' descriptions and text, or, with no windows asked for, any span's.
     let readings: IdentifierSet
     /// The entries that those readings show.
     let entries: IdentifierSet
-    /// The pictures that frames of those apps showed in the period; `nil` when not asked for.
+    /// The pictures that frames of those windows showed in the period; `nil` when not asked for.
     let pictures: IdentifierSet?
 }
 
@@ -227,6 +234,11 @@ nonisolated struct SiteRecord: Sendable, Equatable {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host(), !host.isEmpty else { return nil }
         return host.lowercased()
+    }
+
+    /// A host as the app names the site: without the "www." that most sites put before their name.
+    static func name(of host: String) -> String {
+        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
 

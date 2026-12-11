@@ -99,6 +99,10 @@ nonisolated struct SQLiteFunctionCall {
 
     func isNull(_ argument: Int) -> Bool { sqlite3_value_type(arguments[argument]) == SQLITE_NULL }
     func integer(_ argument: Int) -> Int64 { sqlite3_value_int64(arguments[argument]) }
+    /// The value as text; `nil` when it is null.
+    func text(_ argument: Int) -> String? {
+        sqlite3_value_text(arguments[argument]).map { String(cString: $0) }
+    }
 
     /// Answers with text in UTF-8, which SQLite copies.
     func answer(text: UnsafeRawBufferPointer) {
@@ -114,6 +118,12 @@ nonisolated struct SQLiteFunctionCall {
     }
 
     func answerNull() { sqlite3_result_null(context) }
+
+    /// Answers with a string, or null for `nil`.
+    func answer(_ string: String?) {
+        guard var text = string else { return answerNull() }
+        text.withUTF8 { answer(text: UnsafeRawBufferPointer($0)) }
+    }
 
     /// Fails the statement that called the function.
     func fail(_ message: String) { sqlite3_result_error(context, message, -1) }

@@ -114,7 +114,7 @@ struct PictureResultTests {
         // the words for the passages inside them.
         let inside: @concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch] = { _, scope in
             let scope = try await scope()
-            return matches.filter { scope?.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
+            return matches.filter { scope?.windows.bundleIDs.contains($0.appearances[0].frame.bundleID) != false }
         }
         let filtered = try await library.search(SearchQuery(text: "harbor", bundleIDs: ["c"]), pictures: inside)
         #expect(filtered.map(\.frame.id) == [3, 4])
@@ -128,9 +128,9 @@ struct PictureResultTests {
             )
         }
         let pictureID = try #require(try await library.pictures(nearestTo: [1, 0], limit: 1).first?.pictureID)
-        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a"], limit: 1)[pictureID]?.map(\.frame.id) == [1])
-        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["a", "b"], limit: 1)[pictureID]?.map(\.frame.id) == [2])
-        #expect(try await library.appearances(ofPictures: [pictureID], bundleIDs: ["z"], limit: 1)[pictureID]?.isEmpty == true)
+        #expect(try await library.appearances(ofPictures: [pictureID], windows: WindowCondition(bundleIDs: ["a"]), limit: 1)[pictureID]?.map(\.frame.id) == [1])
+        #expect(try await library.appearances(ofPictures: [pictureID], windows: WindowCondition(bundleIDs: ["a", "b"]), limit: 1)[pictureID]?.map(\.frame.id) == [2])
+        #expect(try await library.appearances(ofPictures: [pictureID], windows: WindowCondition(bundleIDs: ["z"]), limit: 1)[pictureID]?.isEmpty == true)
         let beforeTheLast = DateInterval(start: start, end: start.addingTimeInterval(2.5 * 3600))
         #expect(try await library.appearances(ofPictures: [pictureID], period: beforeTheLast, limit: 1)[pictureID]?.map(\.frame.id) == [3])
         // The scope holds the pictures that the frames inside it show.

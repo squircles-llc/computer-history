@@ -77,7 +77,7 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
-            Give words, apps, a period, or any of these together. Results come best first. \
+            Give words, apps, sites, a period, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
             While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
             Those judged so come first; there may be none.
             """,
@@ -88,6 +88,10 @@ nonisolated struct AgentTools: Sendable {
                     "apps": [
                         "type": "array", "items": ["type": "string"],
                         "description": "Apps to search in, by name or bundle identifier (see apps).",
+                    ],
+                    "sites": [
+                        "type": "array", "items": ["type": "string"],
+                        "description": "Web sites to search in, by host, such as www.example.com or example.com, or by a page's address.",
                     ],
                     "from": time,
                     "to": time,
@@ -224,8 +228,11 @@ nonisolated struct AgentTools: Sendable {
             query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
             guard !query.bundleIDs.isEmpty else { return ["results": []] }
         }
+        if let sites = arguments["sites"]?.array, !sites.isEmpty {
+            query.hosts = try await hosts(of: sites.compactMap(\.string))
+        }
         query.period = try Self.period(arguments)
-        guard !query.isEmpty else { throw Refusal("Give a query, apps, a period (from, to) or starred.") }
+        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to) or starred.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
         let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
             { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.entries }) }
@@ -272,6 +279,19 @@ nonisolated struct AgentTools: Sendable {
             let matches = recorded.filter { $0.bundleID == name || $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
             guard !matches.isEmpty else { throw Refusal("No app named \(name) was recorded. The apps tool lists those that were.") }
             found.formUnion(matches.map(\.bundleID))
+        }
+        return found
+    }
+
+    /// The hosts of sites given by host, by the site's name without "www.", or by a page's address.
+    private func hosts(of names: [String]) async throws -> Set<String> {
+        let recorded = try await library.sites().map(\.host)
+        var found = Set<String>()
+        for name in names {
+            let host = SiteRecord.host(of: name) ?? name.lowercased()
+            let matches = recorded.filter { $0 == host || SiteRecord.name(of: $0) == SiteRecord.name(of: host) }
+            guard !matches.isEmpty else { throw Refusal("No page of \(name) was recorded in front.") }
+            found.formUnion(matches)
         }
         return found
     }

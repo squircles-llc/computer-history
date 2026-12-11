@@ -206,7 +206,7 @@ struct MomentDescription: Equatable {
         // What the moment is.
         let windows = moment.windows
         let front = windows.first { $0.value.isFront }
-        let host = front?.value.url.flatMap { URL(string: $0)?.host() }.map(Self.siteName)
+        let host = front?.value.url.flatMap { URL(string: $0)?.host() }.map(SiteRecord.name(of:))
         if let front = front?.value {
             let title = front.title.flatMap { $0.isEmpty ? nil : $0 }
             header = Header(
@@ -462,11 +462,6 @@ struct MomentDescription: Equatable {
 
     /// How long a quote is shown before it offers the rest.
     static let quoteLength = 240
-
-    /// A host without the "www." that most sites put before their name.
-    private static func siteName(_ host: String) -> String {
-        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
 
     // MARK: Events
 

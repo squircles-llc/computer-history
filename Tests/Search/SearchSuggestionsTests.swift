@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+@testable import App
+
+/// What the search field offers while a query is typed, and the query its tokens make.
+struct SearchSuggestionsTests {
+    private static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    /// The data detector and the words for today count from the system's present, so the
+    /// formatter's present is the system's.
+    private static func formatter() -> MomentFormatter {
+        MomentFormatter(now: Date(), calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+
+    private static func day(_ offset: Int) -> DateInterval {
+        let start = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: Date()))!
+        return DateInterval(start: start, end: calendar.date(byAdding: .day, value: 1, to: start)!)
+    }
+
+    private static let catalog = SearchSuggestions(
+        apps: [
+            (bundleID: "com.example.safe", name: "Safe Box"), (bundleID: "com.apple.Safari", name: "Safari"),
+            (bundleID: "com.example.cut", name: "Final Cut Pro"), (bundleID: "com.example.notes", name: "Notes"),
+        ],
+        sites: ["www.github.com", "gist.github.com", "news.example.org"]
+    )
+
+    private func suggestions(_ text: String, excluding: [SearchToken] = []) -> [SearchToken.Kind: [SearchSuggestions.Suggestion]] {
+        Dictionary(uniqueKeysWithValues: Self.catalog.suggestions(for: text, excluding: excluding, formatter: Self.formatter()).map { ($0.kind, $0.suggestions) })
+    }
+
+    @Test func appsAreSuggestedByTheStartOfTheirNameOrOfAWordInIt() {
+        let found = suggestions("invoice saf")
+        // In the order given: the app most recently in front first.
+        #expect(found[.app]?.map(\.token) == [.app(bundleID: "com.example.safe", name: "Safe Box"), .app(bundleID: "com.apple.Safari", name: "Safari")])
+        #expect(found[.app]?.map(\.replacedCount) == [3, 3])
+        // A word inside the name; case and accents do not count.
+        #expect(suggestions("CÚT")[.app]?.map(\.token) == [.app(bundleID: "com.example.cut", name: "Final Cut Pro")])
+        // Several words typed begin a name of several words, and the token takes all of them.
+        let cut = suggestions("plan  final cu")[.app]
+        #expect(cut?.map(\.token) == [.app(bundleID: "com.example.cut", name: "Final Cut Pro")])
+        #expect(cut?.map(\.replacedCount) == [8])
+        // Nothing is begun after a space, and a token already in the field is not offered again.
+        #expect(suggestions("saf ").isEmpty)
+        #expect(suggestions("saf", excluding: [.app(bundleID: "com.apple.Safari", name: "Safari")])[.app]?.map(\.token) == [.app(bundleID: "com.example.safe", name: "Safe Box")])
+    }
+
+    @Test func sitesAreSuggestedByTheStartOfTheirHostOrOfAPartAfterADot() {
+        #expect(suggestions("git")[.site]?.map(\.token) == [.site(host: "www.github.com"), .site(host: "gist.github.com")])
+        #expect(suggestions("gis")[.site]?.map(\.token) == [.site(host: "gist.github.com")])
+        #expect(suggestions("example.o")[.site]?.map(\.token) == [.site(host: "news.example.org")])
+        // The last part alone, the domain's ending, names no site.
+        #expect(suggestions("org")[.site] == nil)
+        #expect(SearchToken.site(host: "www.github.com").title(formatter: Self.formatter()) == "github.com")
+    }
+
+    @Test func daysAreReadFromTheWordsTypedAndAreNeverLaterThanToday() throws {
+        #expect(suggestions("budget yesterday")[.period]?.map(\.token) == [.period(Self.day(-1))])
+        #expect(suggestions("budget yesterday")[.period]?.first?.replacedCount == 9)
+        // The words for today and yesterday are offered as they are begun.
+        #expect(suggestions("yest")[.period]?.map(\.token) == [.period(Self.day(-1))])
+        #expect(suggestions("to")[.period]?.map(\.token) == [.period(Self.day(0))])
+        // A weekday is the last one, today's included.
+        let weekday = Self.calendar.date(byAdding: .day, value: -3, to: Date())!
+        let name = weekday.formatted(Date.FormatStyle(locale: Locale(identifier: "en_US")).weekday(.wide))
+        #expect(suggestions(name)[.period]?.map(\.token) == [.period(Self.day(-3))])
+        // A date without a year that is still to come this year is last year's.
+        let ahead = Self.calendar.date(byAdding: .day, value: 40, to: Date())!
+        let written = ahead.formatted(Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.abbreviated).day())
+        let found = try #require(suggestions(written)[.period]?.first?.token)
+        guard case .period(let period) = found else { Issue.record("Not a period: \(found)"); return }
+        #expect(period.start < Date())
+        #expect(Self.calendar.component(.day, from: period.start) == Self.calendar.component(.day, from: ahead))
+        // Tomorrow is nothing recorded.
+        #expect(suggestions("tomorrow")[.period] == nil)
+        // A range of days is one period, from the start of the first to the end of the last.
+        let range = try #require(suggestions("Dec 1 to Dec 3, 2025")[.period]?.first?.token)
+        guard case .period(let days) = range else { Issue.record("Not a period: \(range)"); return }
+        #expect(Self.calendar.dateComponents([.year, .month, .day], from: days.start) == DateComponents(year: 2025, month: 12, day: 1))
+        #expect(days.duration == 3 * 86_400)
+    }
+
+    @Test func tokensMakeTheQueryAndThereIsOnePeriod() {
+        let tokens = [
+            SearchToken.app(bundleID: "com.apple.Safari", name: "Safari"), .site(host: "www.github.com"), .period(Self.day(-1)),
+        ]
+        let query = SearchToken.query(text: "pull request", tokens: tokens, isStarredOnly: true)
+        #expect(query == SearchQuery(text: "pull request", bundleIDs: ["com.apple.Safari"], hosts: ["www.github.com"], isStarredOnly: true, period: Self.day(-1)))
+        // A second period takes the place of the first; a token already there is not added again.
+        let replaced = SearchToken.adding(.period(Self.day(0)), to: tokens)
+        #expect(replaced.map(\.key) == [tokens[0].key, tokens[1].key, SearchToken.period(Self.day(0)).key])
+        #expect(SearchToken.adding(tokens[0], to: tokens) == tokens)
+    }
+}

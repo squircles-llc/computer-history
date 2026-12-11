@@ -77,6 +77,22 @@ struct MomentFormatterTests {
         #expect(Self.plain(tokyo.time(moment, beside: moment)) == "1:00:00 AM")
     }
 
+    /// Days alone, as a period token writes them: a day in the words of a time's day, several
+    /// as the locale writes a range of dates.
+    @Test func daysAloneAndRangesOfDays() {
+        let now = Date()
+        let formatter = Self.formatter(now: now)
+        let today = Self.utc.startOfDay(for: now)
+        let day: TimeInterval = 86_400
+        #expect(formatter.days(DateInterval(start: today, duration: day)) == "Today")
+        #expect(formatter.days(DateInterval(start: today.addingTimeInterval(-day), duration: day)) == "Yesterday")
+        let later = Self.formatter(now: Self.date(2026, 12, 20, 12, 0, 0))
+        #expect(later.days(DateInterval(start: Self.date(2026, 12, 17, 0, 0, 0), duration: day)) == "Thursday")
+        #expect(later.days(DateInterval(start: Self.date(2026, 12, 3, 0, 0, 0), duration: day)) == "Dec 3")
+        #expect(later.days(DateInterval(start: Self.date(2025, 12, 3, 0, 0, 0), duration: day)) == "Dec 3, 2025")
+        #expect(Self.plain(later.days(DateInterval(start: Self.date(2026, 12, 3, 0, 0, 0), duration: 3 * day))).replacingOccurrences(of: "\u{2009}", with: " ") == "Dec 3 – 5")
+    }
+
     /// The moment shown, as the time button and search results write it.
     @Test func theMomentShown() {
         let now = Self.date(2026, 12, 11, 12, 0, 0)
