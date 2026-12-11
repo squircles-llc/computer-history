@@ -1,10 +1,12 @@
 #!/bin/sh
 # Looks at the upstream of everything in the bill of materials (bom.json, CycloneDX) that no
-# package manager updates: each component that is made from another's work names what it was
-# made from as an ancestor of its pedigree, with a package URL (GitHub or Hugging Face) at the
-# commit or revision taken. Where an upstream has moved past what the file has seen, the script
-# writes what it saw into the ancestor's properties and describes it in the report. A file left
-# as it was means nothing has moved. The properties, on an ancestor:
+# package manager updates: every component with a package URL (GitHub or Hugging Face) at the
+# commit, revision or release taken. A component that is made from another's work names what it
+# was made from as an ancestor of its pedigree, and the package URL is the ancestor's. Where an
+# upstream has moved past what the file has seen, the script writes what it saw into that
+# component's properties and describes it in the report. A file left as it was means nothing
+# has moved. A GitHub version that is a commit is compared with the newest commit; any other is
+# a release's tag and is compared with the latest release. The properties:
 #
 #   squircles:watch:path    a path of the upstream repository; only commits to these paths count
 #   squircles:watch:seen    the newest commit or revision seen
@@ -37,12 +39,12 @@ def values($name): [.properties[]? | select(.name == $name) | .value];
 def package: (.purl // "") | capture("^pkg:(?<type>[^/]+)/(?<repository>[^@?#]+)(@(?<version>[^?#]+))?$") // {};
 '
 
-# Reads from the ancestor at a path: read <path> <jq filter>
+# Reads from the component at a path: read_value <path> <jq filter>
 read_value() {
     jq -r --argjson path "$1" "$functions getpath(\$path) | $2" "$bom"
 }
 
-# Writes the ancestor's properties: the ones kept, the new ones, then the known models in order.
+# Writes the properties of the component at a path: the ones kept, the new ones, then the known models in order.
 # write_properties <path> <jq filter over the properties, as $properties>
 write_properties() {
     jq --indent 2 --argjson path "$1" "setpath(\$path + [\"properties\"]; (getpath(\$path).properties // []) as \$properties | ($2)
@@ -72,17 +74,17 @@ commits_after() {
     sort -t "$tab" -k 2,2r -o "$report.commits" "$report.commits"
 }
 
-# Every component, and under it every ancestor, at any depth.
+# Every component, and under it every ancestor at any depth, that has a package URL.
 count=$(jq '.components | length' "$bom")
 index=0
 while [ "$index" -lt "$count" ]; do
     lines=""
-    jq -c --argjson index "$index" '.components[$index] | paths(objects) | select(.[-2] == "ancestors" and .[-3] == "pedigree") | ["components", $index] + .' "$bom" > "$report.ancestors"
+    jq -c --argjson index "$index" '.components[$index] | path(.. | select(type == "object" and has("purl"))) | ["components", $index] + .' "$bom" > "$report.watched"
     while IFS= read -r path; do
         type=$(read_value "$path" 'package.type // ""')
         repository=$(read_value "$path" 'package.repository // ""')
         version=$(read_value "$path" 'package.version // ""')
-        [ -n "$repository" ] || fail "an ancestor of $(jq -r ".components[$index].name" "$bom") has no package URL that this script can read."
+        [ -n "$repository" ] || fail "$(jq -r ".components[$index].name" "$bom") has a package URL that this script cannot read."
         [ "$version" = "$(read_value "$path" '.version // ""')" ] ||
             fail "the version of $repository is not the one in its package URL."
         seen=$(read_value "$path" 'property("squircles:watch:seen")')
@@ -93,10 +95,19 @@ while [ "$index" -lt "$count" ]; do
         if [ -n "$version" ]; then
             case "$type" in
                 github)
+                    if ! printf '%s' "$version" | grep -Eqx '[0-9a-f]{40}'; then
+                        : > "$report.commits"
+                        newest=$(gh api "repos/$repository/releases/latest" --jq '.tag_name')
+                        [ -z "$newest" ] || [ "$newest" = "${seen:-$version}" ] ||
+                            lines="$lines- \`$repository\` has the release \`$newest\`; the one in use is \`$version\`. https://github.com/$repository/releases
+"
+                        link=""
+                    else
                     commits_after "$repository" "$version" "$paths"
                     newest=$(head -n 1 "$report.commits" | cut -f 1)
                     newest=${newest:-$version}
                     link="https://github.com/$repository/compare/$version...$newest"
+                    fi
                     ;;
                 huggingface)
                     : > "$report.commits"
@@ -108,7 +119,7 @@ while [ "$index" -lt "$count" ]; do
             [ -n "$newest" ] || fail "no revision was found for $repository."
             if [ "$newest" != "${seen:-$version}" ]; then
                 write_properties "$path" '$properties | map(select(.name != "squircles:watch:seen")) + [{name: "squircles:watch:seen", value: "'"$newest"'"}]'
-                lines="$lines- \`$repository\` is at \`$newest\`${paths:+ in \`$paths\`}; what is in use was made from \`$version\`. $link
+                [ -z "$link" ] || lines="$lines- \`$repository\` is at \`$newest\`${paths:+ in \`$paths\`}; what is in use was made from \`$version\`. $link
 "
                 while IFS="$tab" read -r sha date subject; do
                     # The subject is another project's text: shown as code, so that it names nobody and links nothing.
@@ -132,7 +143,7 @@ while [ "$index" -lt "$count" ]; do
                 done
             fi
         fi
-    done < "$report.ancestors"
+    done < "$report.watched"
     if [ -n "$lines" ]; then
         {
             echo "### $(jq -r ".components[$index].name" "$bom")"
@@ -142,4 +153,4 @@ while [ "$index" -lt "$count" ]; do
     fi
     index=$((index + 1))
 done
-rm -f "$report.manifests" "$report.ancestors" "$report.all" "$report.commits" "$report.family"
+rm -f "$report.manifests" "$report.watched" "$report.all" "$report.commits" "$report.family"

@@ -705,6 +705,41 @@
           "value": "cohere-transcribe-2-nano"
         }
       ]
+    },
+    {
+      "bom-ref": "cyclonedx-cli",
+      "type": "application",
+      "name": "cyclonedx-cli",
+      "version": "v0.33.1",
+      "description": "Validates this file against the schema of its specification version. The validation script downloads the file for its platform and uses it only with the checksum here.",
+      "scope": "excluded",
+      "purl": "pkg:github/cyclonedx/cyclonedx-cli@v0.33.1",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/CycloneDX/cyclonedx-cli"
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-linux-x64",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746"
+            }
+          ]
+        },
+        {
+          "type": "distribution",
+          "url": "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-osx-arm64",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "750c148780154833f6401f9067d08c5a4c31567b6ee3c26c062c3a95c62d741c"
+            }
+          ]
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -719,7 +754,8 @@
         "picture-model",
         "picture-finder",
         "transcription-model",
-        "echo-canceller"
+        "echo-canceller",
+        "cyclonedx-cli"
       ]
     }
   ],
