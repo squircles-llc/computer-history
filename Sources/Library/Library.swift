@@ -2213,7 +2213,7 @@ actor Library {
         var votes: [Double] = []
         var uncertain: [SearchMoment] = []
         var named: [InteractionRecord] = []
-        if query.isLimitedToMarkers {
+        if query.isLimitedToMarked {
             moments = try await momentsAtMarkers(holding: terms, windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else if terms.isEmpty, !query.handles.isEmpty {
@@ -2284,7 +2284,7 @@ actor Library {
         }
         // The same thing often stays on screen across many frames. The moments at markers are
         // all kept, each chosen on purpose, except that markers showing the same frame make one result.
-        var results = terms.isEmpty || query.isLimitedToMarkers ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
+        var results = terms.isEmpty || query.isLimitedToMarked ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
         // The pictures the model is less sure of come after everything else, beyond the limit.
         for moment in uncertain where seen.insert(moment.frame.id).inserted {
             results.append(SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true))

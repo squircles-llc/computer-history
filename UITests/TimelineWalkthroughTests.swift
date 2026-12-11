@@ -85,12 +85,12 @@ final class TimelineWalkthroughTests: Walkthrough {
         openTimeline()
         app.buttons["Apps"].firstMatch.click()
         pause(0.5)
-        app.buttons["Markers"].firstMatch.click()
+        app.buttons["Marked"].firstMatch.click()
         pause(0.1)
         capture("search-growing-with-app-list")
         pause(0.8)
         capture("search-grown-with-app-list")
-        app.buttons["Markers"].firstMatch.click()
+        app.buttons["Marked"].firstMatch.click()
         pause(0.1)
         capture("search-shrinking-with-app-list")
         pause(0.8)
@@ -107,11 +107,11 @@ final class TimelineWalkthroughTests: Walkthrough {
         pause(0.4)
         capture("marker-toast-now")
 
-        // The moment of the marker just added is in the Markers results right away, without reopening.
+        // The moment of the marker just added is in the Marked results right away, without reopening.
         pause(1.5)
-        app.checkBoxes["Markers"].firstMatch.click()
+        app.checkBoxes["Marked"].firstMatch.click()
         pause(2)
-        capture("markers-just-now")
+        capture("marked-just-now")
         let newest = app.staticTexts.matching(NSPredicate(format: "value ENDSWITH 'seconds ago' OR value ENDSWITH 'second ago'")).firstMatch
         XCTAssertTrue(newest.exists, "The newest marker result is from seconds ago")
     }
@@ -258,9 +258,9 @@ final class SearchWalkthroughTests: Walkthrough {
         app.buttons.matching(NSPredicate(format: "title == 'search'")).firstMatch.click()
         pause(0.8)
         capture("search-reopened")
-        app.checkBoxes["Markers"].firstMatch.click()
+        app.checkBoxes["Marked"].firstMatch.click()
         pause(2)
-        capture("markers-filter")
+        capture("marked-filter")
     }
 }
 

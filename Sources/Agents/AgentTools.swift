@@ -245,7 +245,7 @@ nonisolated struct AgentTools: Sendable {
     func search(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let text = arguments["query"]?.string ?? ""
         let excluded = exclusions.current
-        var query = SearchQuery(text: text, isLimitedToMarkers: arguments["markers"]?.bool ?? false)
+        var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false)
         if let apps = arguments["apps"]?.array, !apps.isEmpty {
             query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
             guard !query.bundleIDs.isEmpty else { return ["results": []] }
@@ -267,7 +267,7 @@ nonisolated struct AgentTools: Sendable {
         }
         var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var isJudged = false
-        if !query.terms.isEmpty, !query.isLimitedToMarkers, let ranked = try await reranker?.rerank(found, query: text, in: library) {
+        if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
             found = ranked
             isJudged = true
         }

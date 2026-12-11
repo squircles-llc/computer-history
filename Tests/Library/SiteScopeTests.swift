@@ -60,8 +60,8 @@ import Testing
         #expect(try await library.search(SearchQuery(hosts: ["www.example.org"])).map(\.frame?.id) == [4, 1])
         // A marker in a site's window.
         try await library.addMarker(at: date(1015))
-        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isLimitedToMarkers: true)).map(\.frame?.id) == [2])
-        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"], isLimitedToMarkers: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(hosts: ["news.example.net"], isLimitedToMarked: true)).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(hosts: ["www.example.org"], isLimitedToMarked: true)).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func aWindowsTextIsOfTheSiteInFrontWhenItWasRead() async throws {

@@ -66,7 +66,7 @@ import Testing
         #expect(people.map(\.name) == ["Sam Rivera", "Sam Rivera", "Sam"])
         #expect(people[0].lastDate == date(500))
         // A token of the card searches every handle it holds.
-        #expect(SearchToken.query(text: "", tokens: [.person(people[0])], isLimitedToMarkers: false).handles == [Self.phone, Self.otherPhone, Self.mail])
+        #expect(SearchToken.query(text: "", tokens: [.person(people[0])], isLimitedToMarked: false).handles == [Self.phone, Self.otherPhone, Self.mail])
 
         // What each row shows under the name, and what each token says.
         let names = ["com.burbn.instagram": "Instagram", "com.duolingo.duolingomobile": "Duolingo"]

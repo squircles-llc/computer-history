@@ -141,7 +141,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     /// The sites, by host, whose pages the windows of the moments found must show; empty for
     /// any window.
     var hosts: Set<String> = []
-    var isLimitedToMarkers = false
+    var isLimitedToMarked = false
     /// The stretch of time the moments found must fall in; `nil` for all time.
     var period: DateInterval?
     /// The people the results must be about, by their handles; empty for anyone. Any one of
@@ -150,7 +150,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     var handles: Set<PersonHandle> = []
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isLimitedToMarkers && period == nil && handles.isEmpty
+        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isLimitedToMarked && period == nil && handles.isEmpty
     }
 
     /// The windows the moments found must be of.

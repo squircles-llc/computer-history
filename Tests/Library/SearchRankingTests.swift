@@ -97,7 +97,7 @@ struct SearchRankingTests {
 
         // The moments at markers are all results, whatever they look like.
         for minutes in [0.0, 4, 60, 120] { try await library.addMarker(at: start.addingTimeInterval(minutes * 60 + 1)) }
-        #expect(try await library.search(SearchQuery(isLimitedToMarkers: true)).count == 4)
+        #expect(try await library.search(SearchQuery(isLimitedToMarked: true)).count == 4)
     }
 
     /// A marker belongs to a time. Its result is that time, showing the frame on screen then.
@@ -109,14 +109,14 @@ struct SearchRankingTests {
         try await library.addMarker(at: moment)
         #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)) == [moment])
 
-        let results = try await library.search(SearchQuery(isLimitedToMarkers: true))
+        let results = try await library.search(SearchQuery(isLimitedToMarked: true))
         #expect(results.map(\.date) == [moment])
         #expect(results.first?.frame?.id == 1)
         // Together with text, only markers whose frame matches.
-        #expect(try await library.search(SearchQuery(text: "first", isLimitedToMarkers: true)).count == 1)
-        #expect(try await library.search(SearchQuery(text: "second", isLimitedToMarkers: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "first", isLimitedToMarked: true)).count == 1)
+        #expect(try await library.search(SearchQuery(text: "second", isLimitedToMarked: true)).isEmpty)
 
         try await library.deleteMarkers(from: moment.addingTimeInterval(-1), to: moment.addingTimeInterval(1))
-        #expect(try await library.search(SearchQuery(isLimitedToMarkers: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(isLimitedToMarked: true)).isEmpty)
     }
 }

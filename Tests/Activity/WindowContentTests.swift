@@ -136,8 +136,8 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "example.org", bundleIDs: ["com.example.other"])).isEmpty)
         // A marker in the window's time is found by the address as well.
         try await library.addMarker(at: date(25))
-        #expect(try await library.search(SearchQuery(text: "zeppelin", isLimitedToMarkers: true)).map(\.frame?.id) == [2])
-        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarkers: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "zeppelin", isLimitedToMarked: true)).map(\.frame?.id) == [2])
+        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarked: true)).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func textOfAWindowLeadsToTheMomentItWasThere() async throws {
@@ -171,8 +171,8 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "mooring mast")).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "paragraph mooring")).map(\.frame?.id) == [3])
         // A moment at a marker is found by what its window held, and only by that.
-        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarkers: true)).map(\.frame?.id) == [3])
-        #expect(try await library.search(SearchQuery(text: "landed", isLimitedToMarkers: true)).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "mooring", isLimitedToMarked: true)).map(\.frame?.id) == [3])
+        #expect(try await library.search(SearchQuery(text: "landed", isLimitedToMarked: true)).isEmpty)
         #expect(try await library.search(SearchQuery(text: "zeppelin", bundleIDs: ["com.example.browser"])).map(\.frame?.id) == [3])
         #expect(try await library.search(SearchQuery(text: "submarine")).isEmpty)
     }

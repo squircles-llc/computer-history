@@ -68,7 +68,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let appFilterPopover = PopoverPlace()
     /// Where the panel shows popovers, for the overlay to close them with itself.
     var popoverPlaces: [PopoverPlace] { [modelPopover, appFilterPopover] }
-    private let markersButton = NSButton(title: "Markers", target: nil, action: nil)
+    private let markedButton = NSButton(title: "Marked", target: nil, action: nil)
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "No results")
@@ -183,7 +183,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
         for (button, symbol, action) in [
             (appsButton, NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil), #selector(showAppFilter)),
-            (markersButton, MarkerSymbol.marker.image, #selector(toggleMarkers)),
+            (markedButton, MarkerSymbol.marker, #selector(toggleMarked)),
             (modelButton, NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil), #selector(showSearchModel)),
         ] {
             button.bezelStyle = .push
@@ -194,7 +194,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             button.target = self
             button.action = action
         }
-        markersButton.setButtonType(.pushOnPushOff)
+        markedButton.setButtonType(.pushOnPushOff)
 
         searchIndicator.style = .spinning
         searchIndicator.controlSize = .small
@@ -207,7 +207,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // The collapse button ends the row whether the indicator shows or not.
         fieldRow.setViews([searchIndicator, collapseButton], in: .trailing)
         fieldRow.spacing = 8
-        filterRow.setViews([appsButton, markersButton, modelButton], in: .leading)
+        filterRow.setViews([appsButton, markedButton, modelButton], in: .leading)
         filterRow.spacing = 8
         compactHeight = Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
 
@@ -532,7 +532,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     func clear() {
-        markersButton.state = .off
+        markedButton.state = .off
         setTokens([], text: "")
     }
 
@@ -544,9 +544,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         queryDidChange(debounced: true)
     }
 
-    /// The query of what the field and the Markers button hold.
+    /// The query of what the field and the Marked button hold.
     private func updateQuery() {
-        query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isLimitedToMarkers: markersButton.state == .on)
+        query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isLimitedToMarked: markedButton.state == .on)
     }
 
     /// Puts these tokens in the field, and the text after them when given, with the insertion
@@ -658,7 +658,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         onCollapse?()
     }
 
-    @objc private func toggleMarkers() {
+    @objc private func toggleMarked() {
         updateQuery()
         queryDidChange(debounced: false)
     }
@@ -728,7 +728,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask?.cancel()
         let query = query
         setSearching(!query.isEmpty)
-        let isRanked = !query.terms.isEmpty && !query.isLimitedToMarkers
+        let isRanked = !query.terms.isEmpty && !query.isLimitedToMarked
         // The reranking model is loaded by the first search that needs it, while typing
         // pauses and the first stage runs.
         if isRanked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
