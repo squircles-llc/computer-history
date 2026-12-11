@@ -29,37 +29,32 @@ import VisionKit
         return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
     }
 
-    private func waitUntilRead(_ view: FrameView) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !view.isTextRead, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
-    }
-
     @Test(.timeLimit(.minutes(1))) func textIsReadOnlyWhileTheOverlayIsOpen() async throws {
         let reader = Reader()
         let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200)) { reader.read($0) }
         // Shown while closed: not read.
         view.show(picture("Closed"))
-        try await Task.sleep(for: .milliseconds(600))
+        await view.settled()
         #expect(!view.isTextRead)
         #expect(reader.count == 0)
 
         // Opened: the picture shown is read once it has settled; a reading that found
         // nothing leaves the overlay without an analysis.
         view.resumeAnalysis()
-        try await waitUntilRead(view)
+        await view.settled()
         #expect(view.isTextRead)
         #expect(reader.count == 1)
         #expect(view.analyses.isEmpty)
         // Closed and opened again: the same picture is not read again.
         view.stopAnalysis()
         view.resumeAnalysis()
-        try await Task.sleep(for: .milliseconds(600))
+        await view.settled()
         #expect(reader.count == 1)
 
         // A picture shown and closed before it settled is not read.
         view.show(picture("Gone"))
         view.stopAnalysis()
-        try await Task.sleep(for: .milliseconds(600))
+        await view.settled()
         #expect(!view.isTextRead)
         #expect(reader.count == 1)
     }
@@ -133,7 +128,8 @@ import VisionKit
         let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900)) { reader.read($0) }
         view.resumeAnalysis()
         view.show(TestImages.screenImage(width: 5120, height: 2880), scale: 2)
-        try await waitUntilRead(view)
+        await view.settled()
+        #expect(view.isTextRead)
         let zones = RecognitionTiles(pixelWidth: 5120, pixelHeight: 2880).tiles.map(\.zone)
         #expect(reader.sizes.count == 6)
         #expect(reader.sizes == zones.map { CGRect(x: $0.minX * 5120, y: $0.minY * 2880, width: $0.width * 5120, height: $0.height * 2880).integral.size })

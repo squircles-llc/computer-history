@@ -136,6 +136,12 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Whether the text of the image shown was read, whether or not it held any.
     var isTextRead: Bool { image != nil && analyzedImage === image }
 
+    /// Returns once the reading of the text begun last has ended: read, or given up because
+    /// another image was shown or reading stopped. Returns at once when none was begun.
+    func settled() async {
+        await analysisTask?.value
+    }
+
     private func analyzeShownImage() {
         analysisTask?.cancel()
         guard let image, analyzedImage !== image else { return }

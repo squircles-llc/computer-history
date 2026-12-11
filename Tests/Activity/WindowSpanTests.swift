@@ -311,27 +311,33 @@ import Testing
     }
 
     /// Frames that wait are given up without being read, so that what waits cannot hold up
-    /// quitting; they stay not read, and are read when asked for again.
+    /// quitting; they stay not read, and what is enqueued afterwards is begun as before.
+    /// The first frame's reading lasts until it is given up, so that the two behind it are
+    /// still waiting when the frames are given up, however busy the Mac is.
     @Test(.timeLimit(.minutes(1))) func framesThatWaitCanBeGivenUp() async throws {
         let (library, _) = try makeLibrary()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
-        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader(duration: .seconds(3600), started: start))
         for id in [Int64(1), 2, 3] {
             try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
         }
         try await library.sealChunk(id: 1, frameCount: 3, byteCount: 1)
-        for id in [Int64(1), 2, 3] {
+        var readings = started.makeAsyncIterator()
+        indexer.enqueue(frameID: 1, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["Frame number 1"]))
+        _ = await readings.next()
+        for id in [Int64(2), 3] {
             indexer.enqueue(frameID: id, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["Frame number \(id)"]))
         }
         indexer.giveUpWaitingFrames()
         await indexer.drain()
-        // The first may have been in work already; the two behind it were not begun.
-        #expect(try await library.framesAwaitingText(limit: 10).count >= 2)
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id).sorted() == [1, 2, 3])
 
-        // What is enqueued afterwards is read as before.
+        // What is enqueued afterwards is begun as before.
         indexer.enqueue(frameID: 3, displayID: 1, pixelBuffer: TestImages.pixelBuffer(lines: ["Frame number 3"]))
+        _ = await readings.next()
+        indexer.giveUpWaitingFrames()
         await indexer.drain()
-        #expect(try await library.framesAwaitingText(limit: 10).contains { $0.frame.id == 3 } == false)
     }
 
     /// A raise reaches the frames captured since its time and no others: those are read

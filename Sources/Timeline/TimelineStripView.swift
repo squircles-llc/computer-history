@@ -99,6 +99,7 @@ final class TimelineStripView: NSView {
 
     /// The standard scroll view that does all the scrolling.
     let scrollView = NSScrollView()
+    private let clipView = TimelineClipView()
     private let extent = ExtentView()
     private let track = TimelineTrackView()
     private var isScrollingProgrammatically = false
@@ -123,6 +124,7 @@ final class TimelineStripView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        scrollView.contentView = clipView
         scrollView.documentView = extent
         scrollView.drawsBackground = false
         scrollView.hasHorizontalScroller = false
@@ -336,7 +338,9 @@ final class TimelineStripView: NSView {
             previousOffset = playheadOffset
             placeGapButtons()
         }
-        guard !isScrollingProgrammatically else { return }
+        // AppKit's own move to a whole pixel, less than a pixel from where the timeline was
+        // placed, is nobody's movement: the moment shown stays where it was placed.
+        guard !isScrollingProgrammatically, !clipView.isTakingLayer else { return }
         if isStepping {
             let destination = layout.skippingGaps(from: previousOffset, to: playheadOffset)
             if destination != playheadOffset { playheadOffset = destination }

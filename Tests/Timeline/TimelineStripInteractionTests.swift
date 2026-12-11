@@ -90,6 +90,22 @@ import Testing
         #expect(track.displayShift == 0)
     }
 
+    /// At the first display of its window the scroll view's clip view is given its layer, and
+    /// AppKit moves its bounds to a whole pixel then. That is not a movement by the user.
+    @Test func theWindowsFirstDisplayIsNotAMovementByTheUser() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        window.contentView?.wantsLayer = true
+        var calls = 0
+        strip.onScroll = { _, _ in calls += 1 }
+        // A third of a pixel past one, at two pixels a point.
+        strip.follow(1800 + 1 / (6 * pointsPerSecond))
+        #expect(strip.scrollView.contentView.layer == nil)
+        window.displayIfNeeded()
+        #expect(strip.scrollView.contentView.layer != nil)
+        #expect(calls == 0)
+    }
+
     /// What the track shows is laid out once. A move within it changes one translation of
     /// its layers: no view gets another frame, and nothing is asked to draw.
     @Test func aMoveWithinWhatIsLaidOutOnlyTranslatesItsLayers() throws {
