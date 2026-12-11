@@ -33,6 +33,8 @@ final class ActivityController {
     private let windows: any StateSource
     private let input: InputEventRecorder
     private let inputSource: any InputEventSource
+    private let onPauseRecorded: @Sendable () -> Void
+    private var isPaused: Bool?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// - Parameters:
@@ -42,11 +44,13 @@ final class ActivityController {
     ///   - announcements: Where the system says what changed.
     ///   - soundStatus: What sound capture records, for the log to keep.
     ///   - captureState: The state of screen capture, for the log to keep.
+    ///   - onPauseRecorded: Called once the log holds that recording was paused or resumed.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
         displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements,
-        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox
+        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox, onPauseRecorded: @escaping @Sendable () -> Void
     ) {
+        self.onPauseRecorded = onPauseRecorded
         self.preferences = preferences
         self.permissions = permissions
         self.announcements = announcements
@@ -155,7 +159,15 @@ final class ActivityController {
     }
 
     private func applyPreferences() {
-        recorder.configure(isPaused: !preferences.isRecordingEnabled, excludedBundleIDs: preferences.excludedBundleIDs)
+        let isPaused = !preferences.isRecordingEnabled
+        recorder.configure(isPaused: isPaused, excludedBundleIDs: preferences.excludedBundleIDs)
+        if isPaused != self.isPaused {
+            self.isPaused = isPaused
+            Task { [recorder, onPauseRecorded] in
+                await recorder.drain()
+                onPauseRecorded()
+            }
+        }
         Task { [input, preferences] in
             await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
         }

@@ -138,7 +138,8 @@ What the app is required to do, where the code alone would not tell a requiremen
 ## Your devices
 
 - With Full Disk Access, the app reads what macOS reports of the devices signed in to the user's Apple Account: the app in front on each other device, what was playing on each device, Focus, notifications, and who a message or call was with and when, never what was said. This Mac's own app in front comes from the log's windows, not from this report.
-- It reads whenever the app runs and Full Disk Access is allowed. A pause in recording and Audio Recording do not stop it: they concern what happens on this Mac, not what macOS reported. There is no switch for it.
+- It reads whenever the app runs and Full Disk Access is allowed. There is no switch for it. Audio Recording does not change what it keeps.
+- Of this Mac, nothing reported for a time recording was paused is kept, also while the pause goes on. A state that held across the pause is kept before and after it, and what held when recording resumed begins then. What the other devices reported of that time is kept. The time Computer History was not running is not a pause: what macOS reported of this Mac then is kept.
 - What was reported shows only in a moment's info, under "Your Devices": one row for each fact, with the device's name, the fact, its time and "Reported by macOS". It is not on the timeline.
 - A device is named by the name the user gives it in Settings, Devices, else by what macOS says it is ("iPhone"). The pane lists each other device with what macOS says it is, its system's build, the days and number of records reported and its most used apps, so that the user can tell which device it is.
 - A fact that several devices reported is one row. A stream that this version of macOS writes in a form the app cannot read is not read at all, and the moment's info says so ("Can’t be read on this version of macOS").

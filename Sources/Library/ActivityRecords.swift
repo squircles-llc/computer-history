@@ -55,6 +55,20 @@ nonisolated struct ActivityCheckpoint: Sendable, Equatable {
     var resolution: TimeInterval
 }
 
+/// The stretches in which the user paused recording on one Mac, as the log recorded them.
+/// The time the app did not run is not among them.
+nonisolated struct RecordingPauses: Sendable, Equatable {
+    /// The pauses that ended, in order, none overlapping.
+    var ended: [DateInterval] = []
+    /// The start of the pause still going on, if there is one.
+    var ongoingSince: Date?
+
+    /// The pause that ended which holds `date`: from its start, up to and not including its end.
+    func ended(holding date: Date) -> DateInterval? {
+        ended.first { $0.start <= date && date < $0.end }
+    }
+}
+
 /// The value of a window span: one window as it was on screen. A change in any of these
 /// ends the span and begins another.
 nonisolated struct WindowValue: Sendable, Codable, Equatable {

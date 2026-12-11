@@ -661,6 +661,12 @@ actor Library {
         CREATE INDEX span_interaction ON span(identifier) WHERE kind = 'interaction';
         CREATE INDEX event_interaction ON event(identifier) WHERE kind = 'interaction';
         """,
+        // Nothing the system reported of this Mac is kept for a time the user paused
+        // recording on it. The log's own stretches of not being written are found by device
+        // and start. `cutImportedWhilePaused` takes out what was stored before this version.
+        """
+        CREATE INDEX span_logUnavailable ON span(deviceID, startDate) WHERE kind = 'unavailable' AND identifier = 'activity';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
@@ -672,7 +678,33 @@ actor Library {
         12: { database, _ in try moveTextToReadings(database) }, 14: { database, _ in try moveTitlesToWindowDescriptions(database) },
         23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
         28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
+        32: { database, _ in try cutImportedWhilePaused(database) },
     ]
+
+    /// Takes out of what the system reported of this Mac the times its recording was paused:
+    /// the events dated in a pause, and the parts of states within one. A pause the last run
+    /// left open ends at the last checkpoint, as the log ends it at the next launch.
+    private static func cutImportedWhilePaused(_ database: SQLiteDatabase) throws {
+        guard let deviceID = try database.query(
+            "SELECT id FROM device WHERE identifier = (SELECT identifier FROM temp.thisDevice)", map: { $0.integer(0) }
+        ).first else { return }
+        let checkpoint = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'") { $0.text(0) }.first
+            .flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
+            .map { Date(timeIntervalSince1970: $0) }
+        let recorded = try recordingPauses(in: database, deviceID: deviceID)
+        var pauses = recorded.ended
+        if let since = recorded.ongoingSince, let checkpoint, checkpoint > since {
+            pauses.append(DateInterval(start: since, end: checkpoint))
+        }
+        guard !pauses.isEmpty else { return }
+        for pause in pauses {
+            try database.run(
+                "DELETE FROM event WHERE deviceID = ? AND date >= ? AND date < ? AND \(importedSource)", deviceID, pause.start, pause.end
+            )
+        }
+        let spans = try database.query("SELECT id FROM span WHERE deviceID = ? AND \(importedSource)", [deviceID]) { $0.integer(0) }
+        try cut(spans, of: deviceID, by: pauses, in: database)
+    }
 
     /// Packs the text of the passages and the layouts of the readings into blocks, in the
     /// order of their rows; the newest, which are less than a block, are the new values.
@@ -3075,6 +3107,8 @@ actor Library {
                 "SELECT id FROM importSegment WHERE source = ? AND folder = ? AND name = ?", [batch.source, batch.folder, batch.segment]
             ) { $0.integer(0) }.first ?? 0
             var outcome = ImportBatch.Outcome()
+            // The spans the batch made or changed, which a pause may cut.
+            var touched: [Int64] = []
             for record in batch.records {
                 guard try database.query(
                     "SELECT 1 FROM importOrigin WHERE segmentID = ? AND offset = ?", [segmentID, record.offset], map: { _ in true }
@@ -3106,6 +3140,7 @@ actor Library {
                             "UPDATE span SET endDate = ?1, resolution = ?2 WHERE id = ?3",
                             date, endsOthersExactly ? 0 : date.timeIntervalSince(state.start), state.id
                         )
+                        touched.append(state.id)
                     }
                     // A record that arrives after later ones holds until the next state began.
                     let next = try database.query(
@@ -3121,24 +3156,26 @@ actor Library {
                         // The state's own end takes the place of an end that was only a latest
                         // moment. A state of a kind read here ends the one before it, so the
                         // state that held at the date is the one that began last before it.
-                        try database.run(
+                        touched += try database.query(
                             """
                             UPDATE span SET endDate = ?3, resolution = 0 WHERE id = (
                                 SELECT id FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate <= ?3
                                 ORDER BY startDate DESC LIMIT 1
                             ) AND (?4 IS NULL OR identifier = ?4) AND (endDate IS NULL OR resolution > 0)
+                            RETURNING id
                             """,
-                            batch.deviceID, batch.source, date, identifier
-                        )
+                            [batch.deviceID, batch.source, date, identifier]
+                        ) { $0.integer(0) }
                     } else {
-                        try database.run(
+                        touched += try database.query(
                             """
                             UPDATE span SET endDate = ?3, resolution = MAX(resolution, ?3 - startDate) WHERE id IN (
                                 SELECT id FROM span INDEXED BY span_open WHERE \(states) AND endDate IS NULL AND startDate <= ?3
                             )
+                            RETURNING id
                             """,
-                            batch.deviceID, batch.source, date
-                        )
+                            [batch.deviceID, batch.source, date]
+                        ) { $0.integer(0) }
                     }
                 case .event(let kind, let identifier, let value):
                     eventID = try insertImportedEvent(kind: kind, batch: batch, date: date, identifier: identifier, value: value)
@@ -3158,12 +3195,14 @@ actor Library {
                     }
                 }
                 guard spanID != nil || eventID != nil else { continue }
+                if let spanID { touched.append(spanID) }
                 outcome.rowCount += 1
                 try database.run(
                     "INSERT INTO importOrigin (segmentID, offset, length, spanID, eventID) VALUES (?, ?, ?, ?, ?)",
                     segmentID, record.offset, record.length, spanID, eventID
                 )
             }
+            try Self.cut(touched, of: batch.deviceID, by: batch.pauses, in: database)
             return outcome
         }
     }
@@ -3195,6 +3234,150 @@ actor Library {
             kind, batch.deviceID, date, identifier, value, batch.source
         )
         return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+    }
+
+    // MARK: Pauses and what was reported
+
+    /// The condition that picks the rows the system reported, from its own store.
+    private static let importedSource = "source LIKE '\(BiomeStream.sourcePrefix)%'"
+    /// The property that names the states of this Mac that a pause still going on cut at its
+    /// start, which go on once it ends unless a record says otherwise.
+    private static let cutStatesProperty = "importedStatesCut"
+
+    /// The states of a device that a pause still going on cut at its start.
+    private struct CutStates {
+        let date: Date
+        var spans: [Int64]
+    }
+
+    /// The stretches in which the user paused recording on a device.
+    func recordingPauses(deviceID: Int64) throws -> RecordingPauses {
+        try Self.recordingPauses(in: database, deviceID: deviceID)
+    }
+
+    private static func recordingPauses(in database: SQLiteDatabase, deviceID: Int64) throws -> RecordingPauses {
+        var pauses = RecordingPauses()
+        for (start, end) in try database.query(
+            """
+            SELECT startDate, endDate FROM span INDEXED BY span_logUnavailable
+            WHERE kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(ActivityRecorder.logIdentifier)' AND deviceID = ?
+                AND json_extract(value, '$.reason') = ?
+            ORDER BY startDate
+            """,
+            [deviceID, ActivityRecorder.pausedReason],
+            map: { ($0.date(0), $0.isNull(1) ? nil : $0.date(1) as Date?) }
+        ) {
+            if let end {
+                if end > start { pauses.ended.append(DateInterval(start: start, end: end)) }
+            } else {
+                pauses.ongoingSince = start
+            }
+        }
+        return pauses
+    }
+
+    /// Ends at `date`, the start of a pause still going on, the states that the system
+    /// reported of a device and that are still open, and notes them, so that they go on
+    /// when the pause ends (`resumeImportedStates`).
+    func cutImportedStates(deviceID: Int64, at date: Date) throws {
+        var cut = try cutStates() ?? CutStates(date: date, spans: [])
+        guard cut.date == date else { return }
+        try change {
+            let ended = try database.query(
+                """
+                UPDATE span SET endDate = ?2 WHERE id IN (
+                    SELECT id FROM span INDEXED BY span_open WHERE endDate IS NULL AND deviceID = ?1 AND startDate < ?2 AND \(Self.importedSource)
+                )
+                RETURNING id
+                """,
+                [deviceID, date]
+            ) { $0.integer(0) }
+            guard !ended.isEmpty else { return }
+            cut.spans += ended
+            // As the checkpoint is kept: numbers that read back as they were written.
+            try database.run(
+                "INSERT OR REPLACE INTO property (name, value) VALUES (?, ?)", Self.cutStatesProperty,
+                ([cut.date.timeIntervalSince1970.description] + cut.spans.map(String.init)).joined(separator: " ")
+            )
+        }
+    }
+
+    /// Once the pause that `cutImportedStates` cut the states at has ended, opens them again
+    /// and cuts them by the pauses that ended, so that each goes on from the end of the pause.
+    /// Done before the records dated in the pause are read, which may end them.
+    func resumeImportedStates(deviceID: Int64, after pauses: RecordingPauses) throws {
+        guard let cut = try cutStates(), cut.date != pauses.ongoingSince else { return }
+        try change {
+            var opened: [Int64] = []
+            for id in cut.spans {
+                opened += try database.query(
+                    "UPDATE span SET endDate = NULL WHERE id = ? AND endDate = ? RETURNING id", [id, cut.date], map: { $0.integer(0) }
+                )
+            }
+            try Self.cut(opened, of: deviceID, by: pauses.ended, in: database)
+            try database.run("DELETE FROM property WHERE name = ?", Self.cutStatesProperty)
+        }
+    }
+
+    private func cutStates() throws -> CutStates? {
+        let parts = try database.query("SELECT value FROM property WHERE name = ?", [Self.cutStatesProperty]) { $0.text(0) }.first?
+            .split(separator: " ") ?? []
+        guard let seconds = parts.first.flatMap({ Double($0) }) else { return nil }
+        return CutStates(date: Date(timeIntervalSince1970: seconds), spans: parts.dropFirst().compactMap { Int64($0) })
+    }
+
+    /// Takes out of the spans of a device the times of its pauses, which are in order: a span
+    /// within a pause goes, one that crosses a pause's edge ends or begins at it, and one that
+    /// goes across a whole pause is two, before it and after it. A span of no length at a
+    /// pause's edge goes. A span of another device is left as it is.
+    private static func cut(_ spanIDs: [Int64], of deviceID: Int64, by pauses: [DateInterval], in database: SQLiteDatabase) throws {
+        guard !pauses.isEmpty else { return }
+        for id in Set(spanIDs) {
+            guard let span = try database.query(
+                "SELECT startDate, endDate, resolution FROM span WHERE id = ? AND deviceID = ?", [id, deviceID],
+                map: { (start: $0.date(0), end: $0.isNull(1) ? nil : $0.date(1) as Date?, resolution: $0.double(2)) }
+            ).first, let pieces = pieces(of: span, outside: pauses) else { continue }
+            guard let first = pieces.first else {
+                try database.run("DELETE FROM span WHERE id = ?", id)
+                continue
+            }
+            try database.run("UPDATE span SET startDate = ?, endDate = ?, resolution = ? WHERE id = ?", first.start, first.end, first.resolution, id)
+            for piece in pieces.dropFirst() {
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    SELECT kind, deviceID, ?, ?, ?, identifier, value, source, ? FROM span WHERE id = ?
+                    """,
+                    piece.start, piece.end, piece.resolution, UUID.timeOrdered(), id
+                )
+            }
+        }
+    }
+
+    /// The parts of a span outside the pauses, or `nil` when no pause touches it. The end of
+    /// a part at a pause's start is exact; the last part keeps the span's end.
+    private static func pieces(
+        of span: (start: Date, end: Date?, resolution: TimeInterval), outside pauses: [DateInterval]
+    ) -> [(start: Date, end: Date?, resolution: TimeInterval)]? {
+        if span.end == span.start {
+            return pauses.contains { $0.start <= span.start && span.start <= $0.end } ? [] : nil
+        }
+        var pieces: [(start: Date, end: Date?, resolution: TimeInterval)] = []
+        var from = span.start
+        var isCut = false
+        for pause in pauses where pause.end > from {
+            if let end = span.end, pause.start >= end { break }
+            isCut = true
+            if pause.start > from { pieces.append((from, pause.start, 0)) }
+            from = pause.end
+        }
+        guard isCut else { return nil }
+        if let end = span.end {
+            if end > from { pieces.append((from, end, span.resolution)) }
+        } else {
+            pieces.append((from, nil, span.resolution))
+        }
+        return pieces
     }
 
     /// Says that a source cannot be read, with what of its format differs, or with `nil`
@@ -3543,7 +3726,7 @@ actor Library {
     /// be stopped first.
     func deleteAll() throws {
         try change(commit: .atOnce) {
-            try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
+            try database.run("DELETE FROM property WHERE name IN ('activityCheckpoint', ?)", Self.cutStatesProperty)
             // What outside sources reported of the time before now is not read again: the
             // files read keep their place, and a record that arrives late with an earlier date
             // is left out.

@@ -45,12 +45,21 @@ final class AppServices {
         screen = system.screen
         announcements = system.announcements
         siteIcons = system.siteIcons(library)
+        // The permission is the only thing that turns the reading on or off: it goes on
+        // whatever the state of Recording and Audio Recording. A pause in recording changes
+        // what it keeps of this Mac, so it reads again once the log holds the pause.
+        let permissionStates = permissions.states
+        let importer = BiomeImporter(
+            library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
+            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }
+        )
+        self.importer = importer
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
         let activity = ActivityController(
             library: library, preferences: preferences, permissions: permissions, sources: system.activity(),
             displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements,
-            soundStatus: soundStatus, captureState: captureState
+            soundStatus: soundStatus, captureState: captureState, onPauseRecorded: { importer.readSoon() }
         )
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library)
@@ -72,14 +81,6 @@ final class AppServices {
                 playback.send(.sourceDidChange)
             }
         }
-        // The permission is the only thing that turns the reading on or off: it goes on
-        // whatever the state of Recording and Audio Recording.
-        let permissionStates = permissions.states
-        let importer = BiomeImporter(
-            library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }
-        )
-        self.importer = importer
         NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { _ in
             importer.readSoon()
         }

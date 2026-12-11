@@ -17,6 +17,13 @@ import OSLog
 /// The same build finds the same in the same file, so the stream is tried again only once
 /// the file has changed (records added, pruned or deleted change its header) or the app has
 /// started again, as it does after an update; it goes on from its place once it reads.
+///
+/// Of this Mac, nothing is kept for a time the user paused recording on it; the time the app
+/// did not run is not a pause. An event dated in a pause is not stored. A state is cut at the
+/// pause's edges: what held when it began ends then, and what holds when it ends begins
+/// then, as a record dated in it says. While a pause goes on, the states open at its start
+/// end there, and this Mac's records from its start wait in their files until it ends.
+/// Records of the other devices are read as they come.
 actor BiomeImporter {
     /// What a pass read of one stream. Counts only.
     struct StreamReport: Sendable, Equatable {
@@ -32,6 +39,9 @@ actor BiomeImporter {
         var tooOldCount = 0
         /// Dated within a stretch the user deleted.
         var deletedCount = 0
+        /// Of this Mac, dated while its recording was paused: an event left out, or a state
+        /// taken to change when the pause ended.
+        var pausedCount = 0
         var rowCount = 0
         var joinedCount = 0
         /// What of the format differed, when the stream was read no further.
@@ -136,8 +146,12 @@ actor BiomeImporter {
             let excluded = await excludedBundleIDs()
             let earliest = await cutoff()
             let deleted = try await library.deletedPeriods()
+            let pauses = try await library.recordingPauses(deviceID: thisDeviceID)
+            try await library.resumeImportedStates(deviceID: thisDeviceID, after: pauses)
             for stream in BiomeStream.allCases {
-                let report = try await read(stream, thisDeviceID: thisDeviceID, peers: peers, excluded: excluded, earliest: earliest, deleted: deleted)
+                let report = try await read(
+                    stream, thisDeviceID: thisDeviceID, peers: peers, excluded: excluded, earliest: earliest, deleted: deleted, pauses: pauses
+                )
                 reports[stream] = report
                 if try await library.setImportFault(
                     report.fault, ofSource: stream.source, deviceID: thisDeviceID, recordedBy: Self.sourceName, at: Date()
@@ -154,10 +168,13 @@ actor BiomeImporter {
                     """
                     \(stream.source, privacy: .public): segments \(report.segmentCount), records \(report.recordCount), \
                     pruned \(report.prunedCount), silent \(report.silentCount), excluded \(report.excludedCount), \
-                    too old \(report.tooOldCount), deleted \(report.deletedCount), rows written \(report.rowCount), joined \(report.joinedCount)
+                    too old \(report.tooOldCount), deleted \(report.deletedCount), paused \(report.pausedCount), \
+                    rows written \(report.rowCount), joined \(report.joinedCount)
                     """
                 )
             }
+            // What was read before the pause began and holds still ends where it began.
+            if let since = pauses.ongoingSince { try await library.cutImportedStates(deviceID: thisDeviceID, at: since) }
         } catch {
             logger.error("Could not read the store: \(String(describing: error), privacy: .public)")
         }
@@ -176,10 +193,11 @@ actor BiomeImporter {
     /// Stores a run of records of a file with the file's new place.
     private func flush(
         _ records: inout [ImportBatch.Record], of file: (source: String, folder: String, name: String, deviceID: Int64), readTo recordCount: Int,
-        into report: inout StreamReport
+        pauses: [DateInterval], into report: inout StreamReport
     ) async throws {
         let batch = ImportBatch(
-            source: file.source, folder: file.folder, segment: file.name, deviceID: file.deviceID, recordCount: recordCount, records: records
+            source: file.source, folder: file.folder, segment: file.name, deviceID: file.deviceID, recordCount: recordCount, records: records,
+            pauses: pauses
         )
         records = []
         let outcome = try await library.store(batch)
@@ -191,7 +209,7 @@ actor BiomeImporter {
 
     private func read(
         _ stream: BiomeStream, thisDeviceID: Int64, peers: [BiomeStore.Peer], excluded: Set<String>, earliest: Date?,
-        deleted: [DateInterval]
+        deleted: [DateInterval], pauses: RecordingPauses
     ) async throws -> StreamReport {
         var report = StreamReport()
         if let stop = stops[stream] {
@@ -212,6 +230,8 @@ actor BiomeImporter {
             case .thisDevice: thisDeviceID
             case .other(let identifier): deviceIDs[identifier]
             }
+            // Pauses are of the recording on this Mac only.
+            let folderPauses = folder.owner == .thisDevice ? pauses : RecordingPauses()
             for name in names {
                 // The system adds records to the end of a file only, so a file holds
                 // records not yet read when it holds more than were read. Its first
@@ -226,7 +246,12 @@ actor BiomeImporter {
                         deviceID = try await library.deviceID(syncIdentifier: identifier, platform: peer?.platform, systemBuild: peer?.systemBuild)
                     }
                     guard let deviceID else { continue }
-                    try await read(segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, excluded: excluded, earliest: earliest, deleted: deleted, into: &report)
+                    let isWaiting = try await read(
+                        segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, excluded: excluded, earliest: earliest,
+                        deleted: deleted, pauses: folderPauses, into: &report
+                    )
+                    // The records after it in the folder's later files are later still.
+                    if isWaiting { break }
                 } catch let error as BiomeFormatError {
                     stops[stream] = Stop(folder: folder, segment: name, header: header, fault: error.detail)
                     report.fault = error.detail
@@ -239,14 +264,17 @@ actor BiomeImporter {
 
     /// Stores what the records of a file say, from the first not read. A record that is not
     /// as this build knows it throws, after what came before it is stored.
+    /// - Returns: Whether the file stopped at a record dated in a pause that goes on, which
+    ///   waits for the pause to end.
     private func read(
         _ segment: BiomeSegment, named name: String, in folder: BiomeStore.Folder, of stream: BiomeStream, from readCount: Int, deviceID: Int64,
-        excluded: Set<String>, earliest: Date?, deleted: [DateInterval], into report: inout StreamReport
-    ) async throws {
+        excluded: Set<String>, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, into report: inout StreamReport
+    ) async throws -> Bool {
         report.segmentCount += 1
         var index = readCount
         var records: [ImportBatch.Record] = []
         var fault: BiomeFormatError?
+        var isWaiting = false
         let file = (source: stream.source, folder: folder.name, name: name, deviceID: deviceID)
         for record in segment.records {
             guard record.state == .written, record.isIntact else {
@@ -262,11 +290,29 @@ actor BiomeImporter {
                 fault = error
                 break
             }
+            if let since = pauses.ongoingSince, let date = fact?.date, date >= since {
+                isWaiting = true
+                break
+            }
             report.recordCount += 1
             index = record.index + 1
-            guard let fact else {
+            guard var fact else {
                 report.silentCount += 1
                 continue
+            }
+            if let pause = pauses.ended(holding: fact.date) {
+                switch fact.change {
+                case .event, .shared(_, _, _, nil):
+                    report.pausedCount += 1
+                    continue
+                case .begin, .end:
+                    // What it says held when recording resumed, and until then nothing is kept.
+                    report.pausedCount += 1
+                    fact.date = pause.end
+                case .shared:
+                    // A span of its own: the library cuts it by the pause.
+                    break
+                }
             }
             if let bundleID = fact.bundleID, excluded.contains(bundleID) {
                 report.excludedCount += 1
@@ -284,11 +330,12 @@ actor BiomeImporter {
             } else {
                 records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: fact))
             }
-            if records.count >= Self.batchSize { try await flush(&records, of: file, readTo: index, into: &report) }
+            if records.count >= Self.batchSize { try await flush(&records, of: file, readTo: index, pauses: pauses.ended, into: &report) }
         }
         // The closing entry is read with the records: the file is not read again.
-        if fault == nil { index = segment.readCount }
-        if index > readCount { try await flush(&records, of: file, readTo: index, into: &report) }
+        if fault == nil, !isWaiting { index = segment.readCount }
+        if index > readCount { try await flush(&records, of: file, readTo: index, pauses: pauses.ended, into: &report) }
         if let fault { throw fault }
+        return isWaiting
     }
 }

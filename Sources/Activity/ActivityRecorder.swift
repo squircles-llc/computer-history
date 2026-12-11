@@ -18,6 +18,9 @@ actor ActivityRecorder {
     /// The identifier of a span of kind `unavailable` during which the log itself was not
     /// written: paused, or the app not running.
     nonisolated static let logIdentifier = "activity"
+    /// The reason of such a span while the user paused recording, apart from the time the
+    /// app did not run (`notRunning`).
+    nonisolated static let pausedReason = "paused"
 
     private enum Command: Sendable {
         case start
@@ -199,7 +202,7 @@ actor ActivityRecorder {
             if !isPaused, !(isScreenDark && source.readsScreen) { readings += await source.read() }
         }
         if isPaused {
-            readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: "paused"))]
+            readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: Self.pausedReason))]
         }
         try await record(readings, of: kinds, announcedKinds: announcedKinds, at: date)
         if date.timeIntervalSince(lastCheckpoint) >= Self.checkpointInterval {

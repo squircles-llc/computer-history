@@ -35,6 +35,9 @@ nonisolated struct ImportBatch: Sendable {
     /// How many records of the file are read once the batch is stored.
     let recordCount: Int
     var records: [Record]
+    /// The pauses that ended of the recording on the device, when the device is the Mac the
+    /// library is on: nothing the records make holds within one.
+    var pauses: [DateInterval] = []
 }
 
 /// A device whose activity the system reported, with what the library holds of it.
