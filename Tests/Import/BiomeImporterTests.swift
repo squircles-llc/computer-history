@@ -21,8 +21,16 @@ import Testing
     private struct Setup {
         let library: Library
         let fixture: BiomeFixture
-        let importer: BiomeImporter
+        var importer: BiomeImporter
         let settings: Settings
+
+        /// The app started again, as after an update: an importer with nothing in memory.
+        mutating func relaunch(as device: DeviceIdentity) {
+            importer = BiomeImporter(
+                library: library, store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
+                excludedBundleIDs: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }
+            )
+        }
     }
 
     private func makeSetup() throws -> Setup {
@@ -266,37 +274,75 @@ import Testing
 
     @Test func aRecordStillBeingWrittenWaits() async throws {
         let setup = try makeSetup()
-        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
-        var last = Fixture.notification(from: "com.example", identifier: "N2", at: now)
-        last.isIntact = false
-        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: now.addingTimeInterval(-5)), last], to: .notificationUsage)
+        var records = [
+            Fixture.notification(from: "com.example", identifier: "N1", at: at(0)),
+            Fixture.notification(from: "com.example", identifier: "N2", at: at(1)),
+        ]
+        records[1].state = .writing
+        try setup.fixture.write(records, to: .notificationUsage)
         #expect(await setup.importer.read()[.notificationUsage]?.recordCount == 1)
         #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1"])
 
-        last.isIntact = true
-        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: now.addingTimeInterval(-5)), last], to: .notificationUsage)
+        records[1].state = .written
+        try setup.fixture.write(records, to: .notificationUsage)
         #expect(await setup.importer.read()[.notificationUsage]?.recordCount == 1)
         #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1", "N2"])
+    }
+
+    /// Every stream of more than one file: each full file ends with an entry that has no
+    /// record, and the newest is being written.
+    @Test func everyFileIsReadToItsEndWhileTheNewestGrows() async throws {
+        let setup = try makeSetup()
+        for (file, seconds) in [(0, 0.0), (1, 100)] {
+            try setup.fixture.write([
+                Fixture.appInFocus("com.example.\(file)", starting: true, at: at(seconds)),
+                Fixture.appInFocus("com.example.\(file)", starting: false, at: at(seconds + 10)),
+            ], to: .appInFocus, device: phone, segment: "70000000000000\(file)", isClosed: true)
+        }
+        var newest = [
+            Fixture.appInFocus("com.example.2", starting: true, at: at(200)),
+            Fixture.appInFocus("com.example.2", starting: false, at: at(210)),
+        ]
+        newest[1].state = .writing
+        try setup.fixture.write(newest, to: .appInFocus, device: phone, segment: "700000000000002")
+
+        let report = await setup.importer.read()[.appInFocus]
+        #expect(report?.fault == nil)
+        #expect(report?.segmentCount == 3)
+        #expect(report?.recordCount == 5)
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.identifier) == ["com.example.0", "com.example.1", "com.example.2"])
+        #expect(try await spans(setup.library, SpanRecord.unavailableKind).isEmpty)
+
+        // The full files are not read again; the newest is read on once its record is written.
+        newest[1].state = .written
+        try setup.fixture.write(newest, to: .appInFocus, device: phone, segment: "700000000000002")
+        let next = await setup.importer.read()[.appInFocus]
+        #expect(next?.segmentCount == 1)
+        #expect(next?.recordCount == 1)
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(10), at(110), at(210)])
     }
 
     @Test func prunedRecordsAreSkipped() async throws {
         let setup = try makeSetup()
         var pruned = Fixture.notification(from: "com.example", identifier: "N1", at: at(0))
-        pruned.isLive = false
-        // A record whose body is not what its checksum says, with later records after it, is not one being written.
-        var damaged = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
-        damaged.isIntact = false
-        try setup.fixture.write([pruned, damaged, Fixture.notification(from: "com.example", identifier: "N3", at: at(2))], to: .notificationUsage)
+        pruned.state = .removed
+        // Zeroed in place without its state being changed.
+        var zeroed = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
+        zeroed.isIntact = false
+        // Its writing was given up: later records came after it.
+        var givenUp = Fixture.notification(from: "com.example", identifier: "N3", at: at(2))
+        givenUp.state = .writing
+        try setup.fixture.write([pruned, zeroed, givenUp, Fixture.notification(from: "com.example", identifier: "N4", at: at(3))], to: .notificationUsage)
         let report = await setup.importer.read()[.notificationUsage]
-        #expect(report?.recordCount == 3)
-        #expect(report?.prunedCount == 2)
-        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N3"])
+        #expect(report?.recordCount == 4)
+        #expect(report?.prunedCount == 3)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N4"])
     }
 
     // MARK: A format that changed
 
     @Test func aRecordOfAnUnknownVersionStopsItsStreamUntilItReads() async throws {
-        let setup = try makeSetup()
+        var setup = try makeSetup()
         let records = [
             Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
             Fixture.appInFocus("com.example.two", starting: true, at: at(10), version: 11),
@@ -325,10 +371,12 @@ import Testing
         #expect(try await spans(setup.library, SpanRecord.unavailableKind) == unavailable)
         #expect(try await spans(setup.library, SpanRecord.appFocusKind).count == 1)
 
-        // A build that knows the version reads on from the record.
+        // A build that knows the version reads on from the record. (Here the record is
+        // written in the version this build knows, as a newer build would read it.)
         var known = records
         known[1] = Fixture.appInFocus("com.example.two", starting: true, at: at(10))
         try setup.fixture.write(known, to: .appInFocus, device: phone)
+        setup.relaunch(as: mac)
         let report = await setup.importer.read()[.appInFocus]
         #expect(report?.fault == nil)
         #expect(report?.recordCount == 2)
@@ -365,6 +413,41 @@ import Testing
             .allSatisfy { $0.kind == SpanRecord.unavailableKind })
         #expect(try await spans(setup.library, SpanRecord.unavailableKind).count == 5)
         #expect(try await setup.library.events(from: Date(timeIntervalSince1970: 0), to: Date()).isEmpty)
+    }
+
+    /// The same build finds the same in the same file: a stopped stream is read again once
+    /// its file changed, or once the app started again.
+    @Test func aStoppedStreamIsReadAgainWhenItsFileChangesOrTheAppStartsAgain() async throws {
+        var setup = try makeSetup()
+        var records = [
+            Fixture.notification(from: "com.example", identifier: "N1", at: at(0)),
+            Fixture.Record(body: Data([0x08, 0x01]), dataVersion: 7, date: at(1)),
+        ]
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        #expect(await setup.importer.read()[.notificationUsage]?.fault == "data version 7")
+
+        // The file's bytes after its header change, and the stream is not read again.
+        records[1] = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        var report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.fault == "data version 7")
+        #expect(report?.segmentCount == 0)
+        // Once the app starts again it is.
+        setup.relaunch(as: mac)
+        report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.fault == nil)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1", "N2"])
+
+        // A record the system adds changes the header: the stream is read again in the same run.
+        records.append(Fixture.Record(body: Data([0x08, 0x01]), dataVersion: 7, date: at(2)))
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        #expect(await setup.importer.read()[.notificationUsage]?.fault == "data version 7")
+        records[2].state = .removed
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.fault == nil)
+        #expect(report?.prunedCount == 1)
+        #expect(try await spans(setup.library, SpanRecord.unavailableKind).allSatisfy { $0.endDate != nil })
     }
 
     // MARK: What is left out
@@ -437,7 +520,7 @@ import Testing
     }
 
     @Test func aFileLeftPartlyReadIsReadOnAfterANewerOneBegan() async throws {
-        let setup = try makeSetup()
+        var setup = try makeSetup()
         var records = [
             Fixture.notification(from: "com.example", identifier: "N1", at: at(0)),
             Fixture.Record(body: Data([0x08, 0x01]), dataVersion: 7, date: at(1)),
@@ -448,6 +531,7 @@ import Testing
         records[1] = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
         try setup.fixture.write(records, to: .notificationUsage, device: phone)
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N3", at: at(2))], to: .notificationUsage, device: phone, segment: "700000000000001")
+        setup.relaunch(as: mac)
         #expect(await setup.importer.read()[.notificationUsage]?.fault == nil)
         #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1", "N2", "N3"])
     }

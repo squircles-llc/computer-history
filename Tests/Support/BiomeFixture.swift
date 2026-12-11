@@ -64,8 +64,11 @@ struct BiomeFixture {
         var dataVersion: UInt32
         /// The time of the record's entry.
         var date: Date
-        var isLive = true
-        /// Whether the checksum is the body's: not so for a record half written.
+        /// A record `writing` has its entry and none of its bytes yet; one `removed` is zeroed
+        /// in place.
+        var state = BiomeSegment.State.written
+        /// Whether the body is the one its checksum was made of: not so for a record the
+        /// system zeroed without changing its state.
         var isIntact = true
     }
 
@@ -75,21 +78,38 @@ struct BiomeFixture {
         store = BiomeStore(directory: directory)
     }
 
-    static func segment(_ records: [Record], storeVersion: UInt32 = BiomeSegment.storeVersion) -> Data {
+    /// The time every segment says it was made, so that a file written again with as many
+    /// entries begins with the same bytes, as the system's own does.
+    static let madeDate = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    /// - Parameter isClosed: Whether the file ends with the entry the system adds when the
+    ///   next record does not fit.
+    static func segment(_ records: [Record], storeVersion: UInt32 = BiomeSegment.storeVersion, isClosed: Bool = false) -> Data {
         func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        var data = Data("SEGB".utf8) + bytes(UInt32(records.count)) + bytes(Date().timeIntervalSinceReferenceDate.bitPattern)
-        data += bytes(storeVersion) + bytes(UInt32.max) + bytes(UInt32(0)) + bytes(UInt32(0))
+        var data = Data("SEGB".utf8) + bytes(UInt32(records.count + (isClosed ? 1 : 0))) + bytes(madeDate.timeIntervalSinceReferenceDate.bitPattern)
+        // The system counts in the header the records it removed, and the last of them.
+        let removed = records.indices.filter { records[$0].state == .removed }
+        data += bytes(storeVersion) + bytes(removed.last.map(UInt32.init) ?? .max) + bytes(UInt32(removed.count)) + bytes(UInt32(0))
         var entries: [Data] = []
         for record in records {
             while (data.count - BiomeSegment.headerSize) % 4 != 0 { data.append(0) }
-            // A pruned record is zeroed in place.
-            let body = record.isLive ? record.body : Data(count: record.body.count)
-            let sum = body.withUnsafeBytes { crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count)) }
-            data += bytes(UInt32(truncatingIfNeeded: sum) ^ (record.isIntact ? 0 : 1)) + bytes(record.isLive ? record.dataVersion : 0) + body
+            let sum = record.body.withUnsafeBytes { crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count)) }
+            switch record.state {
+            case .writing:
+                // The place is kept; nothing is written in it yet.
+                data += Data(count: 8 + record.body.count)
+            case .written where record.isIntact:
+                data += bytes(UInt32(truncatingIfNeeded: sum)) + bytes(record.dataVersion) + record.body
+            default:
+                // The checksum and data version stay; the body is zeroed.
+                data += bytes(UInt32(truncatingIfNeeded: sum)) + bytes(record.dataVersion) + Data(count: record.body.count)
+            }
             entries.append(
-                bytes(UInt32(data.count - BiomeSegment.headerSize)) + bytes(UInt32(record.isLive ? 1 : 3))
-                    + bytes(record.date.timeIntervalSinceReferenceDate.bitPattern)
+                bytes(UInt32(data.count - BiomeSegment.headerSize)) + bytes(record.state.rawValue) + bytes(record.date.timeIntervalSinceReferenceDate.bitPattern)
             )
+        }
+        if isClosed {
+            entries.append(bytes(UInt32(0)) + bytes(BiomeSegment.State.closed.rawValue) + bytes((records.last?.date ?? madeDate).timeIntervalSinceReferenceDate.bitPattern))
         }
         // The system makes a segment at its full size, with zeros between the records and the entries.
         data += Data(count: 64)
@@ -98,11 +118,14 @@ struct BiomeFixture {
     }
 
     /// Writes a segment of a stream: this Mac's, or with `device` another device's.
-    func write(_ records: [Record], to stream: BiomeStream, device: String? = nil, segment name: String = "700000000000000", storeVersion: UInt32 = BiomeSegment.storeVersion) throws {
+    func write(
+        _ records: [Record], to stream: BiomeStream, device: String? = nil, segment name: String = "700000000000000",
+        storeVersion: UInt32 = BiomeSegment.storeVersion, isClosed: Bool = false
+    ) throws {
         guard let directory = store.directory else { return }
         let folder = directory.appending(path: "streams/restricted/\(stream.rawValue)/\(device.map { "remote/\($0)" } ?? "local")")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Self.segment(records, storeVersion: storeVersion).write(to: folder.appending(path: name))
+        try Self.segment(records, storeVersion: storeVersion, isClosed: isClosed).write(to: folder.appending(path: name))
     }
 
     /// A row of the sync database's table of devices.
