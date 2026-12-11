@@ -44,6 +44,11 @@ class SettingsPaneViewController: NSViewController {
     /// The pane's content, built once by each subclass.
     func makeContent() -> NSView { NSView() }
 
+    private static let width: CGFloat = 650
+    private static let sideMargin: CGFloat = 32
+    /// The widest that a pane's content may be.
+    static let widestContent = width - 2 * sideMargin
+
     override func loadView() {
         let content = makeContent()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -53,8 +58,8 @@ class SettingsPaneViewController: NSViewController {
             content.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
             content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -24),
             content.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            content.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
-            container.widthAnchor.constraint(equalToConstant: 650),
+            content.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Self.sideMargin),
+            container.widthAnchor.constraint(equalToConstant: Self.width),
         ])
         view = container
     }
@@ -521,11 +526,11 @@ final class DevicesSettingsViewController: SettingsPaneViewController, NSTableVi
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .bezelBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.widthAnchor.constraint(equalToConstant: 590).isActive = true
+        scrollView.widthAnchor.constraint(equalToConstant: Self.widestContent).isActive = true
         scrollView.heightAnchor.constraint(equalToConstant: 220).isActive = true
         let note = makeNote("macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.")
-        note.preferredMaxLayoutWidth = 590
-        emptyNote.preferredMaxLayoutWidth = 590
+        note.preferredMaxLayoutWidth = Self.widestContent
+        emptyNote.preferredMaxLayoutWidth = Self.widestContent
         let stack = NSStackView(views: [note, scrollView, emptyNote])
         stack.orientation = .vertical
         stack.alignment = .leading
