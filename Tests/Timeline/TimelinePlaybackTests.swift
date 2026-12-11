@@ -182,8 +182,11 @@ import Testing
         #expect(button.accessibilityLabel() == "Pause" && button.toolTip == "Pause")
         try await wait(overlay) { overlay.output.isStarted }
         #expect(overlay.output.isStarted)
+        // The clock is read with the playhead's place at the same time: under load the wait
+        // can see the output started only after the timeline has moved on.
         let started = ContinuousClock.now
-        try await wait(overlay) { overlay.strip.playheadOffset - origin >= 1 }
+        let startOffset = overlay.strip.playheadOffset
+        try await wait(overlay) { overlay.strip.playheadOffset - startOffset >= 1 }
         let passed = (ContinuousClock.now - started) / .seconds(1)
         // A second of the recording in about a second, at eight points a second.
         #expect(overlay.strip.playheadOffset - origin >= 1)
