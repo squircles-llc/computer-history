@@ -1,6 +1,6 @@
 # The licences the app meets by showing each package's notice and licence text, which the
-# build puts in the app (see build.sh), for the Rust packages and the source files copied
-# from other projects (copied-sources.sh). Where a package offers a choice, the first of these
+# build puts in the app (see build.sh), for the Rust packages, the source files copied from
+# other projects and the models (listed-licenses.sh). Where a package offers a choice, the first of these
 # that it offers is taken. A package under any other licence fails the build until its terms
 # have been read and the licence is added here.
 accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unicode-3.0"]

@@ -158,6 +158,26 @@
       "description": "Makes the vectors of text that search compares.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "text embedding",
@@ -227,6 +247,26 @@
       "description": "Makes the vectors of pictures, and of the words that search compares with them.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "image and text embedding",
@@ -459,6 +499,26 @@
       "description": "Finds the pictures in a frame of the screen.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "document layout detection",
@@ -572,6 +632,26 @@
       "description": "Judges whether the text of a search result answers the query, which sets the final order of the results.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "text ranking",
@@ -645,6 +725,26 @@
       "description": "Writes recorded speech as text and places each word in time.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "speech recognition",
@@ -739,6 +839,26 @@
       "description": "Takes the sound the Mac plays out of what the microphone hears.",
       "scope": "optional",
       "isExternal": true,
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT",
+            "url": "Scripts/Acknowledgments/ModelLicenses/DTLN-aec.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/ModelLicenses/DTLN-aec.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "aa95acd8c8a7341bfcdb2823694dcbb27a2a4143e860bb52db1ff0f29c85e5a1"
+            }
+          ]
+        }
+      ],
       "modelCard": {
         "modelParameters": {
           "task": "acoustic echo cancellation",

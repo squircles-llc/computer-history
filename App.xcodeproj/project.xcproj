@@ -74,9 +74,11 @@
             "$(SRCROOT)/Scripts/Acknowledgments/build.sh",
             "$(SRCROOT)/Scripts/Acknowledgments/about.toml",
             "$(SRCROOT)/Scripts/Acknowledgments/Acknowledgments.jq",
-            "$(SRCROOT)/Scripts/Acknowledgments/copied-sources.sh",
+            "$(SRCROOT)/Scripts/Acknowledgments/listed-licenses.sh",
             "$(SRCROOT)/bom.json",
             "$(SRCROOT)/Packages/FluidAudioCohere/LICENSE",
+            "$(SRCROOT)/Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
+            "$(SRCROOT)/Scripts/Acknowledgments/ModelLicenses/DTLN-aec.txt",
             "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
             "$(SRCROOT)/Packages/WordIndex/Cargo.lock"
           ],

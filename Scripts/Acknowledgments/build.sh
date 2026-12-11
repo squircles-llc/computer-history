@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes the notices of the open-source software built into the app into its resources: the
-# Rust packages of the word index, and the source files copied from other projects. Run by the
-# app target's script phase. It fails the build when a licence is not one that about.toml
+# Rust packages of the word index, the source files copied from other projects and the models
+# the app runs. Run by the app target's script phase. It fails the build when a licence is not one that about.toml
 # accepts or a licence text cannot be found, so that nothing ships without its notice.
 set -eu
 
@@ -44,9 +44,9 @@ while IFS="$(printf '\t')" read -r package file; do
     notices=$(printf '%s' "$notices" | jq --arg package "$package" --rawfile text "$file" '. + {($package): $text}')
 done < "$TARGET_TEMP_DIR/Notices.tsv"
 
-# The source files copied into the app's sources from other projects.
-copied="$TARGET_TEMP_DIR/CopiedSources.json"
-"$SRCROOT/Scripts/Acknowledgments/copied-sources.sh" "$SRCROOT" "$SRCROOT/bom.json" \
+# The source files copied into the app's sources from other projects, and the models.
+copied="$TARGET_TEMP_DIR/ListedLicenses.json"
+"$SRCROOT/Scripts/Acknowledgments/listed-licenses.sh" "$SRCROOT" "$SRCROOT/bom.json" \
     "$SRCROOT/Scripts/Acknowledgments/about.toml" > "$copied"
 jq --slurpfile copied "$copied" '.licenses += $copied[0].licenses' "$listing" > "$listing.all"
 notices=$(printf '%s' "$notices" | jq --slurpfile copied "$copied" '. + $copied[0].notices')

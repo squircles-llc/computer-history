@@ -1,22 +1,28 @@
 #!/bin/sh
-# Lists the licences of the source files copied into the repository from other projects, as
-# JSON: { "licenses": [ cargo-about's shape ], "notices": { source: text } }. Copied files
-# keep their own licence and are in a folder of their own, with the licence's text in a file
-# named LICENSE, LICENCE, COPYING or NOTICE. The bill of materials (bom.json, CycloneDX) has a
-# component for each such folder:
+# Lists the licences that the bill of materials (bom.json, CycloneDX) records, as JSON:
+# { "licenses": [ cargo-about's shape ], "notices": { source: text } }. Two kinds of component
+# have their licence texts in the repository:
 #
-#   evidence.occurrences[].location          the folder
-#   pedigree.ancestors[0]                    the project copied from, and as its version the commit copied
+# - Source files copied from other projects. They keep their own licence and are in a folder of
+#   their own, with the licence's text in a file named LICENSE, LICENCE, COPYING or NOTICE.
+#   evidence.occurrences[].location names the folder.
+# - Models, which are installed beside the app and not kept in the repository. The texts of
+#   their licences are in Scripts/Acknowledgments/ModelLicenses/.
+#
+# For each such component:
+#
+#   pedigree.ancestors[0]                    the project, and as its version the commit or revision used
 #   externalReferences of the type license   each licence file that was read, with its SHA-256
 #   licenses[].license                       the licence's SPDX identifier, and as its url the file with its text
 #
 # A file that was read and that no licence names as its text is a notice, passed on as it is.
-# Paths are from the top of the repository. The script fails when a folder has a licence file
-# that the component does not list, when a listed file is missing, when a text differs from the
-# one read (read it again and update the checksum), or when a licence is not one that
-# about.toml accepts.
+# Components under the same text are listed under it once. Paths are from the top of the
+# repository. The script fails when a copied source's folder has a licence file that the
+# component does not list, when a listed file is missing, when a text differs from the one
+# read (read it again and update the checksum), or when a licence is not one that about.toml
+# accepts.
 #
-# Usage: copied-sources.sh <repository folder> <bom.json> <about.toml>
+# Usage: listed-licenses.sh <repository folder> <bom.json> <about.toml>
 set -eu
 
 repository=$1
@@ -37,7 +43,7 @@ title() {
         BSD-3-Clause) echo "BSD 3-Clause \"New\" or \"Revised\" License" ;;
         Zlib) echo "zlib License" ;;
         Unicode-3.0) echo "Unicode License v3" ;;
-        *) fail "copied-sources.sh has no name for the licence $1." ;;
+        *) fail "listed-licenses.sh has no name for the licence $1." ;;
     esac
 }
 
@@ -63,7 +69,7 @@ while IFS= read -r source; do
 $files
 FILES
     done <<LOCATIONS
-$(printf '%s' "$source" | jq -r '.evidence.occurrences[].location')
+$(printf '%s' "$source" | jq -r '.evidence.occurrences[]?.location')
 LOCATIONS
 
     while IFS= read -r item; do
@@ -87,6 +93,7 @@ LOCATIONS
 $(printf '%s' "$source" | jq -c '.externalReferences[]? | select(.type == "license")')
 ITEMS
 done <<SOURCES
-$(jq -c '.components[] | select(.evidence.occurrences != null)' "$bom")
+$(jq -c '.components[] | select(any(.externalReferences[]?; .type == "license"))' "$bom")
 SOURCES
-printf '%s\n' "$result"
+printf '%s' "$result" | jq '.licenses |= (group_by([.id, .text]) | map(.[0] + {used_by: (map(.used_by[]) | unique_by(.crate))}))'
+

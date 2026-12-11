@@ -17,13 +17,17 @@ struct AcknowledgmentsTests {
         #expect(text.contains("Apache DataSketches"))
         // The project whose source files are copied into the repository, with the commit copied.
         #expect(text.contains("FluidAudio 21da845"))
+        // The models, which are installed beside the app, with the revision used.
+        #expect(text.contains("Qwen3-Reranker-0.6B e61197e"))
+        #expect(text.contains("Copyright (c) 2020 Nils L. Westhausen"))
     }
 
-    // MARK: The listing of the copied sources
+    // MARK: The listing of the licences in the bill of materials
 
     /// Copied sources as the listing finds them: their folder in the repository, with the
     /// licence, and their component in the bill of materials with the commit copied and the list
-    /// of what was read.
+    /// of what was read. With `model`, a model under the same text is listed as well, which has
+    /// no folder.
     private struct Fixture {
         let folder = TemporaryFolder.current.appending(path: "Acknowledgments-\(UUID().uuidString)")
         var license = "Permission is hereby granted, free of charge, to any person.\n"
@@ -31,6 +35,7 @@ struct AcknowledgmentsTests {
         var listedFolder = "Example"
         var checksum: String?
         var licenseID = "MIT"
+        var model = false
 
         func run() throws -> (status: Int32, output: String, error: String) {
             let checkout = folder.appending(path: "Example")
@@ -42,7 +47,7 @@ struct AcknowledgmentsTests {
                 try text.write(to: url, atomically: true, encoding: .utf8)
             }
             let sha = checksum ?? Self.sha256(of: license)
-            let bom = #"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"ExampleCopy","licenses":[{"license":{"id":"\#(licenseID)","url":"\#(listedFolder)/LICENSE"}}],"externalReferences":[{"type":"license","url":"\#(listedFolder)/LICENSE","hashes":[{"alg":"SHA-256","content":"\#(sha)"}]}],"evidence":{"occurrences":[{"location":"\#(listedFolder)"}]},"pedigree":{"ancestors":[{"type":"library","name":"Example","version":"abcdef0123456789"}]}}]}"#
+            let bom = #"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"ExampleCopy","licenses":[{"license":{"id":"\#(licenseID)","url":"\#(listedFolder)/LICENSE"}}],"externalReferences":[{"type":"license","url":"\#(listedFolder)/LICENSE","hashes":[{"alg":"SHA-256","content":"\#(sha)"}]}],"evidence":{"occurrences":[{"location":"\#(listedFolder)"}]},"pedigree":{"ancestors":[{"type":"library","name":"Example","version":"abcdef0123456789"}]}}\#(model ? modelComponent(sha: sha) : "")]}"#
             try bom.write(to: folder.appending(path: "bom.json"), atomically: true, encoding: .utf8)
             try #"accepted = ["MIT", "Apache-2.0"]"#.write(to: folder.appending(path: "about.toml"), atomically: true, encoding: .utf8)
 
@@ -62,6 +67,10 @@ struct AcknowledgmentsTests {
             let err = error.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
+        }
+
+        private func modelComponent(sha: String) -> String {
+            #",{"type":"machine-learning-model","name":"Example model","licenses":[{"license":{"id":"\#(licenseID)","url":"Example/LICENSE"}}],"externalReferences":[{"type":"license","url":"Example/LICENSE","hashes":[{"alg":"SHA-256","content":"\#(sha)"}]}],"pedigree":{"ancestors":[{"type":"machine-learning-model","name":"ExampleModel","version":"1234567890abcdef"}]}}"#
         }
 
         static func sha256(of text: String) -> String {
@@ -84,7 +93,7 @@ struct AcknowledgmentsTests {
     /// The listing script, in the repository's folder, three folders above this file.
     nonisolated static let script = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "Scripts/Acknowledgments/copied-sources.sh")
+        .appending(path: "Scripts/Acknowledgments/listed-licenses.sh")
 
     @Test func sourcesThatWereReadAreListedWithTheirText() throws {
         let fixture = Fixture()
@@ -93,6 +102,18 @@ struct AcknowledgmentsTests {
         #expect(result.output.contains(#""name": "Example""#))
         #expect(result.output.contains(#""version": "abcdef0""#))
         #expect(result.output.contains("Permission is hereby granted"))
+    }
+
+    @Test func aModelIsListedUnderTheTextItShares() throws {
+        var fixture = Fixture()
+        fixture.model = true
+        let result = try fixture.run()
+        #expect(result.status == 0)
+        let listing = try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any]
+        let licenses = listing?["licenses"] as? [[String: Any]] ?? []
+        #expect(licenses.count == 1)
+        let users = (licenses.first?["used_by"] as? [[String: Any]] ?? []).compactMap { $0["crate"] as? [String: String] }
+        #expect(users.map { "\($0["name"] ?? "") \($0["version"] ?? "")" } == ["Example abcdef0", "ExampleModel 1234567"])
     }
 
     @Test func aFolderThatIsMissingFailsTheBuild() throws {
