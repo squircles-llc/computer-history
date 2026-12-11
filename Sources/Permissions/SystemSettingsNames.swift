@@ -39,6 +39,7 @@ nonisolated enum SystemSettingsNames {
         case .accessibility: "ACCESSIBILITY"
         case .microphone: "MICROPHONE"
         case .systemAudio: "AUDIO_CAPTURE_HEADER"
+        case .fullDiskAccess: "ALL_FILES"
         }
         return Source(bundlePath: privacyPath, table: "Localizable", key: key)
     }

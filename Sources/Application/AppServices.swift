@@ -28,6 +28,8 @@ final class AppServices {
     /// Answers agents while they are allowed; nothing listens otherwise.
     let agents: AgentServer
     let agentExclusions = AgentExclusions()
+    /// Reads what the system reported of the user's devices, while the system lets it.
+    let importer: BiomeImporter
     private var waitingWork: WaitingWork?
 
     /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
@@ -66,6 +68,17 @@ final class AppServices {
                 excludedBundleIDs = preferences.excludedBundleIDs
                 playback.send(.sourceDidChange)
             }
+        }
+        // The permission is the only thing that turns the reading on or off: it goes on
+        // whatever the state of Screen Capture and Audio Capture.
+        let permissionStates = permissions.states
+        let importer = BiomeImporter(
+            library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
+            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }
+        )
+        self.importer = importer
+        NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { _ in
+            importer.readSoon()
         }
         imageProvider = FrameImageProvider(location: library.location)
         let pictureSearch = PictureSearch(library: library)

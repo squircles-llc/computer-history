@@ -248,7 +248,7 @@ struct AgentAccessTests {
 
         let list = try await reply(handler, request("tools/list", id: 2))
         #expect(list["id"] == 2)
-        #expect(list["result"]?["tools"]?.array?.compactMap { $0["name"]?.string } == ["search", "timeline", "moment", "moment_image", "apps"])
+        #expect(list["result"]?["tools"]?.array?.compactMap { $0["name"]?.string } == ["search", "timeline", "moment", "moment_image", "apps", "devices"])
         for tool in list["result"]?["tools"]?.array ?? [] { #expect(tool["annotations"]?["readOnlyHint"] == true) }
 
         let unsupported = try await reply(handler, request("tools/list", params: [:], version: "1900-01-01"))
@@ -418,7 +418,7 @@ struct AgentAccessTests {
         #expect(opening["result"]?["resultType"] == nil)
 
         let list = try await reply(handler, request("tools/list", id: 2, version: nil), in: session)
-        #expect(list["result"]?["tools"]?.array?.count == 5)
+        #expect(list["result"]?["tools"]?.array?.count == 6)
         #expect(list["result"]?["resultType"] == nil)
 
         // A version this server does not know is answered with the newest it does.
@@ -521,7 +521,7 @@ struct AgentAccessTests {
         ], library: library, location: location).map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
         #expect(answers.count == 3)
         #expect(answers.first { $0["id"] == 1 }?["result"]?["protocolVersion"] == "2025-11-25")
-        #expect(answers.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
+        #expect(answers.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 6)
         #expect(answers.first { $0["id"] == nil }?["error"]?["code"] == -32700)
     }
 
@@ -537,7 +537,7 @@ struct AgentAccessTests {
         #expect(lines.count == 2)
         let batch = try #require(try lines.map { try JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }.first { $0.array != nil }?.array)
         #expect(batch.count == 3)
-        #expect(batch.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 5)
+        #expect(batch.first { $0["id"] == 2 }?["result"]?["tools"]?.array?.count == 6)
         #expect(batch.first { $0["id"] == 3 }?["error"]?["code"] == -32600)
         #expect(batch.first { $0["id"] == 4 }?["result"] == [:])
     }

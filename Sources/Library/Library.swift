@@ -604,11 +604,70 @@ actor Library {
         CREATE INDEX readingPassage_entryID ON readingPassage(entryID) WHERE entryID IS NOT NULL;
         CREATE INDEX readingPassage_passageWithoutEntry ON readingPassage(passageID) WHERE entryID IS NULL;
         """,
+        // Rows that the system reported of the user's devices, read from its own store. A
+        // device is known by the identifier of its hardware (a Mac the app recorded on) or by
+        // the identifier the system's messaging gives it; each identifier the system's sync
+        // gave it is an alias (`deviceAlias`), with what the sync said of the device then.
+        // `importSegment` holds how many records of each file of the store were read, by the
+        // folder the file is in, which is where the records came from and not which device
+        // they are of, and `importOrigin` which record each row came from; a row that several
+        // devices reported has an origin for each. `deletedPeriod` holds the stretches the
+        // user deleted, of which nothing reported later is stored. Each kind of state that is
+        // read has indexes of its spans by device, by start and by end, which is how the
+        // states that a new record ends are found.
+        """
+        CREATE TABLE deviceNew (
+            id INTEGER PRIMARY KEY,
+            identifier TEXT UNIQUE,
+            messagingIdentifier TEXT UNIQUE,
+            model TEXT,
+            label TEXT
+        );
+        INSERT INTO deviceNew (id, identifier, model) SELECT id, identifier, model FROM device;
+        DROP TABLE device;
+        ALTER TABLE deviceNew RENAME TO device;
+        CREATE TABLE deviceAlias (
+            syncIdentifier TEXT PRIMARY KEY,
+            deviceID INTEGER NOT NULL REFERENCES device(id),
+            platform TEXT,
+            systemBuild TEXT,
+            lastSyncDate REAL
+        ) WITHOUT ROWID;
+        CREATE INDEX deviceAlias_deviceID ON deviceAlias(deviceID);
+        CREATE TABLE importSegment (
+            id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL,
+            folder TEXT NOT NULL,
+            name TEXT NOT NULL,
+            deviceID INTEGER NOT NULL REFERENCES device(id),
+            recordCount INTEGER NOT NULL,
+            UNIQUE (source, folder, name)
+        );
+        CREATE TABLE importOrigin (
+            segmentID INTEGER NOT NULL REFERENCES importSegment(id) ON DELETE CASCADE,
+            offset INTEGER NOT NULL,
+            length INTEGER NOT NULL,
+            spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
+            eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
+            PRIMARY KEY (segmentID, offset)
+        ) WITHOUT ROWID;
+        CREATE INDEX importOrigin_spanID ON importOrigin(spanID) WHERE spanID IS NOT NULL;
+        CREATE INDEX importOrigin_eventID ON importOrigin(eventID) WHERE eventID IS NOT NULL;
+        CREATE TABLE deletedPeriod (startDate REAL NOT NULL, endDate REAL NOT NULL);
+        CREATE INDEX span_appFocus ON span(deviceID, startDate) WHERE kind = 'appFocus';
+        CREATE INDEX span_appFocusEnd ON span(deviceID, endDate) WHERE kind = 'appFocus';
+        CREATE INDEX span_nowPlaying ON span(deviceID, startDate) WHERE kind = 'nowPlaying';
+        CREATE INDEX span_nowPlayingEnd ON span(deviceID, endDate) WHERE kind = 'nowPlaying';
+        CREATE INDEX span_focus ON span(deviceID, startDate) WHERE kind = 'focus';
+        CREATE INDEX span_focusEnd ON span(deviceID, endDate) WHERE kind = 'focus';
+        CREATE INDEX span_interaction ON span(identifier) WHERE kind = 'interaction';
+        CREATE INDEX event_interaction ON event(identifier) WHERE kind = 'interaction';
+        """,
     ]
 
     /// The schema versions whose entry makes a table again that other tables refer to.
     /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
-    private static let tableRebuilds: Set<Int> = [15, 28, 30]
+    private static let tableRebuilds: Set<Int> = [15, 28, 30, 31]
 
     /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
     private static let dataMoves: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [
@@ -2633,8 +2692,8 @@ actor Library {
 
     // MARK: Activity log
 
-    /// The row of a device, made on first use. A device is known by the identifier of its
-    /// hardware; its name is a value that changes and is recorded in spans.
+    /// The row of a Mac the app records on, made on first use. It is known by the identifier
+    /// of its hardware; its name is a value that changes and is recorded in spans.
     func deviceID(identifier: String, model: String) throws -> Int64 {
         try change { try database.run("INSERT OR IGNORE INTO device (identifier, model) VALUES (?, ?)", identifier, model) }
         return try database.query("SELECT id FROM device WHERE identifier = ?", [identifier]) { $0.integer(0) }.first ?? 0
@@ -2716,22 +2775,23 @@ actor Library {
         return ActivityCheckpoint(date: Date(timeIntervalSince1970: parts[0]), resolution: parts[1])
     }
 
-    /// Puts the log in order when the app starts writing it again at `date`. Spans left
-    /// open by a run that ended without closing them are ended at the last checkpoint, and
+    /// Puts the log in order when the app starts writing it again at `date`. Spans of the
+    /// log's own (`source`) left open by a run that ended without closing them are ended at
+    /// the last checkpoint, and
     /// the stretch from that checkpoint to `date` is stored as one during which the log
     /// was not available, so that it does not read as a stretch where nothing happened.
     func resumeActivity(at date: Date, deviceID: Int64, source: String) throws {
         try change {
             guard let checkpoint = try activityCheckpoint() else {
-                try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ?", deviceID)
+                try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ? AND source = ?", deviceID, source)
                 return
             }
             try database.run(
                 """
                 UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
-                WHERE endDate IS NULL AND deviceID = ?
+                WHERE endDate IS NULL AND deviceID = ? AND source = ?
                 """,
-                checkpoint.date, checkpoint.resolution, deviceID
+                checkpoint.date, checkpoint.resolution, deviceID, source
             )
             guard date > checkpoint.date else { return }
             try database.run(
@@ -2764,6 +2824,338 @@ actor Library {
     /// The span a UUID names; `nil` when it is not in the library (any more).
     func span(uuid: UUID) throws -> SpanRecord? {
         try database.query("SELECT \(Self.spanColumns) FROM span WHERE uuid = ?", [uuid], map: Self.spanRecord).first
+    }
+
+    // MARK: Import
+
+    /// The kinds of state read from an outside source, each with an index of its spans by device.
+    private static let importedStateKinds: Set<String> = [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind, SpanRecord.focusKind]
+
+    func devices() throws -> [DeviceRecord] {
+        var aliases: [Int64: [DeviceRecord.Alias]] = [:]
+        let rows = try database.query(
+            "SELECT deviceID, syncIdentifier, platform, systemBuild, lastSyncDate FROM deviceAlias ORDER BY lastSyncDate, syncIdentifier"
+        ) { row in
+            (row.integer(0), DeviceRecord.Alias(
+                syncIdentifier: row.text(1), platform: row.optionalText(2), systemBuild: row.optionalText(3),
+                lastSyncDate: row.isNull(4) ? nil : row.date(4)
+            ))
+        }
+        for (deviceID, alias) in rows { aliases[deviceID, default: []].append(alias) }
+        return try database.query("SELECT id, identifier, messagingIdentifier, model, label FROM device ORDER BY id") { row in
+            DeviceRecord(
+                id: row.integer(0), identifier: row.optionalText(1), messagingIdentifier: row.optionalText(2), model: row.optionalText(3),
+                label: row.optionalText(4), aliases: aliases[row.integer(0)] ?? []
+            )
+        }
+    }
+
+    /// The row of the device that the system's sync names by `syncIdentifier`, made on first
+    /// use for a device the sync's list does not hold.
+    func deviceID(syncIdentifier: String, platform: String?, systemBuild: String?) throws -> Int64 {
+        if let id = try aliasDeviceID(syncIdentifier) { return id }
+        return try change {
+            try database.run("INSERT INTO device DEFAULT VALUES")
+            let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+            try database.run(
+                "INSERT INTO deviceAlias (syncIdentifier, deviceID, platform, systemBuild) VALUES (?, ?, ?, ?)", syncIdentifier, id, platform, systemBuild
+            )
+            return id
+        }
+    }
+
+    private func aliasDeviceID(_ syncIdentifier: String) throws -> Int64? {
+        try database.query("SELECT deviceID FROM deviceAlias WHERE syncIdentifier = ?", [syncIdentifier]) { $0.integer(0) }.first
+    }
+
+    /// Stores what the system's sync says now of the devices: each of its identifiers is an
+    /// alias of one device, the one the system's messaging identifier names when it gives one,
+    /// and this Mac's own is an alias of the row `thisDeviceID`. Two rows that turn out to be
+    /// one device by those identifiers become one, with all that was recorded of either.
+    /// Writes only what differs.
+    func noteSyncPeers(_ peers: [BiomeStore.Peer], thisDeviceID: Int64) throws {
+        let known = try devices()
+        let aliases = Dictionary(known.flatMap { device in device.aliases.map { ($0.syncIdentifier, (device: device, alias: $0)) } }) { first, _ in first }
+        try change {
+            for peer in peers {
+                let current = aliases[peer.identifier]
+                let alias = DeviceRecord.Alias(
+                    syncIdentifier: peer.identifier, platform: peer.platform, systemBuild: peer.systemBuild, lastSyncDate: peer.lastSyncDate
+                )
+                var target: Int64
+                if peer.isThisDevice {
+                    target = thisDeviceID
+                } else if let messaging = peer.messagingIdentifier,
+                          let id = try database.query("SELECT id FROM device WHERE messagingIdentifier = ?", [messaging], map: { $0.integer(0) }).first {
+                    target = id
+                } else if let current {
+                    target = current.device.id
+                } else {
+                    try database.run("INSERT INTO device DEFAULT VALUES")
+                    target = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+                }
+                if !peer.isThisDevice, let messaging = peer.messagingIdentifier {
+                    try database.run("UPDATE device SET messagingIdentifier = ? WHERE id = ? AND messagingIdentifier IS NULL", messaging, target)
+                }
+                if let current, current.device.id != target, current.device.identifier == nil {
+                    try mergeDevice(current.device.id, into: target)
+                }
+                guard current?.device.id != target || current?.alias != alias else { continue }
+                try database.run(
+                    """
+                    INSERT INTO deviceAlias (syncIdentifier, deviceID, platform, systemBuild, lastSyncDate) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (syncIdentifier) DO UPDATE SET
+                        deviceID = excluded.deviceID, platform = excluded.platform, systemBuild = excluded.systemBuild,
+                        lastSyncDate = excluded.lastSyncDate
+                    """,
+                    peer.identifier, target, peer.platform, peer.systemBuild, peer.lastSyncDate
+                )
+            }
+        }
+    }
+
+    /// Moves all that was recorded of one device's row to another's, which is the same device.
+    private func mergeDevice(_ source: Int64, into target: Int64) throws {
+        for table in ["span", "event", "importSegment", "deviceAlias"] {
+            try database.run("UPDATE \(table) SET deviceID = ? WHERE deviceID = ?", target, source)
+        }
+        try database.run(
+            "UPDATE device SET label = (SELECT label FROM device WHERE id = ?1) WHERE id = ?2 AND label IS NULL", source, target
+        )
+        try database.run("DELETE FROM device WHERE id = ?", source)
+    }
+
+    /// Sets the name the user gives a device; `nil` or an empty name takes it away.
+    func setLabel(_ label: String?, forDevice id: Int64) throws {
+        try change(commit: .atOnce) {
+            try database.run("UPDATE device SET label = NULLIF(?, '') WHERE id = ?", label, id)
+        }
+    }
+
+    /// The devices whose activity the system reported, each with the first and last moment of
+    /// what is kept of it and the apps most often in front on it, most often first.
+    func reportedDevices() throws -> [ReportedDevice] {
+        let extents = try database.query(
+            """
+            SELECT segment.deviceID, MIN(COALESCE(span.startDate, event.date)), MAX(COALESCE(span.endDate, span.startDate, event.date)), COUNT(*)
+            FROM importSegment AS segment JOIN importOrigin AS origin ON origin.segmentID = segment.id
+            LEFT JOIN span ON span.id = origin.spanID LEFT JOIN event ON event.id = origin.eventID
+            GROUP BY segment.deviceID
+            """
+        ) { ($0.integer(0), $0.date(1), $0.date(2), Int($0.integer(3))) }
+        let known = try devices()
+        return try extents.compactMap { deviceID, first, last, count in
+            guard let device = known.first(where: { $0.id == deviceID }) else { return nil }
+            let applications = try database.query(
+                """
+                SELECT identifier FROM span WHERE kind = 'appFocus' AND deviceID = ? AND json_extract(value, '$.focusType') = 'App'
+                GROUP BY identifier ORDER BY COUNT(*) DESC, identifier LIMIT 3
+                """,
+                [deviceID]
+            ) { $0.text(0) }
+            return ReportedDevice(device: device, interval: DateInterval(start: first, end: max(first, last)), recordCount: count, applications: applications)
+        }
+    }
+
+    /// How many records of each file of a source were read, by the file's folder and name.
+    func importedRecordCounts(source: String) throws -> [String: [String: Int]] {
+        var counts: [String: [String: Int]] = [:]
+        for (folder, name, count) in try database.query(
+            "SELECT folder, name, recordCount FROM importSegment WHERE source = ?", [source], map: { ($0.text(0), $0.text(1), Int($0.integer(2))) }
+        ) {
+            counts[folder, default: [:]][name] = count
+        }
+        return counts
+    }
+
+    /// The stretches of time whose recordings the user deleted, by deleting everything or by
+    /// keeping recordings only for a time. What an outside source reports later of a moment in
+    /// one of them is not stored, so that what was deleted does not come back.
+    func deletedPeriods() throws -> [DateInterval] {
+        try database.query("SELECT startDate, endDate FROM deletedPeriod ORDER BY startDate") {
+            DateInterval(start: $0.date(0), end: max($0.date(0), $0.date(1)))
+        }
+    }
+
+    /// Notes a stretch that was deleted, as one with the stretches it meets.
+    private func noteDeleted(from start: Date, to end: Date) throws {
+        let met = try database.query(
+            "DELETE FROM deletedPeriod WHERE startDate <= ?2 AND endDate >= ?1 RETURNING startDate, endDate", [start, end]
+        ) { ($0.date(0), $0.date(1)) }
+        try database.run(
+            "INSERT INTO deletedPeriod (startDate, endDate) VALUES (?, ?)",
+            met.map(\.0).reduce(start, min), met.map(\.1).reduce(end, max)
+        )
+    }
+
+    /// Stores what a run of records of one file says, and that the file is read up to the
+    /// end of the run: all of it, or nothing.
+    ///
+    /// A state that begins ends the states of its kind that the device still has open, and a
+    /// record that is met again changes nothing: the state it begins is open with its value, the
+    /// state it ends has ended, and what it shares has its row.
+    func store(_ batch: ImportBatch) throws -> ImportBatch.Outcome {
+        try change {
+            try database.run(
+                """
+                INSERT INTO importSegment (source, folder, name, deviceID, recordCount) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (source, folder, name) DO UPDATE SET recordCount = excluded.recordCount
+                """,
+                batch.source, batch.folder, batch.segment, batch.deviceID, batch.recordCount
+            )
+            let segmentID = try database.query(
+                "SELECT id FROM importSegment WHERE source = ? AND folder = ? AND name = ?", [batch.source, batch.folder, batch.segment]
+            ) { $0.integer(0) }.first ?? 0
+            var outcome = ImportBatch.Outcome()
+            for record in batch.records {
+                guard try database.query(
+                    "SELECT 1 FROM importOrigin WHERE segmentID = ? AND offset = ?", [segmentID, record.offset], map: { _ in true }
+                ).isEmpty else { continue }
+                var spanID: Int64?
+                var eventID: Int64?
+                let date = record.fact.date
+                switch record.fact.change {
+                case .begin(let kind, let identifier, let value, let endsOthersExactly):
+                    let states = try Self.importedStates(kind, of: batch)
+                    // The states that held here as far as is known: those still open, and those
+                    // whose end no record gave and was only taken to be a later begin.
+                    // Each half reads its own index, so that the cost does not grow with what
+                    // is stored before this date.
+                    let open = try database.query(
+                        """
+                        SELECT id, identifier, value, startDate FROM span INDEXED BY span_open
+                        WHERE \(states) AND endDate IS NULL AND startDate <= ?3
+                        UNION ALL
+                        SELECT id, identifier, value, startDate FROM span INDEXED BY span_\(kind)End
+                        WHERE \(states) AND endDate > ?3 AND startDate <= ?3 AND resolution > 0
+                        """,
+                        [batch.deviceID, batch.source, date]
+                    ) { (id: $0.integer(0), identifier: $0.optionalText(1), value: $0.text(2), start: $0.date(3)) }
+                    guard !open.contains(where: { $0.identifier == identifier && $0.value == value }) else { continue }
+                    for state in open {
+                        // An end that no record gave lies between the state's start and here.
+                        try database.run(
+                            "UPDATE span SET endDate = ?1, resolution = ?2 WHERE id = ?3",
+                            date, endsOthersExactly ? 0 : date.timeIntervalSince(state.start), state.id
+                        )
+                    }
+                    // A record that arrives after later ones holds until the next state began.
+                    let next = try database.query(
+                        "SELECT MIN(startDate) FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate > ?", [batch.deviceID, batch.source, date]
+                    ) { $0.isNull(0) ? nil : $0.date(0) as Date? }.first ?? nil
+                    spanID = try insertImported(
+                        kind: kind, batch: batch, start: date, end: next,
+                        resolution: next.map { endsOthersExactly ? 0 : $0.timeIntervalSince(date) } ?? 0, identifier: identifier, value: value
+                    )
+                case .end(let kind, let identifier, let exactly):
+                    let states = try Self.importedStates(kind, of: batch)
+                    if exactly {
+                        // The state's own end takes the place of an end that was only a latest
+                        // moment. A state of a kind read here ends the one before it, so the
+                        // state that held at the date is the one that began last before it.
+                        try database.run(
+                            """
+                            UPDATE span SET endDate = ?3, resolution = 0 WHERE id = (
+                                SELECT id FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate <= ?3
+                                ORDER BY startDate DESC LIMIT 1
+                            ) AND (?4 IS NULL OR identifier = ?4) AND (endDate IS NULL OR resolution > 0)
+                            """,
+                            batch.deviceID, batch.source, date, identifier
+                        )
+                    } else {
+                        try database.run(
+                            """
+                            UPDATE span SET endDate = ?3, resolution = MAX(resolution, ?3 - startDate) WHERE id IN (
+                                SELECT id FROM span INDEXED BY span_open WHERE \(states) AND endDate IS NULL AND startDate <= ?3
+                            )
+                            """,
+                            batch.deviceID, batch.source, date
+                        )
+                    }
+                case .event(let kind, let identifier, let value):
+                    eventID = try insertImportedEvent(kind: kind, batch: batch, date: date, identifier: identifier, value: value)
+                case .shared(let kind, let key, let value, let duration):
+                    guard kind == SpanRecord.interactionKind else { throw ImportBatch.UnknownKind(kind: kind) }
+                    spanID = try database.query("SELECT id FROM span WHERE kind = 'interaction' AND identifier = ?", [key]) { $0.integer(0) }.first
+                    eventID = try database.query("SELECT id FROM event WHERE kind = 'interaction' AND identifier = ?", [key]) { $0.integer(0) }.first
+                    if spanID != nil || eventID != nil {
+                        outcome.joinedCount += 1
+                        outcome.rowCount -= 1
+                    } else if let duration {
+                        spanID = try insertImported(
+                            kind: kind, batch: batch, start: date, end: date.addingTimeInterval(duration), resolution: 0, identifier: key, value: value
+                        )
+                    } else {
+                        eventID = try insertImportedEvent(kind: kind, batch: batch, date: date, identifier: key, value: value)
+                    }
+                }
+                guard spanID != nil || eventID != nil else { continue }
+                outcome.rowCount += 1
+                try database.run(
+                    "INSERT INTO importOrigin (segmentID, offset, length, spanID, eventID) VALUES (?, ?, ?, ?, ?)",
+                    segmentID, record.offset, record.length, spanID, eventID
+                )
+            }
+            return outcome
+        }
+    }
+
+    /// The condition that picks the states of one kind that one source reported of one
+    /// device, with the device and the source as the statement's first two parameters. The
+    /// kind is written into the statement, since the index of each kind is chosen by it.
+    private static func importedStates(_ kind: String, of batch: ImportBatch) throws -> String {
+        guard importedStateKinds.contains(kind) else { throw ImportBatch.UnknownKind(kind: kind) }
+        return "kind = '\(kind)' AND deviceID = ?1 AND source = ?2"
+    }
+
+    private func insertImported(
+        kind: String, batch: ImportBatch, start: Date, end: Date?, resolution: TimeInterval, identifier: String?, value: String
+    ) throws -> Int64 {
+        try database.run(
+            """
+            INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            kind, batch.deviceID, start, end, resolution, identifier, value, batch.source, UUID.timeOrdered()
+        )
+        return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+    }
+
+    private func insertImportedEvent(kind: String, batch: ImportBatch, date: Date, identifier: String?, value: String) throws -> Int64 {
+        try database.run(
+            "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
+            kind, batch.deviceID, date, identifier, value, batch.source
+        )
+        return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+    }
+
+    /// Says that a source cannot be read, with what of its format differs, or with `nil`
+    /// that it is read again: a span of the kind that says a source was not available, from
+    /// the moment it was found until the moment it is read again.
+    /// - Returns: Whether anything changed.
+    @discardableResult
+    func setImportFault(_ detail: String?, ofSource source: String, deviceID: Int64, recordedBy recorder: String, at date: Date) throws -> Bool {
+        let value = detail.map { StateReading.encoded(["reason": "formatChanged", "detail": $0]) }
+        let open = try database.query(
+            "SELECT id, value FROM span WHERE endDate IS NULL AND kind = ? AND identifier = ? AND source = ?",
+            [SpanRecord.unavailableKind, source, recorder]
+        ) { ($0.integer(0), $0.text(1)) }
+        guard open.map(\.1) != [value].compactMap({ $0 }) else { return false }
+        try change {
+            for (id, _) in open {
+                try database.run("UPDATE span SET endDate = MAX(?, startDate) WHERE id = ?", date, id)
+            }
+            if let value {
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    VALUES (?, ?, ?, NULL, 0, ?, ?, ?, ?)
+                    """,
+                    SpanRecord.unavailableKind, deviceID, date, source, value, recorder, UUID.timeOrdered()
+                )
+            }
+        }
+        return true
     }
 
     // MARK: Links
@@ -2940,11 +3332,17 @@ actor Library {
             return value.url
         }.first
         let site = try address.flatMap(SiteRecord.host(of:)).flatMap { try self.site(host: $0) }
+        // What happened at one moment, and what the system reported of a stretch around it
+        // without a length that reaches the moment.
+        let events = try events(from: surroundings.start, to: surroundings.end)
+        let reported = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.interactionKind])
+            .filter { span in !spans.contains { $0.id == span.id } }
+        let imported = Set((spans + reported).filter(\.isImported).map(\.deviceID) + events.filter(\.isImported).map(\.deviceID))
         return MomentRecord(
-            date: date, frame: frame, spans: spans, windowText: windowText, surroundings: surroundings,
-            sounds: sounds, speech: speech, site: site,
-            events: try events(from: surroundings.start, to: surroundings.end),
-            stars: try starDates(from: surroundings.start, to: surroundings.end)
+            date: date, frame: frame, spans: spans + reported, windowText: windowText, surroundings: surroundings,
+            sounds: sounds, speech: speech, site: site, events: events,
+            stars: try starDates(from: surroundings.start, to: surroundings.end),
+            devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) })
         )
     }
 
@@ -2990,6 +3388,7 @@ actor Library {
                 cutoff
             )
             try database.run("DELETE FROM event WHERE date < ?", cutoff)
+            try noteDeleted(from: .distantPast, to: cutoff)
             // A star goes with the recordings it marked: one from before the cutoff with
             // no frame left at or before it.
             try database.run(
@@ -3077,6 +3476,10 @@ actor Library {
     func deleteAll() throws {
         try change(commit: .atOnce) {
             try database.execute("DELETE FROM property WHERE name = 'activityCheckpoint'")
+            // What outside sources reported of the time before now is not read again: the
+            // files read keep their place, and a record that arrives late with an earlier date
+            // is left out.
+            try noteDeleted(from: .distantPast, to: Date())
             for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "star"] {
                 try database.execute("DELETE FROM \(table)")
             }

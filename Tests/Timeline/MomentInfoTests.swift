@@ -225,6 +225,40 @@ import Testing
         #expect(!none.groups.contains { $0.kind == .notRecorded })
     }
 
+    /// What macOS reported is a group of its own, each row with its device and its source,
+    /// and none of it reads as a state of the Mac or as something done; a source that could
+    /// not be read is said by name.
+    @Test(.timeLimit(.minutes(1))) func whatMacOSReportedIsAGroupByDevice() async throws {
+        let library = try makeLibrary()
+        let phone = try await library.deviceID(syncIdentifier: "PHONE", platform: "iPhone", systemBuild: "24C65")
+        let tablet = try await library.deviceID(syncIdentifier: "TABLET", platform: "iPad", systemBuild: nil)
+        try await library.setLabel("Work iPad", forDevice: tablet)
+        func reported(_ kind: String, on device: Int64, from start: TimeInterval, to end: TimeInterval?, value: String) -> SpanRecord {
+            SpanRecord(kind: kind, deviceID: device, startDate: date(start), endDate: end.map(date), resolution: 0, value: value, source: "Biome.Test")
+        }
+        try await library.insert(reported(SpanRecord.appFocusKind, on: phone, from: 50, to: nil, value: json(AppFocusValue(bundleID: "com.example.maps", focusType: "App"))))
+        try await library.insert(reported(SpanRecord.nowPlayingKind, on: tablet, from: 60, to: 300, value: json(NowPlayingValue(bundleID: "com.apple.Music", title: "A Song", artist: "A Band"))))
+        try await library.insert(reported(SpanRecord.focusKind, on: 1, from: 0, to: nil, value: json(FocusValue(semanticType: "Work", updateSource: "Local", updateReason: "UserAction"))))
+        let message = InteractionValue(
+            type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received",
+            entities: [.init(role: "sender", type: "Person", name: "Alex Example"), .init(role: "senderHandle", type: "PersonHandle", identifier: "+15555550100")]
+        )
+        try await library.insert(EventRecord(kind: SpanRecord.interactionKind, deviceID: phone, date: date(95), value: json(message), source: "Biome.Test"))
+        try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: BiomeStream.nowPlaying.source, value: #"{"reason":"formatChanged"}"#))
+
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.reported.map(\.label) == ["This Mac", "iPhone", "Work iPad", "iPhone"])
+        #expect(details.reported.map(\.value) == [
+            "Work Focus on", "com.example.maps in front", "Playing “A Song” by A Band", "Message from Alex Example in com.apple.MobileSMS",
+        ])
+        #expect(details.reported.allSatisfy { $0.detail?.hasSuffix("Reported by macOS") == true })
+        #expect(details.groups.first { $0.kind == .reported }?.summary == "This Mac, iPhone, and Work iPad")
+        #expect(!details.details.contains { $0.label.hasPrefix("appFocus") || $0.label.hasPrefix("nowPlaying") || $0.label.hasPrefix("focus") })
+        #expect(details.actions.isEmpty)
+        #expect(details.missing.map(\.source) == ["Now Playing"])
+        #expect(details.missing.map(\.reason) == ["Can’t be read on this version of macOS"])
+    }
+
     /// A library with the moment at 100 s after a run of shortcuts: ⌘W nine times with ⌘⇥
     /// twice between, then two clicks on things with no name, recorded before clicks named
     /// their app; after the moment one more ⌘W and a click in Safari.

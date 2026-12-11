@@ -130,6 +130,15 @@ What the app is required to do, where the code alone would not tell a requiremen
 - No source needs another source. A source that cannot work leaves the others working.
 - A permission that is missing is recorded as a stretch in which its source was not available.
 
+## Your devices
+
+- With Full Disk Access, the app reads what macOS reports of the devices signed in to the user's Apple Account: the app in front on each other device, what was playing on each device, Focus, notifications, and who a message or call was with and when, never what was said. This Mac's own app in front comes from the log's windows, not from this report.
+- It reads whenever the app runs and Full Disk Access is allowed. Screen Capture, Audio Capture and a pause do not stop it: they concern this Mac's screen and sound, not what macOS reported. There is no switch for it.
+- What was reported shows only in a moment's info, under "Your Devices": one row for each fact, with the device's name, the fact, its time and "Reported by macOS". It is not on the timeline.
+- A device is named by the name the user gives it in Settings, Devices, else by what macOS says it is ("iPhone"). The pane lists each other device with what macOS says it is, its system's build, the days and number of records reported and its most used apps, so that the user can tell which device it is.
+- A fact that several devices reported is one row. A stream that this version of macOS writes in a form the app cannot read is not read at all, and the moment's info says so ("Can’t be read on this version of macOS").
+- Excluded apps, what is older than the recordings kept and what falls in a deleted period are not stored, and are not stored again later.
+
 ## Agents
 
 - Agents on the Mac can read the library through the Model Context Protocol when the user allows it in Settings, General ("Agents:"). It is off until the user turns it on. Turning it off ends every connection at once.
@@ -146,7 +155,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Permissions
 
-- Four permissions are asked for: Screen Recording, for the frames and the titles of windows; Accessibility, for typed text, clicks, the text of windows, what is selected and the address of web pages; and, while Audio Capture is on, Microphone and System Audio Recording. The app works with any of them missing and records what the others allow.
+- Five permissions are asked for: Screen Recording, for the frames and the titles of windows; Accessibility, for typed text, clicks, the text of windows, what is selected and the address of web pages; while Audio Capture is on, Microphone and System Audio Recording; and Full Disk Access, for what macOS reports of the user's devices. The app works with any of them missing and records what the others allow. Full Disk Access is listed in Settings, Permissions, but not in the menu bar menu: nothing on this Mac stops being recorded without it.
 - Every name of System Settings the app shows is read at run time from System Settings' own bundles, in the user's language, so that it follows a rename; none is copied into the app. The names are read once at launch, off the main thread. On macOS 27.3 in English they are:
 
   | What | Bundle | Table | Key | Name |
@@ -157,6 +166,7 @@ What the app is required to do, where the code alone would not tell a requiremen
   | Accessibility | the same | `Localizable` | `ACCESSIBILITY` | System & App Protection Override |
   | Microphone | the same | `Localizable` | `MICROPHONE` | Microphone |
   | System Audio Recording | the same | `Localizable` | `AUDIO_CAPTURE_HEADER` | System Audio Recording Only |
+| Full Disk Access | the same | `Localizable` | `ALL_FILES` | Full Disk Access |
 
 - A name the system no longer has is logged as a fault that names the bundle, table and key. The app does not guess it: in place of a list's name it says the pane's ("Open Privacy & Security…"), and in place of the pane's, System Settings'. System Settings' own name falls back to its file name.
 - Giving or taking away a permission takes effect within 2 s, and at once when the app becomes active, without a relaunch: recording of the screen or of sound starts or stops, the log begins or ends its stretch of "not available", and key events are listened to again.

@@ -33,7 +33,7 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
-        var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio]
+        var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio, .fullDiskAccess]
         let monitor = PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }

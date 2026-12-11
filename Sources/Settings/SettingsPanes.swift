@@ -467,3 +467,163 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
         services.permissions.request(Permission.allCases[sender.tag])
     }
 }
+
+/// The user's other devices whose activity macOS reported, with what tells one from another:
+/// what the system says each is, its system's build, when its activity was reported and the
+/// apps most used on it. macOS gives no device's name, so the user names each here.
+final class DevicesSettingsViewController: SettingsPaneViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private enum Column: String, CaseIterable {
+        case name, device, activity, apps
+
+        var title: String {
+            switch self {
+            case .name: "Name"
+            case .device: "Device"
+            case .activity: "Activity"
+            case .apps: "Most Used"
+            }
+        }
+
+        var width: CGFloat {
+            switch self {
+            case .name: 150
+            case .device: 120
+            case .activity: 130
+            case .apps: 160
+            }
+        }
+    }
+
+    private var devices: [ReportedDevice] = []
+    private let tableView = NSTableView()
+    private let emptyNote = makeNote("")
+
+    /// What each row shows, column by column, for tests.
+    var rows: [[String]] {
+        devices.indices.map { row in Column.allCases.map { text(of: $0, row: row) } }
+    }
+
+    override func makeContent() -> NSView {
+        for column in Column.allCases {
+            let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
+            tableColumn.title = column.title
+            tableColumn.width = column.width
+            tableView.addTableColumn(tableColumn)
+        }
+        tableView.rowHeight = 40
+        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.allowsColumnReordering = false
+        tableView.selectionHighlightStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        let scrollView = NSScrollView()
+        scrollView.documentView = tableView
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .bezelBorder
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.widthAnchor.constraint(equalToConstant: 590).isActive = true
+        scrollView.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        let note = makeNote("macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.")
+        note.preferredMaxLayoutWidth = 590
+        emptyNote.preferredMaxLayoutWidth = 590
+        let stack = NSStackView(views: [note, scrollView, emptyNote])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        return stack
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        Task { await reload() }
+    }
+
+    /// Reads the devices from the library again.
+    func reload() async {
+        let reported = (try? await services.library.reportedDevices()) ?? []
+        // This Mac is the one with a hardware identifier; it is named by the system.
+        devices = reported.filter { $0.device.identifier == nil }.sorted { $0.interval.end > $1.interval.end }
+        emptyNote.stringValue = devices.isEmpty
+            ? "No other device’s activity has been reported. It is read with \(Permission.fullDiskAccess.settingsPlace) once you allow it."
+            : ""
+        emptyNote.isHidden = !devices.isEmpty
+        tableView.reloadData()
+    }
+
+    /// A cell's text, with a quieter second line under it.
+    private func text(of column: Column, row: Int) -> String {
+        lines(of: column, row: row).joined(separator: "\n")
+    }
+
+    private func lines(of column: Column, row: Int) -> [String] {
+        let reported = devices[row]
+        switch column {
+        case .name:
+            return [reported.device.label ?? ""]
+        case .device:
+            return [MomentDescription.platformName(reported.device.platform)] + (reported.device.systemBuild.map { ["Build \($0)"] } ?? [])
+        case .activity:
+            let format = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            let start = reported.interval.start.formatted(format)
+            let end = reported.interval.end.formatted(format)
+            let records = reported.recordCount == 1 ? "1 record" : "\(reported.recordCount.formatted()) records"
+            return [start == end ? start : "\(start) – \(end)", records]
+        case .apps:
+            return reported.applications.isEmpty ? ["None reported"] : Array(reported.applications.prefix(2))
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { devices.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let identifier = tableColumn?.identifier.rawValue, let column = Column(rawValue: identifier) else { return nil }
+        let content: NSView
+        if column == .name {
+            let field = NSTextField(string: text(of: column, row: row))
+            field.placeholderString = MomentDescription.platformName(devices[row].device.platform)
+            field.delegate = self
+            field.tag = row
+            field.setAccessibilityLabel("Name")
+            content = field
+        } else {
+            let lines = lines(of: column, row: row)
+            let labels = lines.enumerated().map { index, line in
+                let label = NSTextField(labelWithString: line)
+                label.lineBreakMode = .byTruncatingTail
+                label.toolTip = line
+                if index > 0 {
+                    label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                    label.textColor = .secondaryLabelColor
+                }
+                return label
+            }
+            // The identifier that the system's sync gives the device, for whoever needs to
+            // tell two devices of one kind apart by it.
+            if column == .device { labels.first?.toolTip = devices[row].device.syncIdentifier }
+            let stack = NSStackView(views: labels)
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 1
+            content = stack
+        }
+        let cell = NSTableCellView()
+        cell.addSubview(content)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, devices.indices.contains(field.tag) else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let device = devices[field.tag].device
+        Task {
+            try? await services.library.setLabel(name, forDevice: device.id)
+            await reload()
+        }
+    }
+}

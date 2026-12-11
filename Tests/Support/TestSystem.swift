@@ -34,7 +34,8 @@ extension SystemSources {
             },
             siteIcons: { SiteIcons(library: $0, isOnline: false) { _ in nil } },
             // A socket's path holds about 100 characters, so it is kept short.
-            agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))"
+            agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
+            biomeStore: BiomeStore(directory: nil)
         )
     }
 }

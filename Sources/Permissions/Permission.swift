@@ -12,7 +12,7 @@ nonisolated enum PermissionState: String, Sendable, Codable {
 }
 
 /// A permission that the user grants the app in System Settings, Privacy & Security, and
-/// what the app records with it. Each source that needs one asks whether it is granted
+/// what the app records or reads with it. Each source that needs one asks whether it is granted
 /// before it reads, and records nothing without it; the rest of the app keeps working.
 nonisolated enum Permission: String, CaseIterable, Sendable {
     /// The picture of the screen, and with it the frames, their text and the timeline, and
@@ -25,12 +25,22 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     case microphone
     /// The sound the Mac plays, while Audio Capture is on.
     case systemAudio = "systemSound"
+    /// What the system itself recorded of the user's devices, in its Biome store: the apps
+    /// in front on the other devices, what played, the Focus, notifications, and who was
+    /// written to or called. The store is in a folder that the system opens only to an app
+    /// with Full Disk Access.
+    case fullDiskAccess
 
     /// How the activity log names the permission in a span that says it was missing.
     var identifier: String { rawValue }
 
     /// Whether the permission is needed only while Audio Capture is on.
     var isForSound: Bool { self == .microphone || self == .systemAudio }
+
+    /// Whether the permission is for what the system recorded and the app reads, not for
+    /// what the app records itself. Without it the recording lacks nothing, so its absence
+    /// is said in Settings only.
+    var isForImport: Bool { self == .fullDiskAccess }
 
     var state: PermissionState {
         switch self {
@@ -43,6 +53,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             default: .refused
             }
         case .systemAudio: Self.systemAudioState()
+        case .fullDiskAccess: BiomeStore.real.access
         }
     }
 
@@ -67,6 +78,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .accessibility: "Typed text, clicks, window text and web addresses are not being recorded."
         case .microphone: "The microphone is not being recorded."
         case .systemAudio: "The sound the Mac plays is not being recorded."
+        case .fullDiskAccess: "Activity that macOS reports from your devices is not being added."
         }
     }
 
@@ -77,6 +89,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .accessibility: "Records what you type and click, the text of windows, what you select and the address of web pages."
         case .microphone: "Records the microphone while Audio Capture is on, so you can search what was said."
         case .systemAudio: "Records the sound the Mac plays while Audio Capture is on, so you can search what was said in calls and videos."
+        case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
         }
     }
 
@@ -87,6 +100,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .accessibility: "Privacy_Accessibility"
         case .microphone: "Privacy_Microphone"
         case .systemAudio: "Privacy_AudioCapture"
+        case .fullDiskAccess: "Privacy_AllFiles"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
     }

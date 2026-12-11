@@ -104,3 +104,141 @@ nonisolated struct WindowContentValue: Codable, Sendable, Equatable {
     /// Whether the read ended at a limit, before the whole window was seen.
     var isTruncated: Bool?
 }
+
+/// The value of a span of kind `appFocus`: an app or a screen of the system that a device
+/// reported in front. A device whose windows the app does not see has no window spans; this
+/// is what its system says of what was in front.
+nonisolated struct AppFocusValue: Sendable, Codable, Equatable {
+    var bundleID: String
+    var applicationVersion: String?
+    var buildVersion: String?
+    /// `App`, `Extension` or `SystemUI`, in the system's words.
+    var focusType: String
+    /// The display it was on, in the system's words: `MainDisplay`, `Continuity`, `Unknown`.
+    var displayType: String?
+    /// Why it came to the front or left it, as the system gives it.
+    var launchReason: String?
+    var transitionReason: String?
+}
+
+/// The value of a span of kind `nowPlaying`: what an app said it played. A field that the
+/// source of the span does not give is left out.
+nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
+    struct OutputDevice: Sendable, Codable, Equatable {
+        /// `AirPlay`, `Bluetooth`, `CarPlay`, `BuiltIn`, `Wired` or `Unknown`.
+        var type: String
+        var identifier: String?
+    }
+
+    var bundleID: String
+    var title: String?
+    var artist: String?
+    var album: String?
+    var genre: String?
+    /// In seconds.
+    var duration: Double?
+    var mediaType: String?
+    var storeIdentifier: String?
+    var subscriptionIdentifier: String?
+    var artistIdentifier: String?
+    var albumIdentifier: String?
+    var outputDevices: [OutputDevice]?
+}
+
+/// The value of a span of kind `focus`: a Focus that was on. The system gives no name of it.
+nonisolated struct FocusValue: Sendable, Codable, Equatable {
+    /// `Default` (Do Not Disturb), `Sleep`, `Work`, `Custom` and so on, in the system's words.
+    var semanticType: String
+    var semanticModeIdentifier: String?
+    /// Whether it was turned on on this device (`Local`) or came from another (`Cloud`, `Paired`).
+    var updateSource: String
+    /// `UserAction`, `Scheduled` or `Automation`.
+    var updateReason: String
+}
+
+/// The value of an event of kind `notification`: an app showed a notification.
+nonisolated struct NotificationValue: Sendable, Codable, Equatable {
+    var bundleID: String
+    var usageType: Int
+}
+
+/// The value of a span or an event of kind `interaction`: a message received or sent, a
+/// call, something asked to play, or another thing an app told the system the user did.
+/// Who and when; never the text of a message.
+nonisolated struct InteractionValue: Sendable, Codable, Equatable {
+    struct Entity: Sendable, Codable, Equatable {
+        /// What the entity is to the interaction: `sender`, `recipients`, `items` and so on.
+        var role: String
+        /// `Person`, `PersonHandle`, `MessageGroup`, `Message`, `MediaItem` and so on.
+        var type: String?
+        /// A phone number or address, the identifier of a contact, or an app's own identifier.
+        var identifier: String?
+        var name: String?
+        var handleType: String?
+        var label: String?
+        var title: String?
+        var artist: String?
+        var mediaType: String?
+    }
+
+    /// The class of the intent, such as `INSendMessageIntent`.
+    var type: String
+    var domain: String?
+    var bundleID: String?
+    /// `received` or `sent`, for a message or a call.
+    var direction: String?
+    var status: Int?
+    var groupIdentifier: String?
+    var isGroup: Bool?
+    var entities: [Entity]
+}
+
+nonisolated extension SpanRecord {
+    static let appFocusKind = "appFocus"
+    static let nowPlayingKind = "nowPlaying"
+    static let focusKind = "focus"
+    /// Also the kind of an event, for an interaction with no length given.
+    static let interactionKind = "interaction"
+}
+
+nonisolated extension EventRecord {
+    static let notificationKind = "notification"
+}
+
+/// A device that something in the library was recorded on or reported by.
+///
+/// A device is known by what the system gives that names it on every device of the account:
+/// a Mac the app records on by its hardware identifier, another device by its messaging
+/// identifier. The system's sync names a device's records by an identifier of their own,
+/// which the device makes again at some updates and restores; each of those is an alias of
+/// the device.
+nonisolated struct DeviceRecord: Sendable, Equatable, Identifiable {
+    /// An identifier that the system's sync gave the device, with what the sync said of it.
+    struct Alias: Sendable, Equatable {
+        let syncIdentifier: String
+        /// `iPhone`, `iPad`, `MacDesktop`, `MacPortable`, `TV`, `Watch`, `HomePod`, `Vision`,
+        /// in the system's words; `nil` when the system does not say.
+        var platform: String?
+        /// The build of the device's system when it had this identifier, as last read.
+        var systemBuild: String?
+        /// When the system last synced with the device under this identifier.
+        var lastSyncDate: Date?
+    }
+
+    let id: Int64
+    /// The identifier of its hardware, for a Mac the app recorded on.
+    var identifier: String?
+    /// The identifier that the system's messaging gives the device (`ids_device_identifier`),
+    /// which stays when the sync's identifier changes.
+    var messagingIdentifier: String?
+    var model: String?
+    /// The name the user gave it in Settings.
+    var label: String?
+    /// The sync's identifiers of the device, the most recently synced last.
+    var aliases: [Alias] = []
+
+    /// The sync's identifier the device has now, as far as is known.
+    var syncIdentifier: String? { aliases.last?.syncIdentifier }
+    var platform: String? { aliases.last { $0.platform != nil }?.platform }
+    var systemBuild: String? { aliases.last { $0.systemBuild != nil }?.systemBuild }
+}

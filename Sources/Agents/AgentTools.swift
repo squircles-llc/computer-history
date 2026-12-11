@@ -154,6 +154,18 @@ nonisolated struct AgentTools: Sendable {
             "inputSchema": ["type": "object", "additionalProperties": false],
             "annotations": readOnly,
         ],
+        [
+            "name": "devices",
+            "title": "Devices",
+            "description": """
+            The devices of which the library holds records: this Mac, and the user's other devices whose activity macOS reported \
+            (the apps in front, what played, Focus, notifications, messages and calls). Each has its identifier and that identifier's scope, \
+            the identifiers Apple's sync gave it (aliases), what the system says it is, the name the user gave it, and the period and apps of what is held. \
+            A span or event that macOS reported names its device the same way, with its source.
+            """,
+            "inputSchema": ["type": "object", "additionalProperties": false],
+            "annotations": readOnly,
+        ],
     ]
 
     /// What an agent is told about the server before it calls a tool.
@@ -166,7 +178,10 @@ nonisolated struct AgentTools: Sendable {
         every time is ISO 8601. \(earliest.map { "The recordings start at \(Self.format($0))." } ?? "Nothing is recorded yet.") \
         Answers name moments, spans, passages and apps with links such as \(scheme)://moment/2026-01-31T09:30:00.000Z. \
         A link stays valid: keep it, give it to moment or moment_image later, or give it to the user, who can open it to see that moment. \
-        Apps the user excluded from recording are left out of every answer.
+        Apps the user excluded from recording are left out of every answer. \
+        Records of the user's other devices that macOS reported carry the device and its identifier (see devices). \
+        A device whose identifierScope is account has the same identifier in the answers of every Mac of the account; \
+        two Macs' answers also hold one device when an alias's syncIdentifier is the same in both.
         """
     }
 
@@ -181,6 +196,7 @@ nonisolated struct AgentTools: Sendable {
             case "moment": return Self.text(try await moment(arguments))
             case "moment_image": return try await momentImage(arguments)
             case "apps": return Self.text(try await apps())
+            case "devices": return Self.text(try await devices())
             default: throw Refusal("Unknown tool: \(name)")
             }
         } catch let refusal as Refusal {
@@ -260,6 +276,7 @@ nonisolated struct AgentTools: Sendable {
         let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
         let excluded = exclusions.current
         var items: [(date: Date, item: JSONValue)] = []
+        let devices = try await deviceRecords()
         for span in try await library.spans(from: period.start, to: period.end) where !Self.names(excluded, span.identifier, span.value) {
             let isWindow = span.kind == SpanRecord.windowKind
             let window = isWindow ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
@@ -270,11 +287,11 @@ nonisolated struct AgentTools: Sendable {
             default: include.contains("states")
             }
             guard wanted else { continue }
-            items.append((span.startDate, try await describe(span, window: window)))
+            items.append((span.startDate, try await describe(span, window: window, devices: devices)))
         }
         if include.contains("events") {
             for event in try await library.events(from: period.start, to: period.end) where !Self.names(excluded, event.identifier, event.value) {
-                items.append((event.date, Self.describe(event)))
+                items.append((event.date, Self.describe(event, devices: devices)))
             }
         }
         items.sort { $0.date < $1.date }
@@ -293,6 +310,7 @@ nonisolated struct AgentTools: Sendable {
     func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
         let excluded = exclusions.current
+        let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
         // What the link names comes first, then the moment it goes to.
         switch link {
@@ -303,7 +321,7 @@ nonisolated struct AgentTools: Sendable {
                 throw Refusal("Nothing in the library has this link any more.")
             }
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
-            answer["span"] = try await describe(span, window: window)
+            answer["span"] = try await describe(span, window: window, devices: devices)
         case .passage(let hash):
             guard let passage = try await library.passage(hash: hash) else { throw Refusal("Nothing in the library has this link any more.") }
             answer["passage"] = [
@@ -347,7 +365,7 @@ nonisolated struct AgentTools: Sendable {
             answer["screen"] = "No screen was recorded at or near this moment."
         }
         answer["windows"] = .array(try await moment.windows.filter { !excluded.contains($0.value.bundleID) }.asyncMap {
-            try await describe($0.span, window: $0.value)
+            try await describe($0.span, window: $0.value, devices: devices)
         })
         if let windowText = moment.windowText, !Self.names(excluded, windowText.span.identifier, windowText.span.value) {
             var text = Self.text(of: windowText.text).object ?? [:]
@@ -357,13 +375,13 @@ nonisolated struct AgentTools: Sendable {
         let others = moment.spans.filter {
             $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
         }
-        answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil) })
+        answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
         answer["speech"] = .array(try await moment.speech.asyncMap { speech in
-            var item = try await describe(speech.span, window: nil).object ?? [:]
+            var item = try await describe(speech.span, window: nil, devices: devices).object ?? [:]
             item["text"] = Self.text(of: speech.text)
             return .object(item)
         })
-        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map(Self.describe))
+        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map { Self.describe($0, devices: devices) })
         answer["stars"] = .array(moment.stars.map { .string(Self.format($0)) })
         return .object(answer)
     }
@@ -407,17 +425,77 @@ nonisolated struct AgentTools: Sendable {
         return ["apps": .array(apps)]
     }
 
+    // MARK: devices
+
+    func devices() async throws -> JSONValue {
+        let excluded = exclusions.current
+        let reported = Dictionary(uniqueKeysWithValues: try await library.reportedDevices().map { ($0.device.id, $0) })
+        return ["devices": .array(try await library.devices().map { device in
+            var item = Self.describe(device).object ?? [:]
+            if let reported = reported[device.id] {
+                item["first"] = .string(Self.format(reported.interval.start))
+                item["last"] = .string(Self.format(reported.interval.end))
+                item["reportedRecords"] = .number(Double(reported.recordCount))
+                item["apps"] = .array(reported.applications.filter { !excluded.contains($0) }.map { .string($0) })
+            }
+            return .object(item)
+        })]
+    }
+
     // MARK: Describing records
+
+    private func deviceRecords() async throws -> [Int64: DeviceRecord] {
+        Dictionary(uniqueKeysWithValues: try await library.devices().map { ($0.id, $0) })
+    }
+
+    /// A device by its identifiers, each with its scope, so that an agent that reads the
+    /// libraries of several Macs of one account can tell when two of them hold one device:
+    /// by the same `identifier`, or by an alias that one library holds and another names the
+    /// device by.
+    static func describe(_ device: DeviceRecord) -> JSONValue {
+        var item: [String: JSONValue] = [:]
+        if let messaging = device.messagingIdentifier {
+            item["identifier"] = .string(messaging)
+            item["identifierScope"] = "account"
+            item["identifierMeaning"] = "The identifier Apple's messaging gives the device. Every Mac on the same account gives the same one, and it stays when the device is updated or restored."
+        } else if let hardware = device.identifier {
+            item["identifier"] = .string(hardware)
+            item["identifierScope"] = "thisMac"
+            item["identifierMeaning"] = "The hardware identifier of a Mac that Computer History recorded on. Other Macs of the account know this Mac by its aliases."
+        } else if let sync = device.syncIdentifier {
+            item["identifier"] = .string(sync)
+            item["identifierScope"] = "accountUntilReset"
+            item["identifierMeaning"] = "The identifier Apple's sync gives the device. Every Mac on the same account gives the same one, but the device makes a new one at some updates and restores; no lasting identifier is known for it yet."
+        }
+        if device.messagingIdentifier != nil, let hardware = device.identifier { item["hardwareIdentifier"] = .string(hardware) }
+        if !device.aliases.isEmpty {
+            item["aliases"] = .array(device.aliases.map { alias in
+                var entry: [String: JSONValue] = ["syncIdentifier": .string(alias.syncIdentifier)]
+                entry["systemBuild"] = JSONValue(alias.systemBuild)
+                entry["lastSync"] = alias.lastSyncDate.map { .string(format($0)) } ?? .null
+                return .object(entry.filter { $0.value != .null })
+            })
+        }
+        item["platform"] = JSONValue(device.platform)
+        item["systemBuild"] = JSONValue(device.systemBuild)
+        item["model"] = JSONValue(device.model)
+        item["name"] = JSONValue(device.label)
+        return .object(item.filter { $0.value != .null })
+    }
 
     private func link(_ link: LibraryLink) -> JSONValue {
         .string(link.url(scheme: scheme).absoluteString)
     }
 
-    private func describe(_ span: SpanRecord, window: WindowValue?) async throws -> JSONValue {
+    private func describe(_ span: SpanRecord, window: WindowValue?, devices: [Int64: DeviceRecord]) async throws -> JSONValue {
         var item: [String: JSONValue] = [
             "link": link(.span(span.uuid)), "kind": .string(span.kind),
             "start": .string(Self.format(span.startDate)), "end": JSONValue(span.endDate.map(Self.format)),
         ]
+        if span.isImported {
+            item["source"] = .string(span.source)
+            item["device"] = devices[span.deviceID].map(Self.describe) ?? .null
+        }
         if span.resolution > 0 { item["within"] = .number(span.resolution) }
         if let window {
             item["app"] = .string(window.applicationName)
@@ -434,8 +512,12 @@ nonisolated struct AgentTools: Sendable {
         return .object(item.filter { $0.value != .null || $0.key == "end" })
     }
 
-    private static func describe(_ event: EventRecord) -> JSONValue {
+    private static func describe(_ event: EventRecord, devices: [Int64: DeviceRecord]) -> JSONValue {
         var item: [String: JSONValue] = ["kind": .string(event.kind), "time": .string(format(event.date))]
+        if event.isImported {
+            item["source"] = .string(event.source)
+            item["device"] = devices[event.deviceID].map(describe) ?? .null
+        }
         item["identifier"] = JSONValue(event.identifier)
         if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(event.value.utf8)), value != [:] { item["value"] = value }
         return .object(item.filter { $0.value != .null })

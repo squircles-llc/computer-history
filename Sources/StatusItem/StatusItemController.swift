@@ -47,10 +47,12 @@ final class StatusItemController: NSObject {
     }
 
     /// The permissions whose absence keeps something from being recorded now: those for
-    /// sound only while sound is wanted.
+    /// sound only while sound is wanted, and not the one for what the system recorded.
     private var missingPermissions: [Permission] {
         let isSoundOn = services.audio.status.current.isOn
-        return Permission.allCases.filter { services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) }
+        return Permission.allCases.filter {
+            services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) && !$0.isForImport
+        }
     }
 
     /// What the icon shows: the state of recording as it is, not as it was asked for.

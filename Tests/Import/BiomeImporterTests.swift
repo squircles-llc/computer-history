@@ -1,0 +1,595 @@
+import Foundation
+import Testing
+@testable import App
+
+/// What the importer stores of a Biome store that the test writes, pass after pass.
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct BiomeImporterTests {
+    private typealias Fixture = BiomeFixture
+
+    /// A whole second an hour ago, so that every date is stored and read back exactly.
+    private let base = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 3600).rounded(.down))
+    private let phone = "11111111-AAAA-BBBB-CCCC-000000000001"
+    private let tablet = "22222222-AAAA-BBBB-CCCC-000000000002"
+    private let mac = DeviceIdentity(identifier: "TEST-MAC", model: "Mac1,1")
+
+    private final class Settings: @unchecked Sendable {
+        var isOn = true
+        var excluded: Set<String> = []
+        var cutoff: Date?
+    }
+
+    private struct Setup {
+        let library: Library
+        let fixture: BiomeFixture
+        let importer: BiomeImporter
+        let settings: Settings
+    }
+
+    private func makeSetup() throws -> Setup {
+        let folder = TemporaryFolder.current.appending(path: "Import-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")), device: mac)
+        let fixture = BiomeFixture(directory: folder.appending(path: "Biome"))
+        let settings = Settings()
+        let importer = BiomeImporter(
+            library: library, store: fixture.store, device: mac, isOn: { settings.isOn },
+            excludedBundleIDs: { settings.excluded }, cutoff: { settings.cutoff }
+        )
+        return Setup(library: library, fixture: fixture, importer: importer, settings: settings)
+    }
+
+    private func at(_ seconds: TimeInterval) -> Date { base.addingTimeInterval(seconds) }
+
+    private func spans(_ library: Library, _ kind: String) async throws -> [SpanRecord] {
+        try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date().addingTimeInterval(86_400), kinds: [kind])
+    }
+
+    private func events(_ library: Library, _ kind: String) async throws -> [EventRecord] {
+        try await library.events(from: Date(timeIntervalSince1970: 0), to: Date().addingTimeInterval(86_400)).filter { $0.kind == kind }
+    }
+
+    // MARK: What each stream says
+
+    @Test func anotherDevicesAppsInFrontBecomeSpansOfThatDevice() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.writePeers([.init(identifier: phone, platform: 2, build: "24C65"), .init(identifier: "THIS-MAC-SYNC", isThisDevice: true, platform: 4, build: "26A100")])
+        try setup.fixture.write([
+            Fixture.appInFocus("com.apple.mobilesafari", starting: true, at: at(0)),
+            Fixture.appInFocus("com.apple.mobilesafari", starting: false, at: at(60)),
+            Fixture.appInFocus("com.apple.MobileSMS", starting: true, at: at(100)),
+            // No record says that Messages left the front: it did when Mail came, at the latest.
+            Fixture.appInFocus("com.apple.mobilemail", starting: true, at: at(130)),
+        ], to: .appInFocus, device: phone)
+        // Which app was in front on this Mac is what the window spans say.
+        try setup.fixture.write([Fixture.appInFocus("com.apple.Safari", starting: true, at: at(0))], to: .appInFocus)
+
+        let report = await setup.importer.read()[.appInFocus]
+        #expect(report?.recordCount == 4)
+        #expect(report?.rowCount == 3)
+        #expect(report?.fault == nil)
+
+        let focus = try await spans(setup.library, SpanRecord.appFocusKind)
+        #expect(focus.map(\.identifier) == ["com.apple.mobilesafari", "com.apple.MobileSMS", "com.apple.mobilemail"])
+        #expect(focus.map(\.startDate) == [at(0), at(100), at(130)])
+        #expect(focus.map(\.endDate) == [at(60), at(130), nil])
+        #expect(focus.map(\.resolution) == [0, 30, 0])
+        #expect(focus.allSatisfy { $0.source == "Biome.App.InFocus" && $0.isImported })
+        let value = try JSONDecoder().decode(AppFocusValue.self, from: Data(focus[0].value.utf8))
+        #expect(value.focusType == "App")
+        #expect(value.displayType == "MainDisplay")
+        #expect(value.applicationVersion == "1.2")
+
+        let devices = try await setup.library.devices()
+        let device = try #require(devices.first { $0.syncIdentifier == phone })
+        #expect(device.platform == "iPhone")
+        #expect(device.systemBuild == "24C65")
+        #expect(device.identifier == nil)
+        #expect(focus.allSatisfy { $0.deviceID == device.id })
+        // This Mac's row is the one the app records on, now with the identifier the sync gives it.
+        let this = try #require(devices.first { $0.identifier == mac.identifier })
+        #expect(this.syncIdentifier == "THIS-MAC-SYNC")
+        #expect(this.platform == "MacPortable")
+        #expect(devices.count == 2)
+    }
+
+    @Test func whatPlayedBecomesSpansThatEndWhenItStopsOrChanges() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([
+            Fixture.nowPlaying("First", state: 1, storeIdentifier: "1", at: at(0)),
+            // The same item reported again, as the system does when the elapsed time is set.
+            Fixture.nowPlaying("First", state: 1, storeIdentifier: "1", at: at(20)),
+            Fixture.nowPlaying("Second", state: 1, storeIdentifier: "2", at: at(200)),
+            Fixture.nowPlaying("Second", state: 2, storeIdentifier: "2", at: at(260)),
+            Fixture.nowPlaying("Second", state: 3, storeIdentifier: "2", at: at(270)),
+        ], to: .nowPlaying, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, storeIdentifier: nil, at: at(10))], to: .nowPlaying)
+        _ = await setup.importer.read()
+
+        let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(playing.count == 3)
+        let phoneID = try #require(try await setup.library.devices().first { $0.syncIdentifier == phone }?.id)
+        let onPhone = playing.filter { $0.deviceID == phoneID }
+        #expect(onPhone.map(\.startDate) == [at(0), at(200)])
+        #expect(onPhone.map(\.endDate) == [at(200), at(260)])
+        #expect(onPhone.map(\.resolution) == [0, 0])
+        let value = try JSONDecoder().decode(NowPlayingValue.self, from: Data(onPhone[0].value.utf8))
+        #expect(value.title == "First")
+        #expect(value.artist == "An Artist")
+        #expect(value.duration == 215)
+        #expect(value.outputDevices == [NowPlayingValue.OutputDevice(type: "Bluetooth", identifier: "AA:BB:CC:DD:EE:FF")])
+        // This Mac's own record is taken, on the row of this Mac, and stays open.
+        let onMac = try #require(playing.first { $0.deviceID != phoneID })
+        #expect(onMac.endDate == nil)
+        #expect(try await setup.library.devices().first { $0.id == onMac.deviceID }?.identifier == mac.identifier)
+    }
+
+    @Test func aFocusBecomesASpanAndRecordsOfTheOlderVersionSayNothing() async throws {
+        let setup = try makeSetup()
+        let mode = "5A5A5A5A-0000-0000-0000-000000000001"
+        try setup.fixture.write([
+            Fixture.focus("old", starting: true, at: at(-10), version: 1),
+            Fixture.focus(mode, starting: true, at: at(0)),
+            Fixture.focus(mode, starting: false, at: at(900)),
+        ], to: .focusMode)
+        let report = await setup.importer.read()[.focusMode]
+        #expect(report?.silentCount == 1)
+        let focus = try await spans(setup.library, SpanRecord.focusKind)
+        #expect(focus.count == 1)
+        #expect(focus[0].identifier == mode)
+        #expect(focus[0].startDate == at(0))
+        #expect(focus[0].endDate == at(900))
+        let value = try JSONDecoder().decode(FocusValue.self, from: Data(focus[0].value.utf8))
+        #expect(value == FocusValue(semanticType: "Work", semanticModeIdentifier: "com.apple.focus.work", updateSource: "Local", updateReason: "UserAction"))
+    }
+
+    @Test func notificationsBecomeEvents() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([
+            Fixture.notification(from: "com.apple.MobileSMS", identifier: "N1", at: at(5)),
+            Fixture.notification(from: "com.apple.mobilemail", identifier: "N2", at: at(9)),
+        ], to: .notificationUsage, device: phone)
+        _ = await setup.importer.read()
+        let notifications = try await events(setup.library, EventRecord.notificationKind)
+        #expect(notifications.map(\.identifier) == ["N1", "N2"])
+        #expect(notifications.map(\.date) == [at(5), at(9)])
+        #expect(notifications[0].value == #"{"bundleID":"com.apple.MobileSMS","usageType":1}"#)
+    }
+
+    @Test func aMessageThatSeveralDevicesReportIsOneRow() async throws {
+        let setup = try makeSetup()
+        // Each device wrote the message when it heard of it, later than the message's own time.
+        try setup.fixture.write([Fixture.interaction(message: "MESSAGE-1", at: at(0), writtenAt: at(2))], to: .messageHistory)
+        try setup.fixture.write([Fixture.interaction(message: "MESSAGE-1", at: at(0), writtenAt: at(40))], to: .messageHistory, device: phone)
+        try setup.fixture.write([
+            Fixture.interaction(message: "MESSAGE-1", at: at(0), writtenAt: at(300)),
+            Fixture.interaction(message: "MESSAGE-2", direction: 2, at: at(50)),
+        ], to: .messageHistory, device: tablet)
+        // Without the message's identifier, the hash of the content with the time says it is the same.
+        try setup.fixture.write([Fixture.interaction(type: "INStartCallIntent", contentHash: 77, duration: 95, at: at(400))], to: .callHistory)
+        try setup.fixture.write([Fixture.interaction(type: "INStartCallIntent", contentHash: 77, duration: 95, at: at(400.4))], to: .callHistory, device: phone)
+
+        let reports = await setup.importer.read()
+        #expect(reports[.messageHistory]?.recordCount == 4)
+        #expect(reports[.messageHistory]?.rowCount == 2)
+        #expect(reports[.messageHistory]?.joinedCount == 2)
+        #expect(reports[.callHistory]?.rowCount == 1)
+        #expect(reports[.callHistory]?.joinedCount == 1)
+
+        let messages = try await events(setup.library, SpanRecord.interactionKind)
+        #expect(messages.map(\.identifier) == ["message:MESSAGE-1", "message:MESSAGE-2"])
+        #expect(messages.map(\.date) == [at(0), at(50)])
+        let value = try JSONDecoder().decode(InteractionValue.self, from: Data(messages[0].value.utf8))
+        #expect(value.type == "INSendMessageIntent")
+        #expect(value.direction == "received")
+        #expect(value.isGroup == false)
+        #expect(value.entities.first { $0.role == "sender" }?.name == "Alex Example")
+        #expect(value.entities.first { $0.role == "senderHandle" }?.identifier == "+15555550100")
+        #expect(value.entities.first { $0.role == "senderHandle" }?.handleType == "phoneNumber")
+        // Only the named fields of an entity are kept.
+        #expect(!messages[0].value.contains("never kept"))
+        #expect(try JSONDecoder().decode(InteractionValue.self, from: Data(messages[1].value.utf8)).direction == "sent")
+
+        let calls = try await spans(setup.library, SpanRecord.interactionKind)
+        #expect(calls.count == 1)
+        #expect(calls[0].startDate == at(400))
+        #expect(calls[0].endDate == at(495))
+
+        // Each device that reported has its part in the row.
+        let reported = try await setup.library.reportedDevices()
+        #expect(reported.count == 3)
+        #expect(reported.map(\.recordCount).sorted() == [2, 2, 2])
+    }
+
+    // MARK: Pass after pass
+
+    @Test func aSecondPassStoresNothingAndALaterOneOnlyWhatIsNew() async throws {
+        let setup = try makeSetup()
+        var records = [
+            Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
+            Fixture.appInFocus("com.example.one", starting: false, at: at(10)),
+        ]
+        try setup.fixture.write(records, to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example.one", identifier: "N1", at: at(1))], to: .notificationUsage, device: phone)
+        #expect(await setup.importer.read()[.appInFocus]?.recordCount == 2)
+        let first = try await spans(setup.library, SpanRecord.appFocusKind)
+
+        let second = await setup.importer.read()
+        #expect(second.values.allSatisfy { $0.isEmpty })
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind) == first)
+
+        // The system adds records to the newest file, and begins a new file in time.
+        records.append(Fixture.appInFocus("com.example.two", starting: true, at: at(20)))
+        try setup.fixture.write(records, to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.appInFocus("com.example.two", starting: false, at: at(30))], to: .appInFocus, device: phone, segment: "700000000000001")
+        let third = await setup.importer.read()[.appInFocus]
+        #expect(third?.recordCount == 2)
+        #expect(third?.rowCount == 1)
+        let focus = try await spans(setup.library, SpanRecord.appFocusKind)
+        #expect(focus.map(\.identifier) == ["com.example.one", "com.example.two"])
+        #expect(focus.map(\.endDate) == [at(10), at(30)])
+        #expect(try await events(setup.library, EventRecord.notificationKind).count == 1)
+
+        // Nothing is read twice even when the files' places are lost: a record that made a
+        // row is known by its file and place.
+        let again = try await setup.library.store(ImportBatch(
+            source: BiomeStream.notificationUsage.source, folder: "remote/\(phone)", segment: "700000000000000", deviceID: focus[0].deviceID,
+            recordCount: 1,
+            records: [ImportBatch.Record(
+                offset: 0, length: 60, fact: ImportedFact(change: .event(kind: EventRecord.notificationKind, identifier: "N1", value: "{}"), date: at(1))
+            )]
+        ))
+        #expect(again == ImportBatch.Outcome())
+        #expect(try await events(setup.library, EventRecord.notificationKind).count == 1)
+    }
+
+    @Test func aRecordThatArrivesLateTakesItsPlaceInTime() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.later", starting: true, at: at(500)),
+            Fixture.appInFocus("com.example.later", starting: false, at: at(560)),
+        ], to: .appInFocus, device: phone, segment: "700000000000005")
+        _ = await setup.importer.read()
+        // The device was out of reach, and the older file comes once it is back. The file is
+        // older than the newest one read, and is read all the same: it was never read.
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.earlier", starting: true, at: at(100)),
+            Fixture.appInFocus("com.example.between", starting: true, at: at(200)),
+        ], to: .appInFocus, device: phone, segment: "700000000000001")
+        #expect(await setup.importer.read()[.appInFocus]?.rowCount == 2)
+
+        let focus = try await spans(setup.library, SpanRecord.appFocusKind)
+        #expect(focus.map(\.identifier) == ["com.example.earlier", "com.example.between", "com.example.later"])
+        #expect(focus.map(\.startDate) == [at(100), at(200), at(500)])
+        // Each ends when the next began at the latest; the one whose end was reported keeps it.
+        #expect(focus.map(\.endDate) == [at(200), at(500), at(560)])
+        #expect(focus.map(\.resolution) == [100, 300, 0])
+    }
+
+    @Test func aRecordStillBeingWrittenWaits() async throws {
+        let setup = try makeSetup()
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+        var last = Fixture.notification(from: "com.example", identifier: "N2", at: now)
+        last.isIntact = false
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: now.addingTimeInterval(-5)), last], to: .notificationUsage)
+        #expect(await setup.importer.read()[.notificationUsage]?.recordCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1"])
+
+        last.isIntact = true
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: now.addingTimeInterval(-5)), last], to: .notificationUsage)
+        #expect(await setup.importer.read()[.notificationUsage]?.recordCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1", "N2"])
+    }
+
+    @Test func prunedRecordsAreSkipped() async throws {
+        let setup = try makeSetup()
+        var pruned = Fixture.notification(from: "com.example", identifier: "N1", at: at(0))
+        pruned.isLive = false
+        // A record whose body is not what its checksum says, with later records after it, is not one being written.
+        var damaged = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
+        damaged.isIntact = false
+        try setup.fixture.write([pruned, damaged, Fixture.notification(from: "com.example", identifier: "N3", at: at(2))], to: .notificationUsage)
+        let report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.recordCount == 3)
+        #expect(report?.prunedCount == 2)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N3"])
+    }
+
+    // MARK: A format that changed
+
+    @Test func aRecordOfAnUnknownVersionStopsItsStreamUntilItReads() async throws {
+        let setup = try makeSetup()
+        let records = [
+            Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
+            Fixture.appInFocus("com.example.two", starting: true, at: at(10), version: 11),
+            Fixture.appInFocus("com.example.three", starting: true, at: at(20)),
+        ]
+        try setup.fixture.write(records, to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(1))], to: .notificationUsage, device: phone)
+
+        let reports = await setup.importer.read()
+        #expect(reports[.appInFocus]?.fault == "data version 11")
+        #expect(reports[.appInFocus]?.recordCount == 1)
+        // What came before the record is stored, and nothing of it or after it.
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.identifier) == ["com.example.one"])
+        // The other streams are read.
+        #expect(reports[.notificationUsage]?.fault == nil)
+        #expect(try await events(setup.library, EventRecord.notificationKind).count == 1)
+        // The library says that the stream is not available, on this Mac's row.
+        var unavailable = try await spans(setup.library, SpanRecord.unavailableKind)
+        #expect(unavailable.count == 1)
+        #expect(unavailable[0].identifier == "Biome.App.InFocus")
+        #expect(unavailable[0].endDate == nil)
+        #expect(unavailable[0].value == #"{"detail":"data version 11","reason":"formatChanged"}"#)
+
+        // The next pass finds the same, and writes nothing.
+        #expect(await setup.importer.read()[.appInFocus]?.fault == "data version 11")
+        #expect(try await spans(setup.library, SpanRecord.unavailableKind) == unavailable)
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).count == 1)
+
+        // A build that knows the version reads on from the record.
+        var known = records
+        known[1] = Fixture.appInFocus("com.example.two", starting: true, at: at(10))
+        try setup.fixture.write(known, to: .appInFocus, device: phone)
+        let report = await setup.importer.read()[.appInFocus]
+        #expect(report?.fault == nil)
+        #expect(report?.recordCount == 2)
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.identifier) == ["com.example.one", "com.example.two", "com.example.three"])
+        unavailable = try await spans(setup.library, SpanRecord.unavailableKind)
+        #expect(unavailable.count == 1)
+        #expect(unavailable[0].endDate != nil)
+    }
+
+    @Test func aChangedStoreFieldOrDateStopsTheStreamWithNothingStored() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(0))], to: .notificationUsage, storeVersion: 11)
+        // A value the system has no name for today.
+        try setup.fixture.write([Fixture.appInFocus("com.example", starting: true, at: at(0), type: 9)], to: .appInFocus, device: phone)
+        // A needed field is missing.
+        try setup.fixture.write([Fixture.Record(body: ProtobufWriter.message { $0.bool(2, true) }, dataVersion: 2, date: at(0))], to: .focusMode)
+        // A date that is not in the unit it was: milliseconds, read as seconds.
+        var body = ProtobufWriter()
+        body.double(2, at(0).timeIntervalSinceReferenceDate * 1000)
+        body.integer(3, 1)
+        body.string(15, "com.example")
+        try setup.fixture.write([Fixture.Record(body: body.data, dataVersion: 1, date: at(0))], to: .nowPlaying)
+        // A body that is not a whole message.
+        try setup.fixture.write([Fixture.Record(body: Data([0x0a, 0x40, 0x01]), dataVersion: 0, date: at(0))], to: .messageHistory)
+
+        let reports = await setup.importer.read()
+        #expect(reports[.notificationUsage]?.fault == "store version 11")
+        #expect(reports[.appInFocus]?.fault == "type 9")
+        #expect(reports[.focusMode]?.fault == "field 1 is missing")
+        #expect(reports[.nowPlaying]?.fault == "a date far from the record's time")
+        #expect(reports[.messageHistory]?.fault == "message cut short")
+        #expect(reports.values.allSatisfy { $0.rowCount == 0 })
+        #expect(try await setup.library.spans(from: Date(timeIntervalSince1970: 0), to: Date().addingTimeInterval(86_400))
+            .allSatisfy { $0.kind == SpanRecord.unavailableKind })
+        #expect(try await spans(setup.library, SpanRecord.unavailableKind).count == 5)
+        #expect(try await setup.library.events(from: Date(timeIntervalSince1970: 0), to: Date()).isEmpty)
+    }
+
+    // MARK: What is left out
+
+    @Test func nothingIsStoredOfAnExcludedAppOrFromBeforeWhatIsKept() async throws {
+        let setup = try makeSetup()
+        setup.settings.excluded = ["com.example.private"]
+        setup.settings.cutoff = at(50)
+        try setup.fixture.write([
+            Fixture.nowPlaying("Kept", state: 1, bundleID: "com.example.music", storeIdentifier: "1", at: at(100)),
+            Fixture.nowPlaying("Private", state: 1, bundleID: "com.example.private", storeIdentifier: "2", at: at(200)),
+        ], to: .nowPlaying, device: phone)
+        try setup.fixture.write([
+            Fixture.notification(from: "com.example.private", at: at(100)),
+            Fixture.notification(from: "com.example.old", identifier: "OLD", at: at(10)),
+            Fixture.notification(from: "com.example.new", identifier: "NEW", at: at(60)),
+        ], to: .notificationUsage, device: phone)
+        let reports = await setup.importer.read()
+        #expect(reports[.nowPlaying]?.excludedCount == 1)
+        #expect(reports[.notificationUsage]?.excludedCount == 1)
+        #expect(reports[.notificationUsage]?.tooOldCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["NEW"])
+        // What the excluded app played is not stored, and what played before it ended then.
+        let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(playing.count == 1)
+        #expect(playing[0].endDate == at(200))
+        #expect(!playing[0].value.contains("Private"))
+    }
+
+    @Test func whatWasDeletedIsNotReadAgain() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(0))], to: .notificationUsage, device: phone)
+        _ = await setup.importer.read()
+        try await setup.library.deleteAll()
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+        // A device that was out of reach brings a record from before the deletion.
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N0", at: at(-100))], to: .notificationUsage, device: tablet)
+        let report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.recordCount == 1)
+        #expect(report?.deletedCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+    }
+
+    @Test func whatTheRetentionDeletedIsNotReadAgainOnceItIsLonger() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(0))], to: .notificationUsage, device: phone)
+        _ = await setup.importer.read()
+        try await setup.library.purge(before: at(100))
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+        // The user keeps recordings longer now, and a device brings a record of the deleted time.
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N0", at: at(50))], to: .notificationUsage, device: tablet)
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N2", at: at(150))], to: .notificationUsage, device: tablet, segment: "700000000000001")
+        let report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.deletedCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N2"])
+    }
+
+    @Test func anExcludedAppInFrontEndsTheAppBeforeItAtTheLatest() async throws {
+        let setup = try makeSetup()
+        setup.settings.excluded = ["com.example.private"]
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
+            Fixture.appInFocus("com.example.private", starting: true, at: at(40)),
+        ], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        let focus = try await spans(setup.library, SpanRecord.appFocusKind)
+        #expect(focus.map(\.identifier) == ["com.example.one"])
+        #expect(focus.map(\.endDate) == [at(40)])
+        #expect(focus.map(\.resolution) == [40])
+    }
+
+    @Test func aFileLeftPartlyReadIsReadOnAfterANewerOneBegan() async throws {
+        let setup = try makeSetup()
+        var records = [
+            Fixture.notification(from: "com.example", identifier: "N1", at: at(0)),
+            Fixture.Record(body: Data([0x08, 0x01]), dataVersion: 7, date: at(1)),
+        ]
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        #expect(await setup.importer.read()[.notificationUsage]?.fault == "data version 7")
+        // A build that reads the record comes after the system began another file.
+        records[1] = Fixture.notification(from: "com.example", identifier: "N2", at: at(1))
+        try setup.fixture.write(records, to: .notificationUsage, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N3", at: at(2))], to: .notificationUsage, device: phone, segment: "700000000000001")
+        #expect(await setup.importer.read()[.notificationUsage]?.fault == nil)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N1", "N2", "N3"])
+    }
+
+    @Test func agentsAreToldTheDeviceOfWhatWasReportedByItsIdentifier() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.writePeers([.init(identifier: phone, platform: 2, build: "24C65", messagingIdentifier: "PHONE-IDS")])
+        try setup.fixture.write([Fixture.appInFocus("com.example.one", starting: true, at: at(0))], to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(1))], to: .notificationUsage, device: phone)
+        _ = await setup.importer.read()
+        let tools = AgentTools(
+            library: setup.library, semanticIndex: nil, pictureSearch: nil,
+            imageProvider: FrameImageProvider(location: setup.library.location), exclusions: AgentExclusions()
+        )
+        let timeline = try await tools.timeline(["from": .string(AgentTools.format(at(-10))), "to": .string(AgentTools.format(at(10))), "include": ["states", "events"]])
+        let items = timeline["items"]?.array ?? []
+        #expect(items.count == 2)
+        for item in items {
+            #expect(item["device"]?["identifier"] == "PHONE-IDS")
+            #expect(item["device"]?["identifierScope"] == "account")
+            #expect(item["device"]?["aliases"]?.array?.first?["syncIdentifier"] == .string(phone))
+            #expect(item["device"]?["platform"] == "iPhone")
+            #expect(item["source"]?.string?.hasPrefix("Biome.") == true)
+        }
+        let devices = try await tools.devices()["devices"]?.array ?? []
+        let reported = try #require(devices.first { $0["identifier"] == "PHONE-IDS" })
+        #expect(reported["apps"] == ["com.example.one"])
+        #expect(reported["first"] == .string(AgentTools.format(at(0))))
+        // This Mac is listed by its hardware identifier.
+        #expect(devices.contains { $0["identifier"] == .string(mac.identifier) })
+    }
+
+    /// Two Macs of one account, each with its own library and its own table of devices: a
+    /// device is one row per messaging identifier in each, whatever sync identifiers it had;
+    /// a folder with no row in the table is a device of its own until a row joins it; and each
+    /// Mac's own sync identifier is an alias of its hardware row, which is how the other Mac's
+    /// library names it.
+    @Test func eachMacHoldsOneDevicePerMessagingIdentifier() async throws {
+        let folder = TemporaryFolder.current.appending(path: "TwoMacs-\(UUID().uuidString)")
+        let first = DeviceIdentity(identifier: "MAC-A-HARDWARE", model: "Mac16,6")
+        let second = DeviceIdentity(identifier: "MAC-B-HARDWARE", model: "Mac17,9")
+        // The tables of both Macs. The phone was restored: it has an old and a new sync
+        // identifier under one messaging identifier. A Mac's own row has no messaging identifier.
+        let tables: [(DeviceIdentity, [Fixture.Peer])] = [
+            (first, [
+                .init(identifier: "SYNC-A", isThisDevice: true, platform: 4, build: "26A100"),
+                .init(identifier: "SYNC-B", platform: 3, build: "26A100", messagingIdentifier: "IDS-B"),
+                .init(identifier: "PHONE-OLD", platform: 2, build: "23A100", messagingIdentifier: "IDS-PHONE", lastSync: at(-86_400)),
+                .init(identifier: "PHONE-NEW", platform: 2, build: "24A100", messagingIdentifier: "IDS-PHONE", lastSync: at(0)),
+            ]),
+            (second, [
+                .init(identifier: "SYNC-B", isThisDevice: true, platform: 3, build: "26A100"),
+                .init(identifier: "SYNC-A", platform: 4, build: "26A100", messagingIdentifier: "IDS-A"),
+                .init(identifier: "PHONE-NEW", platform: 2, build: "24A100", messagingIdentifier: "IDS-PHONE", lastSync: at(0)),
+            ]),
+        ]
+        var libraries: [Library] = []
+        for (index, (device, peers)) in tables.enumerated() {
+            let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library-\(index)")), device: device)
+            let fixture = Fixture(directory: folder.appending(path: "Biome-\(index)"))
+            // A folder that no row of the table names comes first: the old phone's.
+            try fixture.write([Fixture.appInFocus("com.example.old", starting: true, at: at(-86_400))], to: .appInFocus, device: "PHONE-OLD")
+            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil })
+            _ = await importer.read()
+            try fixture.writePeers(peers)
+            try fixture.write([Fixture.appInFocus("com.example.new", starting: true, at: at(0))], to: .appInFocus, device: "PHONE-NEW")
+            _ = await importer.read()
+            libraries.append(library)
+        }
+        let a = try await libraries[0].devices()
+        let b = try await libraries[1].devices()
+        for devices in [a, b] {
+            let messaging = devices.compactMap(\.messagingIdentifier)
+            #expect(messaging.count == Set(messaging).count)
+            let phone = try #require(devices.first { $0.messagingIdentifier == "IDS-PHONE" })
+            #expect(phone.syncIdentifier == "PHONE-NEW")
+            #expect(phone.platform == "iPhone")
+        }
+        #expect(Set(try #require(a.first { $0.messagingIdentifier == "IDS-PHONE" }).aliases.map(\.syncIdentifier)) == ["PHONE-OLD", "PHONE-NEW"])
+        // What the old folder reported is the phone's in the first library, which learnt it.
+        let phoneA = try #require(a.first { $0.messagingIdentifier == "IDS-PHONE" })
+        #expect(try await libraries[0].reportedDevices().first { $0.device.id == phoneA.id }?.recordCount == 2)
+        // Each Mac's own sync identifier is an alias of its hardware row, which the other
+        // Mac's library holds with a messaging identifier.
+        let macA = try #require(a.first { $0.identifier == first.identifier })
+        #expect(macA.aliases.map(\.syncIdentifier) == ["SYNC-A"])
+        #expect(b.first { $0.syncIdentifier == "SYNC-A" }?.messagingIdentifier == "IDS-A")
+        #expect(a.first { $0.syncIdentifier == "SYNC-B" }?.messagingIdentifier == "IDS-B")
+    }
+
+    @Test func nothingIsReadWhileTheStoreIsNotToBeRead() async throws {
+        let setup = try makeSetup()
+        setup.settings.isOn = false
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(0))], to: .notificationUsage)
+        #expect(await setup.importer.read().isEmpty)
+        #expect(try await setup.library.devices().allSatisfy { $0.syncIdentifier == nil })
+        setup.settings.isOn = true
+        #expect(await setup.importer.read()[.notificationUsage]?.rowCount == 1)
+    }
+
+    @Test func theLogsOwnOpenSpansAreClosedAtLaunchAndReportedOnesAreNot() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, at: at(0))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let deviceID = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        try await setup.library.resumeActivity(at: Date(), deviceID: deviceID, source: "ActivityRecorder")
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [nil])
+    }
+
+    // MARK: Devices
+
+    @Test func aReportedDeviceIsListedWithWhatIsKnownOfIt() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.writePeers([.init(identifier: phone, platform: 2, build: "24C65")])
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.b", starting: true, at: at(0)),
+            Fixture.appInFocus("com.example.a", starting: true, at: at(10)),
+            Fixture.appInFocus("com.example.b", starting: true, at: at(20)),
+            Fixture.appInFocus("com.apple.springboard", starting: true, at: at(30), type: 3),
+            Fixture.appInFocus("com.apple.springboard", starting: false, at: at(40)),
+        ], to: .appInFocus, device: phone)
+        // A device that the sync database does not list is known by its identifier alone.
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(5))], to: .notificationUsage, device: tablet)
+        _ = await setup.importer.read()
+
+        let reported = try await setup.library.reportedDevices()
+        let first = try #require(reported.first { $0.device.syncIdentifier == phone })
+        #expect(first.device.platform == "iPhone")
+        #expect(first.interval == DateInterval(start: at(0), end: at(40)))
+        #expect(first.applications == ["com.example.b", "com.example.a"])
+        let second = try #require(reported.first { $0.device.syncIdentifier == tablet })
+        #expect(second.device.platform == nil)
+        #expect(second.applications.isEmpty)
+
+        try await setup.library.setLabel("Work phone", forDevice: first.device.id)
+        #expect(try await setup.library.devices().first { $0.id == first.device.id }?.label == "Work phone")
+        try await setup.library.setLabel("", forDevice: first.device.id)
+        #expect(try await setup.library.devices().first { $0.id == first.device.id }?.label == nil)
+
+        // The system's build of the device changed: the row says what is read now.
+        try setup.fixture.writePeers([.init(identifier: phone, platform: 2, build: "24D10")])
+        _ = await setup.importer.read()
+        #expect(try await setup.library.devices().first { $0.id == first.device.id }?.systemBuild == "24D10")
+    }
+}

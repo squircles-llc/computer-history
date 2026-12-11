@@ -47,7 +47,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let date: Date
     /// `nil` when no frame was recorded on any display up to the moment or after it.
     let frame: Frame?
-    /// Every span that held at the moment, the windows on screen among them, in order of start.
+    /// Every span that held at the moment, the windows on screen among them, in order of
+    /// start, then the interactions that the system reported within `surroundings`.
     let spans: [SpanRecord]
     let windowText: WindowText?
     /// The stretch around the moment whose events and stars are included.
@@ -62,6 +63,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let events: [EventRecord]
     /// The stars within `surroundings`.
     let stars: [Date]
+    /// The devices of the spans and events that the system reported, by their rows.
+    var devices: [Int64: DeviceRecord] = [:]
 
     /// The windows on screen at the moment, the one in front first.
     var windows: [(span: SpanRecord, value: WindowValue)] {

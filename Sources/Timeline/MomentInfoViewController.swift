@@ -323,6 +323,7 @@ final class MomentInfoViewController: NSViewController {
         case .windows: return details.otherWindows.map(Row.window)
         case .states: return details.marks.map(Row.mark)
         case .notRecorded: return details.missing.map(Row.missing)
+        case .reported: return details.reported.map(Row.detail)
         case .details: return details.details.map(Row.detail)
         }
     }
@@ -1294,7 +1295,7 @@ private final class GroupView: NSStackView {
         spacing = 0
         addArrangedSubview(row)
         if canOpen {
-            let list = RowList(spacing: kind == .said ? 10 : kind == .windows || kind == .details ? 6 : Metrics.rowSpacing)
+            let list = RowList(spacing: kind == .said ? 10 : kind == .windows || kind == .reported || kind == .details ? 6 : Metrics.rowSpacing)
             // The space above and below the contents is part of what opens, so that closed the
             // group takes the row's height alone.
             let indented = NSStackView(views: [list])

@@ -47,7 +47,7 @@ struct MomentDescription: Equatable {
     /// A group of the info after the first lines, shown closed as one row with a summary.
     struct Group: Equatable {
         enum Kind: String, CaseIterable {
-            case said, done, text, windows, states, notRecorded, details
+            case said, done, text, windows, states, reported, notRecorded, details
 
             var title: String {
                 switch self {
@@ -56,6 +56,7 @@ struct MomentDescription: Equatable {
                 case .text: "Text"
                 case .windows: "Other Windows"
                 case .states: "State of the Mac"
+                case .reported: "Your Devices"
                 case .notRecorded: "Not Recorded"
                 case .details: "Details"
                 }
@@ -181,6 +182,8 @@ struct MomentDescription: Equatable {
     let texts: [Text]
     let otherWindows: [Window]
     let details: [Detail]
+    /// What macOS reported of the user's devices, this Mac among them, each with its device.
+    let reported: [Detail]
     /// The sources that were not available at the moment, shown as a mark by the header.
     let missing: [Missing]
 
@@ -237,7 +240,7 @@ struct MomentDescription: Equatable {
             if let url = front.value.url { details.append(Detail(label: "Address", value: url)) }
             if let document = front.value.document { details.append(Detail(label: "Document", value: document)) }
         }
-        for span in moment.spans {
+        for span in moment.spans where !span.isImported {
             switch span.kind {
             case SpanRecord.windowKind, WindowContentSource.kind, SelectionStateSource.kind, SpanRecord.unavailableKind,
                  SystemStateSource.displayKind, SpanRecord.speechKind:
@@ -288,7 +291,7 @@ struct MomentDescription: Equatable {
 
         // What was done around the moment, each with the seconds from the moment, negative
         // before it.
-        let done = moment.events.compactMap { event in
+        let done = moment.events.filter { !$0.isImported }.compactMap { event in
             Self.action(for: event).map {
                 (offset: event.date.timeIntervalSince(moment.date), action: Action(
                     time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
@@ -339,6 +342,7 @@ struct MomentDescription: Equatable {
         }
 
         self.details = details
+        reported = Self.reported(in: moment, time: time, since: since)
 
         // What could not be recorded then.
         missing = moment.unavailableSources.map { span in
@@ -403,6 +407,9 @@ struct MomentDescription: Equatable {
         }
         if !marks.isEmpty {
             groups.append(Group(kind: .states, summary: Self.someOf(marks.map(\.text), shown: 1), canOpen: marks.count > 1))
+        }
+        if !reported.isEmpty {
+            groups.append(Group(kind: .reported, summary: Self.someOf(Self.unique(reported.map(\.label))), canOpen: true))
         }
         // When nothing was recorded, or the Mac was locked or asleep, the first line says so
         // and what else was missing says nothing more.
@@ -617,7 +624,7 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: "Microphone"
         case Permission.systemAudio.identifier: "System Audio"
         case "activity": "Recording"
-        case let identifier?: identifier
+        case let identifier?: reportedSourceName(identifier) ?? identifier
         case nil: "Unknown"
         }
     }
@@ -630,6 +637,7 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: "mic"
         case Permission.systemAudio.identifier: "speaker.wave.2"
         case "activity": "pause.circle"
+        case let identifier? where reportedSourceName(identifier) != nil: "laptopcomputer.and.iphone"
         default: "questionmark.circle"
         }
     }
@@ -643,6 +651,7 @@ struct MomentDescription: Equatable {
         case "excludedApp": "An excluded app was using a microphone"
         case "noInputDevice": "No microphone"
         case "captureFailed": "Could not be captured"
+        case "formatChanged": "Can’t be read on this version of macOS"
         case let reason?: reason
         case nil: "Reason unknown"
         }
