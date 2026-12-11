@@ -8,13 +8,13 @@
 # has moved. A GitHub version that is a commit is compared with the newest commit; any other is
 # a release's tag and is compared with the latest release. The properties:
 #
-#   squircles:watch:path    a path of the upstream repository; only commits to these paths count
-#   squircles:watch:seen    the newest commit or revision seen
-#   squircles:watch:family  a search among the publisher's models on Hugging Face
-#   squircles:watch:known   a model that the search is known to find
+#   computer-history:watch:path    a path of the upstream repository; only commits to these paths count
+#   computer-history:watch:seen    the newest commit or revision seen
+#   computer-history:watch:family  a search among the publisher's models on Hugging Face
+#   computer-history:watch:known   a model that the search is known to find
 #
 # It also checks that Dependabot is asked to watch each component whose versions are fixed in
-# a manifest (squircles:dependabot:ecosystem and squircles:dependabot:directory).
+# a manifest (computer-history:dependabot:ecosystem and computer-history:dependabot:directory).
 #
 # It asks public interfaces only: GitHub's through `gh` (which takes the token of the
 # environment, if any) and Hugging Face's.
@@ -48,12 +48,12 @@ read_value() {
 # write_properties <path> <jq filter over the properties, as $properties>
 write_properties() {
     jq --indent 2 --argjson path "$1" "setpath(\$path + [\"properties\"]; (getpath(\$path).properties // []) as \$properties | ($2)
-        | map(select(.name != \"squircles:watch:known\")) + (map(select(.name == \"squircles:watch:known\")) | sort_by(.value)))" "$bom" > "$bom.new"
+        | map(select(.name != \"computer-history:watch:known\")) + (map(select(.name == \"computer-history:watch:known\")) | sort_by(.value)))" "$bom" > "$bom.new"
     mv "$bom.new" "$bom"
 }
 
 # Dependabot reads only its own file; each manifest named here must be there.
-jq -r "$functions"'.components[] | select(property("squircles:dependabot:ecosystem") != "") | [property("squircles:dependabot:ecosystem"), property("squircles:dependabot:directory")] | @tsv' "$bom" > "$report.manifests"
+jq -r "$functions"'.components[] | select(property("computer-history:dependabot:ecosystem") != "") | [property("computer-history:dependabot:ecosystem"), property("computer-history:dependabot:directory")] | @tsv' "$bom" > "$report.manifests"
 while IFS="$tab" read -r ecosystem directory; do
     grep -A 1 "package-ecosystem: \"$ecosystem\"" "$dependabot" | grep -q "directory: \"$directory\"" ||
         fail "bom.json names $ecosystem in $directory, which .github/dependabot.yml does not watch."
@@ -87,9 +87,9 @@ while [ "$index" -lt "$count" ]; do
         [ -n "$repository" ] || fail "$(jq -r ".components[$index].name" "$bom") has a package URL that this script cannot read."
         [ "$version" = "$(read_value "$path" '.version // ""')" ] ||
             fail "the version of $repository is not the one in its package URL."
-        seen=$(read_value "$path" 'property("squircles:watch:seen")')
-        paths=$(read_value "$path" 'values("squircles:watch:path") | join(" ")')
-        family=$(read_value "$path" 'property("squircles:watch:family")')
+        seen=$(read_value "$path" 'property("computer-history:watch:seen")')
+        paths=$(read_value "$path" 'values("computer-history:watch:path") | join(" ")')
+        family=$(read_value "$path" 'property("computer-history:watch:family")')
 
         # The newest commit or revision, where one was taken.
         if [ -n "$version" ]; then
@@ -118,7 +118,7 @@ while [ "$index" -lt "$count" ]; do
             esac
             [ -n "$newest" ] || fail "no revision was found for $repository."
             if [ "$newest" != "${seen:-$version}" ]; then
-                write_properties "$path" '$properties | map(select(.name != "squircles:watch:seen")) + [{name: "squircles:watch:seen", value: "'"$newest"'"}]'
+                write_properties "$path" '$properties | map(select(.name != "computer-history:watch:seen")) + [{name: "computer-history:watch:seen", value: "'"$newest"'"}]'
                 [ -z "$link" ] || lines="$lines- \`$repository\` is at \`$newest\`${paths:+ in \`$paths\`}; what is in use was made from \`$version\`. $link
 "
                 while IFS="$tab" read -r sha date subject; do
@@ -134,9 +134,9 @@ while [ "$index" -lt "$count" ]; do
             [ "$type" = huggingface ] || fail "$repository names a family of models, which this script can search only on Hugging Face."
             author=${repository%%/*}
             curl -fsS --max-time 60 "https://huggingface.co/api/models?author=$author&search=$family&limit=1000" | jq '[.[].id]' > "$report.family"
-            added=$(jq -c --argjson path "$path" --slurpfile now "$report.family" "$functions"'$now[0] - (getpath($path) | values("squircles:watch:known")) | sort' "$bom")
+            added=$(jq -c --argjson path "$path" --slurpfile now "$report.family" "$functions"'$now[0] - (getpath($path) | values("computer-history:watch:known")) | sort' "$bom")
             if [ "$added" != "[]" ]; then
-                write_properties "$path" '$properties + ('"$added"' | map({name: "squircles:watch:known", value: .}))'
+                write_properties "$path" '$properties + ('"$added"' | map({name: "computer-history:watch:known", value: .}))'
                 for id in $(printf '%s' "$added" | jq -r '.[]'); do
                     lines="$lines- $author has published \`$id\`. https://huggingface.co/$id
 "
