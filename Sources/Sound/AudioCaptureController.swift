@@ -99,7 +99,7 @@ final class AudioCaptureController {
             }
         } else if excludedBundleIDs != preferences.excludedBundleIDs {
             excludedBundleIDs = preferences.excludedBundleIDs
-            startTap()
+            excludeFromTap()
             updateMicrophones()
         }
         publishStatus()
@@ -134,6 +134,17 @@ final class AudioCaptureController {
             )
         } catch {
             logger.error("Could not record the Mac's sound: \(String(describing: error))")
+        }
+    }
+
+    /// Leaves out of the running tap the processes of the excluded apps of the moment. A tap
+    /// that cannot be changed is made again.
+    private func excludeFromTap() {
+        do {
+            try tap.exclude(excludedBundleIDs)
+        } catch {
+            logger.error("Could not change what the recording of the Mac's sound leaves out: \(String(describing: error))")
+            startTap()
         }
     }
 
@@ -192,18 +203,19 @@ final class AudioCaptureController {
         updateMicrophones()
     }
 
-    /// The tap is made again when what it should hear changes. It stays with the output
-    /// device it was made on, so a change of the Mac's output is one. A process comes into
-    /// Core Audio's list when it first uses sound, which may be long after it launched, so
-    /// a new process of an excluded app is another.
+    /// The tap is made again when the Mac's output changes, since it stays with the output
+    /// device it was made on. A process comes into Core Audio's list when it first uses
+    /// sound, which may be long after it launched, and an object of the list can later
+    /// stand for another process, so what the tap leaves out is chosen again at each change
+    /// of the list.
     private func observeDevicesAndProcesses() {
         let output = sources.listen(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
             guard let self, self.isRunning else { return }
             self.startTap()
         }
         let processes = sources.listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in
-            guard let self, self.isRunning, !self.tap.leavesOutAll(of: self.excludedBundleIDs) else { return }
-            self.startTap()
+            guard let self, self.isRunning else { return }
+            self.excludeFromTap()
         }
         listeners = [output, processes].compactMap { $0 }
     }

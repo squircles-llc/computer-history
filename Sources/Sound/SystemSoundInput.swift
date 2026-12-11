@@ -4,6 +4,7 @@ protocol SystemSoundInput: AnyObject {
     /// - Parameter onChange: Called when the input is to be made again.
     func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws
     func stop()
-    /// Whether what the input leaves out is still all that plays for the apps in `excludedBundleIDs`.
-    func leavesOutAll(of excludedBundleIDs: Set<String>) -> Bool
+    /// Leaves out, from now on, all that plays for the apps in `excludedBundleIDs`, without
+    /// starting again. Throws when the input cannot be changed while it runs.
+    func exclude(_ excludedBundleIDs: Set<String>) throws
 }

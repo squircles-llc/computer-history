@@ -247,6 +247,49 @@ struct LibrarySchemaTests {
         #expect(try await library.reading(id: reading)?.passages.map(\.text) == ["Harbour Lights\nThe Moorings"])
         #expect(values.last?.reading == nil)
     }
+
+    /// The spans of sound in use stored before they named the app get the app as it was
+    /// read then, where the library knows an app by that identifier from a record other
+    /// than what played, which names the media service's client.
+    @Test(.timeLimit(.minutes(1))) func soundInUseStoredBeforeGetsItsApp() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 37, device: .current)
+            try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
+            for (kind, value) in [
+                ("window", #"{"bundleID":"com.example.music"}"#), ("window", #"{"bundleID":"com.example.browser"}"#),
+                ("nowPlaying", #"{"bundleID":"com.apple.WebKit.GPU","parentBundleID":"com.apple.Safari"}"#),
+            ] {
+                try database.run(
+                    "INSERT INTO span (kind, deviceID, startDate, resolution, identifier, value, source) VALUES (?, 9, ?, 0, '1', ?, 'test')",
+                    kind, date, value
+                )
+            }
+            for (kind, holder) in [
+                ("audioOutputInUse", "com.example.music"), ("audioInputInUse", "com.example.browser.helper"),
+                ("audioOutputInUse", "com.apple.WebKit.GPU"), ("audioOutputInUse", "systemsoundserverd"),
+            ] {
+                try database.run(
+                    "INSERT INTO span (kind, deviceID, startDate, resolution, identifier, value, source) VALUES (?, 9, ?, 0, ?, ?, 'test')",
+                    kind, date, holder, #"{"processName":"\#(holder)"}"#
+                )
+            }
+            try Library.migrate(database, at: location, from: 37, to: 38, device: .current)
+        }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let apps = try database.query(
+            "SELECT identifier, json_extract(value, '$.bundleID'), json_extract(value, '$.processName') FROM span WHERE kind LIKE 'audio%' ORDER BY id"
+        ) { [$0.text(0), $0.optionalText(1) ?? "-", $0.text(2)] }
+        #expect(apps == [
+            ["com.example.music", "com.example.music", "com.example.music"],
+            ["com.example.browser.helper", "com.example.browser", "com.example.browser.helper"],
+            ["com.apple.WebKit.GPU", "-", "com.apple.WebKit.GPU"],
+            ["systemsoundserverd", "-", "systemsoundserverd"],
+        ])
+    }
 }
 
 /// The CRC-32 of `data` after `value`, as zlib computes it.

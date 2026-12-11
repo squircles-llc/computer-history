@@ -750,6 +750,26 @@ actor Library {
             type TEXT
         ) WITHOUT ROWID;
         """,
+        // A span of sound in use names, beside the process, the app the process worked for,
+        // as every record about an app does: `$.bundleID`. Before, it named the process
+        // alone, and the app was read from it as the process's own identifier without
+        // `.helper`. The spans stored then get that reading where the library holds other
+        // records of an app by that identifier; the others, WebKit's process among them,
+        // keep no app. What played names the media service's client, which can be a helper,
+        // so its records do not count.
+        """
+        UPDATE span SET value = json_set(span.value, '$.bundleID', app.bundleID)
+        FROM (
+            SELECT id, CASE WHEN substr(identifier, -7) = '.helper' THEN substr(identifier, 1, length(identifier) - 7) ELSE identifier END AS bundleID
+            FROM span
+            WHERE kind IN ('audioInputInUse', 'audioOutputInUse') AND identifier IS NOT NULL
+        ) AS app
+        WHERE span.id = app.id
+            AND (EXISTS (
+                    SELECT 1 FROM span AS other WHERE json_extract(other.value, '$.bundleID') = app.bundleID
+                        AND other.kind NOT IN ('audioInputInUse', 'audioOutputInUse', 'nowPlaying')
+                ) OR EXISTS (SELECT 1 FROM event WHERE json_extract(event.value, '$.bundleID') = app.bundleID AND event.kind != 'nowPlaying'));
+        """,
     ]
 
     /// The statement of schema version 33 that reads the people of one interaction, or of

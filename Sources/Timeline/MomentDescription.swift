@@ -584,7 +584,8 @@ struct MomentDescription: Equatable {
             return decode(NowPlayingValue.self, span.value).map { StateLine(symbolName: "music.note", text: $0.summary(appName: appName)) }
         }
         let value = object(span.value) ?? [:]
-        let name = value["processName"] as? String ?? value["name"] as? String
+        // Sound in use is named by the app the process worked for, and by the process where it worked for none.
+        let name = (value["bundleID"] as? String).map(appName) ?? value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
         case SessionStateSource.screenLockedKind: return StateLine(symbolName: "lock", text: "Screen locked", isHeadline: true)
         case SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind:

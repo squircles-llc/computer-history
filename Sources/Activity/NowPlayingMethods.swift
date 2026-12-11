@@ -146,7 +146,7 @@ nonisolated extension NowPlayingSource.Methods {
         Self(
             startHelper: { NowPlayingHelperProcess.start(onAnswer: $0, onExit: $1) },
             askScript: { await NowPlayingScript.ask() },
-            soundPlayers: { Set(AudioStateSource.processesUsingAudio().filter(\.usesOutput).compactMap(\.bundleID)) },
+            soundPlayers: { Set(AudioProcess.inUse().filter(\.usesOutput).compactMap(\.owner.app?.bundleID)) },
             knownPlayers: knownPlayers
         )
     }

@@ -465,13 +465,18 @@ import Testing
         #expect(await source.block(block + 2) == nil)
         #expect(await source.block(block - 2) == nil)
 
-        // An app played sound in the recording's second second. Once it is excluded,
-        // nothing of that stretch is heard, on either track; the rest is.
+        // An app played sound in the recording's second second, through a process of
+        // another bundle that worked for it. Once the app is excluded, nothing of that
+        // stretch is heard, on either track; the rest is.
         let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
         _ = try await library.insert(SpanRecord(
             kind: AudioStateSource.outputUseKind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(1),
-            endDate: soundStart.addingTimeInterval(2), resolution: 0, identifier: "com.example.player.helper", value: "{}", source: "test"
+            endDate: soundStart.addingTimeInterval(2), resolution: 0, identifier: "com.example.engine.GPU",
+            value: #"{"bundleID":"com.example.player","processName":"com.example.engine.GPU"}"#, source: "test"
         ))
+        #expect(level(try #require(await source.block(block)), seconds: 3.1...3.9) > 0.3)
+        // Excluding the process's own bundle leaves it heard: the app is what is excluded.
+        excluded.withLock { $0 = ["com.example.engine.GPU"] }
         #expect(level(try #require(await source.block(block)), seconds: 3.1...3.9) > 0.3)
         excluded.withLock { $0 = ["com.example.player"] }
         let without = try #require(await source.block(block))
@@ -544,15 +549,48 @@ import Testing
 
     // MARK: What is played is not recorded
 
-    @Test func theRecordingOfTheMacsSoundAlwaysLeavesOutThisAppsOwnProcess() {
-        let own = AudioProcess.Owner(processID: 501, bundleID: "com.example.recorder")
-        let other = AudioProcess.Owner(processID: 502, bundleID: "com.example.music")
-        let helper = AudioProcess.Owner(processID: 503, bundleID: "com.example.calls.helper")
+    @Test func theRecordingOfTheMacsSoundAlwaysLeavesOutThisAppsOwnProcesses() {
+        let own = AudioProcess.Owner(processID: 501, bundleID: "com.example.recorder", app: .init(processID: 501, bundleID: "com.example.recorder"))
+        let ownHelper = AudioProcess.Owner(processID: 510, bundleID: "com.example.engine.GPU", app: .init(processID: 501, bundleID: "com.example.recorder"))
+        let other = AudioProcess.Owner(processID: 502, bundleID: "com.example.music", app: .init(processID: 502, bundleID: "com.example.music"))
         // With no app excluded, and whatever is excluded.
-        #expect(AudioProcess.isLeftOut(own, ownProcessID: 501, excluding: []))
-        #expect(AudioProcess.isLeftOut(own, ownProcessID: 501, excluding: ["com.example.calls"]))
-        #expect(!AudioProcess.isLeftOut(other, ownProcessID: 501, excluding: ["com.example.calls"]))
-        #expect(AudioProcess.isLeftOut(helper, ownProcessID: 501, excluding: ["com.example.calls"]))
-        #expect(!AudioProcess.isLeftOut(helper, ownProcessID: 501, excluding: []))
+        for excluded: Set<String> in [[], ["com.example.calls"]] {
+            #expect(AudioProcess.isLeftOut(own, ownProcessID: 501, excluding: excluded))
+            #expect(AudioProcess.isLeftOut(ownHelper, ownProcessID: 501, excluding: excluded))
+            #expect(!AudioProcess.isLeftOut(other, ownProcessID: 501, excluding: excluded))
+        }
+    }
+
+    @Test func theSoundOfAProcessIsLeftOutByTheAppItWorksFor() {
+        // A web page's sound, played by the web engine's process for the browser.
+        let page = AudioProcess.Owner(processID: 503, bundleID: "com.example.engine.GPU", app: .init(processID: 504, bundleID: "com.example.browser"))
+        #expect(AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ["com.example.browser"]))
+        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ["com.example.engine.GPU"]))
+        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: []))
+        // A helper is the app it works for, not the app its identifier begins with.
+        let helper = AudioProcess.Owner(processID: 505, bundleID: "com.example.calls.helper", app: .init(processID: 506, bundleID: "com.example.other"))
+        #expect(!AudioProcess.isLeftOut(helper, ownProcessID: 501, excluding: ["com.example.calls"]))
+        // A process that works for no app is left out by nothing but this app.
+        let daemon = AudioProcess.Owner(processID: 507, bundleID: "com.example.daemon", app: .init(processID: 507, bundleID: nil))
+        #expect(!AudioProcess.isLeftOut(daemon, ownProcessID: 501, excluding: ["com.example.daemon"]))
+    }
+
+    @Test func anAppIsTheBundleOfItsMainExecutable() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func bundle(_ name: String, _ identifier: String) throws -> URL {
+            let contents = folder.appending(path: name).appending(path: "Contents")
+            try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier], format: .xml, options: 0)
+                .write(to: contents.appending(path: "Info.plist"))
+            return contents
+        }
+        let app = try bundle("Browser.app", "com.example.browser")
+        let service = try bundle("Engine.xpc", "com.example.engine.GPU")
+        #expect(ResponsibleApp.appBundleID(ofExecutable: app.appending(path: "MacOS/Browser").path) == "com.example.browser")
+        // An XPC service, a program elsewhere in an app and one in no bundle are no app.
+        #expect(ResponsibleApp.appBundleID(ofExecutable: service.appending(path: "MacOS/Engine").path) == nil)
+        #expect(ResponsibleApp.appBundleID(ofExecutable: app.appending(path: "Resources/tool").path) == nil)
+        #expect(ResponsibleApp.appBundleID(ofExecutable: folder.appending(path: "daemon").path) == nil)
     }
 }

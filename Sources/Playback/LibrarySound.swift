@@ -44,7 +44,7 @@ nonisolated struct LibrarySound: PlaybackSource {
                 from: start.addingTimeInterval(-reach), to: end.addingTimeInterval(reach),
                 kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
             )) ?? []
-            for span in spans where Self.names(excluded, span.identifier) {
+            for span in spans where Self.isOfAny(excluded, span) {
                 let from = PlaybackTime.sample(at: span.startDate.addingTimeInterval(-span.resolution)) - Double(first)
                 let to = span.endDate.map { PlaybackTime.sample(at: $0.addingTimeInterval(span.resolution)) - Double(first) } ?? Double(length)
                 let range = Int(max(from, 0))..<Int(min(max(to, 0), Double(length)))
@@ -56,8 +56,10 @@ nonisolated struct LibrarySound: PlaybackSource {
         return block
     }
 
-    /// Whether a span's identifier is that of an excluded app or of a helper of one.
-    static func names(_ excluded: Set<String>, _ identifier: String?) -> Bool {
-        AudioProcess.belongs(AudioProcess.Owner(bundleID: identifier), toAnyOf: excluded)
+    /// Whether a span of sound in use is of a process that worked for an excluded app.
+    static func isOfAny(_ excluded: Set<String>, _ span: SpanRecord) -> Bool {
+        let value = Data(span.value.utf8)
+        guard let app = (try? JSONSerialization.jsonObject(with: value) as? [String: Any])?["bundleID"] as? String else { return false }
+        return excluded.contains(app)
     }
 }

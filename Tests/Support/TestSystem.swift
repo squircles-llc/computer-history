@@ -67,7 +67,7 @@ struct NoStates: StateSource {
 @MainActor final class NoSystemSound: SystemSoundInput {
     func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {}
     func stop() {}
-    func leavesOutAll(of excludedBundleIDs: Set<String>) -> Bool { true }
+    func exclude(_ excludedBundleIDs: Set<String>) {}
 }
 
 /// A microphone that hears nothing.

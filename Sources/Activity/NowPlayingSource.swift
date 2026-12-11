@@ -37,7 +37,7 @@ nonisolated final class NowPlayingSource: StateSource {
         )?
         /// Asks the system once through the script.
         var askScript: @Sendable () async -> NowPlayingAnswer?
-        /// The apps that play sound now, by bundle identifier.
+        /// The apps that play sound now, by bundle identifier: the app each playing process works for (`AudioProcess.inUse`).
         var soundPlayers: @Sendable () -> Set<String>
         /// The apps that this Mac has played from before, by bundle identifier.
         var knownPlayers: @Sendable () async -> Set<String>

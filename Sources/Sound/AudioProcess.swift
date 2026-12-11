@@ -7,41 +7,66 @@ nonisolated enum AudioProcess {
         AudioObjectProperty.values(of: AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self)
     }
 
-    /// What tells whose a process is.
-    struct Owner: Equatable {
+    /// Whose a process is: the process, and the app it works for (`ResponsibleApp`). Every
+    /// question of which app plays or listens is answered by the app, never by the process's
+    /// own bundle identifier, which for a helper is the helper's.
+    struct Owner: Equatable, Sendable {
         var processID: pid_t?
+        /// The process's own bundle identifier, as Core Audio gives it.
         var bundleID: String?
+        var app: ResponsibleApp.App?
     }
 
     static func owner(of process: AudioObjectID) -> Owner {
-        Owner(
-            processID: AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first,
-            bundleID: AudioObjectProperty.string(of: process, kAudioProcessPropertyBundleID)
+        let processID = AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first
+        return Owner(
+            processID: processID,
+            bundleID: AudioObjectProperty.string(of: process, kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 },
+            app: processID.map(ResponsibleApp.of)
         )
     }
 
-    /// Whether a process is this app.
-    static func isOwn(_ process: AudioObjectID) -> Bool {
-        owner(of: process).processID == ProcessInfo.processInfo.processIdentifier
+    /// Whether a process is this app or works for it.
+    static func isOwn(_ owner: Owner, ownProcessID: pid_t = ProcessInfo.processInfo.processIdentifier) -> Bool {
+        owner.processID == ownProcessID || owner.app?.processID == ownProcessID
     }
 
-    /// Whether a process belongs to one of the excluded apps.
-    static func belongs(_ process: AudioObjectID, toAnyOf excludedBundleIDs: Set<String>) -> Bool {
-        belongs(owner(of: process), toAnyOf: excludedBundleIDs)
-    }
-
-    /// Whether a process belongs to one of the excluded apps. An app's helpers, which play
-    /// and listen for it, have bundle identifiers that begin with the app's.
+    /// Whether a process works for one of the excluded apps.
     static func belongs(_ owner: Owner, toAnyOf excludedBundleIDs: Set<String>) -> Bool {
-        guard !excludedBundleIDs.isEmpty, let bundleID = owner.bundleID, !bundleID.isEmpty else { return false }
-        return excludedBundleIDs.contains { bundleID == $0 || bundleID.hasPrefix($0 + ".") }
+        owner.app?.bundleID.map(excludedBundleIDs.contains) ?? false
     }
 
     /// Whether the recording of the Mac's sound leaves a process out: this app's own
-    /// process always, so that what the app plays is never recorded, and the processes of
-    /// the excluded apps.
+    /// processes always, so that what the app plays is never recorded, and the processes
+    /// that work for the excluded apps.
     static func isLeftOut(_ owner: Owner, ownProcessID: pid_t, excluding excludedBundleIDs: Set<String>) -> Bool {
-        owner.processID == ownProcessID || belongs(owner, toAnyOf: excludedBundleIDs)
+        isOwn(owner, ownProcessID: ownProcessID) || belongs(owner, toAnyOf: excludedBundleIDs)
+    }
+
+    /// A process other than this app's that takes sound from an input or plays sound now.
+    struct Use: Sendable {
+        let owner: Owner
+        let usesInput: Bool
+        let usesOutput: Bool
+    }
+
+    /// The processes other than this app's that take sound from an input or play sound now.
+    /// The list of processes is walked only while some device is running.
+    static func inUse() -> [Use] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        let devices = AudioObjectProperty.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self)
+        let isAnyRunning = devices.contains {
+            AudioObjectProperty.values(of: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, as: UInt32.self).first ?? 0 != 0
+        }
+        guard isAnyRunning else { return [] }
+        return all.compactMap { process in
+            let usesInput = isListening(process)
+            let usesOutput = AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningOutput, as: UInt32.self).first ?? 0 != 0
+            guard usesInput || usesOutput else { return nil }
+            let owner = owner(of: process)
+            guard !isOwn(owner) else { return nil }
+            return Use(owner: owner, usesInput: usesInput, usesOutput: usesOutput)
+        }
     }
 
     /// Whether a process is taking sound from an input device now.

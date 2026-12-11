@@ -202,6 +202,20 @@ import Testing
         #expect(!empty.groups.contains { [.said, .done, .windows, .states].contains($0.kind) })
     }
 
+    /// Sound in use is named by the app its process worked for: a web page's sound is
+    /// played by the web engine's process for the browser.
+    @Test(.timeLimit(.minutes(1))) func soundInUseIsNamedByItsApp() async throws {
+        let library = try makeLibrary()
+        try await library.insert(span(
+            AudioStateSource.outputUseKind, from: 0, to: nil, identifier: "com.apple.WebKit.GPU",
+            value: #"{"bundleID":"com.apple.Safari","processName":"com.apple.WebKit.GPU"}"#
+        ))
+        try await library.insert(span(AudioStateSource.outputUseKind, from: 0, to: nil, identifier: "systemsoundserverd", value: #"{"processName":"systemsoundserverd"}"#))
+        let names = ["com.apple.Safari": "Safari"]
+        let description = MomentDescription(try await library.moment(at: date(100)), appName: { names[$0] ?? $0 })
+        #expect(Set(description.stateLines.map(\.text)) == ["Sound playing from Safari", "Sound playing from systemsoundserverd"])
+    }
+
     /// A state that says by itself what was happening is the headline; otherwise the nearest of
     /// what was said and done, said first when both are as near.
     @Test(.timeLimit(.minutes(1))) func theHeadlineSaysWhatWasHappening() async throws {
