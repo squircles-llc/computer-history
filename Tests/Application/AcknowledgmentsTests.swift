@@ -16,7 +16,7 @@ struct AcknowledgmentsTests {
         // A package's NOTICE file is passed on with it.
         #expect(text.contains("Apache DataSketches"))
         // The project whose source files are copied into the repository, with the commit copied.
-        #expect(text.contains("FluidAudio 4f2da07"))
+        #expect(text.contains("FluidAudio 21da845"))
     }
 
     // MARK: The listing of the copied sources
