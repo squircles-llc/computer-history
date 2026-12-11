@@ -80,30 +80,23 @@ actor SoundPlayer {
     /// The reading begun last, wanted or given up: the next begins when it has ended.
     private var lastReading: Task<Void, Never>?
     private var loop: Task<Void, Never>?
-    private let commands: AsyncStream<Command>.Continuation
+    /// The commands, performed one at a time in the order they were sent (`OrderedTasks`).
+    private let commands = OrderedTasks(priority: .userInitiated)
     private let logger = Logger(subsystem: "Playback", category: "SoundPlayer")
 
     init(source: any PlaybackSource, output: any SoundOutput) {
         self.source = source
         self.output = output
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .userInitiated) { [weak self] in
-            for await command in stream {
-                await self?.perform(command)
-            }
-        }
     }
 
     deinit {
-        commands.finish()
         loop?.cancel()
         reading?.task.cancel()
     }
 
     /// Has a command performed after those sent before.
     nonisolated func send(_ command: Command) {
-        commands.yield(command)
+        commands.add { [weak self] in await self?.perform(command) }
     }
 
     func perform(_ command: Command) {

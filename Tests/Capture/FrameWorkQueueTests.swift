@@ -71,12 +71,17 @@ struct FrameWorkQueueTests {
     }
 
     /// Indexing gives way to everything else: a frame just captured as much as one that waits.
+    /// The test hears of the frame done through a stream, since draining would raise it.
     @Test(.timeLimit(.minutes(1))) func everyFrameIsDoneAtBackgroundPriority() async {
         let priorities = Mutex<[String: TaskPriority]>([:])
         let isWaitingDone = Mutex(false)
+        let (capturedDone, doneCapturing) = AsyncStream.makeStream(of: Void.self)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(
-            captured: { _ in priorities.withLock { $0["captured"] = Task.currentPriority } },
+            captured: { _ in
+                priorities.withLock { $0["captured"] = Task.currentPriority }
+                doneCapturing.yield()
+            },
             waiting: { _, since, _ in
                 guard !isWaitingDone.withLock({ $0 }) else { return .finished }
                 isWaitingDone.withLock { $0 = true }
@@ -88,7 +93,7 @@ struct FrameWorkQueueTests {
         // Asked from a higher priority, as capture does.
         await Task(priority: .utility) {
             queue.enqueue("captured")
-            await queue.drain()
+            for await _ in capturedDone { break }
             #expect(await queue.doWaitingFrames(shouldDefer: { false }))
         }.value
         #expect(priorities.withLock { $0 } == ["captured": .background, "waiting": .background])
@@ -122,9 +127,13 @@ struct FrameWorkQueueTests {
         let date = Date(timeIntervalSinceReferenceDate: 1000)
         let done = Mutex<[String]>([])
         let waitingCount = Mutex(2)
+        let (capturedDone, doneCapturing) = AsyncStream.makeStream(of: Void.self)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
         queue.start(
-            captured: { name in done.withLock { $0.append("\(name) at \(Self.name(of: Task.currentPriority))") } },
+            captured: { name in
+                done.withLock { $0.append("\(name) at \(Self.name(of: Task.currentPriority))") }
+                doneCapturing.yield()
+            },
             waiting: { _, since, _ in
                 #expect(since == date)
                 let left = waitingCount.withLock { count -> Int in
@@ -141,7 +150,10 @@ struct FrameWorkQueueTests {
         await queue.drain()
         queue.lower()
         queue.enqueue("later")
-        await queue.drain()
+        // Heard through the stream: draining would raise the frame.
+        var captured = capturedDone.makeAsyncIterator()
+        _ = await captured.next()
+        _ = await captured.next()
         #expect(done.withLock { $0 } == ["waiting at user-initiated", "waiting at user-initiated", "captured at user-initiated", "later at background"])
     }
 
@@ -250,5 +262,35 @@ struct FrameWorkQueueTests {
         queue.giveUp()
         await queue.drain()
         #expect(done.withLock { $0 } == ["first cancelled"])
+    }
+
+    /// Draining awaits the frame in work by its task, which raises it: the frame is told of
+    /// the raise while the drain waits.
+    @Test(.timeLimit(.minutes(1))) func drainingFramesRaisesTheFrameInWork() async {
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3)
+        let (raised, raise) = AsyncStream.makeStream(of: Void.self)
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let priority = Mutex<TaskPriority?>(nil)
+        queue.start(
+            captured: { _ in
+                await withTaskPriorityEscalationHandler {
+                    start.yield()
+                    for await _ in gate { break }
+                } onPriorityEscalated: { _, _ in
+                    raise.yield()
+                }
+                priority.withLock { $0 = Task.currentPriority }
+            },
+            waiting: { _, _, _ in .finished }
+        )
+        queue.enqueue("frame")
+        // A raise before the work's handler is in place would not be heard.
+        for await _ in started { break }
+        let drain = Task(priority: .userInitiated) { await queue.drain() }
+        for await _ in raised { break }
+        open.yield()
+        await drain.value
+        #expect(priority.withLock { $0 }.map { $0 >= .userInitiated } == true)
     }
 }

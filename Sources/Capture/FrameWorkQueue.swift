@@ -69,7 +69,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         var raise: Raise?
         /// The one piece of work begun and not ended.
         var inWork: Task<Void, Never>?
-        var drains: [CheckedContinuation<Void, Never>] = []
+        /// Whether the piece in work is a frame just captured.
+        var isCapturedInWork = false
         var identifierCount = 0
 
         mutating func makeIdentifier() -> Int {
@@ -159,15 +160,16 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         raised?.resume(returning: false)
     }
 
-    /// Returns once no frame just captured waits or is in work, done or given up.
+    /// Returns once no frame just captured waits or is in work, done or given up: when the
+    /// piece of work in work ends and no captured frame waits. Each piece waited for is
+    /// awaited by its task, which raises it to the priority of the caller, so quitting does
+    /// not wait on background work while the Mac is busy.
     func drain() async {
-        await withCheckedContinuation { continuation in
-            let isIdle = state.withLock { state in
-                if state.inWork == nil, state.jobs.isEmpty { return true }
-                state.drains.append(continuation)
-                return false
-            }
-            if isIdle { continuation.resume() }
+        var inWork = state.withLock { $0.inWork }
+        while let task = inWork {
+            await task.value
+            // A frame just captured is begun next when one waited as the piece ended.
+            inWork = state.withLock { $0.isCapturedInWork ? $0.inWork : nil }
         }
     }
 
@@ -181,6 +183,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// Begins the next piece of work by the rule, unless one is in work or nothing is to do.
     private func beginNext(_ state: inout State) {
         guard state.inWork == nil, let captured = state.captured, let waiting = state.waiting else { return }
+        state.isCapturedInWork = !state.jobs.isEmpty
         if let job = state.jobs.popLast() {
             state.inWork = Task(priority: state.raise == nil ? .background : .userInitiated) { [self] in
                 await captured(job)
@@ -213,7 +216,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// Notes that the piece of work begun last has ended, tells who waited for it, and begins the next.
     private func ended(_ purpose: Purpose, outcome: BatchOutcome) {
-        let (asker, drains) = state.withLock { state in
+        let asker = state.withLock { state in
             state.inWork = nil
             // Who asked may have gone meanwhile (the work given up, the raise ended): then nobody is told.
             var asker: CheckedContinuation<Bool, Never>?
@@ -230,12 +233,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                     asker = state.requests.remove(at: index).continuation
                 }
             }
-            var drains: [CheckedContinuation<Void, Never>] = []
-            if state.jobs.isEmpty { swap(&drains, &state.drains) }
             beginNext(&state)
-            return (asker, drains)
+            return asker
         }
         asker?.resume(returning: outcome == .finished)
-        for drain in drains { drain.resume() }
     }
 }

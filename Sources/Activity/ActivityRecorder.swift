@@ -4,8 +4,10 @@ import OSLog
 /// Keeps the activity log: reads the sources of state, and writes what began and what
 /// ended as spans, and what happened as events.
 ///
-/// All work arrives through one ordered command stream, so readings never interleave and
-/// rows are written in the order things happened.
+/// All work is done one command after another in the order the commands came
+/// (`OrderedTasks`), so readings never interleave and rows are written in the order things
+/// happened. Whoever waits for a command (a frame asking for the window in front, quitting)
+/// raises it and the commands before it to its own priority.
 actor ActivityRecorder {
     /// How often the sources are read when nothing announces a change.
     static let pollingInterval: TimeInterval = 5
@@ -24,9 +26,7 @@ actor ActivityRecorder {
         case refresh(announcedKinds: Set<String>)
         case event(kind: String, identifier: String?, value: String, bundleID: String?, date: Date)
         case configure(isPaused: Bool, excludedBundleIDs: Set<String>)
-        case stop(CheckedContinuation<Void, Never>)
-        case drain(CheckedContinuation<Void, Never>)
-        case read(any StateSource, date: Date, CheckedContinuation<[RecordedReading], Never>)
+        case stop
     }
 
     /// A state that holds, with the span that stands for it in the library.
@@ -43,7 +43,7 @@ actor ActivityRecorder {
     private let sources: [any StateSource]
     private let device: DeviceIdentity
     private let displaysAreAsleep: @Sendable () -> Bool
-    private let commands: AsyncStream<Command>.Continuation
+    private let work = OrderedTasks(priority: .utility)
     private let logger = Logger(subsystem: "Activity", category: "ActivityRecorder")
 
     private var tracker = SpanTracker()
@@ -67,24 +67,23 @@ actor ActivityRecorder {
         self.sources = sources
         self.device = device
         self.displaysAreAsleep = displaysAreAsleep
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .utility) { [weak self] in
-            for await command in stream {
-                await self?.perform(command)
-            }
-        }
+    }
+
+    /// Has a command performed after those sent before; await the task to wait for it.
+    @discardableResult
+    private nonisolated func send(_ command: Command) -> Task<Void, Never> {
+        work.add { await self.perform(command) }
     }
 
     /// Begins writing the log. Until `stop`, the sources are read every few seconds and
     /// whenever `refresh` is called.
     nonisolated func start() {
-        commands.yield(.start)
+        send(.start)
     }
 
     /// Reads the sources now, because the system announced that states of `kinds` changed.
     nonisolated func refresh(announcing kinds: Set<String> = []) {
-        commands.yield(.refresh(announcedKinds: kinds))
+        send(.refresh(announcedKinds: kinds))
     }
 
     /// Records something that happened at one moment.
@@ -93,49 +92,46 @@ actor ActivityRecorder {
     nonisolated func record<Value: Encodable>(
         event kind: String, identifier: String?, value: Value, bundleID: String? = nil, at date: Date = Date()
     ) {
-        commands.yield(.event(kind: kind, identifier: identifier, value: StateReading.encoded(value), bundleID: bundleID, date: date))
+        send(.event(kind: kind, identifier: identifier, value: StateReading.encoded(value), bundleID: bundleID, date: date))
     }
 
     /// Applies the user's choices: while paused nothing is read and the stretch is marked
     /// as not available; apps in `excludedBundleIDs` are left out.
     nonisolated func configure(isPaused: Bool, excludedBundleIDs: Set<String>) {
-        commands.yield(.configure(isPaused: isPaused, excludedBundleIDs: excludedBundleIDs))
+        send(.configure(isPaused: isPaused, excludedBundleIDs: excludedBundleIDs))
     }
 
     /// Ends every open span and stops reading, before quitting or deleting data. `start`
     /// begins again.
     nonisolated func stop() async {
-        await withCheckedContinuation { commands.yield(.stop($0)) }
+        await send(.stop).value
     }
 
     /// Returns once everything asked for so far has been written.
     nonisolated func drain() async {
-        await withCheckedContinuation { commands.yield(.drain($0)) }
+        await work.add {}.value
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with
     /// the spans that stand for it. Empty while the log is not being written, and for a
     /// source of what the screen shows while every display sleeps.
     nonisolated func read(_ source: any StateSource, at date: Date) async -> [RecordedReading] {
-        await withCheckedContinuation { commands.yield(.read(source, date: date, $0)) }
+        await work.add { await self.perform(read: source, at: date) }.value
+    }
+
+    private func perform(read source: any StateSource, at date: Date) async -> [RecordedReading] {
+        do {
+            guard isRunning, !isPaused, !(source.readsScreen && displaysAreAsleep()) else { return [] }
+            try await record(await source.read(), of: source.kinds, announcedKinds: [], at: date)
+            return spanIDs.filter { source.kinds.contains($0.key.kind) }
+                .map { RecordedReading(reading: $0.key, spanID: $0.value) }
+        } catch {
+            logger.error("Activity log: \(error.localizedDescription)")
+            return []
+        }
     }
 
     private func perform(_ command: Command) async {
-        // Whoever waits for an answer gets one even when the work fails.
-        if case .read(let source, let date, let continuation) = command {
-            var recorded: [RecordedReading] = []
-            do {
-                if isRunning, !isPaused, !(source.readsScreen && displaysAreAsleep()) {
-                    try await record(await source.read(), of: source.kinds, announcedKinds: [], at: date)
-                    recorded = spanIDs.filter { source.kinds.contains($0.key.kind) }
-                        .map { RecordedReading(reading: $0.key, spanID: $0.value) }
-                }
-            } catch {
-                logger.error("Activity log: \(error.localizedDescription)")
-            }
-            continuation.resume(returning: recorded)
-            return
-        }
         do {
             switch command {
             case .start:
@@ -146,10 +142,10 @@ actor ActivityRecorder {
                 try await library.resumeActivity(at: now, deviceID: deviceID, source: Self.sourceName)
                 isRunning = true
                 try await refresh(announcedKinds: [], at: now)
-                pollingTask = Task(priority: .utility) { [commands] in
+                pollingTask = Task(priority: .utility) { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(Self.pollingInterval), tolerance: .seconds(1))
-                        commands.yield(.refresh(announcedKinds: []))
+                        self?.send(.refresh(announcedKinds: []))
                     }
                 }
             case .refresh(let announcedKinds):
@@ -167,12 +163,7 @@ actor ActivityRecorder {
                 for source in sources { source.setExcludedBundleIDs(excludedBundleIDs) }
                 // A pause the user asks for begins and ends at the moment of asking.
                 if changed, isRunning { try await refresh(announcedKinds: [SpanRecord.unavailableKind], at: Date()) }
-            case .drain(let continuation):
-                continuation.resume()
-            case .read:
-                break
-            case .stop(let continuation):
-                defer { continuation.resume() }
+            case .stop:
                 guard isRunning else { return }
                 pollingTask?.cancel()
                 pollingTask = nil

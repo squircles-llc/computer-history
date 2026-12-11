@@ -10,6 +10,14 @@ import Dispatch
 /// for is never done. What waits like that, and what must go on whatever the tasks do,
 /// prefers an executor of this kind (`withTaskExecutorPreference`, `Task(executorPreference:)`):
 /// the code of the task that belongs to no actor then runs here, one piece at a time.
+///
+/// Each piece runs at its task's priority, as the shared threads run it. The queue itself
+/// has no quality of service, and a piece given to it with `async` would otherwise run at
+/// that of the thread that happened to give it. A piece of higher priority given behind
+/// pieces of lower priority raises the queue until it is reached, as the system does for
+/// any serial queue. A task raised while its piece waits in the queue is not raised there:
+/// the runtime tells no executor of a raise, so the piece runs at the priority it was given
+/// with, and the task's next piece at the raised one.
 nonisolated final class QueueTaskExecutor: TaskExecutor {
     private let queue: DispatchQueue
 
@@ -18,8 +26,16 @@ nonisolated final class QueueTaskExecutor: TaskExecutor {
     }
 
     func enqueue(_ job: consuming ExecutorJob) {
+        let qos = Self.qualityOfService(of: job.priority)
         let job = UnownedJob(job)
         let executor = asUnownedTaskExecutor()
-        queue.async { job.runSynchronously(on: executor) }
+        queue.async(qos: qos) { job.runSynchronously(on: executor) }
+    }
+
+    /// The quality of service that a task's priority stands for: Swift's priorities are the
+    /// system's quality-of-service classes by value.
+    static func qualityOfService(of priority: JobPriority) -> DispatchQoS {
+        guard let qosClass = DispatchQoS.QoSClass(rawValue: qos_class_t(rawValue: UInt32(priority.rawValue))) else { return .unspecified }
+        return DispatchQoS(qosClass: qosClass, relativePriority: 0)
     }
 }

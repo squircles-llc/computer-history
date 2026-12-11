@@ -7,8 +7,8 @@ import OSLog
 /// each stretch with sound to a file of its own, with a track for each source. Microphones
 /// in use at the same time share the microphone track.
 ///
-/// All work arrives through one ordered command stream, so a second is closed only after
-/// the samples that came before it.
+/// All work is done one command after another in the order the commands came
+/// (`OrderedTasks`), so a second is closed only after the samples that came before it.
 actor SoundRecorder {
     /// How long after a second it is closed while sources run. Samples of a second that
     /// arrive later are dropped. It is longer than the look at which apps use microphones
@@ -36,7 +36,7 @@ actor SoundRecorder {
         case leaveOut(SoundTrack, hostTime: UInt64)
         case keep(SoundTrack, hostTime: UInt64)
         case tick
-        case stop(CheckedContinuation<Void, Never>)
+        case stop
     }
 
     private struct Input {
@@ -55,7 +55,7 @@ actor SoundRecorder {
 
     private let library: Library
     private let onSoundWritten: @Sendable (Int64) -> Void
-    private let commands: AsyncStream<Command>.Continuation
+    private let work = OrderedTasks(priority: .userInitiated)
     private var origin: (hostSeconds: Double, date: Date)?
     private var inputs: [SoundSource: Input] = [:]
     /// The next second to close, counted from the origin.
@@ -75,46 +75,45 @@ actor SoundRecorder {
     init(library: Library, onSoundWritten: @escaping @Sendable (Int64) -> Void) {
         self.library = library
         self.onSoundWritten = onSoundWritten
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .userInitiated) { [weak self] in
-            for await command in stream {
-                await self?.perform(command)
-            }
-        }
+    }
+
+    /// Has a command performed after those sent before; await the task to wait for it.
+    @discardableResult
+    private nonisolated func send(_ command: Command) -> Task<Void, Never> {
+        work.add { await self.perform(command) }
     }
 
     /// Begins listening. Sources may send samples from now on.
     nonisolated func start() {
-        commands.yield(.start(hostTime: mach_absolute_time(), date: Date()))
+        send(.start(hostTime: mach_absolute_time(), date: Date()))
     }
 
     /// Takes mono samples of a source.
     /// - Parameter hostTime: The host time of the first sample.
     nonisolated func submit(_ samples: [Float], from source: SoundSource, sampleRate: Double, hostTime: UInt64) {
-        commands.yield(.samples(source, samples, sampleRate: sampleRate, hostTime: hostTime))
+        send(.samples(source, samples, sampleRate: sampleRate, hostTime: hostTime))
     }
 
     /// Forgets a source that stopped, such as a microphone no longer in use, once what it
     /// sent is written.
     nonisolated func remove(_ source: SoundSource) {
-        commands.yield(.remove(source))
+        send(.remove(source))
     }
 
     /// Makes a track silence from a host time on, until `keep` is called for it, whatever
     /// its sources send meanwhile. Seconds closed already are not changed.
     nonisolated func leaveOut(_ track: SoundTrack, from hostTime: UInt64) {
-        commands.yield(.leaveOut(track, hostTime: hostTime))
+        send(.leaveOut(track, hostTime: hostTime))
     }
 
     /// Records a track that was left out again, from a host time on.
     nonisolated func keep(_ track: SoundTrack, from hostTime: UInt64) {
-        commands.yield(.keep(track, hostTime: hostTime))
+        send(.keep(track, hostTime: hostTime))
     }
 
     /// Stops listening and finishes the file being written.
     nonisolated func stop() async {
-        await withCheckedContinuation { commands.yield(.stop($0)) }
+        await send(.stop).value
     }
 
     private func perform(_ command: Command) async {
@@ -125,10 +124,10 @@ actor SoundRecorder {
             origin = (AVAudioTime.seconds(forHostTime: hostTime), date)
             nextSecond = 0
             gate.reset()
-            ticker = Task { [commands] in
+            ticker = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
-                    commands.yield(.tick)
+                    self?.send(.tick)
                 }
             }
         case .samples(let source, let samples, let sampleRate, let hostTime):
@@ -148,7 +147,7 @@ actor SoundRecorder {
             leftOut[track]![leftOut[track]!.count - 1] = last.lowerBound..<max(position, last.lowerBound)
         case .tick:
             await closeSeconds()
-        case .stop(let continuation):
+        case .stop:
             ticker?.cancel()
             ticker = nil
             for source in inputs.keys { endStream(of: &inputs[source]!) }
@@ -161,7 +160,6 @@ actor SoundRecorder {
             // The next start may hear other devices in another room.
             gate = SoundGate()
             secondsBefore = []
-            continuation.resume()
         }
     }
 

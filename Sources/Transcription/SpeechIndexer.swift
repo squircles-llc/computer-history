@@ -56,12 +56,6 @@ actor SpeechIndexer {
         case deferred
     }
 
-    /// A request to read the sounds that wait.
-    private struct Request: Sendable {
-        let shouldDefer: @Sendable () -> Bool
-        let continuation: CheckedContinuation<Bool, Never>
-    }
-
     /// How a reading of the sounds that wait ended.
     private enum WaitingOutcome: Sendable {
         /// No window is left to transcribe.
@@ -75,9 +69,7 @@ actor SpeechIndexer {
     private enum Command: Sendable {
         case setModel((directory: URL, provenance: Provenance)?)
         case readRecordedSounds
-        case readWaitingSounds(Request)
         case letGoOfModel(generation: Int)
-        case drain(CheckedContinuation<Void, Never>)
     }
 
     /// The version of the code between the models' files and the stored speech: reading the
@@ -106,7 +98,8 @@ actor SpeechIndexer {
     private let loadEngines: EnginesLoader
     /// Measures the time limit of a window and how long the model stays loaded.
     private let clock: any Clock<Duration>
-    private let commands: AsyncStream<Command>.Continuation
+    /// The work, one piece at a time in the order it was asked for (`OrderedTasks`).
+    private let work = OrderedTasks(priority: .background)
     /// The sounds the recorder wrote more of since they were last read. A sound written twice
     /// meanwhile is read once, so a reading slower than the recorder's notices does not fall
     /// behind them.
@@ -131,20 +124,18 @@ actor SpeechIndexer {
         self.library = library
         self.clock = clock
         self.loadEngines = loadEngines
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .background) { [weak self] in
-            for await command in stream {
-                await self?.perform(command)
-            }
-        }
+    }
+
+    /// Has a command performed after the work asked for before.
+    private nonisolated func send(_ command: Command) {
+        work.add { await self.perform(command) }
     }
 
     /// Uses the models installed in `directory`, whose files and this code make
     /// `provenance`, from now on, or none when it is `nil`. The sounds that then wait are
     /// read with the work that waits.
     nonisolated func setModel(_ installed: (directory: URL, provenance: Provenance)?) {
-        commands.yield(.setModel(installed))
+        send(.setModel(installed))
     }
 
     /// Transcribes the windows that the file on disk settles of a sound the recorder has just
@@ -154,19 +145,26 @@ actor SpeechIndexer {
             defer { written.insert(id) }
             return written.isEmpty
         }
-        if isNew { commands.yield(.readRecordedSounds) }
+        if isNew { send(.readRecordedSounds) }
     }
 
     /// Transcribes the windows of the sounds that wait that their files on disk settle, oldest
     /// sound first, until none is left or `shouldDefer` says to stop.
     /// Returns whether no window is left to try again.
     nonisolated func readWaitingSounds(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
-        await withCheckedContinuation { commands.yield(.readWaitingSounds(Request(shouldDefer: shouldDefer, continuation: $0))) }
+        while true {
+            switch await work.add({ await self.readSoundsThatWait(shouldDefer: shouldDefer) }).value {
+            case .finished: return true
+            case .stopped: return false
+            // The recorder's notice is among the work asked for already; this goes behind it.
+            case .gaveWay: continue
+            }
+        }
     }
 
     /// Returns once everything asked for so far is done.
     nonisolated func drain() async {
-        await withCheckedContinuation { commands.yield(.drain($0)) }
+        await work.add {}.value
     }
 
     nonisolated static func loadStandardEngines(_ directory: URL) async throws -> Engines {
@@ -184,17 +182,8 @@ actor SpeechIndexer {
             readings = [:]
         case .readRecordedSounds:
             await readRecordedSounds()
-        case .readWaitingSounds(let request):
-            switch await readSoundsThatWait(shouldDefer: request.shouldDefer) {
-            case .finished: request.continuation.resume(returning: true)
-            case .stopped: request.continuation.resume(returning: false)
-            // The recorder's notice is among the commands already; this goes behind it.
-            case .gaveWay: commands.yield(.readWaitingSounds(request))
-            }
         case .letGoOfModel(let generation):
             if generation == self.generation { engines = nil }
-        case .drain(let continuation):
-            continuation.resume()
         }
     }
 
@@ -264,9 +253,9 @@ actor SpeechIndexer {
 
     private func scheduleLettingGo() {
         let generation = generation
-        Task { [commands, clock] in
+        Task { [weak self, clock] in
             try? await clock.sleep(for: Self.idleTime)
-            commands.yield(.letGoOfModel(generation: generation))
+            self?.send(.letGoOfModel(generation: generation))
         }
     }
 

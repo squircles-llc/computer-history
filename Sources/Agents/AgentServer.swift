@@ -204,7 +204,10 @@ nonisolated final class AgentConnection: Sendable {
                 deliver(nil, batch: batch)
             case .message(let message):
                 let key = message.id.map(Self.key) ?? UUID().uuidString
-                let task = Task { [self] in
+                // An agent waits for each answer, and no quality of service comes with it over
+                // the socket; without one the task would take the priority of whatever thread
+                // read the line.
+                let task = Task(priority: .userInitiated) { [self] in
                     let reply = await protocolHandler.reply(to: message, in: session)
                     let isCancelled = Task.isCancelled
                     queue.async { [self] in

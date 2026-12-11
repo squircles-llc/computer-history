@@ -5,14 +5,11 @@ import Synchronization
 /// Turns captured samples into library records: encodes each frame into its display's
 /// current chunk, notes which window was in front, and hands it to the text indexer.
 ///
-/// All work arrives through one ordered command stream, so commands never interleave and
-/// library rows are always written in a consistent order.
+/// Samples and seals are done one after another in the order they came (`OrderedTasks`), so
+/// they never interleave and library rows are always written in a consistent order. A seal
+/// that someone waits for raises the samples before it, so opening the overlay does not wait
+/// on utility-priority work while the Mac is busy.
 actor CapturePipeline {
-    private enum Command: Sendable {
-        case sample(CaptureSample)
-        case seal(CheckedContinuation<Void, Never>)
-    }
-
     private struct OpenChunk {
         let record: ChunkRecord
         let writer: ChunkWriter
@@ -29,7 +26,7 @@ actor CapturePipeline {
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
     private let frontWindow: @Sendable (Date) async -> FrontWindow?
-    private let commands: AsyncStream<Command>.Continuation
+    private let work = OrderedTasks(priority: .utility)
     private let pendingSampleCount = Atomic<Int>(0)
     private let logger = Logger(subsystem: "Capture", category: "CapturePipeline")
     /// Called when frames stop being stored (`false`) and when they are stored again (`true`).
@@ -50,13 +47,6 @@ actor CapturePipeline {
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
-        let (stream, continuation) = AsyncStream.makeStream(of: Command.self)
-        commands = continuation
-        Task(priority: .utility) { [weak self] in
-            for await command in stream {
-                await self?.perform(command)
-            }
-        }
     }
 
     /// Sets who is told when frames stop being stored (`false`) and when they are stored
@@ -69,7 +59,7 @@ actor CapturePipeline {
     nonisolated func submit(_ sample: CaptureSample) {
         guard pendingSampleCount.load(ordering: .relaxed) < Self.maximumPendingSampleCount else { return }
         pendingSampleCount.add(1, ordering: .relaxed)
-        commands.yield(.sample(sample))
+        work.add { await self.store(sample) }
     }
 
     /// Has the pictures of the frames to come found by `indexer`, or by nobody.
@@ -78,32 +68,31 @@ actor CapturePipeline {
     }
 
     /// Finishes every open chunk, making all frames captured so far readable from disk.
+    /// The samples submitted before it are stored first, at the priority of the caller.
     nonisolated func seal() async {
-        await withCheckedContinuation { commands.yield(.seal($0)) }
+        await work.add { await self.sealOpenChunks() }.value
     }
 
-    private func perform(_ command: Command) async {
-        switch command {
-        case .sample(let sample):
-            pendingSampleCount.subtract(1, ordering: .relaxed)
-            do {
-                try await record(sample)
-                if !isStoring {
-                    isStoring = true
-                    storageObserver.withLock { $0 }?(true)
-                }
-            } catch {
-                logger.error("Failed to record frame: \(error.localizedDescription)")
-                if isStoring {
-                    isStoring = false
-                    storageObserver.withLock { $0 }?(false)
-                }
+    private func store(_ sample: CaptureSample) async {
+        pendingSampleCount.subtract(1, ordering: .relaxed)
+        do {
+            try await record(sample)
+            if !isStoring {
+                isStoring = true
+                storageObserver.withLock { $0 }?(true)
             }
-        case .seal(let continuation):
-            for displayID in Array(openChunks.keys) {
-                await sealChunk(of: displayID)
+        } catch {
+            logger.error("Failed to record frame: \(error.localizedDescription)")
+            if isStoring {
+                isStoring = false
+                storageObserver.withLock { $0 }?(false)
             }
-            continuation.resume()
+        }
+    }
+
+    private func sealOpenChunks() async {
+        for displayID in Array(openChunks.keys) {
+            await sealChunk(of: displayID)
         }
     }
 
