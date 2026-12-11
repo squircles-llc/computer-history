@@ -45,7 +45,7 @@ One process. Capture and encoding run on background actors at utility priority; 
 | `Sources/Agents` | Agents' access: the relay that the app's executable becomes for an agent, the socket the app answers on, the Model Context Protocol, the tools, and the JSON values they pass. |
 | `Sources/Settings` | Preferences storage and the Settings window. |
 | `Sources/StatusItem` | The menu bar item, its icon and its menu. |
-| `Sources/Stage` | In Debug builds only: the stage, a display of the app's own where its windows open without the app becoming active and are worked by commands from a socket, so the interface can be looked at without the user's screen (`AGENTS.md`, "Verifying the interface"). |
+| `Sources/Stage` | In Debug builds only: the stage, a display of the app's own where its windows open without the app becoming active and are worked by commands from a socket, and which takes its own pictures and movies of that display, so the interface can be looked at without the user's screen (`AGENTS.md`, "Verifying the interface"). |
 | `Sources/Permissions` | The permissions the app asks for, the names System Settings gives them, the monitor that notices a change, and the log's source for the missing ones. |
 | `Sources/Reminder` | The notification that recording has stayed paused. |
 | `Sources/Shortcuts` | Global shortcuts and the scroll gesture. |

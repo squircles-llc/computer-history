@@ -28,6 +28,7 @@ final class Stage {
 
     var actions: Actions?
     private let display: StageDisplay
+    private let pictures: StagePictures
     private let logger = Logger(subsystem: "Stage", category: "Stage")
     /// The tracking areas the last `hover` was inside, each with its window.
     private var hovered: [(area: NSTrackingArea, window: NSWindow)] = []
@@ -45,6 +46,7 @@ final class Stage {
 
     private init(display: StageDisplay, socketPath: String) {
         self.display = display
+        pictures = StagePictures(displayID: display.id)
         installKeyAppearanceAnswers()
         do {
             let listener = try UnixSocket.listen(at: socketPath)
@@ -162,7 +164,8 @@ final class Stage {
     // MARK: - Commands
 
     private static let help = """
-    place                 the display's rectangle for `screencapture -R`
+    shot <path>           save a picture of the display as PNG
+    film <seconds> <path> save a movie of the display; it is made meanwhile, and quit waits for it
     timeline              open the overlay
     settings              open Settings
     menu                  open the menu bar item's menu on the stage
@@ -184,9 +187,6 @@ final class Stage {
         switch words.first {
         case "help":
             return Self.help
-        case "place":
-            let bounds = CGDisplayBounds(display.id)
-            return "\(Int(bounds.minX)),\(Int(bounds.minY)),\(Int(bounds.width)),\(Int(bounds.height))"
         case "timeline":
             actions?.openTimeline()
         case "settings":
@@ -236,8 +236,19 @@ final class Stage {
         case "type":
             guard let text = keyWindow?.firstResponder as? NSTextView else { return "no insertion point" }
             text.insertText(rest, replacementRange: text.selectedRange())
+        case "shot":
+            guard !rest.isEmpty else { return "shot needs a path" }
+            guard pictures.shoot(to: URL(filePath: rest)) else { return "no picture" }
+        case "film":
+            let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let seconds = Double(parts[0]), seconds > 0 else { return "film needs seconds and a path" }
+            pictures.film(to: URL(filePath: parts[1]), seconds: seconds)
         case "quit":
-            later { NSApp.terminate(nil) }
+            // While a menu is open the main queue waits; the main run loop does not.
+            pictures.whenFilmsEnd {
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
         default:
             return "unknown command; try help"
         }
@@ -245,6 +256,9 @@ final class Stage {
     }
 
     private func describe(_ frame: NSRect) -> String {
+        // An element that is not on screen, such as one of VisionKit's in the frame view, has
+        // the null rectangle, whose origin is infinite.
+        guard frame.origin.x.isFinite, frame.origin.y.isFinite, frame.size.width.isFinite, frame.size.height.isFinite else { return "no frame" }
         guard let screen = screen?.frame else { return "\(frame)" }
         return "\(Int(frame.minX - screen.minX)),\(Int(screen.maxY - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))"
     }

@@ -11,6 +11,8 @@ import OSLog
 final class StageDisplay {
     /// The size of the display in points; it has two pixels to the point.
     static let size = CGSize(width: 1440, height: 900)
+    /// How many stages may be shown at once, each by its own Debug build.
+    private static let mostStages = 8
 
     let id: CGDirectDisplayID
     /// Keeps the display in being.
@@ -36,17 +38,27 @@ final class StageDisplay {
         descriptor.setValue(NSValue(size: CGSize(width: size.width * 25.4 / 109, height: size.height * 25.4 / 109)), forKey: "sizeInMillimeters")
         descriptor.setValue(UInt32(0x5374), forKey: "productID")
         descriptor.setValue(UInt32(0x5374), forKey: "vendorID")
-        descriptor.setValue(UInt32(1), forKey: "serialNum")
 
         typealias MakeDisplay = @convention(c) (AnyObject, Selector, AnyObject) -> Unmanaged<NSObject>?
         typealias MakeMode = @convention(c) (AnyObject, Selector, UInt, UInt, Double) -> Unmanaged<NSObject>?
         let allocate = NSSelectorFromString("alloc")
         let makeDisplay = NSSelectorFromString("initWithDescriptor:")
         let makeMode = NSSelectorFromString("initWithWidth:height:refreshRate:")
-        guard displayClass.instancesRespond(to: makeDisplay), modeClass.instancesRespond(to: makeMode),
-              let emptyDisplay = (displayClass as AnyObject).perform(allocate)?.takeUnretainedValue(),
+        guard displayClass.instancesRespond(to: makeDisplay), modeClass.instancesRespond(to: makeMode) else {
+            logger.fault("CGVirtualDisplay could not make a display for the stage")
+            return nil
+        }
+        // CoreGraphics makes no second display with the vendor, product and serial number of
+        // one that exists, so a stage that another Debug build already holds takes the next
+        // number. The numbers stay few: the system remembers each display's arrangement by them.
+        var made: NSObject?
+        for serial in 1...Self.mostStages where made == nil {
+            descriptor.setValue(UInt32(serial), forKey: "serialNum")
+            guard let empty = (displayClass as AnyObject).perform(allocate)?.takeUnretainedValue() else { break }
+            made = unsafeBitCast(empty.method(for: makeDisplay), to: MakeDisplay.self)(empty, makeDisplay, descriptor)?.takeUnretainedValue()
+        }
+        guard let display = made,
               let emptyMode = (modeClass as AnyObject).perform(allocate)?.takeUnretainedValue(),
-              let display = unsafeBitCast(emptyDisplay.method(for: makeDisplay), to: MakeDisplay.self)(emptyDisplay, makeDisplay, descriptor)?.takeUnretainedValue(),
               let mode = unsafeBitCast(emptyMode.method(for: makeMode), to: MakeMode.self)(emptyMode, makeMode, UInt(size.width), UInt(size.height), 60)?.takeUnretainedValue()
         else {
             logger.fault("CGVirtualDisplay could not make a display for the stage")
