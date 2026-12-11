@@ -7,7 +7,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
     /// The text layers, one for each part of the picture whose text is read alone
-    /// (`textParts`), each covering the whole view.
+    /// (`textParts`), each as large as the view and centred on its part (`overlayFrame(ofPart:)`).
     private var textOverlays: [ImageAnalysisOverlayView] = []
     /// The parts of the picture shown whose text is read and selected alone, as unit
     /// rectangles with a top-left origin: the zones of `RecognitionTiles`. The system's
@@ -68,12 +68,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             // No Live Text button in the corner, where it would sit under the timeline controls.
             // The overlay has its own button for what it does (`isSelectableTextHighlighted`).
             overlay.isSupplementaryInterfaceHidden = true
-            // The text layer covers the whole view and is told where its part of the picture
-            // lies in it (`contentsRect(for:)`), as it is for an image view that fits its
-            // image. Resized to each picture instead, it shrinks past the parts VisionKit
-            // places inside it and their constraints conflict.
-            overlay.frame = bounds
-            overlay.autoresizingMask = [.width, .height]
+            // Placed and told where its part lies in `layout()`.
             overlay.delegate = self
             addSubview(overlay)
             textOverlays.append(overlay)
@@ -158,26 +153,33 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             guard let parts = self?.textParts else { return }
-            // Each part's text can be selected as soon as it is read.
-            for (index, part) in parts.enumerated() {
+            // The parts are read one after another: the system's analysis service reads one
+            // picture at a time, so parts asked for together take as long in all.
+            var analyses: [ImageAnalysis?] = []
+            for part in parts {
                 let pixels = CGRect(
                     x: part.minX * CGFloat(image.width), y: part.minY * CGFloat(image.height),
                     width: part.width * CGFloat(image.width), height: part.height * CGFloat(image.height)
                 ).integral
                 let piece = parts.count == 1 ? image : image.cropping(to: pixels)
                 let analysis: ImageAnalysis? = if let piece { await readText(piece) } else { nil }
-                guard !Task.isCancelled, let self, self.image === image, textOverlays.indices.contains(index) else { return }
+                analyses.append(analysis)
+                guard !Task.isCancelled, self?.image === image else { return }
+            }
+            guard let self, self.image === image, textOverlays.count == analyses.count else { return }
+            // The text of the whole picture can be selected at once, not part by part.
+            for (overlay, analysis) in zip(textOverlays, analyses) {
                 // The overlay is given only an analysis with text in it: one without has nothing
                 // to select, and the overlay's own checks of it (whether it can be translated,
                 // what it holds) fail on it and say so in the log.
                 guard let analysis, analysis.hasResults(for: .text) else { continue }
-                textOverlays[index].analysis = analysis
+                overlay.analysis = analysis
                 // A new analysis starts without the highlight; put it back if it is switched on.
-                textOverlays[index].selectableItemsHighlighted = isSelectableTextHighlighted
+                overlay.selectableItemsHighlighted = isSelectableTextHighlighted
             }
             // Read once, whether or not it worked: a picture the system could not read is not
             // asked about again while it is shown.
-            if let self, self.image === image { analyzedImage = image }
+            analyzedImage = image
         }
     }
 
@@ -214,19 +216,33 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         imageLayer.frame = imageRect
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
-        for overlay in textOverlays { overlay.setContentsRectNeedsUpdate() }
+        for (index, overlay) in textOverlays.enumerated() {
+            overlay.frame = overlayFrame(ofPart: index)
+            overlay.setContentsRectNeedsUpdate()
+        }
         updateHighlights()
     }
 
-    /// Where the overlay's part of the picture lies in the view, in unit coordinates of the
-    /// view, with the origin at the bottom left as in the view itself.
+    /// Where a part's text layer lies: as large as the view, centred on the part. VisionKit
+    /// places the highlights of the text where `contentsRect(for:)` says, with the origin at
+    /// the top left, but the selection as if that rectangle were centred in the layer: in a
+    /// layer that covered the view, the selection of a part off its centre lay beside the
+    /// part's text and highlights. A layer as small as its part would be centred too, but it
+    /// shrinks past the views VisionKit places inside it and their constraints conflict.
+    private func overlayFrame(ofPart index: Int) -> CGRect {
+        let part = viewRect(ofPart: index)
+        return CGRect(x: part.midX - bounds.width / 2, y: part.midY - bounds.height / 2, width: bounds.width, height: bounds.height)
+    }
+
+    /// Where the overlay's part of the picture lies in it, in unit coordinates of the overlay:
+    /// in its middle (`overlayFrame(ofPart:)`).
     func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
-        guard bounds.width > 0, bounds.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
-        let rect = viewRect(ofPart: textOverlays.firstIndex(of: overlayView))
-        return CGRect(
-            x: rect.minX / bounds.width, y: rect.minY / bounds.height,
-            width: rect.width / bounds.width, height: rect.height / bounds.height
-        )
+        guard let index = textOverlays.firstIndex(of: overlayView), overlayView.bounds.width > 0, overlayView.bounds.height > 0 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let part = viewRect(ofPart: index)
+        let width = part.width / overlayView.bounds.width, height = part.height / overlayView.bounds.height
+        return CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
     }
 
     /// The part of the view a part of the picture covers; the whole picture's without one.

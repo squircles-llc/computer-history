@@ -826,7 +826,13 @@ final class TimelineViewController: NSViewController {
     }
 
     @objc private func toggleTextHighlight() {
-        frameView.isSelectableTextHighlighted = textButton.state == .on
+        let isOn = textButton.state == .on
+        frameView.isSelectableTextHighlighted = isOn
+        // AppKit fills a glass toggle that is on with the accent colour but, at the automatic
+        // prominence, draws its symbol in the label colour of its appearance: dark on the fill
+        // in the light appearance. At the primary prominence the symbol is drawn on the fill as
+        // on every filled glass button (Return to Now). Off, a primary button would be filled too.
+        textButton.tintProminence = isOn ? .primary : .automatic
     }
 
     // MARK: Playback
