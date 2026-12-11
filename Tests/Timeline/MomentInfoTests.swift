@@ -241,7 +241,7 @@ import Testing
         let some = MomentDescription(try await library.moment(at: date(100)))
         let group = try #require(some.groups.first { $0.kind == .notRecorded })
         #expect(group.summary == "Input and window text, sound")
-        #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio Capture was off"])
+        #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio was off"])
 
         try await library.insert(span(SpanRecord.unavailableKind, from: 50, to: nil, identifier: "activity", value: #"{"reason":"paused"}"#))
         let none = MomentDescription(try await library.moment(at: date(100)))
@@ -872,7 +872,7 @@ import Testing
             displayID: 1, frame: [0, 0, 800, 600], isFront: true
         )
         try await sparse.insert(span(SpanRecord.windowKind, from: 1000, to: 1100, identifier: "21", value: json(editor)))
-        // A moment with sources missing: the screen not allowed, and sound with Audio Capture off.
+        // A moment with sources missing: the screen not allowed, and sound with Audio off.
         let missing = try makeLibrary()
         try await missing.insert(span(SpanRecord.windowKind, from: 290, to: 400, identifier: "21", value: json(editor)))
         try await missing.insert(span(

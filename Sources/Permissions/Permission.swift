@@ -22,9 +22,9 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// Keys, typed text, the element under a click, the text of windows, what is
     /// selected, and the address of the page in a browser.
     case accessibility
-    /// The microphones, while Audio Capture is on.
+    /// The microphones, while Audio is on.
     case microphone
-    /// The sound the Mac plays, while Audio Capture is on.
+    /// The sound the Mac plays, while Audio is on.
     case systemAudio = "systemSound"
     /// What the system itself recorded of the user's devices, in its Biome store: the apps
     /// in front on the other devices, what played, the Focus, notifications, and who was
@@ -39,7 +39,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// How the activity log names the permission in a span that says it was missing.
     var identifier: String { rawValue }
 
-    /// Whether the permission is needed only while Audio Capture is on.
+    /// Whether the permission is needed only while Audio is on.
     var isForSound: Bool { self == .microphone || self == .systemAudio }
 
     /// Whether the permission is for what the app reads of what the system keeps, not for
@@ -100,8 +100,8 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         switch self {
         case .screenRecording: "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text."
         case .accessibility: "Records what you type and click, the text of windows, what you select and the address of web pages."
-        case .microphone: "Records the microphone while Audio Capture is on, so you can search what was said."
-        case .systemAudio: "Records the sound the Mac plays while Audio Capture is on, so you can search what was said in calls and videos."
+        case .microphone: "Records the microphone while Audio is on, so you can search what was said."
+        case .systemAudio: "Records the sound the Mac plays while Audio is on, so you can search what was said in calls and videos."
         case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
         case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
         }

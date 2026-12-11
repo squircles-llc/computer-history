@@ -13,6 +13,15 @@ final class StatusItemController: NSObject {
     private let statusItem: NSStatusItem?
     /// The menu as it is now; tests read it.
     let menu = NSMenu()
+    /// The first item: the app's name, its status line and the switch for recording. Made
+    /// once and updated in place.
+    private(set) lazy var header = StatusMenuHeaderView(title: "Computer History", target: self, action: #selector(toggleRecording))
+    private(set) lazy var headerItem: NSMenuItem = {
+        let item = NSMenuItem(title: "Computer History", action: #selector(toggleRecording), keyEquivalent: "")
+        item.target = self
+        item.view = header
+        return item
+    }()
 
     /// - Parameter statusBar: Where the item goes; tests give none, so that nothing shows.
     init(services: AppServices, statusBar: NSStatusBar? = .system) {
@@ -21,8 +30,8 @@ final class StatusItemController: NSObject {
         // the base's right edge, and the image is placed so that it looks centred in the item.
         statusItem = statusBar?.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        // Each item says itself whether it can be chosen: Audio Recording cannot while
-        // Recording is off, though it has an action.
+        // Each item says itself whether it can be chosen: Audio cannot while recording is
+        // off, though it has an action.
         menu.autoenablesItems = false
         statusItem?.menu = menu
         NotificationCenter.default.addObserver(
@@ -78,7 +87,13 @@ final class StatusItemController: NSObject {
     }
 
     private func updateMenu() {
-        menu.removeAllItems()
+        // The header stays in the menu, so that its switch is not taken out of an open menu
+        // while it is clicked; the items under it are made again.
+        if menu.items.first !== headerItem {
+            menu.removeAllItems()
+            menu.addItem(headerItem)
+        }
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
         @discardableResult
         func add(_ title: String, _ action: Selector?, shortcut: Shortcut? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
@@ -88,8 +103,26 @@ final class StatusItemController: NSObject {
             return item
         }
         let preferences = services.preferences
-        // What is not being recorded for want of a permission comes first, each with the
-        // way to allow it.
+        // The header: the app, whether it is recording, and the switch for everything it records.
+        header.update(isOn: preferences.isRecordingEnabled, status: statusLine)
+        // Sound is recorded only while recording is on. While it is off, Audio is dimmed and
+        // keeps the user's choice, which applies again when recording is on.
+        let audio = add("Audio", #selector(toggleAudioRecording))
+        audio.subtitle = "Mac and Microphone"
+        audio.image = CircleSymbol.image(symbolName: "waveform", isOn: preferences.isAudioRecordingEnabled)
+        // AppKit hides a menu item's image unless the item asks for it to be shown.
+        audio.preferredImageVisibility = .visible
+        audio.isEnabled = preferences.isRecordingEnabled
+        // The circle shows whether Audio is on; VoiceOver says it as a switch.
+        audio.setAccessibilityRole(.checkBox)
+        audio.setAccessibilitySubrole(.switch)
+        audio.setAccessibilityValue(NSNumber(value: preferences.isAudioRecordingEnabled))
+        let sound = services.audio.status.current
+        if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
+            add("No Microphone", nil).isEnabled = false
+        }
+        menu.addItem(.separator())
+        // What is not being recorded for want of a permission, each with the way to allow it.
         let missing = missingPermissions
         for permission in missing {
             let item = add(
@@ -102,29 +135,27 @@ final class StatusItemController: NSObject {
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
         menu.addItem(.separator())
-        let recording = add("Recording", #selector(toggleRecording))
-        recording.state = preferences.isRecordingEnabled ? .on : .off
-        // AppKit hides a menu item's image unless the item asks for it to be shown.
-        recording.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)
-        recording.preferredImageVisibility = .visible
-        // Sound is recorded only while recording is on. While it is off, Audio Recording is
-        // dimmed and keeps the user's choice, which applies again when recording is on.
-        let audio = add("Audio Recording", #selector(toggleAudioRecording))
-        audio.state = preferences.isAudioRecordingEnabled ? .on : .off
-        audio.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
-        audio.preferredImageVisibility = .visible
-        if !preferences.isRecordingEnabled {
-            audio.isEnabled = false
-            audio.subtitle = "Turn on Recording to use Audio Recording."
-        }
-        let sound = services.audio.status.current
-        if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
-            add("No Microphone", nil).isEnabled = false
-        }
-        menu.addItem(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    /// What the header's status line says: whether the app records, and while recording is on
+    /// but nothing is being recorded, why.
+    private var statusLine: String {
+        Self.statusLine(isRecordingEnabled: services.preferences.isRecordingEnabled, state: services.capture.state)
+    }
+
+    static func statusLine(isRecordingEnabled: Bool, state: CaptureController.State) -> String {
+        guard isRecordingEnabled else { return "Not Recording" }
+        return switch state {
+        case .capturing: "Recording"
+        // Recording is on and starting.
+        case .paused: "Not Recording"
+        case .displaysAsleep: "Displays Asleep"
+        case .needsPermission: "Not Allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)"
+        case .failed: "Could Not Be Captured"
+        }
     }
 
     @objc private func toggleRecording() {

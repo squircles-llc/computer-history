@@ -36,7 +36,7 @@ INFOPLIST_KEY_NSPrincipalClass = NSApplication
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
 // Menu bar app: no Dock icon unless the user turns on "Show in Dock".
 INFOPLIST_KEY_LSUIElement = YES
-INFOPLIST_KEY_NSMicrophoneUsageDescription = Audio Capture records and transcribes what your microphone hears.
+INFOPLIST_KEY_NSMicrophoneUsageDescription = While Audio is on, Computer History records and transcribes what your microphone hears.
 INFOPLIST_KEY_NSContactsUsageDescription = Computer History uses Contacts to show the names and pictures of the people you messaged or called.
 // Keys that Xcode does not generate, merged into the generated Info.plist.
 INFOPLIST_FILE = Configuration/Info.plist

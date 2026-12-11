@@ -692,7 +692,7 @@ struct MomentDescription: Equatable {
         case "permissionMissing": "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)"
         case "paused": "Paused"
         case "notRunning": "Computer History was not running"
-        case "turnedOff": "Audio Capture was off"
+        case "turnedOff": "Audio was off"
         case "excludedApp": "An excluded app was using a microphone"
         case "noInputDevice": "No microphone"
         case "captureFailed": "Could not be captured"

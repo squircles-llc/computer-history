@@ -48,7 +48,7 @@ final class AppServices {
         announcements = system.announcements
         siteIcons = system.siteIcons(library)
         // The permission is the only thing that turns the reading on or off: it goes on
-        // whatever the state of Recording and Audio Recording. A pause in recording changes
+        // whatever the state of the recording switch and Audio. A pause in recording changes
         // what it keeps of this Mac, so it reads again once the log holds the pause.
         let permissionStates = permissions.states
         let importer = BiomeImporter(

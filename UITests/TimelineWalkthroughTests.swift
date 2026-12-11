@@ -37,11 +37,16 @@ final class TimelineWalkthroughTests: Walkthrough {
     /// A pause of a few seconds is joined to the frames around it, with a label on the picture.
     @MainActor func testShortPauseIsLabelled() {
         pause(4)
+        // The header's switch leaves the menu open; Escape closes it.
         statusItem.click()
-        app.menuItems["Recording"].firstMatch.click()
+        capture("status-menu")
+        app.switches["Computer History"].firstMatch.click()
+        capture("status-menu-not-recording")
+        app.typeKey(.escape, modifierFlags: [])
         pause(4)
         statusItem.click()
-        app.menuItems["Recording"].firstMatch.click()
+        app.switches["Computer History"].firstMatch.click()
+        app.typeKey(.escape, modifierFlags: [])
         pause(3)
         openTimeline()
         // Each press goes back 3 seconds at the default zoom: into the pause.
