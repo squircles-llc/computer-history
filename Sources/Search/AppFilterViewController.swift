@@ -12,17 +12,29 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
 
     private let applications: [(bundleID: String, name: String)]
     private var selection: Set<String>
+    private let catalog: AppCatalog
     private let tableView = NSTableView()
+    /// The row of each app, by bundle identifier as listed.
+    private let rows: [String: Int]
+    private var observation: (any NSObjectProtocol)?
 
     private static let rowHeight: CGFloat = 26
     private static let width: CGFloat = 240
     private static let maximumVisibleRowCount = 14
     private static let cellIdentifier = NSUserInterfaceItemIdentifier("app")
+    fileprivate static let iconPoints: CGFloat = 18
 
-    init(applications: [(bundleID: String, name: String)], selection: Set<String>) {
+    init(applications: [(bundleID: String, name: String)], selection: Set<String>, catalog: AppCatalog) {
         self.applications = applications
         self.selection = selection
+        self.catalog = catalog
+        // The first row stands for all apps.
+        rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0 + 1) }) { first, _ in first }
         super.init(nibName: nil, bundle: nil)
+    }
+
+    isolated deinit {
+        if let observation { NotificationCenter.default.removeObserver(observation) }
     }
 
     @available(*, unavailable)
@@ -57,6 +69,32 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         preferredContentSize = NSSize(
             width: Self.width, height: tableView.rect(ofRow: visibleRowCount - 1).maxY + padding
         )
+        observation = NotificationCenter.default.addObserver(forName: AppCatalog.didDrawIconNotification, object: catalog, queue: nil) {
+            [weak self] notification in
+            guard let bundleID = notification.userInfo?[AppCatalog.bundleIDKey] as? String,
+                  let style = notification.userInfo?[AppCatalog.styleKey] as? AppCatalog.IconStyle else { return }
+            MainActor.assumeIsolated { self?.iconDrawn(for: bundleID, style: style) }
+        }
+    }
+
+    /// The style icons are drawn in for the popover's appearance and display; `nil` while
+    /// it is in no window.
+    private var iconStyle: AppCatalog.IconStyle? {
+        tableView.window == nil ? nil : AppCatalog.IconStyle(points: Self.iconPoints, in: tableView)
+    }
+
+    /// Once the popover is shown (its view is in its window only then), the icons of the rows
+    /// on screen are drawn first, then the rest in the order of the list.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        tableView.reloadData()
+        if let iconStyle { catalog.drawIcons(for: applications.map(\.bundleID), style: iconStyle) }
+    }
+
+    private func iconDrawn(for bundleID: String, style: AppCatalog.IconStyle) {
+        guard style == iconStyle, let row = rows[bundleID],
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? AppFilterCellView else { return }
+        cell.icon = catalog.drawnIcon(for: bundleID, style: style)
     }
 
     // The first row stands for all apps; the apps follow.
@@ -77,10 +115,9 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
             )
         } else {
             let application = applications[row - 1]
-            cell.configure(
-                title: application.name, icon: AppCatalog.shared.icon(for: application.bundleID),
-                isOn: selection.contains(application.bundleID)
-            )
+            let icon = iconStyle.flatMap { catalog.drawnIcon(for: application.bundleID, style: $0) }
+            if icon == nil, let iconStyle { catalog.drawIcons(for: [application.bundleID], style: iconStyle, first: true) }
+            cell.configure(title: application.name, icon: icon, isOn: selection.contains(application.bundleID))
         }
         return cell
     }
@@ -123,8 +160,8 @@ private final class AppFilterCellView: NSTableCellView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 18),
-            iconView.heightAnchor.constraint(equalToConstant: 18),
+            iconView.widthAnchor.constraint(equalToConstant: AppFilterViewController.iconPoints),
+            iconView.heightAnchor.constraint(equalToConstant: AppFilterViewController.iconPoints),
         ])
         imageView = iconView
         textField = label
@@ -132,6 +169,11 @@ private final class AppFilterCellView: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var icon: NSImage? {
+        get { iconView.image }
+        set { iconView.image = newValue }
+    }
 
     func configure(title: String, icon: NSImage?, isOn: Bool) {
         label.stringValue = title

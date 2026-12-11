@@ -721,12 +721,6 @@ import Testing
     }
 }
 
-private extension NSView {
-    func descendants<T: NSView>(ofType type: T.Type) -> [T] {
-        subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + $0.descendants(ofType: type) }
-    }
-}
-
 /// Screens made for the preview of picture results: a window with a heading, lines of
 /// text and, on some, a drawn picture.
 private enum PreviewScene {

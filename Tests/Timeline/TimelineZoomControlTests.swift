@@ -93,9 +93,3 @@ import Testing
         return Ink(fromTrailing: container.bounds.maxX - inContainer.maxX, minY: inContainer.minY, width: inContainer.width, height: inContainer.height)
     }
 }
-
-private extension NSView {
-    func descendants<T: NSView>(ofType type: T.Type) -> [T] {
-        subviews.flatMap { subview in ((subview as? T).map { [$0] } ?? []) + subview.descendants(ofType: type) }
-    }
-}

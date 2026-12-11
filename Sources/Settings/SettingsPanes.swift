@@ -245,14 +245,36 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
         let name: String
     }
 
+    /// The side of an app's icon in the list, in points.
+    static let iconPoints: CGFloat = 18
+
+    private let catalog: AppCatalog
     private var applications: [Application] = []
+    /// The row of each app, by bundle identifier as listed.
+    private var rows: [String: Int] = [:]
     private let tableView = NSTableView()
+    /// The style the rows' icons were last given in.
+    private var shownStyle: AppCatalog.IconStyle?
+    private var observations: [any NSObjectProtocol] = []
+    private var appearanceObservation: NSKeyValueObservation?
+    /// The list of apps, read once the pane is made, before it is shown.
+    private var loading: Task<Void, Never>?
+
+    init(services: AppServices, catalog: AppCatalog, title: String, symbolName: String) {
+        self.catalog = catalog
+        super.init(services: services, title: title, symbolName: symbolName)
+        loading = Task { await loadApplications() }
+    }
+
+    isolated deinit {
+        loading?.cancel()
+        for observation in observations { NotificationCenter.default.removeObserver(observation) }
+    }
 
     override func makeContent() -> NSView {
-        applications = Self.installedApplications(including: services.preferences.excludedBundleIDs)
         let headline = makeLabel("Screen recordings are stored locally and never leave this Mac.")
 
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("application"))
+        let column = NSTableColumn(identifier: ExcludedAppCellView.identifier)
         tableView.addTableColumn(column)
         tableView.headerView = nil
         tableView.rowHeight = 28
@@ -271,6 +293,27 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
         exclude.orientation = .vertical
         exclude.alignment = .leading
 
+        observations.append(NotificationCenter.default.addObserver(
+            forName: AppCatalog.didDrawIconNotification, object: catalog, queue: nil
+        ) { [weak self] notification in
+            guard let bundleID = notification.userInfo?[AppCatalog.bundleIDKey] as? String,
+                  let style = notification.userInfo?[AppCatalog.styleKey] as? AppCatalog.IconStyle else { return }
+            MainActor.assumeIsolated { self?.iconDrawn(for: bundleID, style: style) }
+        })
+        // An icon is drawn for the appearance and the display it is shown in.
+        appearanceObservation = tableView.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.styleMayHaveChanged() }
+        }
+        observations.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeBackingPropertiesNotification, object: nil, queue: nil
+        ) { [weak self] notification in
+            let window = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, let shown = self.view.window, window == ObjectIdentifier(shown) else { return }
+                self.styleMayHaveChanged()
+            }
+        })
+
         let form = makeForm([[makeLabel("Exclude Apps:"), exclude]])
         let stack = NSStackView(views: [headline, form])
         stack.orientation = .vertical
@@ -278,41 +321,83 @@ final class ScreenSettingsViewController: SettingsPaneViewController, NSTableVie
         return stack
     }
 
-    /// Apps in the standard application folders, plus excluded apps that are no longer installed.
-    private static func installedApplications(including excludedBundleIDs: Set<String>) -> [Application] {
+    // The pane's view is in its window only once it has appeared.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        styleMayHaveChanged()
+    }
+
+    /// Waits until the list of apps has been read.
+    func applicationsLoaded() async { await loading?.value }
+
+    /// The apps in the folders that hold apps, read away from the main thread, and the
+    /// excluded apps that are no longer there; this app is left out.
+    private func loadApplications() async {
+        let found = await catalog.folderApplications()
+        guard !Task.isCancelled else { return }
         var names: [String: String] = [:]
-        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-        for folder in folders {
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") {
-                guard let bundle = Bundle(path: folder + "/" + name), let bundleID = bundle.bundleIdentifier else { continue }
-                names[bundleID] = FileManager.default.displayName(atPath: bundle.bundlePath).replacingOccurrences(of: ".app", with: "")
-            }
-        }
-        for bundleID in excludedBundleIDs where names[bundleID] == nil { names[bundleID] = bundleID }
+        for application in found { names[application.bundleID] = application.name }
+        for bundleID in services.preferences.excludedBundleIDs where names[bundleID] == nil { names[bundleID] = catalog.name(for: bundleID) }
         names[Bundle.main.bundleIdentifier ?? ""] = nil
-        return names.map { Application(bundleID: $0.key, name: $0.value) }
+        applications = names.map { Application(bundleID: $0.key, name: $0.value) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0) }) { first, _ in first }
+        tableView.reloadData()
+        drawIconsAhead()
+    }
+
+    /// The style icons are drawn in where the list is shown now; `nil` while it is in no window.
+    private var iconStyle: AppCatalog.IconStyle? {
+        guard isViewLoaded, tableView.window != nil else { return nil }
+        return AppCatalog.IconStyle(points: Self.iconPoints, in: tableView)
+    }
+
+    /// When the appearance or the display changed the style icons are drawn in, the rows take
+    /// icons of the new style.
+    private func styleMayHaveChanged() {
+        guard let style = iconStyle, style != shownStyle else { return }
+        shownStyle = style
+        tableView.reloadData()
+        drawIconsAhead()
+    }
+
+    /// Has every listed app's icon drawn, in the order of the list, after those of the rows
+    /// on screen, which ask for theirs first. A scroll then finds the icons ready.
+    private func drawIconsAhead() {
+        guard let iconStyle else { return }
+        catalog.drawIcons(for: applications.map(\.bundleID), style: iconStyle)
+    }
+
+    private func iconDrawn(for bundleID: String, style: AppCatalog.IconStyle) {
+        guard style == iconStyle, let row = rows[bundleID],
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ExcludedAppCellView else { return }
+        cell.icon = catalog.drawnIcon(for: bundleID, style: style)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { applications.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let application = applications[row]
-        let checkbox = NSButton(checkboxWithTitle: "", target: self, action: #selector(exclusionDidChange(_:)))
-        checkbox.tag = row
-        checkbox.state = services.preferences.excludedBundleIDs.contains(application.bundleID) ? .on : .off
-        checkbox.setAccessibilityLabel(application.name)
-        let icon = AppCatalog.shared.icon(for: application.bundleID).copy() as! NSImage
-        icon.size = NSSize(width: 18, height: 18)
-        let row = NSStackView(views: [checkbox, NSImageView(image: icon), NSTextField(labelWithString: application.name)])
-        row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        return row
+        let cell = tableView.makeView(withIdentifier: ExcludedAppCellView.identifier, owner: self) as? ExcludedAppCellView ?? {
+            let cell = ExcludedAppCellView(iconPoints: Self.iconPoints)
+            cell.checkbox.target = self
+            cell.checkbox.action = #selector(exclusionDidChange(_:))
+            return cell
+        }()
+        cell.name = application.name
+        cell.checkbox.state = services.preferences.excludedBundleIDs.contains(application.bundleID) ? .on : .off
+        let style = iconStyle
+        shownStyle = style
+        cell.icon = style.flatMap { catalog.drawnIcon(for: application.bundleID, style: $0) }
+        if cell.icon == nil, let style { catalog.drawIcons(for: [application.bundleID], style: style, first: true) }
+        return cell
     }
 
     @objc private func exclusionDidChange(_ sender: NSButton) {
+        let row = tableView.row(for: sender)
+        guard row >= 0 else { return }
         var excluded = services.preferences.excludedBundleIDs
-        let bundleID = applications[sender.tag].bundleID
+        let bundleID = applications[row].bundleID
         if sender.state == .on { excluded.insert(bundleID) } else { excluded.remove(bundleID) }
         services.preferences.excludedBundleIDs = excluded
     }

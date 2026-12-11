@@ -7,7 +7,7 @@ final class SettingsWindowController: NSWindowController {
         tabs.tabStyle = .toolbar
         let panes: [SettingsPaneViewController] = [
             GeneralSettingsViewController(services: services, title: "General", symbolName: "gearshape"),
-            ScreenSettingsViewController(services: services, title: "Screen", symbolName: "display"),
+            ScreenSettingsViewController(services: services, catalog: .shared, title: "Screen", symbolName: "display"),
             StorageSettingsViewController(services: services, title: "Storage", symbolName: "externaldrive"),
             SearchSettingsViewController(services: services, title: "Search", symbolName: "magnifyingglass"),
             DevicesSettingsViewController(services: services, title: "Devices", symbolName: "laptopcomputer.and.iphone"),

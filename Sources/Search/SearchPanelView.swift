@@ -707,7 +707,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             guard let self else { return }
             let applications = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
                 .map { (bundleID: $0.bundleID, name: AppCatalog.shared.name(for: $0.bundleID)) }
-            let controller = AppFilterViewController(applications: applications, selection: query.bundleIDs)
+            let controller = AppFilterViewController(applications: applications, selection: query.bundleIDs, catalog: .shared)
             controller.onChange = { [weak self] chosen in
                 guard let self else { return }
                 // The apps ticked are the app tokens: those unticked go, those ticked are added after the rest.

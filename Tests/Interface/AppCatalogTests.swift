@@ -46,10 +46,11 @@ import Testing
 
     private func sources(
         installed: [String: AppCatalog.SystemApplication] = [:], otherDevices: [String: AppCatalog.SystemApplication] = [:],
-        store: ((Library) -> AppStoreLookup?)? = nil
+        store: (@MainActor @Sendable (Library) -> AppStoreLookup?)? = nil
     ) -> AppCatalog.Sources {
         AppCatalog.Sources(
-            installed: { installed[$0.lowercased()] }, otherDevices: { otherDevices[$0.lowercased()] }, store: store ?? { _ in nil }
+            installed: { installed[$0.lowercased()] }, otherDevices: { otherDevices[$0.lowercased()] }, store: store ?? { _ in nil },
+            folderApplications: { [] }, systemIcon: { _, _ in nil }
         )
     }
 

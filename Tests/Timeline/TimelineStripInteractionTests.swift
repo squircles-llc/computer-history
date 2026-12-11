@@ -35,7 +35,7 @@ import Testing
     @Test func draggingMovesTheTimelineByExactlyThePointerDistance() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         var reported: [TimeInterval] = []
         strip.onScroll = { offset, _ in reported.append(offset) }
 
@@ -55,7 +55,7 @@ import Testing
     @Test func aClickGoesToTheMoment() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         var reported: [TimeInterval] = []
         strip.onScroll = { offset, _ in reported.append(offset) }
         track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 300, in: window))
@@ -71,7 +71,7 @@ import Testing
     @Test func followingASoundWritesOnlyTheScrollPositionByAnyPartOfAPoint() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         var calls = 0
         strip.onScroll = { _, _ in calls += 1 }
         strip.onHold = { calls += 1 }
@@ -112,12 +112,12 @@ import Testing
     @Test func aMoveWithinWhatIsLaidOutOnlyTranslatesItsLayers() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         track.layoutContentIfNeeded()
         window.contentView?.layoutSubtreeIfNeeded()
         window.contentView?.displayIfNeeded()
         let content = try #require(track.subviews.first)
-        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
         let contentFrame = content.frame, barFrame = barView.frame, bars = barView.rootView.glass.shapes
         let shift = { content.layer?.sublayerTransform.m41 }
         let before = track.scrollX
@@ -155,14 +155,14 @@ import Testing
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = 0.2
         strip.playheadOffset = 1800
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         track.layoutContentIfNeeded()
         let content = try #require(track.subviews.first)
-        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
         let shapes = barView.rootView.glass.shapes
         #expect(Set(shapes.map(\.id)) == Set(apps))
         #expect(shapes.map(\.bars.count).reduce(0, +) == 30)
-        #expect(content.descendant(ofType: NSGlassEffectView.self) == nil)
+        #expect(content.descendants(ofType: NSGlassEffectView.self).first == nil)
     }
 
     /// When the view comes to the end of what is laid out, the track lays it out again
@@ -170,7 +170,7 @@ import Testing
     @Test func atTheEndOfWhatIsLaidOutTheTrackLaysItOutAgain() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         track.layoutContentIfNeeded()
         window.contentView?.displayIfNeeded()
         let content = try #require(track.subviews.first)
@@ -182,7 +182,7 @@ import Testing
         window.contentView?.displayIfNeeded()
         #expect(content.layer?.sublayerTransform.m41 == 0)
         // The bar of the one session still covers the view.
-        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let barView = try #require(content.descendants(ofType: NSHostingView<TimelineBarGlassView>.self).first)
         let bar = try #require(barView.rootView.glass.shapes.first?.bars.first)
         let minX = content.frame.minX + bar.minX, maxX = content.frame.minX + bar.maxX
         #expect(minX <= 0 && maxX >= track.bounds.width)
@@ -191,7 +191,7 @@ import Testing
     @Test func thePressAndTheGestureAreToldBeforeTheTimelineMovesAndTheirEndAfter() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         var events: [String] = []
         strip.onHold = { events.append("hold") }
         strip.onScroll = { _, movement in events.append(movement == .jump ? "jump" : "scroll") }
@@ -302,7 +302,7 @@ import Testing
         strip.layout = TimelineLayout(windows: [recording(1, from: 0, to: pause.lowerBound), recording(2, from: pause.upperBound, to: 19022)], now: start.addingTimeInterval(19022))
         strip.pointsPerSecond = pointsPerSecond
         strip.playheadOffset = pause.lowerBound
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         window.contentView?.displayIfNeeded()
         track.layoutContentIfNeeded()
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
@@ -339,7 +339,7 @@ import Testing
     @Test func aClickInAPauseGoesToTheNearestRecording() throws {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         // Zoomed out so the whole pause (102 s to 3700 s) is in view, the playhead at its end.
         strip.pointsPerSecond = 0.1
         strip.playheadOffset = 3700
@@ -515,7 +515,7 @@ import Testing
     @Test func draggingDoesNotSkipPauses() throws {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
-        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
         strip.playheadOffset = 3720
         track.mouseDown(with: try mouseEvent(.leftMouseDown, x: 400, in: window))
         track.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 640, in: window))
@@ -541,14 +541,5 @@ import Testing
         // A swipe that is already mostly horizontal is passed through untouched.
         let mostlyHorizontal = try scrollEvent(horizontal: 30, vertical: 4)
         #expect(TimelineStripView.horizontal(mostlyHorizontal) === mostlyHorizontal)
-    }
-}
-
-private extension NSView {
-    func descendant<T: NSView>(ofType type: T.Type) -> T? {
-        for subview in subviews {
-            if let match = subview as? T ?? subview.descendant(ofType: type) { return match }
-        }
-        return nil
     }
 }

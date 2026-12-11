@@ -19,6 +19,13 @@ import AppKit
 /// color, so it does not change with the icon style or the appearance. Apple's lookup is asked
 /// only about apps the first three do not know, away from the interface; when it answers,
 /// `didChangeNotification` is posted with the apps whose look changed.
+///
+/// A list that shows many apps takes their icons drawn (`drawnIcon(for:style:)`,
+/// `drawIcons(for:style:first:)`): each a bitmap of the size and scale it is shown at,
+/// drawn once away from the main thread and kept, and announced with
+/// `didDrawIconNotification`. The system draws an app's icon from its bundle the first time
+/// it is drawn at a size, which can take tens of milliseconds an icon, and a row of a list
+/// must not wait for that.
 final class AppCatalog {
     static let shared = AppCatalog()
 
@@ -26,6 +33,44 @@ final class AppCatalog {
     /// bundle identifiers in lower case under `bundleIDsKey`.
     nonisolated static let didChangeNotification = Notification.Name("AppCatalogDidChange")
     nonisolated static let bundleIDsKey = "bundleIDs"
+    /// Posted when an icon asked for with `drawIcons(for:style:first:)` has been drawn;
+    /// `userInfo` holds the bundle identifier as asked under `bundleIDKey` and the
+    /// `IconStyle` under `styleKey`.
+    nonisolated static let didDrawIconNotification = Notification.Name("AppCatalogDidDrawIcon")
+    nonisolated static let bundleIDKey = "bundleID"
+    nonisolated static let styleKey = "style"
+
+    /// How an icon is drawn for a place in the interface: its side in points, the scale of
+    /// the display it is shown on, and the appearance it is shown in.
+    nonisolated struct IconStyle: Hashable, Sendable {
+        let points: CGFloat
+        let scale: CGFloat
+        let appearance: NSAppearance.Name
+
+        init(points: CGFloat, scale: CGFloat, appearance: NSAppearance.Name) {
+            self.points = points
+            self.scale = scale
+            self.appearance = appearance
+        }
+
+        /// The style of an icon `points` across in `view`, as the view is shown now.
+        @MainActor init(points: CGFloat, in view: NSView) {
+            self.init(
+                points: points, scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
+                appearance: view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) ?? .aqua
+            )
+        }
+
+        /// The side of the bitmap in pixels.
+        var pixels: Int { Int((points * scale).rounded()) }
+    }
+
+    /// An app found in the folders that hold apps: its bundle identifier and its name as
+    /// the Finder shows it.
+    nonisolated struct FolderApplication: Sendable, Equatable {
+        let bundleID: String
+        let name: String
+    }
 
     /// An app as the system shows it, installed or on another device.
     struct SystemApplication {
@@ -36,16 +81,24 @@ final class AppCatalog {
     }
 
     /// Where the catalog learns about apps.
-    struct Sources {
+    nonisolated struct Sources: Sendable {
         /// An app installed on this Mac.
-        var installed: (String) -> SystemApplication?
+        var installed: @MainActor @Sendable (String) -> SystemApplication?
         /// An app the system registers on this Mac for one of the user's other devices.
-        var otherDevices: (String) -> SystemApplication?
+        var otherDevices: @MainActor @Sendable (String) -> SystemApplication?
         /// Apple's lookup, keeping what it says in the library; `nil` to ask no one.
-        var store: (Library) -> AppStoreLookup?
+        var store: @MainActor @Sendable (Library) -> AppStoreLookup?
+        /// Every app in the folders that hold apps. Called away from the main thread.
+        var folderApplications: @Sendable () -> [FolderApplication]
+        /// The icon of an app installed or on another device, as the system shows it, drawn
+        /// in a style; `nil` for an app the system does not know. Called away from the main
+        /// thread.
+        var systemIcon: @Sendable (String, IconStyle) -> CGImage?
 
         /// Nothing is known of any app but what the library holds.
-        static let none = Sources(installed: { _ in nil }, otherDevices: { _ in nil }, store: { _ in nil })
+        static let none = Sources(
+            installed: { _ in nil }, otherDevices: { _ in nil }, store: { _ in nil }, folderApplications: { [] }, systemIcon: { _, _ in nil }
+        )
 
         static var real: Sources {
             Sources(
@@ -56,17 +109,38 @@ final class AppCatalog {
                 otherDevices: { bundleID in
                     OtherDeviceApplications.application(bundleID: bundleID).map { systemApplication(at: $0.url, name: $0.name) }
                 },
-                store: { AppStoreLookup(library: $0, service: .real) }
+                store: { AppStoreLookup(library: $0, service: .real) },
+                folderApplications: applicationsInFolders,
+                systemIcon: { bundleID, style in
+                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                        ?? OtherDeviceApplications.application(bundleID: bundleID)?.url else { return nil }
+                    return AppCatalog.draw(NSWorkspace.shared.icon(forFile: url.path), in: style)
+                }
             )
         }
 
-        private static func systemApplication(at url: URL, name: String) -> SystemApplication {
+        /// The apps in the folders the system installs apps in, by the name the Finder shows.
+        private static func applicationsInFolders() -> [FolderApplication] {
+            let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+            var applications: [FolderApplication] = []
+            for folder in folders {
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") {
+                    let path = folder + "/" + name
+                    guard let bundleID = Bundle(path: path)?.bundleIdentifier else { continue }
+                    let shown = FileManager.default.displayName(atPath: path)
+                    applications.append(FolderApplication(bundleID: bundleID, name: shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown))
+                }
+            }
+            return applications
+        }
+
+        @MainActor private static func systemApplication(at url: URL, name: String) -> SystemApplication {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             return SystemApplication(name: name, icon: icon, defaultIcon: DefaultAppIcon.image(ofApplicationAt: url, side: savedIconSide))
         }
 
         /// The name of an installed app as the system shows it.
-        private static func installedName(of url: URL) -> String {
+        @MainActor private static func installedName(of url: URL) -> String {
             let bundle = Bundle(url: url)
             let name = bundle?.localizedInfoDictionary?["CFBundleDisplayName"] ?? bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName")
                 ?? bundle?.object(forInfoDictionaryKey: "CFBundleName")
@@ -75,11 +149,20 @@ final class AppCatalog {
     }
 
     /// How an app is shown: its name, its icon and the color that stands for it on the timeline.
+    private struct DrawnIconKey: Hashable {
+        /// In lower case.
+        let bundleID: String
+        let style: IconStyle
+    }
+
     private struct Look {
         let name: String
         let icon: NSImage
         /// The icon's default look, kept for saving; `nil` for a look not taken from the system.
         let defaultIcon: CGImage?
+        /// For a look not taken from the system: the picture its icon was made from; `nil`
+        /// for the generic app icon.
+        var picture: CGImage? = nil
         let components: (red: Double, green: Double, blue: Double)
         let color: NSColor
         /// For a look not known to the system or the library: when Apple's lookup is to be
@@ -109,6 +192,15 @@ final class AppCatalog {
     private static let iconSize = NSSize(width: 32, height: 32)
 
     private var sources = Sources.none
+    /// Icons drawn in a style, by bundle identifier in lower case and style, kept for the
+    /// life of the process.
+    private var drawnIcons: [DrawnIconKey: NSImage] = [:]
+    /// Icons to draw, the most needed first, each with its bundle identifier as asked.
+    private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
+    private var isDrawingIcons = false
+    /// What reads apps and their icons from the system waits on the system's services, so it
+    /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
+    private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
     /// Looks already worked out, by bundle identifier in lower case, kept for the life of the process.
     private var looks: [String: Look] = [:]
     /// Looks saved in the library, by bundle identifier in lower case.
@@ -145,6 +237,7 @@ final class AppCatalog {
         storeLookup = sources.store(library)
         // Anything looked up before this may have missed what the library holds.
         looks = [:]
+        drawnIcons = [:]
         // Every recorded app is looked up once now, so each has a saved look even if it is
         // deleted before the interface ever shows it, and Apple's lookup is asked about the
         // rest at once. One app at a time, between other work.
@@ -202,6 +295,7 @@ final class AppCatalog {
                 name: appearance.name ?? recordedNames[key] ?? store[key]?.listing?.name ?? bundleID, icon: icon,
                 components: (appearance.red, appearance.green, appearance.blue)
             )
+            look.picture = (icon.representations.first as? NSBitmapImageRep)?.cgImage
         } else {
             let listing = store[key]?.listing
             let artwork = listing?.artwork.flatMap { Self.iconImage(fromArtwork: $0, side: Self.savedIconSide) }
@@ -210,6 +304,7 @@ final class AppCatalog {
                 name: recordedNames[key] ?? listing?.name ?? bundleID, icon: icon,
                 components: artwork.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
             )
+            look.picture = artwork
             if let record = store[key], record.storefront == storeLookup?.storefront, record.expiryDate >= Date() {
                 look.askStoreAfter = record.expiryDate
             } else {
@@ -218,6 +313,92 @@ final class AppCatalog {
         }
         looks[key] = look
         return look
+    }
+
+    // MARK: - Apps in folders and drawn icons
+
+    /// Every app in the folders that hold apps, read away from the main thread.
+    func folderApplications() async -> [FolderApplication] {
+        let read = sources.folderApplications
+        return await Self.onSystemThread { read() }
+    }
+
+    /// The app's icon drawn in `style`, if it has been (`drawIcons(for:style:first:)`).
+    func drawnIcon(for bundleID: String, style: IconStyle) -> NSImage? {
+        drawnIcons[DrawnIconKey(bundleID: bundleID.lowercased(), style: style)]
+    }
+
+    /// Has the icons of these apps drawn in `style`, away from the main thread, each once,
+    /// and announces each with `didDrawIconNotification`. They are drawn one at a time, the
+    /// most needed first: with `first`, before every icon already waiting, in the order
+    /// given (for the rows on screen); else after them (for the rows ahead).
+    func drawIcons(for bundleIDs: [String], style: IconStyle, first: Bool = false) {
+        var given: Set<DrawnIconKey> = []
+        let wanted = bundleIDs.compactMap { bundleID -> (key: DrawnIconKey, bundleID: String)? in
+            let key = DrawnIconKey(bundleID: bundleID.lowercased(), style: style)
+            guard drawnIcons[key] == nil, given.insert(key).inserted else { return nil }
+            return (key, bundleID)
+        }
+        if first {
+            iconsToDraw.removeAll { given.contains($0.key) }
+            iconsToDraw.insert(contentsOf: wanted, at: 0)
+        } else {
+            let waiting = Set(iconsToDraw.map(\.key))
+            iconsToDraw += wanted.filter { !waiting.contains($0.key) }
+        }
+        guard !isDrawingIcons, !iconsToDraw.isEmpty else { return }
+        isDrawingIcons = true
+        Task(priority: .userInitiated) {
+            while !iconsToDraw.isEmpty {
+                let (key, bundleID) = iconsToDraw.removeFirst()
+                guard drawnIcons[key] == nil else { continue }
+                let image = await drawIcon(of: bundleID, style: key.style)
+                drawnIcons[key] = image.map { NSImage(cgImage: $0, size: NSSize(width: key.style.points, height: key.style.points)) }
+                    ?? NSImage(size: NSSize(width: key.style.points, height: key.style.points))
+                NotificationCenter.default.post(
+                    name: Self.didDrawIconNotification, object: self, userInfo: [Self.bundleIDKey: bundleID, Self.styleKey: key.style]
+                )
+            }
+            isDrawingIcons = false
+        }
+    }
+
+    /// The icon as the system shows it; for an app the system does not know, the picture
+    /// of its look, or the generic app icon.
+    private func drawIcon(of bundleID: String, style: IconStyle) async -> CGImage? {
+        let systemIcon = sources.systemIcon
+        if let image = await Self.onSystemThread({ systemIcon(bundleID, style) }) { return image }
+        let picture = look(for: bundleID).picture
+        return await Self.onSystemThread {
+            if let picture { return Self.draw(picture, in: style) }
+            return Self.draw(NSWorkspace.shared.icon(for: .applicationBundle), in: style)
+        }
+    }
+
+    private nonisolated static func onSystemThread<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withTaskExecutorPreference(systemThread) { work() }
+    }
+
+    /// An image drawn into a square bitmap of the style's pixels, in its appearance.
+    nonisolated static func draw(_ image: NSImage, in style: IconStyle) -> CGImage? {
+        let side = style.pixels
+        guard let context = bitmap(side: side) else { return nil }
+        let appearance = NSAppearance(named: style.appearance) ?? NSAppearance(named: .aqua)!
+        appearance.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            image.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return context.makeImage()
+    }
+
+    nonisolated static func draw(_ image: CGImage, in style: IconStyle) -> CGImage? {
+        let side = style.pixels
+        guard let context = bitmap(side: side) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return context.makeImage()
     }
 
     private func ask(about key: String) {
@@ -247,6 +428,10 @@ final class AppCatalog {
                 // An app is looked up again only if what is shown of it can have changed.
                 let shown = changed.filter { looks[$0] != nil && saved[$0] == nil }
                 for key in shown { looks[key] = nil }
+                // Icons drawn from the old look are drawn again; their lists hear of each.
+                let redrawn = drawnIcons.keys.filter { shown.contains($0.bundleID) }
+                for key in redrawn { drawnIcons[key] = nil }
+                for key in redrawn { drawIcons(for: [key.bundleID], style: key.style) }
                 if !shown.isEmpty {
                     NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: shown])
                 }
@@ -274,7 +459,7 @@ final class AppCatalog {
     }
 
     /// A square sRGB bitmap of `side` pixels.
-    private static func bitmap(side: Int) -> CGContext? {
+    private nonisolated static func bitmap(side: Int) -> CGContext? {
         CGContext(
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue

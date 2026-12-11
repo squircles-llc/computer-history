@@ -11,7 +11,7 @@ import Testing
     private func makeFilter(
         selection: Set<String>, applications: [(bundleID: String, name: String)]? = nil
     ) throws -> (AppFilterViewController, NSTableView, NSWindow) {
-        let controller = AppFilterViewController(applications: applications ?? self.applications, selection: selection)
+        let controller = AppFilterViewController(applications: applications ?? self.applications, selection: selection, catalog: AppCatalog())
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         window.setContentSize(controller.preferredContentSize)
