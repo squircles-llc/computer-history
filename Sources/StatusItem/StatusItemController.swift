@@ -2,8 +2,8 @@ import AppKit
 
 /// The menu bar item: shows whether recording is running and offers the main commands.
 ///
-/// The menu is made again whenever something it shows changes, never as it opens, so
-/// that opening it waits on nothing.
+/// The menu follows what it shows as that changes, never as it opens, so that opening it
+/// waits on nothing, and an open menu changes in place.
 final class StatusItemController: NSObject {
     var onOpenTimeline: (() -> Void)?
     var onStarMoment: (() -> Void)?
@@ -13,15 +13,20 @@ final class StatusItemController: NSObject {
     private let statusItem: NSStatusItem?
     /// The menu as it is now; tests read it.
     let menu = NSMenu()
-    /// The first item: the app's name, its status line and the switch for recording. Made
-    /// once and updated in place.
+    /// The first item: the app's name, its status line and the switch for recording.
     private(set) lazy var header = StatusMenuHeaderView(title: "Computer History", target: self, action: #selector(toggleRecording))
-    private(set) lazy var headerItem: NSMenuItem = {
-        let item = NSMenuItem(title: "Computer History", action: #selector(toggleRecording), keyEquivalent: "")
+    /// The second: whether sound is recorded.
+    private(set) lazy var audioRow = CircleToggleRowView(
+        symbolName: "waveform", title: "Audio", subtitle: "Mac and Microphone", target: self, action: #selector(toggleAudioRecording)
+    )
+    // The two rows that turn things on and off are made once and change in place, so that the
+    // open menu they are clicked in stays as it is around them.
+    private lazy var toggleItems: [NSMenuItem] = ([(header, "Computer History"), (audioRow, "Audio")] as [(MenuToggleRowView, String)]).map { view, title in
+        let item = NSMenuItem(title: title, action: view.action, keyEquivalent: "")
         item.target = self
-        item.view = header
+        item.view = view
         return item
-    }()
+    }
 
     /// - Parameter statusBar: Where the item goes; tests give none, so that nothing shows.
     init(services: AppServices, statusBar: NSStatusBar? = .system) {
@@ -87,41 +92,48 @@ final class StatusItemController: NSObject {
     }
 
     private func updateMenu() {
-        // The header stays in the menu, so that its switch is not taken out of an open menu
-        // while it is clicked; the items under it are made again.
-        if menu.items.first !== headerItem {
+        let preferences = services.preferences
+        if !menu.items.starts(with: toggleItems, by: ===) {
             menu.removeAllItems()
-            menu.addItem(headerItem)
+            toggleItems.forEach(menu.addItem)
         }
-        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        // The header: the app, whether it is recording, and the switch for everything it records.
+        header.update(isOn: preferences.isRecordingEnabled, status: statusLine)
+        // Sound is recorded only while recording is on. While it is off, Audio is dimmed and
+        // keeps the user's choice, which applies again when recording is on.
+        toggleItems[1].isEnabled = preferences.isRecordingEnabled
+        audioRow.update(isOn: preferences.isAudioRecordingEnabled)
+
+        // The items under them are replaced only when they differ, so that an open menu does
+        // not lose its selection to an update that changes nothing in them.
+        let items = otherItems
+        let shown = menu.items.dropFirst(toggleItems.count)
+        let same = items.count == shown.count && zip(items, shown).allSatisfy { new, old in
+            new.isSeparatorItem == old.isSeparatorItem && new.title == old.title && new.subtitle == old.subtitle && new.isEnabled == old.isEnabled
+                && new.keyEquivalent == old.keyEquivalent && new.keyEquivalentModifierMask == old.keyEquivalentModifierMask
+        }
+        guard !same else { return }
+        while menu.items.count > toggleItems.count { menu.removeItem(at: toggleItems.count) }
+        items.forEach(menu.addItem)
+    }
+
+    /// The items under the header and Audio.
+    private var otherItems: [NSMenuItem] {
+        var items: [NSMenuItem] = []
         @discardableResult
         func add(_ title: String, _ action: Selector?, shortcut: Shortcut? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
             item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
             item.target = self
-            menu.addItem(item)
+            items.append(item)
             return item
         }
         let preferences = services.preferences
-        // The header: the app, whether it is recording, and the switch for everything it records.
-        header.update(isOn: preferences.isRecordingEnabled, status: statusLine)
-        // Sound is recorded only while recording is on. While it is off, Audio is dimmed and
-        // keeps the user's choice, which applies again when recording is on.
-        let audio = add("Audio", #selector(toggleAudioRecording))
-        audio.subtitle = "Mac and Microphone"
-        audio.image = CircleSymbol.image(symbolName: "waveform", isOn: preferences.isAudioRecordingEnabled)
-        // AppKit hides a menu item's image unless the item asks for it to be shown.
-        audio.preferredImageVisibility = .visible
-        audio.isEnabled = preferences.isRecordingEnabled
-        // The circle shows whether Audio is on; VoiceOver says it as a switch.
-        audio.setAccessibilityRole(.checkBox)
-        audio.setAccessibilitySubrole(.switch)
-        audio.setAccessibilityValue(NSNumber(value: preferences.isAudioRecordingEnabled))
         let sound = services.audio.status.current
         if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
             add("No Microphone", nil).isEnabled = false
         }
-        menu.addItem(.separator())
+        items.append(.separator())
         // What is not being recorded for want of a permission, each with the way to allow it.
         let missing = missingPermissions
         for permission in missing {
@@ -131,13 +143,15 @@ final class StatusItemController: NSObject {
             item.subtitle = permission.consequence
             item.representedObject = permission.rawValue
         }
-        if !missing.isEmpty { menu.addItem(.separator()) }
+        if !missing.isEmpty { items.append(.separator()) }
         add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
         add("Star Moment", #selector(starMoment), shortcut: preferences.starShortcut)
-        menu.addItem(.separator())
+        items.append(.separator())
         add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        items.append(.separator())
+        let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        items.append(quit)
+        return items
     }
 
     /// What the header's status line says: whether the app records, and while recording is on

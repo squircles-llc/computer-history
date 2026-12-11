@@ -1,0 +1,71 @@
+import AppKit
+
+/// A menu row with a symbol in a circle, a title and a subtitle, turned on and off by choosing
+/// it, as the system's menu bar menus show their networks and sound outputs. It is laid out as
+/// AppKit lays out a menu item with a subtitle and an image; while its item cannot be chosen,
+/// it is dimmed as such an item is.
+final class CircleToggleRowView: MenuToggleRowView {
+    /// The height AppKit gives a menu item with a subtitle.
+    static let height: CGFloat = 36
+    /// Where AppKit places a 26-point image in a menu item, and the item's title beside it.
+    static let imageX: CGFloat = 15
+    static let titleX: CGFloat = 46
+    /// The space AppKit leaves after the text.
+    static let trailingMargin: CGFloat = 14
+
+    private let symbolName: String
+    private let circle = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let title: String
+    private let subtitle: String
+    private(set) var isOn = false
+
+    init(symbolName: String, title: String, subtitle: String, target: AnyObject, action: Selector) {
+        self.symbolName = symbolName
+        self.title = title
+        self.subtitle = subtitle
+        super.init(height: Self.height, highlightsOnHover: true, target: target, action: action)
+        label.maximumNumberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
+        // The row speaks for itself, as one switch.
+        label.setAccessibilityElement(false)
+        circle.setAccessibilityElement(false)
+        circle.imageScaling = .scaleNone
+        for view in [circle, label] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            circle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.imageX),
+            circle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            circle.widthAnchor.constraint(equalToConstant: CircleSymbol.diameter),
+            circle.heightAnchor.constraint(equalToConstant: CircleSymbol.diameter),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.titleX),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.trailingMargin),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+        setAccessibilitySubrole(.switch)
+        setAccessibilityLabel(title)
+        setAccessibilityHelp(subtitle)
+    }
+
+    /// Shows whether the row is on, and whether its item can be chosen now.
+    func update(isOn: Bool) {
+        self.isOn = isOn
+        circle.image = CircleSymbol.image(symbolName: symbolName, isOn: isOn)
+        // Dimmed with the text, in the colours of text that cannot be chosen.
+        circle.alphaValue = isEnabled ? 1 : 0.5
+        let titleColor: NSColor = isEnabled ? .labelColor : .tertiaryLabelColor
+        let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: titleColor])
+        text.append(NSAttributedString(string: "\n" + subtitle, attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: isEnabled ? NSColor.secondaryLabelColor : .tertiaryLabelColor,
+        ]))
+        label.attributedStringValue = text
+        setAccessibilityValue(NSNumber(value: isOn))
+        setAccessibilityEnabled(isEnabled)
+        setContentWidth(Self.titleX + label.intrinsicContentSize.width + Self.trailingMargin)
+        needsDisplay = true
+    }
+}

@@ -17,6 +17,31 @@ import Testing
         return (services, preferences)
     }
 
+    /// A click on a row as the menu gives it: a press and a release at the row's centre.
+    private func click(_ view: NSView) {
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )!
+            type == .leftMouseDown ? view.mouseDown(with: event) : view.mouseUp(with: event)
+        }
+    }
+
+    /// Whether the menu holds the same items, the same objects, as `items`.
+    private func holds(_ menu: NSMenu, _ items: [NSMenuItem]) -> Bool {
+        menu.items.count == items.count && zip(menu.items, items).allSatisfy { $0 === $1 }
+    }
+
+    /// A key as the menu gives it to the selected row.
+    private func press(_ characters: String, on view: NSView) {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0
+        )!
+        view.keyDown(with: event)
+    }
+
     @Test func theMenuIsReadyBeforeItOpensAndFollowsPermissions() throws {
         var granted = Set(Permission.allCases)
         let (services, _) = try services { granted.contains($0) }
@@ -24,9 +49,16 @@ import Testing
         let titles = { controller.menu.items.map(\.title) }
         #expect(Array(titles().prefix(2)) == ["Computer History", "Audio"])
         #expect(controller.menu.items[0].view === controller.header)
+        #expect(controller.menu.items[1].view === controller.audioRow)
         #expect(controller.menu.items[2].isSeparatorItem)
         #expect(titles().contains("Search Computer History…"))
         #expect(titles().last == "Quit")
+
+        // An update that changes nothing leaves every item as it is, so that an open menu keeps
+        // its selection.
+        let before = controller.menu.items
+        services.permissions.check()
+        #expect(holds(controller.menu, before))
 
         // A missing permission comes under the header and Audio, with the way to allow it.
         granted.remove(.accessibility)
@@ -34,6 +66,7 @@ import Testing
         let allow = controller.menu.items[3]
         #expect(allow.title == "Allow \(try #require(Permission.accessibility.settingsName))…")
         #expect(allow.subtitle == Permission.accessibility.consequence)
+        #expect(controller.menu.items[0] === before[0] && controller.menu.items[1] === before[1])
         // Sound is not on, so its permissions are not asked for.
         granted.remove(.microphone)
         services.permissions.check()
@@ -58,31 +91,47 @@ import Testing
         }
     }
 
-    /// The header's switch is the recording setting, and its status line follows capture.
+    /// The header's switch is the recording setting, and its status line follows capture. The
+    /// switch, a click anywhere on the row, and Return or Space turn it, in place.
     @Test(.timeLimit(.minutes(1))) func theHeaderFollowsRecording() async throws {
         let (services, preferences) = try services { $0 != .screenRecording }
         let controller = StatusItemController(services: services, statusBar: nil)
         let header = controller.header
-        #expect(header.toggle.state == .on)
+        let items = controller.menu.items
+        #expect(header.toggleSwitch.state == .on)
 
         // Recording is on but not allowed: the line says why.
         services.capture.restart(after: .zero)
         while services.capture.state != .needsPermission { try await Task.sleep(for: .milliseconds(10)) }
         #expect(header.statusLine == StatusItemController.statusLine(isRecordingEnabled: true, state: .needsPermission))
-        #expect(header.toggle.state == .on)
+        #expect(header.toggleSwitch.state == .on)
 
         // The switch turns recording off, and the line says so at once.
-        header.toggle.performClick(nil)
+        header.toggleSwitch.performClick(nil)
         #expect(!preferences.isRecordingEnabled)
-        #expect(header.toggle.state == .off)
+        #expect(header.toggleSwitch.state == .off)
         #expect(header.statusLine == "Not Recording")
-        #expect(header.toggle.accessibilityRole() != nil)
-        #expect(header.toggle.accessibilityLabel() == "Computer History")
+        #expect(header.toggleSwitch.accessibilityRole() != nil)
+        #expect(header.toggleSwitch.accessibilityLabel() == "Computer History")
 
-        // The header item's own action, which the keyboard sends, turns it on again.
+        // A click on the row turns it on again, and Return and Space turn it, each once.
+        click(header)
+        #expect(preferences.isRecordingEnabled)
+        #expect(header.toggleSwitch.state == .on)
+        press("\r", on: header)
+        #expect(!preferences.isRecordingEnabled)
+        press(" ", on: header)
+        #expect(preferences.isRecordingEnabled)
+        // Other keys are the menu's.
+        press("a", on: header)
+        #expect(preferences.isRecordingEnabled)
+        // The item's own action, which accessibility can send, turns it too.
+        controller.menu.performActionForItem(at: 0)
+        #expect(!preferences.isRecordingEnabled)
         controller.menu.performActionForItem(at: 0)
         #expect(preferences.isRecordingEnabled)
-        #expect(header.toggle.state == .on)
+        // Nothing was taken out of the menu or put in: the rows changed in place.
+        #expect(holds(controller.menu, items))
         await services.capture.shutDown()
 
         header.frame.size.width = max(header.frame.width, 260)
@@ -93,42 +142,70 @@ import Testing
         }
     }
 
+    /// A menu's window never becomes key; while the header is in it, the window has the key
+    /// appearance, so that its switch draws in the accent colour.
+    @Test func theHeadersWindowDrawsItsControlsAsActive() throws {
+        let (services, _) = try services()
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 36), styleMask: .borderless, backing: .buffered, defer: true)
+        let hasKeyAppearance = { window.value(forKey: "hasKeyAppearance") as? Bool }
+        #expect(hasKeyAppearance() == false)
+        window.contentView?.addSubview(controller.header)
+        #expect(hasKeyAppearance() == true)
+        #expect(!window.isKeyWindow)
+        controller.header.removeFromSuperview()
+        #expect(hasKeyAppearance() == false)
+    }
+
     /// Sound is recorded only while recording is on: while it is off, Audio is dimmed and keeps
-    /// the user's choice. Choosing Audio turns it on and off, and its circle shows which.
+    /// the user's choice. A click on Audio, or Return or Space, turns it on and off in place, and
+    /// its circle shows which.
     @Test func audioWaitsForRecordingAndToggles() throws {
         let (services, preferences) = try services()
         let controller = StatusItemController(services: services, statusBar: nil)
-        let audioIndex = { try #require(controller.menu.items.firstIndex { $0.title == "Audio" }) }
-        let audio = { controller.menu.items[try audioIndex()] }
-        #expect(try audio().isEnabled)
-        #expect(try audio().subtitle == "Mac and Microphone")
-        #expect(try audio().image?.size == NSSize(width: CircleSymbol.diameter, height: CircleSymbol.diameter))
-        #expect(try audio().preferredImageVisibility == .visible)
-        #expect(try audio().state == .off)
-        #expect(try audio().accessibilityRole() == .checkBox)
-        #expect(try audio().accessibilitySubrole() == .switch)
-        #expect(try audio().accessibilityValue() as? NSNumber == false)
+        let row = controller.audioRow
+        let item = controller.menu.items[1]
+        let items = controller.menu.items
+        #expect(item.view === row)
+        #expect(item.isEnabled)
+        #expect(!row.isOn)
+        #expect(row.accessibilityRole() == .checkBox)
+        #expect(row.accessibilitySubrole() == .switch)
+        #expect(row.accessibilityLabel() == "Audio")
+        #expect(row.accessibilityHelp() == "Mac and Microphone")
+        #expect(row.accessibilityValue() as? NSNumber == false)
 
         // Recording off: Audio is dimmed and keeps its choice.
         preferences.isRecordingEnabled = false
-        #expect(try !audio().isEnabled)
+        #expect(!item.isEnabled)
+        #expect(!row.isEnabled)
         preferences.isAudioRecordingEnabled = true
-        #expect(try !audio().isEnabled)
-        #expect(try audio().accessibilityValue() as? NSNumber == true)
+        #expect(row.isOn)
+        #expect(row.accessibilityValue() as? NSNumber == true)
 
-        // A dimmed item cannot be chosen.
-        controller.menu.performActionForItem(at: try audioIndex())
+        // A dimmed row cannot be chosen, by any means.
+        click(row)
+        press("\r", on: row)
+        #expect(!row.accessibilityPerformPress())
+        controller.menu.performActionForItem(at: 1)
         #expect(preferences.isAudioRecordingEnabled)
 
-        // Recording on: choosing Audio turns it on and off. The test's Mac has no sound.
+        // Recording on: Audio turns on and off. The test's Mac has no sound.
         preferences.isAudioRecordingEnabled = false
         preferences.isRecordingEnabled = true
-        controller.menu.performActionForItem(at: try audioIndex())
+        #expect(item.isEnabled)
+        click(row)
         #expect(preferences.isAudioRecordingEnabled)
-        #expect(try audio().accessibilityValue() as? NSNumber == true)
-        controller.menu.performActionForItem(at: try audioIndex())
+        #expect(row.isOn)
+        #expect(row.accessibilityValue() as? NSNumber == true)
+        press(" ", on: row)
         #expect(!preferences.isAudioRecordingEnabled)
-        #expect(try audio().accessibilityValue() as? NSNumber == false)
-        #expect(try audio().isEnabled)
+        press("\r", on: row)
+        #expect(preferences.isAudioRecordingEnabled)
+        #expect(row.accessibilityPerformPress())
+        #expect(!preferences.isAudioRecordingEnabled)
+        #expect(row.accessibilityValue() as? NSNumber == false)
+        // The header and Audio stayed in place; the rows under them follow what sound needs.
+        #expect(controller.menu.items[0] === items[0] && controller.menu.items[1] === items[1])
     }
 }

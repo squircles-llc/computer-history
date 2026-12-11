@@ -1,12 +1,12 @@
 import AppKit
 
-/// A symbol in a filled circle, the image of a menu item that is turned on and off by choosing
+/// A symbol in a filled circle, the image of a menu row that is turned on and off by choosing
 /// it, as the system's menu bar menus show their networks and sound outputs: while on, the
-/// circle has the accent colour and the symbol is white; while off, the circle is a light grey
-/// and the symbol has the label colour.
+/// circle has the accent colour and the symbol is white; while off, the circle has the
+/// system's fill for small shapes and the symbol has the label colour.
 enum CircleSymbol {
-    /// 26 points: AppKit holds an image this size in an item with a subtitle without making
-    /// the item taller.
+    /// 26 points: the image AppKit holds in an item with a subtitle without making the item
+    /// taller.
     static let diameter: CGFloat = 26
     /// The symbol at the menu's text size.
     static let symbolPointSize: CGFloat = 13
@@ -15,7 +15,7 @@ enum CircleSymbol {
     static func image(symbolName: String, isOn: Bool) -> NSImage {
         let size = NSSize(width: diameter, height: diameter)
         let image = NSImage(size: size, flipped: false) { bounds in
-            (isOn ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor).setFill()
+            (isOn ? NSColor.controlAccentColor : NSColor.systemFill).setFill()
             NSBezierPath(ovalIn: bounds).fill()
             let configuration = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
                 .applying(.init(paletteColors: [isOn ? .white : .labelColor]))
