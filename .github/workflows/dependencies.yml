@@ -1,8 +1,8 @@
 # Tells when something the app depends on, and no package manager updates, has moved upstream:
-# the source files copied from other projects and the models the app runs (Dependencies.json).
+# the source files copied from other projects and the models the app runs (bom.json).
 # Once a week Scripts/dependencies.sh asks the upstreams. When one has moved past what the
-# inventory has seen, the workflow opens one pull request, or brings the open one up to date,
-# from the branch dependency-watch: it changes only what the inventory has seen, and its
+# bill of materials has seen, the workflow opens one pull request, or brings the open one up to
+# date, from the branch dependency-watch: it changes only what the file has seen, and its
 # description lists what moved, with links. Merging it says that the changes were read; it
 # brings nothing over. When nothing has moved, the pull request is closed and the branch
 # deleted. Issues are off in this repository, so the report is a pull request, as Dependabot's
@@ -37,17 +37,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
-            Dependencies.json
+            bom.json
             Scripts/dependencies.sh
+            Scripts/validate-bom.sh
             .github/dependabot.yml
           sparse-checkout-cone-mode: false
       - name: Ask the upstreams
-        run: sh Scripts/dependencies.sh Dependencies.json .github/dependabot.yml "$RUNNER_TEMP/report.md"
+        run: sh Scripts/dependencies.sh bom.json .github/dependabot.yml "$RUNNER_TEMP/report.md"
+      - name: Validate the bill of materials
+        run: sh Scripts/validate-bom.sh bom.json "$RUNNER_TEMP/cyclonedx"
       - name: Open, update or close the pull request
         run: |
           set -eu
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
-          if git diff --quiet -- Dependencies.json; then
+          if git diff --quiet -- bom.json; then
             echo "Nothing has moved."
             if [ -n "$open" ]; then
               gh pr close "$open" --repo "$GITHUB_REPOSITORY" --comment "Nothing is behind any more."
@@ -58,14 +61,14 @@ jobs:
             exit 0
           fi
           {
-            echo "What moved upstream since Dependencies.json last saw it. This pull request changes only what the inventory has seen; merging it brings nothing over. To bring a change over, see Documentation/Dependencies.md."
+            echo "What moved upstream since bom.json last saw it. This pull request changes only what the bill of materials has seen; merging it brings nothing over. To bring a change over, see Documentation/Dependencies.md."
             echo
             cat "$RUNNER_TEMP/report.md"
           } > "$RUNNER_TEMP/body.md"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git commit --quiet --message "Record what the upstreams have moved to" -- Dependencies.json
+          git commit --quiet --message "Record what the upstreams have moved to" -- bom.json
           git push --force origin "$BRANCH"
           if [ -n "$open" ]; then
             gh pr edit "$open" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"

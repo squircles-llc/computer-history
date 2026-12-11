@@ -75,7 +75,7 @@
             "$(SRCROOT)/Scripts/Acknowledgments/about.toml",
             "$(SRCROOT)/Scripts/Acknowledgments/Acknowledgments.jq",
             "$(SRCROOT)/Scripts/Acknowledgments/copied-sources.sh",
-            "$(SRCROOT)/Dependencies.json",
+            "$(SRCROOT)/bom.json",
             "$(SRCROOT)/Packages/FluidAudioCohere/LICENSE",
             "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
             "$(SRCROOT)/Packages/WordIndex/Cargo.lock"

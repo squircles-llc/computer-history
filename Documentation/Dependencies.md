@@ -1,43 +1,56 @@
 # Dependencies
 
-What the app depends on that other people make, and how a change upstream is noticed. `Dependencies.json`, at the top of the repository, is the one list. Nothing here updates by itself: every means below ends in a pull request that a person reads.
+What the app depends on that other people make, and how a change upstream is noticed. `bom.json`, at the top of the repository, is the one list. Nothing here updates by itself: every means below ends in a pull request that a person reads.
 
-## The inventory
+## The bill of materials
 
-`Dependencies.json` has three lists.
+`bom.json` is a [CycloneDX](https://cyclonedx.org) bill of materials in JSON, specification version 1.7. It has the name that CycloneDX gives such a file, so that tools find it without being told, and it is at the top because it describes the whole repository; the paths in it are from the top. It is written by hand and by the watch below, not made by a build, so it describes the sources (`metadata.lifecycles` says `pre-build`). It has no `serialNumber`, `version` or `metadata.timestamp`, which the specification leaves optional: they are for a document that a tool makes anew each time, and here git says which state of the file is which. The app is `metadata.component`. The rest are `components`, of three kinds.
 
-- `packages`: what the build takes by version through a manifest. Each entry names the ecosystem and the folder of the manifest, as `.github/dependabot.yml` does. Dependabot watches them, weekly, and opens a pull request for a new version. They are the Rust packages of the word index (`Packages/WordIndex/Cargo.toml`), the Rust toolchain (`Packages/WordIndex/rust-toolchain.toml`) and the actions the workflows use, which are named by commit. The app has no Swift package.
-- `copied`: source files copied into the repository from another project. Each entry names the folder here, the project's repository on GitHub, the commit copied, the paths copied from, and the licence files that were read (the build makes the app's notices from them: "Acknowledgments" in `Lessons.md`). The one entry is the Cohere Transcribe pipeline from FluidAudio, in `Packages/FluidAudioCohere/`.
-- `models`: the models the app runs. They are not in the repository and the app does not download them; they are converted to Core ML from the publisher's files. Each entry names the folder under `Models/` in the library that holds the converted files, the publisher's repository (on Hugging Face or GitHub) and the revision the installed files were made from. The models are: `family` names a search among the publisher's models, with the models already known, so that a new model of the same line is noticed.
+- A manifest of packages: what the build takes by version through a file that Dependabot reads. The component is the thing whose versions the file fixes, with the file as an external reference of the type `build-meta` and the two properties `squircles:dependabot:ecosystem` and `squircles:dependabot:directory`, as `.github/dependabot.yml` names them. Dependabot watches them, weekly, and opens a pull request for a new version. They are the word index (`Packages/WordIndex/Cargo.toml` and `Cargo.lock`), the Rust toolchain (`Packages/WordIndex/rust-toolchain.toml`) and the workflows, whose actions are named by commit. The packages and actions themselves are not listed one by one: the lock file and the workflow files say which they are, Dependabot changes those files, and a second list here would be wrong after each of its pull requests. `compositions` says that this part is incomplete. What the build does not put in the app has the scope `excluded`. The app has no Swift package.
+- Source files copied into the repository from another project. The component names the folder here (`evidence.occurrences`), the licence (`licenses`) and each licence file that was read with its SHA-256 (an external reference of the type `license`; the build makes the app's notices from them: "Acknowledgments" in `Lessons.md`). Its `pedigree` has the project copied from as its ancestor, with the commit copied as the version and in the package URL, and a note that the files were changed. The one such component is the Cohere Transcribe pipeline from FluidAudio, in `Packages/FluidAudioCohere/`.
+- A model the app runs, of the type `machine-learning-model`. The models are not in the repository and the app does not download them (`isExternal`, and the scope `optional`: the app runs without them); they are converted to Core ML from the publisher's files. The component is the converted model: what it does (`modelCard`) and the folder under `Models/` in the library that holds its files (the property `squircles:model:folder`). Its `pedigree` has the publisher's model as its ancestor: the publisher, the repository (on Hugging Face or GitHub, as a package URL) and the revision the installed files were made from. The models are:
 
 | Model | Upstream |
 | --- | --- |
 | The text model, EmbeddingGemma 2 | `google/embeddinggemma-2` |
 | The picture model, SigLIP 2 base, patch 16, 256 | `google/siglip2-base-patch16-256` |
 | The finder of pictures, PP-DocLayoutV4 | `PaddlePaddle/PP-DocLayoutV4_safetensors` |
-| The transcription model with its word time heads, Cohere Transcribe 2 Nano | `FluidInference/cohere-transcribe-2.0-nano-coreml`, a conversion of `CohereLabs/cohere-transcribe-2.0-nano` |
+| The transcription model with its word time heads, Cohere Transcribe 2 Nano | `FluidInference/cohere-transcribe-2.0-nano-coreml`, a conversion of `CohereLabs/cohere-transcribe-2.0-nano` (the ancestor's own ancestor) |
 | The echo canceller, DTLN-aec 512 | `breizhn/DTLN-aec` on GitHub |
 
-Not in the inventory, because they are not fixed to a version: Xcode and the macOS SDK (the README gives the oldest that build the app), and the build's tools from Homebrew (`cargo-about`, `jq`).
+What the watch keeps is in the same file, as properties of the ancestor it watches. CycloneDX has no field for them, so they have names of this project's own, under `squircles:watch:`.
+
+| Property | What it holds |
+| --- | --- |
+| `path` | A path of the upstream repository. Only commits to these paths count. One property for each path. |
+| `seen` | The newest commit or revision that the watch has seen. |
+| `family` | A search among the publisher's models on Hugging Face, so that a new model of the same line is noticed. |
+| `known` | A model that the search is known to find. One property for each model. |
+
+Not in the bill of materials, because they are not fixed to a version: Xcode and the macOS SDK (the README gives the oldest that build the app), and the build's tools from Homebrew (`cargo-about`, `jq`).
+
+## Validation
+
+`Scripts/validate-bom.sh` validates the file against the JSON schema of its specification version with [cyclonedx-cli](https://github.com/CycloneDX/cyclonedx-cli), the CycloneDX project's own tool. The script downloads the release it names and uses it only when its checksum is the one it names; nothing watches that release, and a person changes it there. `.github/workflows/bom.yml` runs the script for every push and pull request that changes the file, and the watch runs it on what it wrote. To run it on a Mac: `sh Scripts/validate-bom.sh bom.json /path/to/keep/the/tool`.
 
 ## The watch
 
 `.github/workflows/dependencies.yml` runs `Scripts/dependencies.sh` once a week and when started by hand. The script asks public interfaces only (GitHub's and Hugging Face's) and needs no secret.
 
-- For copied sources it lists the commits to the copied paths after the commit copied.
-- For a model it reads the newest revision of the upstream repository, and the publisher's models that match the family's search.
-- It stops with an error when `Dependencies.json` lists a package entry that `.github/dependabot.yml` does not have.
+- For every ancestor with a commit or revision, it reads the newest of the upstream repository; with `path` properties, the commits to those paths after the commit taken.
+- For an ancestor with a `family`, it reads the publisher's models that match the search.
+- It stops with an error when the file names a manifest that `.github/dependabot.yml` does not have, or when an ancestor's version is not the one in its package URL.
 
-Where an upstream has moved past what the inventory has seen, the script writes what it saw into the inventory: `seen` (the newest commit or revision) or a new name in the family's `known`. The workflow then opens one pull request from the branch `dependency-watch`, or brings the open one up to date. The pull request changes only those fields, and its description lists what moved, with links. Merging it says that the changes were read, so they are not reported again; it brings nothing over. When nothing has moved, the workflow closes the pull request and deletes the branch. The report is a pull request because issues are off in this repository, and it changes the inventory, not a report file, so that `main` holds no report that goes stale.
+Where an upstream has moved past what the file has seen, the script writes what it saw into the file: `seen` or a new `known`. The workflow then opens one pull request from the branch `dependency-watch`, or brings the open one up to date. The pull request changes only those properties, and its description lists what moved, with links. Merging it says that the changes were read, so they are not reported again; it brings nothing over. When nothing has moved, the workflow closes the pull request and deletes the branch. The report is a pull request because issues are off in this repository, and it changes the bill of materials, not a report file, so that `main` holds no report that goes stale.
 
 The workflow needs the repository setting "Allow GitHub Actions to create and approve pull requests" (Settings, Actions, General).
 
 ## Bringing a change over
 
 - A package: read and merge Dependabot's pull request.
-- Copied sources: compare the upstream's files at the commit copied with its files at the new commit, apply the difference to the folder here, and write the new commit into `commit` in `Dependencies.json` (remove `seen`) and into the line at the top of each copied file. The folder's `README.md` says what this repository changed in the files.
-- A model: convert the new files, install them, and write the revision they were made from into `revision` (remove `seen`).
+- Copied sources: compare the upstream's files at the commit copied with its files at the new commit, apply the difference to the folder here, and write the new commit into the ancestor's `version` and `purl` in `bom.json` (remove `seen`) and into the line at the top of each copied file. The folder's `README.md` says what this repository changed in the files.
+- A model: convert the new files, install them, and write the revision they were made from into the ancestor's `version` and `purl` (remove `seen`).
 
 ## Adding a dependency
 
-A change that adds a dependency adds its line to `Dependencies.json` in the same change: a package entry (and its entry in `.github/dependabot.yml`), a copied source with its folder, commit, paths and licence files, or a model with its upstream and revision. A change that removes one removes its line.
+A change that adds a dependency adds its component to `bom.json` in the same change, in the shape of its kind above: a manifest (and its entry in `.github/dependabot.yml`), a copied source with its folder, commit, watched paths and licence files, or a model with its upstream and revision. A change that removes one removes its component. Keep the file as `jq --indent 2 .` writes it, which is how the watch writes it, so that its pull request shows only what it changed.

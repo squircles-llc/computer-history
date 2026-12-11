@@ -2,7 +2,7 @@
 
 The files in this folder and in `Sources` under it are not under the licence of the rest of this repository. They come from [FluidAudio](https://github.com/FluidInference/FluidAudio) and are under the Apache License 2.0, whose text is in `LICENSE` here. FluidAudio has no `NOTICE` file.
 
-- The FluidAudio commit the files were copied from is in `Dependencies.json`, at the top of the repository, under "copied". A workflow reads it to tell when FluidAudio has changed its Cohere files since.
+- The FluidAudio commit the files were copied from is in `bom.json`, at the top of the repository: the version of the ancestor of the component `FluidAudioCohere`. A workflow reads it to tell when FluidAudio has changed its Cohere files since.
 - In `Sources`, `CohereAsrConfig.swift`, `CoherePipeline.swift` and `CohereWordAligner.swift` are FluidAudio's `Sources/FluidAudio/ASR/Cohere/`. `Float16Conversion.swift` is its `Sources/FluidAudio/Shared/Float16Conversion.swift`.
 - `CohereSupport.swift` holds the parts of FluidAudio's `ModelNames.swift` and `ASR/Parakeet/AsrTypes.swift` that those files use, and a logger in place of FluidAudio's `AppLogger`.
 

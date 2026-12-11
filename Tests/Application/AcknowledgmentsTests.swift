@@ -22,7 +22,8 @@ struct AcknowledgmentsTests {
     // MARK: The listing of the copied sources
 
     /// Copied sources as the listing finds them: their folder in the repository, with the
-    /// licence, and the inventory's entry with the commit copied and the list of what was read.
+    /// licence, and their component in the bill of materials with the commit copied and the list
+    /// of what was read.
     private struct Fixture {
         let folder = TemporaryFolder.current.appending(path: "Acknowledgments-\(UUID().uuidString)")
         var license = "Permission is hereby granted, free of charge, to any person.\n"
@@ -41,14 +42,14 @@ struct AcknowledgmentsTests {
                 try text.write(to: url, atomically: true, encoding: .utf8)
             }
             let sha = checksum ?? Self.sha256(of: license)
-            let sources = #"{"licenseNames":{"MIT":"MIT License","GPL-3.0":"GNU General Public License v3.0"},"copied":[{"name":"Example","folder":"\#(listedFolder)","commit":"abcdef0123456789","licenses":[{"path":"LICENSE","license":"\#(licenseID)","sha256":"\#(sha)"}],"notices":[]}]}"#
-            try sources.write(to: folder.appending(path: "Dependencies.json"), atomically: true, encoding: .utf8)
+            let bom = #"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"ExampleCopy","licenses":[{"license":{"id":"\#(licenseID)","url":"\#(listedFolder)/LICENSE"}}],"externalReferences":[{"type":"license","url":"\#(listedFolder)/LICENSE","hashes":[{"alg":"SHA-256","content":"\#(sha)"}]}],"evidence":{"occurrences":[{"location":"\#(listedFolder)"}]},"pedigree":{"ancestors":[{"type":"library","name":"Example","version":"abcdef0123456789"}]}}]}"#
+            try bom.write(to: folder.appending(path: "bom.json"), atomically: true, encoding: .utf8)
             try #"accepted = ["MIT", "Apache-2.0"]"#.write(to: folder.appending(path: "about.toml"), atomically: true, encoding: .utf8)
 
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [
-                AcknowledgmentsTests.script.path, folder.path, folder.appending(path: "Dependencies.json").path,
+                AcknowledgmentsTests.script.path, folder.path, folder.appending(path: "bom.json").path,
                 folder.appending(path: "about.toml").path,
             ]
             process.environment = ["PATH": "/usr/bin:/bin:/opt/homebrew/bin"]

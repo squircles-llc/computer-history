@@ -46,7 +46,7 @@ done < "$TARGET_TEMP_DIR/Notices.tsv"
 
 # The source files copied into the app's sources from other projects.
 copied="$TARGET_TEMP_DIR/CopiedSources.json"
-"$SRCROOT/Scripts/Acknowledgments/copied-sources.sh" "$SRCROOT" "$SRCROOT/Dependencies.json" \
+"$SRCROOT/Scripts/Acknowledgments/copied-sources.sh" "$SRCROOT" "$SRCROOT/bom.json" \
     "$SRCROOT/Scripts/Acknowledgments/about.toml" > "$copied"
 jq --slurpfile copied "$copied" '.licenses += $copied[0].licenses' "$listing" > "$listing.all"
 notices=$(printf '%s' "$notices" | jq --slurpfile copied "$copied" '. + $copied[0].notices')

@@ -1,0 +1,735 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "component": {
+      "bom-ref": "app",
+      "type": "application",
+      "name": "Computer History",
+      "licenses": [
+        {
+          "license": {
+            "name": "PolyForm Strict License 1.0.0",
+            "url": "LICENSE"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "word-index",
+      "type": "library",
+      "name": "wordindex",
+      "description": "The word index, a Rust library of this repository. The Rust packages it is built from are fixed in its lock file and are not listed here.",
+      "externalReferences": [
+        {
+          "type": "build-meta",
+          "url": "Packages/WordIndex/Cargo.toml"
+        },
+        {
+          "type": "build-meta",
+          "url": "Packages/WordIndex/Cargo.lock"
+        }
+      ],
+      "properties": [
+        {
+          "name": "squircles:dependabot:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "squircles:dependabot:directory",
+          "value": "/Packages/WordIndex"
+        }
+      ]
+    },
+    {
+      "bom-ref": "rust-toolchain",
+      "type": "application",
+      "name": "Rust toolchain",
+      "description": "Compiles the word index. Its version is fixed in the toolchain file.",
+      "scope": "excluded",
+      "externalReferences": [
+        {
+          "type": "build-meta",
+          "url": "Packages/WordIndex/rust-toolchain.toml"
+        }
+      ],
+      "properties": [
+        {
+          "name": "squircles:dependabot:ecosystem",
+          "value": "rust-toolchain"
+        },
+        {
+          "name": "squircles:dependabot:directory",
+          "value": "/Packages/WordIndex"
+        }
+      ]
+    },
+    {
+      "bom-ref": "workflows",
+      "type": "application",
+      "name": "Workflows",
+      "description": "The GitHub Actions workflows of this repository. The actions they use are named by commit in the workflow files and are not listed here.",
+      "scope": "excluded",
+      "externalReferences": [
+        {
+          "type": "build-meta",
+          "url": ".github/workflows"
+        }
+      ],
+      "properties": [
+        {
+          "name": "squircles:dependabot:ecosystem",
+          "value": "github-actions"
+        },
+        {
+          "name": "squircles:dependabot:directory",
+          "value": "/"
+        }
+      ]
+    },
+    {
+      "bom-ref": "fluid-audio-cohere",
+      "type": "library",
+      "name": "FluidAudioCohere",
+      "description": "The Cohere Transcribe pipeline: source files copied from FluidAudio.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0",
+            "url": "Packages/FluidAudioCohere/LICENSE"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "Packages/FluidAudioCohere/LICENSE",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+            }
+          ]
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "Packages/FluidAudioCohere"
+          }
+        ]
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "library",
+            "name": "FluidAudio",
+            "version": "21da845be254c736aa7f02e68e0b5e129f8deb6f",
+            "purl": "pkg:github/fluidinference/fluidaudio@21da845be254c736aa7f02e68e0b5e129f8deb6f",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://github.com/FluidInference/FluidAudio"
+              }
+            ],
+            "properties": [
+              {
+                "name": "squircles:watch:path",
+                "value": "Sources/FluidAudio/ASR/Cohere"
+              }
+            ]
+          }
+        ],
+        "notes": "The files were changed after they were copied. Each file says at its top what was changed in it, and Packages/FluidAudioCohere/README.md lists the changes."
+      }
+    },
+    {
+      "bom-ref": "text-model",
+      "type": "machine-learning-model",
+      "name": "Text model",
+      "description": "Makes the vectors of text that search compares.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "text embedding",
+          "inputs": [
+            {
+              "format": "text"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "vector"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "google",
+            "name": "embeddinggemma-2",
+            "version": "f9972ac22e696a105c482202646979e33e4b5a1e",
+            "purl": "pkg:huggingface/google/embeddinggemma-2@f9972ac22e696a105c482202646979e33e4b5a1e",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://huggingface.co/google/embeddinggemma-2"
+              }
+            ],
+            "properties": [
+              {
+                "name": "squircles:watch:family",
+                "value": "embeddinggemma"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/embeddinggemma-2"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/embeddinggemma-300m"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/embeddinggemma-300m-qat-q4_0-unquantized"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/embeddinggemma-300m-qat-q8_0-unquantized"
+              }
+            ]
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "squircles:model:folder",
+          "value": "embeddinggemma-2-text"
+        }
+      ]
+    },
+    {
+      "bom-ref": "picture-model",
+      "type": "machine-learning-model",
+      "name": "Picture model",
+      "description": "Makes the vectors of pictures, and of the words that search compares with them.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "image and text embedding",
+          "inputs": [
+            {
+              "format": "image"
+            },
+            {
+              "format": "text"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "vector"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "google",
+            "name": "siglip2-base-patch16-256",
+            "version": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "purl": "pkg:huggingface/google/siglip2-base-patch16-256@3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://huggingface.co/google/siglip2-base-patch16-256"
+              }
+            ],
+            "properties": [
+              {
+                "name": "squircles:watch:family",
+                "value": "siglip"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-base-patch16-224"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-base-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-base-patch16-256-multilingual"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-base-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-base-patch16-512"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-large-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-large-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-so400m-patch14-224"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-so400m-patch14-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip-so400m-patch16-256-i18n"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-224"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-224-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-256-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-384-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-512"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-512-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-naflex"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch16-naflex-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch32-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-base-patch32-256-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-giant-opt-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-giant-opt-patch16-256-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-giant-opt-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-giant-opt-patch16-384-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-256-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-384-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-512"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-large-patch16-512-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch14-224"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch14-224-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch14-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch14-384-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-256"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-256-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-384"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-384-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-512"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-512-jax"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-naflex"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "google/siglip2-so400m-patch16-naflex-jax"
+              }
+            ]
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "squircles:model:folder",
+          "value": "siglip2-base-patch16-256"
+        }
+      ]
+    },
+    {
+      "bom-ref": "picture-finder",
+      "type": "machine-learning-model",
+      "name": "Picture finder",
+      "description": "Finds the pictures in a frame of the screen.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "document layout detection",
+          "inputs": [
+            {
+              "format": "image"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "bounding boxes"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "PaddlePaddle",
+            "name": "PP-DocLayoutV4_safetensors",
+            "version": "129c3f7aa406953441d56d443ac6883733d69f24",
+            "purl": "pkg:huggingface/PaddlePaddle/PP-DocLayoutV4_safetensors@129c3f7aa406953441d56d443ac6883733d69f24",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_safetensors"
+              }
+            ],
+            "properties": [
+              {
+                "name": "squircles:watch:family",
+                "value": "PP-DocLayout"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout-L"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout-M"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout-S"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV2"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV2_onnx"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV2_safetensors"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV3"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV3_onnx"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV3_safetensors"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV4"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV4_onnx"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayoutV4_safetensors"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout_plus-L"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout_plus-L_onnx"
+              },
+              {
+                "name": "squircles:watch:known",
+                "value": "PaddlePaddle/PP-DocLayout_plus-L_safetensors"
+              }
+            ]
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "squircles:model:folder",
+          "value": "siglip2-base-patch16-256"
+        }
+      ]
+    },
+    {
+      "bom-ref": "transcription-model",
+      "type": "machine-learning-model",
+      "name": "Transcription model",
+      "description": "Writes recorded speech as text and places each word in time.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "speech recognition",
+          "inputs": [
+            {
+              "format": "audio"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "text"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "FluidInference",
+            "name": "cohere-transcribe-2.0-nano-coreml",
+            "version": "98f452ae43451bd13c66d9a9ef697f439c5e8a61",
+            "purl": "pkg:huggingface/FluidInference/cohere-transcribe-2.0-nano-coreml@98f452ae43451bd13c66d9a9ef697f439c5e8a61",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml"
+              }
+            ],
+            "pedigree": {
+              "ancestors": [
+                {
+                  "type": "machine-learning-model",
+                  "publisher": "CohereLabs",
+                  "name": "cohere-transcribe-2.0-nano",
+                  "purl": "pkg:huggingface/CohereLabs/cohere-transcribe-2.0-nano",
+                  "externalReferences": [
+                    {
+                      "type": "vcs",
+                      "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+                    }
+                  ],
+                  "properties": [
+                    {
+                      "name": "squircles:watch:family",
+                      "value": "cohere-transcribe"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-03-2026"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-2.0"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-2.0-nano"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-2.0-nano-vllm"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-2.0-vllm"
+                    },
+                    {
+                      "name": "squircles:watch:known",
+                      "value": "CohereLabs/cohere-transcribe-arabic-07-2026"
+                    }
+                  ]
+                }
+              ],
+              "notes": "A conversion to Core ML."
+            }
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "squircles:model:folder",
+          "value": "cohere-transcribe-2-nano"
+        }
+      ]
+    },
+    {
+      "bom-ref": "echo-canceller",
+      "type": "machine-learning-model",
+      "name": "Echo canceller",
+      "description": "Takes the sound the Mac plays out of what the microphone hears.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "acoustic echo cancellation",
+          "inputs": [
+            {
+              "format": "audio"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "audio"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "breizhn",
+            "name": "DTLN-aec",
+            "version": "9d24e128b4f409db18227b8babb343016625921f",
+            "purl": "pkg:github/breizhn/dtln-aec@9d24e128b4f409db18227b8babb343016625921f",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://github.com/breizhn/DTLN-aec"
+              }
+            ]
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "squircles:model:folder",
+          "value": "cohere-transcribe-2-nano"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "app",
+      "dependsOn": [
+        "word-index",
+        "rust-toolchain",
+        "workflows",
+        "fluid-audio-cohere",
+        "text-model",
+        "picture-model",
+        "picture-finder",
+        "transcription-model",
+        "echo-canceller"
+      ]
+    }
+  ],
+  "compositions": [
+    {
+      "aggregate": "incomplete",
+      "dependencies": [
+        "word-index",
+        "workflows"
+      ]
+    }
+  ]
+}

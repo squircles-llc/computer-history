@@ -1,0 +1,33 @@
+# Validates the bill of materials (bom.json) against the JSON schema of its CycloneDX
+# specification version, whenever a change touches it or what validates it.
+name: Bill of materials
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - bom.json
+      - Scripts/validate-bom.sh
+      - .github/workflows/bom.yml
+  pull_request:
+    paths:
+      - bom.json
+      - Scripts/validate-bom.sh
+      - .github/workflows/bom.yml
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            bom.json
+            Scripts/validate-bom.sh
+          sparse-checkout-cone-mode: false
+      - name: Validate the bill of materials
+        run: sh Scripts/validate-bom.sh bom.json "$RUNNER_TEMP/cyclonedx"

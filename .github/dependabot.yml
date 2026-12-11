@@ -1,7 +1,7 @@
 # Opens a pull request when something the build takes by version has a new one: a Rust package
 # of the word index, the Rust toolchain, an action of the workflows. Pull requests are
-# reviewed by hand; nothing merges on its own. Dependencies.json lists these entries with
-# everything else the app depends on.
+# reviewed by hand; nothing merges on its own. bom.json names these manifests with everything
+# else the app depends on.
 version: 2
 updates:
   - package-ecosystem: "cargo"
