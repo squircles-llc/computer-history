@@ -42,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let library = try Library(location: .standard)
             await ChunkRecovery.sealInterruptedChunks(in: library)
             await SoundRecorder.endInterruptedSounds(in: library)
-            let system = SystemSources.real
+            var system = SystemSources.real
+            #if DEBUG
+            if let stage { system.permissions = stage.permissionSystem }
+            #endif
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             await AppCatalog.shared.restore(from: library, sources: system.applications)
         } catch {
@@ -66,7 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage?.actions = Stage.Actions(
             openTimeline: { [weak self] in self?.timelineWindowController.show() },
             openSettings: { [weak self] in self?.openSettings() },
-            statusMenu: { [statusItemController] in statusItemController!.menu }
+            statusMenu: { [statusItemController] in statusItemController!.menu },
+            checkPermissions: { [services] in services!.permissions.check() }
         )
         #endif
 

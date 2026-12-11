@@ -18,12 +18,16 @@ import OSLog
 final class Stage {
     /// The launch argument that names the socket, and so asks for the stage.
     static let argument = "stage"
+    /// The launch argument that names the appearance the app is shown in: `Light` or `Dark`.
+    static let appearanceArgument = "stageAppearance"
 
     /// What the stage opens, given by the app once it has launched.
     struct Actions {
         var openTimeline: () -> Void
         var openSettings: () -> Void
         var statusMenu: () -> NSMenu
+        /// Has the permission monitor ask about every permission again.
+        var checkPermissions: () -> Void
     }
 
     var actions: Actions?
@@ -32,6 +36,8 @@ final class Stage {
     private let logger = Logger(subsystem: "Stage", category: "Stage")
     /// The tracking areas the last `hover` was inside, each with its window.
     private var hovered: [(area: NSTrackingArea, window: NSWindow)] = []
+    /// The permissions that the `permission` command gave a state, in place of the system's.
+    private var permissionStates: [Permission: PermissionState] = [:]
     /// Whether a menu is open: it runs the main run loop itself, in the mode for tracking
     /// events, and reads its events from the queue.
     private var isMenuOpen: Bool { RunLoop.main.currentMode == .eventTracking }
@@ -48,6 +54,11 @@ final class Stage {
         self.display = display
         pictures = StagePictures(displayID: display.id)
         installKeyAppearanceAnswers()
+        // AppKit takes the appearance from the user's settings, not from a launch argument
+        // that names it (`-AppleInterfaceStyle Dark` left the windows light on macOS 27.3).
+        if let name = UserDefaults.standard.string(forKey: Self.appearanceArgument) {
+            NSApp.appearance = NSAppearance(named: name == "Dark" ? .darkAqua : .aqua)
+        }
         do {
             let listener = try UnixSocket.listen(at: socketPath)
             let thread = Thread { [self] in Self.serve(listener) { line in self.answer(line) } }
@@ -161,6 +172,36 @@ final class Stage {
         windows.first { $0.frame.contains(point) && !$0.ignoresMouseEvents }
     }
 
+    // MARK: - Permissions
+
+    /// How the app reads its permissions on the stage: as the system says, except those
+    /// the `permission` command gave a state, so that what the interface shows in each
+    /// state can be looked at without changing what the user allowed. The system's
+    /// requests and System Settings open on the user's screen; the stage shows neither, and
+    /// each is logged instead.
+    var permissionSystem: PermissionSystem {
+        var system = PermissionSystem.real
+        system.state = { [self] in permissionStates[$0] ?? $0.state }
+        system.ask = { [logger] permission in
+            logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
+        }
+        system.openSettings = { [logger] permission in
+            logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
+        }
+        return system
+    }
+
+    private func setPermission(_ arguments: String) -> String {
+        let words = arguments.split(separator: " ").map(String.init)
+        guard words.count == 2, let permission = Permission(rawValue: words[0]), let state = PermissionState(rawValue: words[1]) else {
+            let names = Permission.allCases.map(\.rawValue).joined(separator: ", ")
+            return "permission <\(names)> <allowed, limited, refused or notDecided>"
+        }
+        permissionStates[permission] = state
+        actions?.checkPermissions()
+        return "ok"
+    }
+
     // MARK: - Commands
 
     private static let help = """
@@ -177,6 +218,7 @@ final class Stage {
     scroll <dx> <dy>      scroll the front window by points
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
+    permission <name> <state>  read a permission as allowed, limited, refused or notDecided
     quit                  quit the app
     """
 
@@ -243,6 +285,8 @@ final class Stage {
             let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard parts.count == 2, let seconds = Double(parts[0]), seconds > 0 else { return "film needs seconds and a path" }
             pictures.film(to: URL(filePath: parts[1]), seconds: seconds)
+        case "permission":
+            return setPermission(rest)
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.
             pictures.whenFilmsEnd {

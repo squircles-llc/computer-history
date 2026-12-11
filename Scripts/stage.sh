@@ -57,7 +57,7 @@ finish() {
 trap finish EXIT
 
 arguments=(-stage "$socket" -isRecordingEnabled NO -isAudioRecordingEnabled NO -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
-[[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-AppleInterfaceStyle "$STAGE_APPEARANCE")
+[[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
 open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --args $arguments
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
 [[ -S $socket ]] || { print -u2 "The app did not open the stage's socket."; exit 1 }

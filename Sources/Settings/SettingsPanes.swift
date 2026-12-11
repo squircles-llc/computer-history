@@ -17,6 +17,21 @@ private func makeLabel(_ string: String) -> NSTextField {
     return label
 }
 
+/// A checkbox with what is said under it, lined up with its title, as System Settings lines
+/// up a checkbox's description.
+private func makeCheckboxStack(_ checkbox: NSButton, under views: [NSView]) -> NSStackView {
+    let stack = NSStackView(views: [checkbox] + views)
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    let bounds = NSRect(origin: .zero, size: checkbox.fittingSize)
+    let indent = (checkbox.cell?.titleRect(forBounds: bounds).minX ?? 0) - checkbox.alignmentRectInsets.left
+    for view in views {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: indent).isActive = true
+    }
+    return stack
+}
+
 private func makeNote(_ string: String) -> NSTextField {
     let note = NSTextField(wrappingLabelWithString: string)
     note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -49,14 +64,21 @@ class SettingsPaneViewController: NSViewController {
     /// The widest that a pane's content may be.
     static let widestContent = width - 2 * sideMargin
 
+    /// The content, inside the margins.
+    private var content: NSView?
+    private static let verticalMargin: CGFloat = 24
+
     override func loadView() {
         let content = makeContent()
+        self.content = content
         content.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(content)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
-            content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -24),
+            content.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.verticalMargin),
+            // Not equal: while the window shrinks to content that got shorter, the space
+            // left is under the content, not between its rows.
+            content.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -Self.verticalMargin),
             content.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             content.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Self.sideMargin),
             container.widthAnchor.constraint(equalToConstant: Self.width),
@@ -66,18 +88,80 @@ class SettingsPaneViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        preferredContentSize = view.fittingSize
+        fitWindowToContent()
+    }
+
+    /// Fits the window to the content after a part of it was shown or hidden while the
+    /// pane is shown, keeping the window's top edge where it is.
+    func fitWindowToContent() {
+        // The pane's own fitting size keeps the height the window gave it; its content's
+        // does not.
+        guard isViewLoaded, let content else { return }
+        let size = NSSize(width: view.frame.width, height: content.fittingSize.height + 2 * Self.verticalMargin)
+        preferredContentSize = size
+        guard let window = view.window else { return }
+        let change = size.height - view.frame.height
+        guard change != 0 else { return }
+        var frame = window.frame
+        frame.size.height += change
+        frame.origin.y -= change
+        window.setFrame(frame, display: true, animate: window.isVisible)
     }
 }
 
+/// Settings, General.
+///
+/// The reminder for a long pause is a notification, so it depends on the Notifications
+/// permission, as System Settings' Date & Time makes "Set time zone automatically" depend
+/// on Location Services: while notifications are turned off the checkbox is dimmed, keeps
+/// its value, and a note under it says why, with a button to where they are turned on.
+/// While the user has not decided, the checkbox is enabled: the system's request comes at
+/// the first pause. While notifications are allowed without being shown on the desktop,
+/// reminders still reach Notification Center, so the checkbox is enabled and the note says
+/// what the user does not see.
 final class GeneralSettingsViewController: SettingsPaneViewController {
+    private let reminder = NSButton(checkboxWithTitle: "Remind me after recording has been paused for an hour", target: nil, action: nil)
+    private let reminderNote = makeNote("")
+    private let reminderButton = NSButton(title: "", target: nil, action: nil)
+    private var observer: (any NSObjectProtocol)?
+
+    /// What the note under the reminder says, or `nil` while it is hidden, for tests.
+    var reminderAdvice: String? { reminderNote.isHidden ? nil : reminderNote.stringValue }
+    /// The reminder's checkbox, for tests.
+    var reminderCheckbox: NSButton { reminder }
+    /// The button under the note, for tests.
+    var reminderSettingsButton: NSButton { reminderButton }
+
+    /// What the note under the reminder says in a state of the Notifications permission;
+    /// `nil` where it says nothing.
+    static func reminderAdvice(in state: PermissionState) -> String? {
+        switch state {
+        case .refused: "Notifications are turned off for Computer History."
+        case .limited: Permission.notifications.advice(in: .limited)
+        case .allowed, .notDecided: nil
+        }
+    }
+
+    /// The button that opens the app's page in Notifications.
+    static var reminderButtonTitle: String {
+        let place = Permission.notifications.settingsPlace
+        return place == SystemSettingsNames.systemSettings ? "Open \(place)…" : "Open \(place) Settings…"
+    }
+
     override func makeContent() -> NSView {
         let login = NSButton(checkboxWithTitle: "Open Computer History at login", target: self, action: #selector(loginDidChange(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         let dock = NSButton(checkboxWithTitle: "Show in Dock", target: self, action: #selector(dockDidChange(_:)))
         dock.state = services.preferences.showsInDock ? .on : .off
-        let reminder = NSButton(checkboxWithTitle: "Remind me after recording has been paused for an hour", target: self, action: #selector(reminderDidChange(_:)))
+        reminder.target = self
+        reminder.action = #selector(reminderDidChange(_:))
         reminder.state = services.preferences.remindsWhenPaused ? .on : .off
+        reminderButton.target = self
+        reminderButton.action = #selector(openNotificationSettings)
+        reminderButton.controlSize = .small
+        let reminderStack = makeCheckboxStack(reminder, under: [reminderNote, reminderButton])
+        reminderStack.spacing = 4
+        reminderStack.setCustomSpacing(6, after: reminderNote)
         let agents = NSButton(checkboxWithTitle: AgentServer.allowTitle, target: self, action: #selector(agentsDidChange(_:)))
         agents.state = services.preferences.allowsAgents ? .on : .off
         let command = NSTextField(labelWithString: AgentServer.command())
@@ -89,18 +173,43 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         copy.controlSize = .small
         let commandRow = NSStackView(views: [command, copy])
         commandRow.spacing = 8
-        let agentsStack = NSStackView(views: [
-            agents,
+        let agentsStack = makeCheckboxStack(agents, under: [
             makeNote("Agents on this Mac can search and read what Computer History recorded, except apps you excluded. They can’t change anything."),
             makeNote("To connect an agent, add this command to it as an MCP server:"),
             commandRow,
         ])
-        agentsStack.orientation = .vertical
-        agentsStack.alignment = .leading
         commandRow.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
+        updateReminder()
+        observer = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: services.permissions, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateReminder() }
+        }
         return makeForm([
-            [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminder], [makeLabel("Agents:"), agentsStack],
+            [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminderStack], [makeLabel("Agents:"), agentsStack],
         ])
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        services.permissions.check()
+        updateReminder()
+    }
+
+    /// Shows the note and dims the checkbox as the Notifications permission says now. The
+    /// window takes the new height of the pane, so that nothing under the note is cut off.
+    private func updateReminder() {
+        let state = services.permissions.state(of: .notifications)
+        reminder.isEnabled = state != .refused
+        let advice = Self.reminderAdvice(in: state)
+        reminderNote.stringValue = advice ?? ""
+        reminderButton.title = Self.reminderButtonTitle
+        guard reminderNote.isHidden != (advice == nil) else { return }
+        reminderNote.isHidden = advice == nil
+        reminderButton.isHidden = advice == nil
+        fitWindowToContent()
+    }
+
+    @objc private func openNotificationSettings() {
+        services.permissions.allow(.notifications)
     }
 
     @objc private func agentsDidChange(_ sender: NSButton) {

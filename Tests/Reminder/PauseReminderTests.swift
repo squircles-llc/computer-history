@@ -106,23 +106,3 @@ import Testing
         #expect(log.asked == [.notifications, .notifications] && log.entries == ["set 3600 keeping"])
     }
 }
-
-/// The setting in Settings, General. Images go to the preview folder when one is given
-/// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-@MainActor @Suite(.temporaryFolder) struct GeneralSettingsPreviewTests {
-    @Test(.timeLimit(.minutes(1))) func preview() async throws {
-        guard PreviewImage.directory != nil else { return }
-        let directory = TemporaryFolder.current.appending(path: "GeneralSettingsPreviewTests-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: directory))
-        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsPreviewTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
-        let pane = GeneralSettingsViewController(services: services, title: "General", symbolName: "gearshape")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.setContentSize(pane.view.fittingSize)
-        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            try PreviewImage.write(pane.view, appearance: appearance, name: "settings-general-\(name)")
-        }
-    }
-}
