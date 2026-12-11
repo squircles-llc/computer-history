@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The visible part of the timeline: one rounded bar of tinted glass per app session,
 /// the app icons and the tick scale, on which starred moments stand out in yellow.
@@ -14,11 +15,11 @@ import AppKit
 /// be weeks at many points per second, far more than a view can hold as a drawing.
 ///
 /// What is shown is laid out once for a stretch of the timeline a little longer than the
-/// view (`content`): the scale as a picture, the bars as glass views kept in a pool, the
-/// icons as image views. A change of the scroll position then only moves that stretch, by
-/// any part of a point, as one translation of the content's layers. AppKit is not told of
-/// it, because it lays out every glass view again when one of their ancestors moves in the
-/// window. Nothing is drawn or laid out again until the view comes to the stretch's end,
+/// view (`content`): the scale as a picture, the bars as one glass shape for each app
+/// (`TimelineBarGlass`), the icons as image views. A change of the scroll position then
+/// only moves that stretch, by any part of a point, as one translation of the content's
+/// layers. AppKit is not told of it, because a view that moves in its window lays out
+/// again all the glass it holds. Nothing is drawn or laid out again until the view comes to the stretch's end,
 /// or the scale, the zoom or the recordings change. A glide's whole way is laid out before it
 /// starts, so that it is one translation from its first frame to its last. Only what depends
 /// on the moment shown follows the scroll position: the tall tick and the ticks settling
@@ -147,28 +148,23 @@ final class TimelineTrackView: NSView {
     /// Until when ticks settle: `TimelineTickWake.duration` after the mark last went from
     /// one tick to another.
     private var settlingEnd: TimeInterval = 0
-    private let barContainer = NSGlassEffectContainerView()
-    private let barHolder = NSView()
+    private let barGlass = TimelineBarGlass()
+    private lazy var barView = NSHostingView(rootView: TimelineBarGlassView(glass: barGlass))
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
-    /// The glass bars in use, by the offset of the session each shows.
-    private var barViews: [TimeInterval: NSGlassEffectView] = [:]
-    /// Glass bars no longer in the content, kept for the next session that comes into it.
-    private var spareBarViews: [NSGlassEffectView] = []
     /// The icons in use, by the offset of the session each stands for.
     private var iconViews: [TimeInterval: NSImageView] = [:]
     private var spareIconViews: [NSImageView] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        // Neighboring bars stay separate shapes instead of flowing into one another.
-        barContainer.spacing = 0
-        barContainer.contentView = barHolder
+        barGlass.cornerRadius = Self.barHeight / 2
+        barView.sizingOptions = []
         scaleView.drawContent = { [weak self] in self?.drawScale() }
         raisedView.drawContent = { [weak self] in self?.drawRaisedTicks() }
         // The ticks pass behind the glass bars, and the icons stand on them.
-        for subview in [scaleView, raisedView, barContainer, iconHolder] { content.addSubview(subview) }
+        for subview in [scaleView, raisedView, barView, iconHolder] { content.addSubview(subview) }
         content.wantsLayer = true
         addSubview(content)
     }
@@ -294,7 +290,7 @@ final class TimelineTrackView: NSView {
         let width = (way.upperBound - way.lowerBound + bounds.width + 2 * contentMargin).rounded(.up)
         content.frame = NSRect(x: -contentMargin, y: 0, width: width, height: bounds.height)
         content.layer?.sublayerTransform = CATransform3DMakeTranslation(contentMargin - visibleMinX, 0, 0)
-        for subview in [scaleView, barContainer, iconHolder] { subview.frame = content.bounds }
+        for subview in [scaleView, barView, iconHolder] { subview.frame = content.bounds }
         scaleView.needsDisplay = true
         layoutBars()
         placeIcons()
@@ -363,16 +359,24 @@ final class TimelineTrackView: NSView {
     }
 
     /// Gives every session in the content a glass bar in its app's color and, where the
-    /// bar is long enough, an icon. A session keeps its views for as long as it is in the
-    /// content.
+    /// bar is long enough, an icon. A session keeps its icon view for as long as it is in
+    /// the content.
     private func layoutBars() {
         bars = barsInContent()
-        let offsets = Set(bars.map(\.span.offset))
-        for (offset, view) in barViews where !offsets.contains(offset) {
-            view.isHidden = true
-            spareBarViews.append(view)
-            barViews[offset] = nil
+        var shapes: [TimelineBarGlass.Shape] = []
+        var shapeIndex: [String: Int] = [:]
+        let height = content.frame.height
+        for bar in bars {
+            let rect = rect(of: bar, from: 0, to: content.frame.width)
+            let flipped = CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+            if let index = shapeIndex[bar.span.bundleID] {
+                shapes[index].bars.append(flipped)
+            } else {
+                shapeIndex[bar.span.bundleID] = shapes.count
+                shapes.append(TimelineBarGlass.Shape(id: bar.span.bundleID, color: AppCatalog.shared.color(for: bar.span.bundleID), bars: [flipped]))
+            }
         }
+        if barGlass.shapes != shapes { barGlass.shapes = shapes }
         let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.offset))
         for (offset, view) in iconViews where !withIcons.contains(offset) {
             view.isHidden = true
@@ -380,28 +384,12 @@ final class TimelineTrackView: NSView {
             iconViews[offset] = nil
         }
         for bar in bars {
-            let view = barViews[bar.span.offset] ?? spareBarViews.popLast() ?? makeBarView()
-            if barViews[bar.span.offset] == nil {
-                barViews[bar.span.offset] = view
-                view.tintColor = AppCatalog.shared.color(for: bar.span.bundleID)
-                view.isHidden = false
-            }
-            view.frame = rect(of: bar, from: 0, to: content.frame.width)
             guard bar.hasIcon, iconViews[bar.span.offset] == nil else { continue }
             let icon = spareIconViews.popLast() ?? makeIconView()
             iconViews[bar.span.offset] = icon
             icon.image = AppCatalog.shared.icon(for: bar.span.bundleID)
             icon.isHidden = false
         }
-    }
-
-    private func makeBarView() -> NSGlassEffectView {
-        let view = NSGlassEffectView()
-        // Clear glass carries a tint at full strength, where regular glass grays it.
-        view.style = .clear
-        view.cornerRadius = Self.barHeight / 2
-        barHolder.addSubview(view)
-        return view
     }
 
     private func makeIconView() -> NSImageView {

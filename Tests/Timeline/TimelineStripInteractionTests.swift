@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import App
 
@@ -113,10 +114,11 @@ import Testing
         defer { window.close() }
         let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
         track.layoutContentIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
         window.contentView?.displayIfNeeded()
         let content = try #require(track.subviews.first)
-        let bar = try #require(content.descendant(ofType: NSGlassEffectView.self))
-        let contentFrame = content.frame, barFrame = bar.frame
+        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let contentFrame = content.frame, barFrame = barView.frame, bars = barView.rootView.glass.shapes
         let shift = { content.layer?.sublayerTransform.m41 }
         let before = track.scrollX
         for step in 1...120 {
@@ -124,13 +126,43 @@ import Testing
             #expect(shift() == before - track.scrollX)
         }
         #expect(track.scrollX - before == pointsPerSecond)
-        #expect(content.frame == contentFrame && bar.frame == barFrame)
+        #expect(content.frame == contentFrame && barView.frame == barFrame && barView.rootView.glass.shapes == bars)
         // The scroll view asks the strip to display at each scroll; the track's own move does not.
         window.contentView?.displayIfNeeded()
         #expect(shift() == -pointsPerSecond)
         track.scroll(to: track.scrollX + 0.25, .continuous)
         #expect(shift() == -pointsPerSecond - 0.25)
-        #expect(!track.needsDisplay && !content.needsDisplay && !bar.needsDisplay)
+        #expect(!track.needsDisplay && !content.needsDisplay && !barView.needsDisplay && !barView.needsLayout)
+    }
+
+    /// The bars of one app are one glass shape, whatever the number of its sessions: the
+    /// glass costs by the number of apps, not of sessions.
+    @Test func theBarsOfOneAppAreOneGlassShape() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail"]
+        let windows: [FrontWindowRecord] = (0..<30).map { (index: Int) -> FrontWindowRecord in
+            let begin = start.addingTimeInterval(TimeInterval(index * 120))
+            return frontWindow(
+                id: Int64(index + 1), bundleID: apps[index % 3], appName: "App", windowTitle: nil, url: nil, displayID: 1,
+                startDate: begin, endDate: begin.addingTimeInterval(120)
+            )
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
+        window.contentView?.addSubview(strip)
+        strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(3600))
+        strip.pointsPerSecond = 0.2
+        strip.playheadOffset = 1800
+        let track = try #require(strip.descendant(ofType: TimelineTrackView.self))
+        track.layoutContentIfNeeded()
+        let content = try #require(track.subviews.first)
+        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let shapes = barView.rootView.glass.shapes
+        #expect(Set(shapes.map(\.id)) == Set(apps))
+        #expect(shapes.map(\.bars.count).reduce(0, +) == 30)
+        #expect(content.descendant(ofType: NSGlassEffectView.self) == nil)
     }
 
     /// When the view comes to the end of what is laid out, the track lays it out again
@@ -150,8 +182,9 @@ import Testing
         window.contentView?.displayIfNeeded()
         #expect(content.layer?.sublayerTransform.m41 == 0)
         // The bar of the one session still covers the view.
-        let bar = try #require(content.descendant(ofType: NSGlassEffectView.self))
-        let minX = content.frame.minX + bar.frame.minX, maxX = content.frame.minX + bar.frame.maxX
+        let barView = try #require(content.descendant(ofType: NSHostingView<TimelineBarGlassView>.self))
+        let bar = try #require(barView.rootView.glass.shapes.first?.bars.first)
+        let minX = content.frame.minX + bar.minX, maxX = content.frame.minX + bar.maxX
         #expect(minX <= 0 && maxX >= track.bounds.width)
     }
 

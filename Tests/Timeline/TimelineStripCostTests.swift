@@ -1,0 +1,119 @@
+import AppKit
+import Testing
+@testable import App
+
+/// What the timeline's strip costs the main thread when it is laid out again: at a jump
+/// across a pause and at each step of a zoom, zoomed out so that a screen holds most of a
+/// day of short sessions. Prints the median of each; it measures and does not judge, so it
+/// runs only when `STRIP_MEASUREMENT_RUNS` says how many times. Run it in a Release build.
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_RUNS"] != nil))
+struct TimelineStripCostTests {
+    nonisolated static var runs: Int { Int(ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_RUNS"] ?? "") ?? 0 }
+
+    /// 18 hours of sessions of 20 s to 5 min among six apps, a pause of 3 h 17 min, and 18
+    /// hours more, in a strip as wide as a 5K display's points.
+    private func makeStrip() -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Notes", "com.apple.Terminal", "com.apple.dt.Xcode"]
+        var random = SystemRandomNumberGenerator.Seeded(seed: 7)
+        var windows: [FrontWindowRecord] = []
+        let pause = 64_800.0...(64_800 + 11_822)
+        for range in [0.0...pause.lowerBound, pause.upperBound...(pause.upperBound + 64_800)] {
+            var time = range.lowerBound
+            while time < range.upperBound {
+                let end = min(time + Double(random.next() % 280 + 20), range.upperBound)
+                windows.append(frontWindow(
+                    id: Int64(windows.count + 1), bundleID: apps[Int(random.next() % 6)], appName: "App", windowTitle: nil, url: nil,
+                    displayID: 1, startDate: start.addingTimeInterval(time), endDate: start.addingTimeInterval(end)
+                ))
+                time = end
+            }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2560, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2560, height: 44))
+        window.contentView?.addSubview(strip)
+        strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(pause.upperBound + 64_800))
+        strip.pointsPerSecond = 0.047
+        strip.playheadOffset = pause.lowerBound
+        return (strip, window, pause)
+    }
+
+    /// The parts of what a change costs, in milliseconds: the change itself, the track's
+    /// layout of what it shows (which a display on screen asks for), AppKit's layout pass,
+    /// the display and the commit.
+    private struct Cost {
+        var change = 0.0, track = 0.0, layoutPass = 0.0, display = 0.0
+        var total: Double { change + track + layoutPass + display }
+    }
+
+    private static func milliseconds(_ body: () -> Void) -> Double {
+        let start = ContinuousClock.now
+        body()
+        let elapsed = ContinuousClock.now - start
+        return Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000
+    }
+
+    /// Makes a change, and lays out and draws what changed as the display after it does.
+    private func measure(_ window: NSWindow, _ track: TimelineTrackView, _ change: () -> Void) -> Cost {
+        var cost = Cost()
+        cost.change = Self.milliseconds(change)
+        cost.track = Self.milliseconds { track.layoutContentIfNeeded() }
+        cost.layoutPass = Self.milliseconds { window.contentView?.layoutSubtreeIfNeeded() }
+        cost.display = Self.milliseconds {
+            window.contentView?.displayIfNeeded()
+            CATransaction.flush()
+        }
+        return cost
+    }
+
+    private func report(_ name: String, _ costs: [Cost]) {
+        func median(_ values: [Double]) -> String { String(format: "%.2f", values.sorted()[values.count / 2]) }
+        print("STRIP \(name), \(costs.count) times, median ms: total \(median(costs.map(\.total))) (change \(median(costs.map(\.change))), track \(median(costs.map(\.track))), layout pass \(median(costs.map(\.layoutPass))), display \(median(costs.map(\.display)))), max total \(String(format: "%.2f", costs.map(\.total).max() ?? 0))")
+    }
+
+    @Test func aJumpAcrossAPause() {
+        let (strip, window, pause) = makeStrip()
+        defer { window.close() }
+        let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
+        _ = measure(window, track) {}
+        var costs: [Cost] = []
+        for run in 0..<(Self.runs * 2) {
+            costs.append(measure(window, track) { strip.skip(to: run.isMultiple(of: 2) ? pause.upperBound : pause.lowerBound) })
+        }
+        report("jump across the pause", costs)
+    }
+
+    @Test func aZoom() {
+        let (strip, window, _) = makeStrip()
+        defer { window.close() }
+        let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
+        _ = measure(window, track) {}
+        var costs: [Cost] = []
+        let seconds = Double(ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_SECONDS"] ?? "") ?? 0
+        let until = Date().addingTimeInterval(seconds)
+        for run in 0... {
+            guard run < Self.runs || Date() < until else { break }
+            // Out and back in by the slider's steps, a tenth of a doubling each.
+            for step in Array(repeating: -0.1, count: 10) + Array(repeating: 0.1, count: 10) {
+                costs.append(measure(window, track) { strip.pointsPerSecond *= CGFloat(pow(2, step)) })
+            }
+        }
+        report("zoom step", costs)
+    }
+}
+
+private extension SystemRandomNumberGenerator {
+    /// A generator that gives the same numbers every run (SplitMix64).
+    struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+}
