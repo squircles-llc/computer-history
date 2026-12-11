@@ -15,6 +15,8 @@ nonisolated struct TextReading: Sendable, Equatable {
         case window
         /// Speech heard in a recorded sound, as the transcription model wrote it.
         case transcription
+        /// What an app said it played: its title, artist and album.
+        case nowPlaying
     }
 
     /// Where a passage stood, or what it is of a window.
@@ -31,6 +33,8 @@ nonisolated struct TextReading: Sendable, Equatable {
         case document = 4
         /// What was said.
         case speech = 5
+        /// What played: its title, artist and album, one to a line.
+        case playing = 6
     }
 
     struct Passage: Sendable, Equatable {

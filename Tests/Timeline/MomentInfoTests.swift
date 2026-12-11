@@ -288,6 +288,36 @@ import Testing
         #expect(named.reported.map(\.value) == ["Work Focus on", "Maps in front", "Playing “A Song” by A Band", "Message from Alex Example in Messages"])
     }
 
+    /// What the app read playing on this Mac is a state of the Mac, in the words used for
+    /// what macOS reported, and a stretch in which it could not be read is said by name.
+    @Test(.timeLimit(.minutes(1))) func whatPlayedOnThisMacIsAStateOfTheMac() async throws {
+        let library = try makeLibrary()
+        let playing = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari", title: "A Song", artist: "A Band")
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(60), endDate: date(300), resolution: 0,
+            identifier: nil, value: json(playing), source: NowPlayingSource.Method.helper.rawValue
+        ))
+        try await library.insert(span(
+            SpanRecord.unavailableKind, from: 0, to: nil, identifier: NowPlayingSource.identifier, value: #"{"reason":"notAnswering"}"#
+        ))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.stateLines.map(\.text) == ["Playing “A Song” by A Band"])
+        #expect(details.stateLines.map(\.symbolName) == ["music.note"])
+        #expect(details.reported.isEmpty)
+        #expect(!details.details.contains { $0.label.hasPrefix("nowPlaying") })
+        #expect(details.missing.map(\.source) == ["Now Playing"])
+        #expect(details.missing.map(\.reason) == ["Can’t be read on this version of macOS"])
+
+        // Without a title, the app it played for is named.
+        let untitled = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari")
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(400), endDate: date(500), resolution: 0,
+            identifier: nil, value: json(untitled), source: NowPlayingSource.Method.script.rawValue
+        ))
+        let named = MomentDescription(try await library.moment(at: date(450)), appName: { $0 == "com.apple.Safari" ? "Safari" : $0 })
+        #expect(named.stateLines.map(\.text) == ["Playing in Safari"])
+    }
+
     /// A library with the moment at 100 s after a run of shortcuts: ⌘W nine times with ⌘⇥
     /// twice between, then two clicks on things with no name, recorded before clicks named
     /// their app; after the moment one more ⌘W and a click in Safari.

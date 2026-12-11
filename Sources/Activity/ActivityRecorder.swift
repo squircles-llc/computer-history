@@ -152,6 +152,7 @@ actor ActivityRecorder {
                 self.deviceID = deviceID
                 try await library.resumeActivity(at: now, deviceID: deviceID, isPaused: isPaused, source: Self.sourceName)
                 isRunning = true
+                if !isPaused { beginListening() }
                 try await refresh(announcedKinds: [], at: now)
                 pollingTask = Task(priority: .utility) { [weak self, pollingInterval] in
                     while !Task.isCancelled {
@@ -169,6 +170,9 @@ actor ActivityRecorder {
                 ))
             case .configure(let isPaused, let excludedBundleIDs):
                 let changed = isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs
+                if isRunning, isPaused != self.isPaused {
+                    if isPaused { endListening() } else { beginListening() }
+                }
                 self.isPaused = isPaused
                 self.excludedBundleIDs = excludedBundleIDs
                 for source in sources { source.setExcludedBundleIDs(excludedBundleIDs) }
@@ -179,6 +183,7 @@ actor ActivityRecorder {
                 pollingTask?.cancel()
                 pollingTask = nil
                 isRunning = false
+                endListening()
                 let now = Date()
                 for (_, id) in spanIDs {
                     try await library.endSpan(id: id, at: now, resolution: 0)
@@ -190,6 +195,17 @@ actor ActivityRecorder {
         } catch {
             logger.error("Activity log: \(error.localizedDescription)")
         }
+    }
+
+    /// Has the sources that hear of changes as they happen announce them.
+    private func beginListening() {
+        for source in sources {
+            source.startListening { [weak self] kinds in self?.refresh(announcing: kinds) }
+        }
+    }
+
+    private func endListening() {
+        for source in sources { source.stopListening() }
     }
 
     private func refresh(announcedKinds: Set<String>, at date: Date) async throws {
@@ -235,8 +251,8 @@ actor ActivityRecorder {
                 spanIDs[reading] = try await library.insert(SpanRecord(
                     kind: reading.kind, deviceID: deviceID, startDate: min(reading.began ?? date, date), endDate: nil,
                     resolution: knowsStart ? 0 : resolution(of: reading.kind, announcedKinds),
-                    identifier: reading.identifier, value: reading.value, source: Self.sourceName
-                ), text: reading.text)
+                    identifier: reading.identifier, value: reading.value, source: reading.method ?? Self.sourceName
+                ), text: reading.text, artwork: reading.artwork)
             }
         }
     }

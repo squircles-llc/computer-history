@@ -11,6 +11,7 @@
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/FluidAudioCohere/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/VectorScan/Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Packages/NowPlayingHelper/Sources", "target-membership": [ "NowPlayingHelper" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
     { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
@@ -22,7 +23,8 @@
         { "path": "App.xcconfig" },
         { "path": "App.entitlements" },
         { "path": "Tests.xcconfig" },
-        { "path": "UITests.xcconfig" }
+        { "path": "UITests.xcconfig" },
+        { "path": "NowPlayingHelper.xcconfig" }
       ]
     },
     {
@@ -31,7 +33,11 @@
       "children": [
         { "path": "<PRODUCTS>/Computer History.app", "id": "A00000000000000000000001", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/Tests.xctest", "id": "A00000000000000000000003", "type": "wrapper.cfbundle", "index": false },
-        { "path": "<PRODUCTS>/UITests.xctest", "id": "A00000000000000000000005", "type": "wrapper.cfbundle", "index": false }
+        { "path": "<PRODUCTS>/UITests.xctest", "id": "A00000000000000000000005", "type": "wrapper.cfbundle", "index": false },
+        {
+          "path": "<PRODUCTS>/libNowPlayingHelper.dylib", "id": "A00000000000000000000007", "type": "compiled.mach-o.dylib", "index": false,
+          "target-membership": [ { "build-phase": "App/copy/Embed Now Playing Helper", "code-sign-on-copy": true } ]
+        }
       ]
     }
   ],
@@ -45,6 +51,7 @@
         { "name": "Debug", "file": "Configuration/App.xcconfig" },
         { "name": "Release", "file": "Configuration/App.xcconfig" }
       ],
+      "dependencies": [ "NowPlayingHelper" ],
       "build-phases": [
         {
           "kind": "script",
@@ -65,6 +72,7 @@
         "compile-sources",
         "frameworks",
         "resources",
+        { "kind": "copy", "name": "Embed Now Playing Helper", "bundle-base-path": "frameworks-directory" },
         {
           "kind": "script",
           "name": "Write Acknowledgments",
@@ -120,6 +128,20 @@
         "compile-sources",
         "frameworks",
         "resources"
+      ]
+    },
+    {
+      "name": "NowPlayingHelper",
+      "id": "A00000000000000000000008",
+      "product": "id:A00000000000000000000007",
+      "product-type": "library.dynamic",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/NowPlayingHelper.xcconfig" },
+        { "name": "Release", "file": "Configuration/NowPlayingHelper.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks"
       ]
     }
   ],

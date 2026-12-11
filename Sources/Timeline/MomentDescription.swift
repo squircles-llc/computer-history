@@ -254,7 +254,7 @@ struct MomentDescription: Equatable {
                  SystemStateSource.displayKind, SpanRecord.speechKind:
                 continue
             default:
-                if let line = Self.stateLine(for: span, since: since(span)) {
+                if let line = Self.stateLine(for: span, since: since(span), appName: appName) {
                     stateLines.append(line)
                 } else if let detail = Self.detail(for: span, since: since(span)) {
                     details.append(detail)
@@ -579,7 +579,10 @@ struct MomentDescription: Equatable {
     // MARK: States
 
     /// A state worth seeing at a glance: one that changes what the moment was.
-    private static func stateLine(for span: SpanRecord, since: String) -> StateLine? {
+    private static func stateLine(for span: SpanRecord, since: String, appName: (String) -> String) -> StateLine? {
+        if span.kind == SpanRecord.nowPlayingKind {
+            return decode(NowPlayingValue.self, span.value).map { StateLine(symbolName: "music.note", text: $0.summary(appName: appName)) }
+        }
         let value = object(span.value) ?? [:]
         let name = value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
@@ -669,6 +672,7 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: "Microphone"
         case Permission.systemAudio.identifier: "System Audio"
         case ActivityRecorder.logIdentifier: "Recording"
+        case NowPlayingSource.identifier: "Now Playing"
         case let identifier?: reportedSourceName(identifier) ?? identifier
         case nil: "Unknown"
         }
@@ -682,6 +686,7 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: "mic"
         case Permission.systemAudio.identifier: "speaker.wave.2"
         case ActivityRecorder.logIdentifier: "pause.circle"
+        case NowPlayingSource.identifier: "music.note"
         case let identifier? where reportedSourceName(identifier) != nil: "laptopcomputer.and.iphone"
         default: "questionmark.circle"
         }
@@ -696,7 +701,7 @@ struct MomentDescription: Equatable {
         case "excludedApp": "An excluded app was using a microphone"
         case "noInputDevice": "No microphone"
         case "captureFailed": "Could not be captured"
-        case "formatChanged": "Can’t be read on this version of macOS"
+        case "formatChanged", NowPlayingSource.notAnsweringReason: "Can’t be read on this version of macOS"
         case let reason?: reason
         case nil: "Reason unknown"
         }

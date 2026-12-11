@@ -221,6 +221,32 @@ struct LibrarySchemaTests {
         #expect(try database.query("SELECT date FROM marker") { $0.date(0) } == [date])
         #expect(try database.query("SELECT name FROM sqlite_schema WHERE name = 'star'") { $0.text(0) }.isEmpty)
     }
+
+    /// What played before its title, artist and album were text of their own becomes found by
+    /// them; a play with none of them is left as it was.
+    @Test(.timeLimit(.minutes(1))) func playsStoredBeforeAreFoundByWhatPlayed() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let titled = StateReading.encoded(NowPlayingValue(bundleID: "com.apple.Music", title: "Harbour Lights", artist: "The Moorings"))
+        let untitled = StateReading.encoded(NowPlayingValue(bundleID: "com.apple.TV"))
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 36, device: .current)
+            for (id, value) in [(1, titled), (2, untitled)] {
+                try database.run(
+                    "INSERT INTO span (id, kind, deviceID, startDate, resolution, value, source, uuid) VALUES (?, 'nowPlaying', (SELECT MIN(id) FROM device), 0, 0, ?, 'Biome.Media.NowPlaying', ?)",
+                    Int64(id), value, UUID().uuidString
+                )
+            }
+            try Library.migrate(database, at: location, from: 36, to: 37, device: .current)
+        }
+        let library = try Library(location: location)
+        let values = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 10), kinds: [SpanRecord.nowPlayingKind])
+            .map { try JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)) }
+        let reading = try #require(values.first?.reading)
+        #expect(try await library.reading(id: reading)?.passages.map(\.text) == ["Harbour Lights\nThe Moorings"])
+        #expect(values.last?.reading == nil)
+    }
 }
 
 /// The CRC-32 of `data` after `value`, as zlib computes it.

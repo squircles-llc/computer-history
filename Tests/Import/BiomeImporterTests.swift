@@ -130,6 +130,67 @@ import Testing
         #expect(try await setup.library.devices().first { $0.id == onMac.deviceID }?.identifier == mac.identifier)
     }
 
+    /// Stores what the app read playing on this Mac, as the log stores it.
+    private func recordedPlay(_ library: Library, from start: Date, to end: Date?, storeIdentifier: String = "1440857781") async throws {
+        let deviceID = try await library.deviceID(identifier: mac.identifier, model: mac.model)
+        let value = NowPlayingValue(bundleID: "com.apple.Music", title: "Recorded", storeIdentifier: storeIdentifier)
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: deviceID, startDate: start, endDate: end, resolution: 0,
+            identifier: storeIdentifier, value: StateReading.encoded(value), source: NowPlayingSource.Method.helper.rawValue
+        ))
+    }
+
+    /// Where the app recorded a play on this Mac itself, the system's record of the same play
+    /// makes no row; what it says of another item, or of another device, is kept.
+    @Test func whatTheAppRecordedPlayingOnThisMacIsKeptInPlaceOfTheReport() async throws {
+        let setup = try makeSetup()
+        try await recordedPlay(setup.library, from: at(0), to: at(100))
+        try setup.fixture.write([
+            // Dated a second after the app's own record, as two processes hear of one change.
+            Fixture.nowPlaying("Recorded", state: 1, at: at(1)),
+            Fixture.nowPlaying("Recorded", state: 2, at: at(100)),
+            Fixture.nowPlaying("Another", state: 1, storeIdentifier: "2", at: at(200)),
+        ], to: .nowPlaying)
+        try setup.fixture.write([Fixture.nowPlaying("Recorded", state: 1, at: at(1))], to: .nowPlaying, device: phone)
+
+        let report = await setup.importer.read()[.nowPlaying]
+        #expect(report?.recordedCount == 1)
+        let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        let onMac = try await spans(setup.library, SpanRecord.nowPlayingKind).filter { $0.deviceID == thisMac }
+        #expect(onMac.map(\.source) == [NowPlayingSource.Method.helper.rawValue, BiomeStream.nowPlaying.source])
+        #expect(onMac.map(\.startDate) == [at(0), at(200)])
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).filter { $0.deviceID != thisMac }.map(\.startDate) == [at(1)])
+    }
+
+    /// A play that the system reported from before the app read it ends where the app's own
+    /// record of it begins.
+    @Test func aReportedPlayEndsWhereTheAppsRecordOfItBegins() async throws {
+        let setup = try makeSetup()
+        try await recordedPlay(setup.library, from: at(50), to: nil)
+        try setup.fixture.write([Fixture.nowPlaying("Recorded", state: 1, at: at(0))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(playing.map(\.source) == [BiomeStream.nowPlaying.source, NowPlayingSource.Method.helper.rawValue])
+        #expect(playing.map(\.startDate) == [at(0), at(50)])
+        #expect(playing.map(\.endDate) == [at(50), nil])
+        // Imported, it is found by what played like the app's own.
+        let value = try JSONDecoder().decode(NowPlayingValue.self, from: Data(playing[0].value.utf8))
+        #expect(value.reading != nil)
+    }
+
+    /// This Mac's newest records of what played wait until the app's own record of the same
+    /// play is surely written.
+    @Test func thisMacsNewestPlaysWait() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: Date().addingTimeInterval(-1))], to: .nowPlaying)
+        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: Date().addingTimeInterval(-1))], to: .nowPlaying, device: phone)
+        _ = await setup.importer.read()
+        let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        #expect(playing.count == 1)
+        #expect(playing.allSatisfy { $0.deviceID != thisMac })
+    }
+
     @Test func aFocusBecomesASpanAndRecordsOfTheOlderVersionSayNothing() async throws {
         let setup = try makeSetup()
         let mode = "5A5A5A5A-0000-0000-0000-000000000001"

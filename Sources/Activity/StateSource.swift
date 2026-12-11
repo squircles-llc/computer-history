@@ -19,10 +19,22 @@ nonisolated protocol StateSource: Sendable {
     func setExcludedBundleIDs(_ bundleIDs: Set<String>)
 
     func read() async -> [StateReading]
+
+    /// Begins listening, for a source that hears of changes as they happen: it calls
+    /// `announce` with the kinds of state that changed, and the log reads it at once. Called
+    /// when the log begins to be written and when a pause ends.
+    func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void)
+
+    /// Stops listening, when the log stops or is paused.
+    func stopListening()
 }
 
 nonisolated extension StateSource {
     var readsScreen: Bool { false }
 
     func setExcludedBundleIDs(_ bundleIDs: Set<String>) {}
+
+    func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void) {}
+
+    func stopListening() {}
 }

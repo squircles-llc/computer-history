@@ -44,6 +44,8 @@ actor BiomeImporter {
         var pausedCount = 0
         var rowCount = 0
         var joinedCount = 0
+        /// Of this Mac, plays that the app recorded itself, of which no row is made.
+        var recordedCount = 0
         /// What of the format differed, when the stream was read no further.
         var fault: String?
 
@@ -52,6 +54,10 @@ actor BiomeImporter {
 
     /// How often the store is read while the app runs.
     static let interval: Duration = .seconds(60)
+    /// How long this Mac's records of what played wait before they are read: by then the
+    /// app's own record of the same play is written, which the library keeps in their place
+    /// (`NowPlayingSource`). Its slowest way finds a change within one reading of the log.
+    static let playSettlingTime: TimeInterval = 6 * ActivityRecorder.defaultPollingInterval
     /// How many records are stored in one change of the library, so that what else writes
     /// to the library never waits long.
     static let batchSize = 500
@@ -173,7 +179,7 @@ actor BiomeImporter {
                     \(stream.source, privacy: .public): segments \(report.segmentCount), records \(report.recordCount), \
                     pruned \(report.prunedCount), silent \(report.silentCount), excluded \(report.excludedCount), \
                     too old \(report.tooOldCount), deleted \(report.deletedCount), paused \(report.pausedCount), \
-                    rows written \(report.rowCount), joined \(report.joinedCount)
+                    rows written \(report.rowCount), joined \(report.joinedCount), recorded by the app \(report.recordedCount)
                     """
                 )
             }
@@ -208,6 +214,7 @@ actor BiomeImporter {
         let outcome = try await library.store(batch)
         report.rowCount += outcome.rowCount
         report.joinedCount += outcome.joinedCount
+        report.recordedCount += outcome.recordedCount
         // What else waits for the library goes first.
         await Task.yield()
     }
@@ -237,6 +244,11 @@ actor BiomeImporter {
             }
             // Pauses are of the recording on this Mac only.
             let folderPauses = folder.owner == .thisDevice ? pauses : RecordingPauses()
+            // This Mac's records of what played wait until the app's own record of the same
+            // play is written.
+            let waitsFrom = folder.owner == .thisDevice && stream == .nowPlaying
+                ? [pauses.ongoingSince, Date().addingTimeInterval(-Self.playSettlingTime)].compactMap(\.self).min()
+                : folderPauses.ongoingSince
             for name in names {
                 // The system adds records to the end of a file only, so a file holds
                 // records not yet read when it holds more than were read. Its first
@@ -253,7 +265,7 @@ actor BiomeImporter {
                     guard let deviceID else { continue }
                     let isWaiting = try await read(
                         segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, excluded: excluded, earliest: earliest,
-                        deleted: deleted, pauses: folderPauses, into: &report
+                        deleted: deleted, pauses: folderPauses, waitingFrom: waitsFrom, into: &report
                     )
                     // The records after it in the folder's later files are later still.
                     if isWaiting { break }
@@ -269,11 +281,13 @@ actor BiomeImporter {
 
     /// Stores what the records of a file say, from the first not read. A record that is not
     /// as this build knows it throws, after what came before it is stored.
-    /// - Returns: Whether the file stopped at a record dated in a pause that goes on, which
-    ///   waits for the pause to end.
+    /// - Parameter waitingFrom: The first date of the records that wait for a later pass: the
+    ///   start of a pause that goes on, and of what played too recently.
+    /// - Returns: Whether the file stopped at a record that waits.
     private func read(
         _ segment: BiomeSegment, named name: String, in folder: BiomeStore.Folder, of stream: BiomeStream, from readCount: Int, deviceID: Int64,
-        excluded: Set<String>, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, into report: inout StreamReport
+        excluded: Set<String>, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, waitingFrom: Date?,
+        into report: inout StreamReport
     ) async throws -> Bool {
         report.segmentCount += 1
         var index = readCount
@@ -295,7 +309,7 @@ actor BiomeImporter {
                 fault = error
                 break
             }
-            if let since = pauses.ongoingSince, let date = fact?.date, date >= since {
+            if let waitingFrom, let date = fact?.date, date >= waitingFrom {
                 isWaiting = true
                 break
             }

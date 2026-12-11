@@ -739,6 +739,17 @@ actor Library {
         """
         ALTER TABLE star RENAME TO marker;
         """,
+        // The pictures of what played, each kept once by the SHA-256 of its bytes, which the
+        // value of a span of kind `nowPlaying` names. The title, artist and album of what
+        // played are a reading, as every text is, so that search finds them;
+        // `describePlays` gives the spans stored before this version theirs.
+        """
+        CREATE TABLE artwork (
+            name TEXT PRIMARY KEY,
+            data BLOB NOT NULL,
+            type TEXT
+        ) WITHOUT ROWID;
+        """,
     ]
 
     /// The statement of schema version 33 that reads the people of one interaction, or of
@@ -773,8 +784,18 @@ actor Library {
         12: { database, _ in try moveTextToReadings(database) }, 14: { database, _ in try moveTitlesToWindowDescriptions(database) },
         23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
         28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
-        32: { database, _ in try cutImportedWhilePaused(database) },
+        32: { database, _ in try cutImportedWhilePaused(database) }, 37: { database, _ in try describePlays(database) },
     ]
+
+    /// Gives every span of what played the reading of its title, artist and album.
+    private static func describePlays(_ database: SQLiteDatabase) throws {
+        let hashes = Hashes(database: database)
+        let spans = try database.query("SELECT id, value FROM span WHERE kind = ?", [SpanRecord.nowPlayingKind]) { ($0.integer(0), $0.text(1)) }
+        for (id, value) in spans {
+            let described = try describingPlay(value, artwork: nil, in: database, hashes: hashes)
+            if described != value { try database.run("UPDATE span SET value = ? WHERE id = ?", described, id) }
+        }
+    }
 
     /// Takes out of what the system reported of this Mac the times its recording was paused:
     /// the events dated in a pause, and the parts of states within one. A pause the last run
@@ -1369,6 +1390,40 @@ actor Library {
         guard var window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)) else { return value }
         window.reading = try window.descriptionReading.map { try store($0, in: database, hashes: hashes) }
         return StateReading.encoded(window)
+    }
+
+    /// The value of a span of what played with the reading of its title, artist and album
+    /// stored and named in it, and its picture kept, once for every span that shows it. A
+    /// value that is not of what played is returned as it is.
+    private static func describingPlay(_ value: String, artwork: Artwork?, in database: SQLiteDatabase, hashes: Hashes) throws -> String {
+        guard var playing = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(value.utf8)) else { return value }
+        if let artwork {
+            try database.run("INSERT OR IGNORE INTO artwork (name, data, type) VALUES (?, ?, ?)", artwork.name, artwork.data, artwork.type)
+            playing.artwork = artwork.name
+        }
+        if let reading = playing.descriptionReading {
+            let id = try store(reading, in: database, hashes: hashes)
+            try makeEntries(ofReading: id, in: database)
+            playing.reading = id
+        }
+        return StateReading.encoded(playing)
+    }
+
+    /// The apps that a device played from, as the spans of what played name them.
+    func playingApplications(onDevice identifier: String) throws -> Set<String> {
+        let rows = try database.query(
+            """
+            SELECT DISTINCT json_extract(value, '$.bundleID'), json_extract(value, '$.parentBundleID') FROM span INDEXED BY span_nowPlaying
+            WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = (SELECT id FROM device WHERE identifier = ?)
+            """,
+            [identifier]
+        ) { [$0.optionalText(0), $0.optionalText(1)] }
+        return Set(rows.joined().compactMap(\.self))
+    }
+
+    /// The picture of what played that a span's value names; `nil` when it is not kept.
+    func artwork(named name: String) throws -> Artwork? {
+        try database.query("SELECT data, type FROM artwork WHERE name = ?", [name]) { Artwork(data: $0.data(0), type: $0.optionalText(1)) }.first
     }
 
     /// Stores a reading, it and each of its passages once, and returns its row.
@@ -3247,8 +3302,10 @@ actor Library {
     /// - Parameter text: The text the span holds, for a span of the text of a window. It is
     ///   stored as a reading in the document of the window of the span's app that was in
     ///   front when the span began, with its entries, and the span's value names it.
+    /// - Parameter artwork: For a span of what played, the item's picture, which the library
+    ///   keeps once and the span's value names.
     @discardableResult
-    func insert(_ span: SpanRecord, text: TextReading? = nil) throws -> Int64 {
+    func insert(_ span: SpanRecord, text: TextReading? = nil, artwork: Artwork? = nil) throws -> Int64 {
         try change {
             var value = span.value
             if span.kind == SpanRecord.windowKind {
@@ -3260,6 +3317,8 @@ actor Library {
                     "INSERT OR IGNORE INTO entry (descriptionID) SELECT json_extract(?1, '$.reading') WHERE json_extract(?1, '$.reading') IS NOT NULL",
                     value
                 )
+            } else if span.kind == SpanRecord.nowPlayingKind {
+                value = try Self.describingPlay(span.value, artwork: artwork, in: database, hashes: hashes)
             } else if let text, var content = try? JSONDecoder().decode(WindowContentValue.self, from: Data(span.value.utf8)) {
                 let description = try database.query(
                     "SELECT \(Self.frontWindowDescription(ofApp: "?1", at: "?2"))", [content.bundleID, span.startDate],
@@ -3573,9 +3632,18 @@ actor Library {
                 var spanID: Int64?
                 var eventID: Int64?
                 let date = record.fact.date
-                switch record.fact.change {
+                var change = record.fact.change
+                if case .begin(let kind, _, let value, let endsOthersExactly) = change, kind == SpanRecord.nowPlayingKind,
+                   try Self.isPlayRecorded(value, at: date, deviceID: batch.deviceID, in: database) {
+                    // The app's own record of the play is the one kept; the report still ends
+                    // what the system had said played before it.
+                    change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
+                    outcome.recordedCount += 1
+                }
+                switch change {
                 case .begin(let kind, let identifier, let value, let endsOthersExactly):
                     let states = try Self.importedStates(kind, of: batch)
+                    let value = kind == SpanRecord.nowPlayingKind ? try Self.describingPlay(value, artwork: nil, in: database, hashes: hashes) : value
                     // The states that held here as far as is known: those still open, and those
                     // whose end no record gave and was only taken to be a later begin.
                     // Each half reads its own index, so that the cost does not grow with what
@@ -3660,7 +3728,69 @@ actor Library {
                 )
             }
             try Self.cut(touched, of: batch.deviceID, by: batch.pauses, in: database)
+            try Self.endReportedPlays(touched, whereRecorded: batch.deviceID, in: database)
             return outcome
+        }
+    }
+
+    /// How far apart two readings of one change may be dated: the app's reading of what plays
+    /// and the system's record of it are made by two processes, each when it hears of it.
+    static let playDateTolerance: TimeInterval = 2
+
+    /// Whether the app's own record holds a play of the item that a report of a device's
+    /// media says began at `date`: a span of the same item, by the app's own reading, that
+    /// held then, as exactly as either is dated.
+    private static func isPlayRecorded(_ value: String, at date: Date, deviceID: Int64, in database: SQLiteDatabase) throws -> Bool {
+        guard let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(value.utf8)) else { return false }
+        return try recordedPlays(deviceID: deviceID, around: date, in: database).contains { play in
+            let reach = play.resolution + playDateTolerance
+            return play.value.isSameItem(as: reported) && play.start.addingTimeInterval(-reach) <= date
+                && (play.end?.addingTimeInterval(reach) ?? .distantFuture) >= date
+        }
+    }
+
+    /// The plays of a device that the app recorded itself and that held around a moment:
+    /// those still open, and those that ended no more than the coarsest resolution before it.
+    private static func recordedPlays(
+        deviceID: Int64, around date: Date, in database: SQLiteDatabase
+    ) throws -> [(start: Date, end: Date?, resolution: TimeInterval, value: NowPlayingValue)] {
+        let reach = ActivityRecorder.defaultPollingInterval + playDateTolerance
+        return try database.query(
+            """
+            SELECT startDate, endDate, resolution, value FROM span INDEXED BY span_open
+            WHERE endDate IS NULL AND kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND NOT \(importedSource)
+            UNION ALL
+            SELECT startDate, endDate, resolution, value FROM span INDEXED BY span_nowPlayingEnd
+            WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND endDate >= ?2 AND NOT \(importedSource)
+            """,
+            [deviceID, date.addingTimeInterval(-reach)]
+        ) { row in
+            (row.date(0), row.isNull(1) ? nil : row.date(1), row.double(2), try? JSONDecoder().decode(NowPlayingValue.self, from: Data(row.text(3).utf8)))
+        }.compactMap { play in play.3.map { (play.0, play.1, play.2, $0) } }
+    }
+
+    /// Ends each play of the spans that a device's report began, where the app's own record
+    /// of the same item begins, so that the part both hold is held once: the app's.
+    private static func endReportedPlays(_ spanIDs: [Int64], whereRecorded deviceID: Int64, in database: SQLiteDatabase) throws {
+        for id in Set(spanIDs) {
+            guard let span = try database.query(
+                "SELECT startDate, endDate, value FROM span WHERE id = ? AND kind = '\(SpanRecord.nowPlayingKind)'", [id],
+                map: { (start: $0.date(0), end: $0.isNull(1) ? nil : $0.date(1), value: $0.text(2)) }
+            ).first,
+                let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(span.value.utf8)) else { continue }
+            let plays = try database.query(
+                """
+                SELECT startDate, resolution, value FROM span INDEXED BY span_nowPlaying
+                WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND startDate > ?2 AND startDate < COALESCE(?3, 1e300)
+                    AND NOT \(importedSource)
+                ORDER BY startDate
+                """,
+                [deviceID, span.start, span.end]
+            ) { (start: $0.date(0), resolution: $0.double(1), value: $0.text(2)) }
+            guard let play = plays.first(where: {
+                (try? JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)))?.isSameItem(as: reported) == true
+            }) else { continue }
+            try database.run("UPDATE span SET endDate = ?, resolution = ? WHERE id = ?", play.start, play.resolution, id)
         }
     }
 
@@ -4170,6 +4300,14 @@ actor Library {
         // The indexes of entries hold what was removed until they compare themselves again.
         if try database.query("SELECT COUNT(*) FROM entry", map: { $0.integer(0) }).first ?? 0 != entryCount { entryRemovalCount += 1 }
         try database.execute("DELETE FROM picture WHERE id NOT IN (SELECT pictureID FROM framePicture)")
+        try database.execute(
+            """
+            DELETE FROM artwork WHERE name NOT IN (
+                SELECT json_extract(value, '$.artwork') FROM span INDEXED BY span_nowPlaying
+                WHERE kind = '\(SpanRecord.nowPlayingKind)' AND json_extract(value, '$.artwork') IS NOT NULL
+            )
+            """
+        )
         for index in hashes.all { try index.rowsWereDeleted() }
         try database.run(
             """
@@ -4204,7 +4342,7 @@ actor Library {
             // files read keep their place, and a record that arrives late with an earlier date
             // is left out.
             try noteDeleted(from: .distantPast, to: Date())
-            for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "marker"] {
+            for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "marker", "artwork"] {
                 try database.execute("DELETE FROM \(table)")
             }
             for index in hashes.all { try index.rowsWereDeleted() }

@@ -27,7 +27,7 @@ extension SystemSources {
             activity: {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
-                    windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], input: NoInput(),
+                    windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: { _ in .none }, input: NoInput(),
                     inputContext: InputContext(frontBundleID: { nil }, isSecureEntry: { false }, element: { _ in nil })
                 )
             },
@@ -39,6 +39,13 @@ extension SystemSources {
             applications: .none,
             modelDownloads: .test(network: .none)
         )
+    }
+}
+
+extension NowPlayingSource.Methods {
+    /// A Mac on which nothing plays and no helper starts.
+    static var none: Self {
+        Self(startHelper: { _, _ in nil }, askScript: { nil }, soundPlayers: { [] }, knownPlayers: { [] })
     }
 }
 

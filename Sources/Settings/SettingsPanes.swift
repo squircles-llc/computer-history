@@ -396,6 +396,8 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
     var notes: [String] { rows.map(\.note.stringValue) }
     /// Each row's button, for tests.
     var allowButtons: [NSButton] { rows.map(\.button) }
+    /// What the app cannot read on this Mac, whatever is allowed.
+    private let unreadable = NSGridView()
     private var observer: (any NSObjectProtocol)?
 
     override func makeContent() -> NSView {
@@ -429,7 +431,14 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
         }
         let footnote = makeNote("Computer History keeps working without a permission and records what it can. Each permission is given in \(SystemSettingsNames.systemSettings).")
         footnote.preferredMaxLayoutWidth = 470
-        let stack = NSStackView(views: [grid, footnote])
+        unreadable.columnSpacing = 8
+        unreadable.rowAlignment = .firstBaseline
+        let symbol = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil) ?? NSImage())
+        symbol.contentTintColor = .systemOrange
+        let note = makeNote("Now Playing can’t be read on this version of macOS.")
+        note.preferredMaxLayoutWidth = 440
+        unreadable.addRow(with: [symbol, note])
+        let stack = NSStackView(views: [grid, unreadable, footnote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 24
@@ -460,6 +469,7 @@ final class PermissionsSettingsViewController: SettingsPaneViewController {
             // System Settings; what is allowed is taken away there.
             row.button.title = isGranted ? "Open \(SystemSettingsNames.systemSettings)" : "Allow…"
         }
+        unreadable.isHidden = services.activity.canReadNowPlaying
     }
 
     @objc private func allow(_ sender: NSButton) {

@@ -667,6 +667,7 @@ nonisolated struct AgentTools: Sendable {
         case .address: "address"
         case .document: "document"
         case .speech: "speech"
+        case .playing: "playing"
         }
     }
 

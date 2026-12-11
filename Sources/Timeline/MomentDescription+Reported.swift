@@ -52,7 +52,7 @@ extension MomentDescription {
         }
     }
 
-    private static func decode<T: Decodable>(_ type: T.Type, _ value: String) -> T? {
+    static func decode<T: Decodable>(_ type: T.Type, _ value: String) -> T? {
         try? JSONDecoder().decode(type, from: Data(value.utf8))
     }
 
@@ -62,12 +62,7 @@ extension MomentDescription {
             guard let value = decode(AppFocusValue.self, span.value) else { return nil }
             return value.focusType == "SystemUI" ? "\(appName(value.bundleID)), a system screen, in front" : "\(appName(value.bundleID)) in front"
         case SpanRecord.nowPlayingKind:
-            guard let value = decode(NowPlayingValue.self, span.value) else { return nil }
-            switch (value.title, value.artist) {
-            case let (title?, artist?): return "Playing “\(title)” by \(artist)"
-            case let (title?, nil): return "Playing “\(title)”"
-            default: return "Playing in \(appName(value.bundleID))"
-            }
+            return decode(NowPlayingValue.self, span.value).map { $0.summary(appName: appName) }
         case SpanRecord.focusKind:
             guard let value = decode(FocusValue.self, span.value) else { return nil }
             // The system gives the kind of a Focus and not its name.

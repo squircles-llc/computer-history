@@ -31,6 +31,7 @@ final class ActivityController {
     private let recorder: ActivityRecorder
     private let session: SessionStateSource
     private let windows: any StateSource
+    private let nowPlaying: NowPlayingSource
     private let input: InputEventRecorder
     private let inputSource: any InputEventSource
     private let onPauseRecorded: @Sendable () -> Void
@@ -56,9 +57,11 @@ final class ActivityController {
         self.announcements = announcements
         session = sources.session
         windows = sources.windows
+        let device = DeviceIdentity.current
+        nowPlaying = NowPlayingSource(methods: sources.nowPlaying { (try? await library.playingApplications(onDevice: device.identifier)) ?? [] })
         recorder = ActivityRecorder(
             library: library,
-            sources: [session, windows] + sources.others + [
+            sources: [session, windows, nowPlaying] + sources.others + [
                 PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ],
             displaysAreAsleep: displaysAreAsleep
@@ -140,6 +143,10 @@ final class ActivityController {
         }
         return nil
     }
+
+    /// Whether what plays on this Mac can be read: `false` once the system answered no way of
+    /// asking while an app played, until the app runs again.
+    nonisolated var canReadNowPlaying: Bool { nowPlaying.method != nil }
 
     /// Has the log read at once the state of screen capture, which just changed.
     func captureStateDidChange() {

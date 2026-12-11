@@ -16,9 +16,16 @@ nonisolated struct StateReading: Sendable, Hashable {
     /// The text the state holds, for the state of a window's text. The library stores it
     /// with the span and names it in the span's value.
     var text: TextReading?
+    /// The picture the state shows, for what plays. The library keeps it once and the value
+    /// names it.
+    var artwork: Artwork?
+    /// The way the state was read, when a source has more than one; it becomes the span's
+    /// source. `nil` for the log's own reading.
+    var method: String?
 
     init<Value: Encodable>(
-        kind: String, identifier: String? = nil, value: Value, began: Date? = nil, bundleID: String? = nil, text: TextReading? = nil
+        kind: String, identifier: String? = nil, value: Value, began: Date? = nil, bundleID: String? = nil, text: TextReading? = nil,
+        artwork: Artwork? = nil, method: String? = nil
     ) {
         self.kind = kind
         self.identifier = identifier
@@ -26,6 +33,8 @@ nonisolated struct StateReading: Sendable, Hashable {
         self.began = began
         self.bundleID = bundleID
         self.text = text
+        self.artwork = artwork
+        self.method = method
     }
 
     init(kind: String, identifier: String? = nil, began: Date? = nil) {

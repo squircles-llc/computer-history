@@ -135,8 +135,10 @@ nonisolated struct AppFocusValue: Sendable, Codable, Equatable {
     var transitionReason: String?
 }
 
-/// The value of a span of kind `nowPlaying`: what an app said it played. A field that the
-/// source of the span does not give is left out.
+/// The value of a span of kind `nowPlaying`: what an app said it played, as the system's media
+/// service passed it on. Every source of the span writes this one value: the app's own reading
+/// on this Mac and the system's record of every device. A field that a source does not give is
+/// left out; the span's `source` says which it was.
 nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
     struct OutputDevice: Sendable, Codable, Equatable {
         /// `AirPlay`, `Bluetooth`, `CarPlay`, `BuiltIn`, `Wired` or `Unknown`.
@@ -144,7 +146,13 @@ nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
         var identifier: String?
     }
 
+    /// The process that the system says plays, such as `com.apple.Music`. For media in a web
+    /// page it is the browser's media process, such as `com.apple.WebKit.GPU`.
     var bundleID: String
+    /// The app that the process plays for, when the system names one.
+    var parentBundleID: String?
+    /// The app's own identifier of the item, which tells two plays of the same title apart.
+    var itemIdentifier: String?
     var title: String?
     var artist: String?
     var album: String?
@@ -157,6 +165,41 @@ nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
     var artistIdentifier: String?
     var albumIdentifier: String?
     var outputDevices: [OutputDevice]?
+    /// What names the item's picture (`Artwork.name`), which the library keeps once for all
+    /// the spans that show it.
+    var artwork: String?
+    /// The row of the reading that holds the title, artist and album, so that search finds
+    /// them. The library sets it when it stores the span.
+    var reading: Int64?
+
+    /// The app the user knows as the one that played.
+    var applicationBundleID: String { parentBundleID ?? bundleID }
+
+    /// Whether two values are of one item: the same process, and the same item of the store
+    /// when both name one, else the same title and artist.
+    func isSameItem(as other: NowPlayingValue) -> Bool {
+        guard bundleID == other.bundleID else { return false }
+        if let storeIdentifier, let other = other.storeIdentifier { return storeIdentifier == other }
+        return title == other.title && artist == other.artist
+    }
+
+    /// What played, said to the user: "Playing “A Song” by A Band".
+    /// - Parameter appName: The name of an app by its bundle identifier.
+    func summary(appName: (String) -> String) -> String {
+        switch (title, artist) {
+        case let (title?, artist?): "Playing “\(title)” by \(artist)"
+        case let (title?, nil): "Playing “\(title)”"
+        default: "Playing in \(appName(applicationBundleID))"
+        }
+    }
+
+    /// The title, artist and album as a reading, one to a line, so that search finds what
+    /// played by them. `nil` when there are none.
+    var descriptionReading: TextReading? {
+        let lines = [title, artist, album].compactMap { $0?.replacingOccurrences(of: "\n", with: " ") }.filter { !$0.isEmpty }
+        let text = lines.joined(separator: "\n").prefix(TextPassages.maximumLength)
+        return text.isEmpty ? nil : TextReading(source: .nowPlaying, passages: [TextReading.Passage(part: .playing, text: String(text))])
+    }
 }
 
 /// The value of a span of kind `focus`: a Focus that was on. The system gives no name of it.

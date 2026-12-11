@@ -38,29 +38,45 @@ nonisolated struct AudioStateSource: StateSource {
                 )
             ))
         }
+        for process in Self.processesUsingAudio() {
+            let value = ProcessValue(processName: Self.processName(process.pid))
+            if process.usesInput {
+                readings.append(StateReading(kind: Self.inputUseKind, identifier: process.bundleID, value: value, bundleID: process.bundleID))
+            }
+            if process.usesOutput {
+                readings.append(StateReading(kind: Self.outputUseKind, identifier: process.bundleID, value: value, bundleID: process.bundleID))
+            }
+        }
+        return readings
+    }
+
+    /// A process other than this app's that records or plays sound now.
+    struct AudioProcess: Sendable {
+        let pid: pid_t
+        let bundleID: String?
+        let usesInput: Bool
+        let usesOutput: Bool
+    }
+
+    /// The processes other than this app's that record or play sound now, as Core Audio lists them.
+    static func processesUsingAudio() -> [AudioProcess] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
         // The list of processes is only walked while some device is running.
         let devices = AudioObjectProperty.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self)
         let isAnyRunning = devices.contains {
             AudioObjectProperty.values(of: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, as: UInt32.self).first ?? 0 != 0
         }
-        guard isAnyRunning else { return readings }
+        guard isAnyRunning else { return [] }
         let ownProcess = ProcessInfo.processInfo.processIdentifier
-        for process in AudioObjectProperty.values(of: system, kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self) {
+        return AudioObjectProperty.values(of: system, kAudioHardwarePropertyProcessObjectList, as: AudioObjectID.self).compactMap { process in
             let usesInput = AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningInput, as: UInt32.self).first ?? 0 != 0
             let usesOutput = AudioObjectProperty.values(of: process, kAudioProcessPropertyIsRunningOutput, as: UInt32.self).first ?? 0 != 0
-            guard usesInput || usesOutput else { continue }
+            guard usesInput || usesOutput else { return nil }
             let pid = AudioObjectProperty.values(of: process, kAudioProcessPropertyPID, as: pid_t.self).first ?? 0
-            guard pid != ownProcess else { continue }
+            guard pid != ownProcess else { return nil }
             let bundleID = AudioObjectProperty.string(of: process, kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 }
-            let value = ProcessValue(processName: Self.processName(pid))
-            if usesInput {
-                readings.append(StateReading(kind: Self.inputUseKind, identifier: bundleID, value: value, bundleID: bundleID))
-            }
-            if usesOutput {
-                readings.append(StateReading(kind: Self.outputUseKind, identifier: bundleID, value: value, bundleID: bundleID))
-            }
+            return AudioProcess(pid: pid, bundleID: bundleID, usesInput: usesInput, usesOutput: usesOutput)
         }
-        return readings
     }
 
     private static func processName(_ pid: pid_t) -> String {

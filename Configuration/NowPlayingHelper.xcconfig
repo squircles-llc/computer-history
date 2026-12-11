@@ -1,0 +1,20 @@
+// The library that the system's `/usr/bin/perl` loads to read what plays on this Mac
+// (`Packages/NowPlayingHelper/`). The app embeds it in its Frameworks folder and does not link it.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = NowPlayingHelper
+EXECUTABLE_PREFIX = lib
+EXECUTABLE_EXTENSION = dylib
+MACH_O_TYPE = mh_dylib
+DYLIB_INSTALL_NAME_BASE = @rpath
+SKIP_INSTALL = YES
+// The app signs it as it copies it into its bundle, after stripping it.
+CODE_SIGNING_ALLOWED = NO
+CLANG_ENABLE_OBJC_ARC = YES
+GCC_C_LANGUAGE_STANDARD = gnu17
+// The program that loads it runs as arm64e; a library built for arm64 loads into it.
+ARCHS = arm64
+// Every warning the compiler can give about the code is an error to fix.
+GCC_TREAT_WARNINGS_AS_ERRORS = YES
+WARNING_CFLAGS = -Wall -Wextra
