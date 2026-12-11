@@ -90,7 +90,7 @@ struct ValueBlockTests {
         #expect(try await library.entryTexts(after: 0, upTo: .max, limit: 1).first?.passage == passage.text)
 
         // The library opened again reads the same.
-        try await library.prepareToClose()
+        try await library.close()
         library = nil
         let reopened = try Library(location: location)
         #expect(try await stored(1, in: reopened) == content(1).reading)
@@ -194,7 +194,7 @@ struct ValueBlockTests {
             let firsts = try database.query("SELECT firstID FROM \(column.blocks) ORDER BY rowid") { $0.integer(0) }
             #expect(firsts == firsts.sorted() && Set(firsts).count == firsts.count)
         }
-        try await library.prepareToClose()
+        try await library.close()
         library = nil
         library = try Library(location: location, commitInterval: nil)
         try await expectAllRead()

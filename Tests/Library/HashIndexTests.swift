@@ -62,7 +62,7 @@ struct HashIndexTests {
 
         // And after a launch, when the newest are read again from their rows.
         try await record(41, asFrame: 200, in: library)
-        try await library.prepareToClose()
+        try await library.close()
         library = nil
         library = try Library(location: location, commitInterval: nil)
         for screen in 1...41 { try await record(screen, asFrame: Int64(300 + screen), in: library) }

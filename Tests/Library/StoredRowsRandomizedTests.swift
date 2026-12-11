@@ -193,9 +193,14 @@ struct StoredRowsRandomizedTests {
                 try expectWhole()
                 try await expectFramesRead(Array(model.committed.keys))
             case 91..<96:
-                // The app is gone and opened again. A library that goes commits what it can.
+                // The app is gone and opened again. A library that is closed commits what it can.
+                if model.isPoisoned {
+                    await #expect(throws: (any Error).self) { try await library.close() }
+                } else {
+                    try await library.close()
+                    model.committed.merge(model.pending) { $1 }
+                }
                 library = nil
-                if !model.isPoisoned { model.committed.merge(model.pending) { $1 } }
                 model.pending = [:]
                 model.isPoisoned = false
                 library = try Library(location: location, commitInterval: nil)

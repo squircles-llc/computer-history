@@ -64,6 +64,8 @@ actor WordIndex {
     /// Set while more entries are being added than an answer should wait for.
     private(set) var progress: Progress?
     private let logger = Logger(subsystem: "Library", category: "WordIndex")
+    /// Set by `close`: the index is not opened again.
+    private var isClosed = false
 
     init(directory: URL) {
         self.directory = directory
@@ -71,6 +73,19 @@ actor WordIndex {
 
     isolated deinit {
         if let engine { Self.engineThread.submit { word_index_close(engine.pointer) } }
+    }
+
+    /// Closes the index now rather than when it is released, so that its folder can be
+    /// opened again at once. What asks the index after finds it given up.
+    func close() async {
+        isClosed = true
+        update?.cancel()
+        // An index being opened is closed once it is open.
+        var engine = self.engine
+        if engine == nil, let opening { engine = try? await opening.value }
+        self.engine = nil
+        // After any use under way: the engine's thread runs one call at a time.
+        if let engine { _ = try? await Self.engineThread.run { word_index_close(engine.pointer) } }
     }
 
     /// The entries that hold every one of the words, best first by BM25: a rare word counts
@@ -240,6 +255,7 @@ actor WordIndex {
     }
 
     private func open() async throws -> Engine {
+        guard !isClosed else { throw GivenUp() }
         if let engine { return engine }
         // Opening waits on the engine's thread, and the index may be opened only once.
         if let opening { return try await opening.value }
@@ -247,6 +263,8 @@ actor WordIndex {
         opening = task
         defer { opening = nil }
         let opened = try await task.value
+        // Closed meanwhile: `close` closes what was opened.
+        guard !isClosed else { throw GivenUp() }
         engine = opened
         return opened
     }

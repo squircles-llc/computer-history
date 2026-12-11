@@ -75,6 +75,7 @@ struct WordIndexTests {
             }
             let first = try await found("harbor", in: library)
             #expect(first == Array((Int64(count) - 99...Int64(count)).reversed()))
+            try await library.close()
         }
         // The index opened again, as by another process, keeps the same ones.
         let library = try await makeLibrary(in: directory)
@@ -134,22 +135,26 @@ struct WordIndexTests {
             // Text stored after a search is found by the next one.
             try await record(2, in: library, minutes: 10, lines: ["modern lighthouse"])
             #expect(try await found("lighthouse", in: library) == [2])
+            try await library.close()
         }
         // Text stored and never indexed, as after a crash, is found once the library is open again.
         do {
             let library = try await makeLibrary(in: directory)
             try await record(3, in: library, minutes: 20, lines: ["quiet estuary"])
+            try await library.close()
         }
         do {
             let library = try await makeLibrary(in: directory)
             #expect(try await found("estuary", in: library) == [3])
             #expect(try await found("amphora", in: library) == [1])
+            try await library.close()
         }
         // A lost index, and one that cannot be read, are made again from the entries.
         try FileManager.default.removeItem(at: location.wordIndexDirectory)
         do {
             let library = try await makeLibrary(in: directory)
             #expect(try await found("lighthouse", in: library) == [2])
+            try await library.close()
         }
         for file in try FileManager.default.contentsOfDirectory(at: location.wordIndexDirectory, includingPropertiesForKeys: nil) {
             try Data("damaged".utf8).write(to: file)
@@ -182,6 +187,7 @@ struct WordIndexTests {
             for id in 1...Int64(2_500) {
                 try await record(id, in: library, minutes: Double(id), lines: ["passage number \(id)", id == 2_500 ? "last gazebo" : "filler"])
             }
+            try await library.close()
         }
         // No search was made, so the index holds none of the entries yet.
         let library = try await makeLibrary(in: directory)

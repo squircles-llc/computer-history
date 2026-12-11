@@ -136,7 +136,7 @@ struct PictureStorageTests {
             try await library.setPictures([FramePicture(hash: Data([1]), vector: vector([1, 0]), box: whole)], forFrame: 1)
             try await library.setPictures([FramePicture(hash: Data([2]), vector: vector([0, 1]), box: whole)], forFrame: 2)
             keptID = try #require(try await pictures(in: library).first)
-            // The vectors were not brought to the disk by hand: what was written counts when the store is opened again.
+            try await library.close()
         }
         // A vector whose picture the database lost, and a picture whose vector the files lost.
         do {

@@ -5,7 +5,7 @@ import Testing
 /// A library's folder has one open library at a time.
 @Suite(.temporaryFolder)
 struct LibraryLockTests {
-    @Test(.timeLimit(.minutes(1))) func aSecondLibraryIsRefusedUntilTheFirstIsGone() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSecondLibraryIsRefusedUntilTheFirstIsClosed() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibraryLockTests-\(UUID().uuidString)"))
         do {
             let library = try Library(location: location, commitInterval: nil)
@@ -15,6 +15,10 @@ struct LibraryLockTests {
             #expect(try SQLiteDatabase(url: location.databaseURL).query("SELECT COUNT(*) FROM chunk") { $0.integer(0) } == [1])
             // A library of another folder is not concerned.
             _ = try Library(location: LibraryLocation(directory: location.directory.appending(path: "Other")), commitInterval: nil)
+            // Closed, it gives the folder up at once, while it is still there.
+            try await library.close()
+            _ = try Library(location: location, commitInterval: nil)
+            withExtendedLifetime(library) {}
         }
         let library = try Library(location: location, commitInterval: nil)
         #expect(try await library.entryCount(after: 0) == 0)

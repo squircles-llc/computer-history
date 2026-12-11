@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The hold of one open library on its folder.
 ///
@@ -6,11 +7,13 @@ import Foundation
 /// `ValueBlocks`) is true only while nothing else writes them, and two writers would each
 /// store what the other already had. So a library takes its folder for itself when it is
 /// opened, with the system's lock on the folder (`flock`), and a second one is refused
-/// until the first is gone. The system gives the lock up when the process ends, however
-/// it ends, so a library that stopped without notice holds nothing. A program that only
-/// reads the database file is not held off.
+/// until the first gives it up. The library gives it up when it is closed (`release`), at a
+/// moment its owner knows; the system gives it up when the process ends, however it ends,
+/// so a library that stopped without notice holds nothing. A program that only reads the
+/// database file is not held off.
 nonisolated final class LibraryLock: Sendable {
-    private let descriptor: Int32
+    /// The open folder, until the lock is released.
+    private let descriptor: Mutex<Int32>
 
     enum Failure: LocalizedError {
         /// Another library, in this process or another, has the folder.
@@ -23,17 +26,27 @@ nonisolated final class LibraryLock: Sendable {
     /// Takes the folder, or throws `Failure.held` when an open library has it.
     init(directory: URL) throws {
         // Not passed on to a process this one starts, which would keep the lock after it.
-        descriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
+        let descriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        // When this throws, `deinit` runs, because the descriptor is set: it is closed there,
-        // once. Closed here as well, its number could be another file's by then.
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
             let code = errno
+            // Closed here alone: the lock's only property is not set yet, so `deinit` does not run.
+            close(descriptor)
             throw code == EWOULDBLOCK ? Failure.held : POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        self.descriptor = Mutex(descriptor)
+    }
+
+    /// Gives the folder up: closing the descriptor ends the lock. Once only.
+    func release() {
+        descriptor.withLock { descriptor in
+            guard descriptor >= 0 else { return }
+            close(descriptor)
+            descriptor = -1
         }
     }
 
     deinit {
-        if descriptor >= 0 { close(descriptor) }
+        release()
     }
 }

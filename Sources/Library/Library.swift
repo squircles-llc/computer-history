@@ -29,7 +29,7 @@ actor Library {
 
         var all: [HashIndex] { [passages, readings, pictures] }
     }
-    /// The library's hold on its folder, for as long as the library is there.
+    /// The library's hold on its folder, until it is closed.
     private let lock: LibraryLock
     private let wordIndex: WordIndex
     /// How many times entries were deleted since the library was opened, by which the
@@ -94,12 +94,6 @@ actor Library {
         try Self.giveBackFreePages(of: database)
         // What the last run and the migrations left in the log of writes goes into the file.
         try database.checkpoint()
-    }
-
-    isolated deinit {
-        commitTask?.cancel()
-        // Closing the connection would undo the changes that wait.
-        if isGathering { try? database.run("COMMIT") }
     }
 
     /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
@@ -1108,12 +1102,19 @@ actor Library {
         hashes.all.forEach { $0.forget() }
     }
 
-    /// Commits the changes gathered and brings the vectors of the pictures to the disk, before
-    /// the app quits. While the app runs the vectors are written and not waited for: bringing
-    /// them to the disk stops the library for tens of milliseconds, and vectors that a
-    /// failure of power loses are found missing when the library is next opened
-    /// (`reconcilePictureVectors`) and made again.
-    func prepareToClose() throws {
+    /// Closes the library: commits the changes gathered, brings the vectors of the pictures to
+    /// the disk, closes the word index and gives the folder up, so that a library opened next
+    /// on the folder finds everything written and the folder free. The library is not used
+    /// after. The folder is given up even when the commit fails. A library released without
+    /// being closed keeps what it gathered uncommitted, as when the app stops without notice.
+    ///
+    /// While the app runs the vectors are written and not waited for: bringing them to the
+    /// disk stops the library for tens of milliseconds, and vectors that a failure of power
+    /// loses are found missing when the library is next opened (`reconcilePictureVectors`)
+    /// and made again.
+    func close() async throws {
+        defer { lock.release() }
+        await wordIndex.close()
         try commit()
         try pictureVectors?.synchronize()
     }

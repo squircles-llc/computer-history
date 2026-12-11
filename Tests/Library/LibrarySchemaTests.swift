@@ -33,9 +33,9 @@ struct LibrarySchemaTests {
     }
 
     /// A library at this build's own version opens as it is.
-    @Test func aLibraryOfThisBuildOpens() throws {
+    @Test func aLibraryOfThisBuildOpens() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
-        _ = try Library(location: location)
+        try await Library(location: location).close()
         _ = try Library(location: location)
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("PRAGMA user_version") { Int($0.integer(0)) } == [Library.schemaVersion])
@@ -51,9 +51,9 @@ struct LibrarySchemaTests {
 
     /// A library made before its file could give back space takes that mode when it is opened,
     /// gives back what was free, and keeps every row.
-    @Test func aLibraryOfAnEarlierFileGivesBackItsFreeSpace() throws {
+    @Test func aLibraryOfAnEarlierFileGivesBackItsFreeSpace() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
-        _ = try Library(location: location)
+        try await Library(location: location).close()
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
             try database.execute("PRAGMA auto_vacuum = NONE; VACUUM")

@@ -83,11 +83,11 @@ struct LibraryCommitTests {
 
     @Test(.timeLimit(.minutes(1))) func changesGatheredAreCommittedWhenTheLibraryIsClosed() async throws {
         let location = makeLocation()
-        do {
-            let library = try Library(location: location, commitInterval: nil)
-            try await insertChunk(in: library)
-            try await insertFrames(1...5, in: library)
-        }
+        let library = try Library(location: location, commitInterval: nil)
+        try await insertChunk(in: library)
+        try await insertFrames(1...5, in: library)
+        #expect(try committedFrameCount(at: location) == 0)
+        try await library.close()
         #expect(try committedFrameCount(at: location) == 5)
     }
 
