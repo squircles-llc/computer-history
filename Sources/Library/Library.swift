@@ -1789,14 +1789,14 @@ actor Library {
     ) async throws -> [SearchResult] {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
-        let candidates: [Candidate]
-        var pictureBoxes: [Int64: CGRect] = [:]
-        var uncertain: [Candidate] = []
-        var passages: [Int64: Int64] = [:]
+        var moments: [SearchMoment]
+        var uncertain: [SearchMoment] = []
         if query.isStarredOnly {
-            candidates = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, period: query.period, limit: limit)
+            moments = try await starredMoments(holding: terms, bundleIDs: query.bundleIDs, period: query.period, limit: limit)
+                .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else if terms.isEmpty {
-            candidates = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, period: query.period, limit: limit)
+            moments = try latestFrameOfEachWindow(bundleIDs: query.bundleIDs, period: query.period, limit: limit)
+                .map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else {
             // The queries' vectors are made while the scope is worked out; the orders wait for it.
             // The closures are `@concurrent`, so that they start off the library's actor, which
@@ -1810,57 +1810,71 @@ actor Library {
             let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
             let votes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
-            let moments = try moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs, period: query.period)
+            let shownMoments = try self.moments(of: readings.map(\.readingID), bundleIDs: query.bundleIDs, period: query.period)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
             let found = readings.compactMap { reading in
-                moments[reading.readingID].map {
+                shownMoments[reading.readingID].map {
                     (
-                        moment: SearchMoment(frame: $0.frame, date: $0.date, passageID: entryPassages[reading.entryID]),
+                        moment: SearchMoment(frame: $0.frame, date: $0.date, entryID: reading.entryID, passageID: entryPassages[reading.entryID]),
                         votes: votes[reading.entryID] ?? 0
                     )
                 }
             }
             // A picture is shown where it was last seen inside the scope.
-            let shown = try await byPicture.compactMap { match -> (moment: SearchMoment, probability: Float)? in
-                match.appearances.first.map { (SearchMoment(frame: $0.frame, date: $0.frame.date, pictureBox: $0.box), match.probability) }
+            let shown = try await byPicture.compactMap { match -> SearchMoment? in
+                match.appearances.first.map {
+                    SearchMoment(
+                        frame: $0.frame, date: $0.frame.date, picture: FoundPicture(box: $0.box, probability: match.probability), isFoundByPicture: true
+                    )
+                }
             }
-            let fused = Self.fusing(
-                text: found, pictures: shown.filter { $0.probability >= Self.surePictureProbability }.map(\.moment)
-            )
-            candidates = fused.map { ($0.frame, $0.date) }
-            for moment in fused { passages[moment.frame.id] = moment.passageID }
-            let unsure = shown.filter { $0.probability < Self.surePictureProbability }
-                .sorted { $0.probability > $1.probability }.map(\.moment)
-            let tail = Self.following(fused, with: unsure)
-            uncertain = tail.map { ($0.frame, $0.date) }
-            for moment in fused + tail { pictureBoxes[moment.frame.id] = moment.pictureBox }
+            let isSure = { (moment: SearchMoment) in (moment.picture?.probability ?? 0) >= Self.surePictureProbability }
+            moments = Self.fusing(text: found, pictures: shown.filter(isSure))
+            uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
         }
-        // The same thing often stays on screen across many frames. A text result that looks
-        // like one of the last few accepted is dropped. Starred moments are all kept, each
-        // chosen on purpose, except that stars showing the same frame make one result.
         // Lines are marked in the frame shown, wherever the words were found, and only
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
-        let marked = terms.isEmpty ? [:] : try await recognizedText(ofFrames: candidates.map(\.frame.id), holdingEvery: terms)
-        var results: [SearchResult] = []
-        for (frame, date) in candidates where !results.contains(where: { $0.frame.id == frame.id }) {
-            guard results.count < limit else { break }
-            // Two pictures are two things to find, however alike the windows around them.
-            let mayLookAlike = !terms.isEmpty && !query.isStarredOnly && pictureBoxes[frame.id] == nil
-            let recent = results.suffix(Self.lookAlikeLookback)
-            // The rule of the window needs no lines, so it is checked before the lines are matched.
-            if mayLookAlike, recent.contains(where: { $0.showsSameWindow(shortlyBeside: frame) }) { continue }
-            let lines = marked[frame.id].flatMap(FrameContent.init)?.lines ?? []
-            let matches = WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box }
-            let result = SearchResult(
-                frame: frame, date: date, matches: matches, pictureBox: pictureBoxes[frame.id], passageID: passages[frame.id]
+        let marked = terms.isEmpty ? [:] : try await recognizedText(ofFrames: moments.map(\.frame.id), holdingEvery: terms)
+        var seen = Set<Int64>()
+        let candidates = moments.filter { seen.insert($0.frame.id).inserted }.map { moment in
+            let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
+            return SearchResult(
+                frame: moment.frame, date: moment.date,
+                matches: WordIndex.lines(holdingAnyOf: terms, among: lines.map(\.text)).map { lines[$0].box },
+                picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
             )
-            if mayLookAlike, recent.contains(where: { $0.hasMatchOfSameSize(as: result) }) { continue }
-            results.append(result)
         }
+        // The same thing often stays on screen across many frames. Starred moments are all
+        // kept, each chosen on purpose, except that stars showing the same frame make one result.
+        var results = terms.isEmpty || query.isStarredOnly ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
         // The pictures the model is less sure of come after everything else, beyond the limit.
-        for (frame, date) in uncertain where !results.contains(where: { $0.frame.id == frame.id }) {
-            results.append(SearchResult(frame: frame, date: date, matches: [], pictureBox: pictureBoxes[frame.id]))
+        for moment in uncertain where seen.insert(moment.frame.id).inserted {
+            results.append(SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true))
+        }
+        return results
+    }
+
+    /// Results with one for each thing to find: a result that looks like one of the last
+    /// `lookAlikeLookback` kept is put among that one's `others` instead of beside it, in
+    /// the order the results come. Two pictures are two things to find, however alike the
+    /// windows around them, so a result that a picture led to is always kept.
+    /// - Parameter limit: How many results are kept; what comes after is left out.
+    nonisolated static func collapsing(_ candidates: [SearchResult], limit: Int = .max) -> [SearchResult] {
+        var results: [SearchResult] = []
+        for candidate in candidates {
+            var candidate = candidate
+            let others = candidate.others
+            candidate.others = []
+            let lead = candidate.isFoundByPicture ? nil : results.indices.suffix(lookAlikeLookback).last { place in
+                results[place].showsSameWindow(shortlyBeside: candidate.frame) || results[place].hasMatchOfSameSize(as: candidate)
+            }
+            if let lead {
+                results[lead].others += [candidate] + others
+            } else if results.count < limit {
+                candidate.others = others
+                results.append(candidate)
+            }
         }
         return results
     }
@@ -1897,7 +1911,8 @@ actor Library {
     /// lift the moment above what two orders of text agree on. A moment found by text
     /// has the votes of the entry that led to it, and never more than the moment before
     /// it, so that text alone keeps the order it came in. A moment that both found has the
-    /// votes of both, and shows the picture.
+    /// votes of both and keeps the picture; the picture led to it when its vote is the
+    /// larger.
     /// - Parameters:
     ///   - text: The moments found by text, best first, each with the votes of its entry.
     ///   - pictures: The moments of the pictures, best first. A moment may come more than once.
@@ -1916,8 +1931,9 @@ actor Library {
         for picture in pictures where voted.insert(picture.frame.id).inserted {
             let vote = vote(at: voted.count - 1)
             if let place = places[picture.frame.id] {
+                moments[place].picture = picture.picture
+                moments[place].isFoundByPicture = vote > votes[place]
                 votes[place] += vote
-                moments[place].pictureBox = picture.pictureBox
             } else {
                 places[picture.frame.id] = moments.count
                 moments.append(picture)
@@ -2276,7 +2292,7 @@ actor Library {
 
     /// A picture match at or above this probability, the picture model's own point between
     /// "belongs to the query" and "does not", joins the merged order; one below it follows.
-    private static let surePictureProbability: Float = 0.5
+    static let surePictureProbability: Float = 0.5
 
     /// How many of the latest accepted search results a new one is compared with.
     private static let lookAlikeLookback = 20

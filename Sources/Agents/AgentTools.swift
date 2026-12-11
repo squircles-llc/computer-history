@@ -24,17 +24,19 @@ nonisolated struct AgentTools: Sendable {
     let library: Library
     let semanticIndex: SemanticIndex?
     let pictureSearch: PictureSearch?
+    let reranker: Reranker?
     let imageProvider: FrameImageProvider
     let exclusions: AgentExclusions
     let scheme: String
 
     init(
-        library: Library, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, imageProvider: FrameImageProvider,
-        exclusions: AgentExclusions, scheme: String = LibraryLink.scheme
+        library: Library, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
+        imageProvider: FrameImageProvider, exclusions: AgentExclusions, scheme: String = LibraryLink.scheme
     ) {
         self.library = library
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
+        self.reranker = reranker
         self.imageProvider = imageProvider
         self.exclusions = exclusions
         self.scheme = scheme
@@ -229,7 +231,10 @@ nonisolated struct AgentTools: Sendable {
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
-        let found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
+        var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
+        if !query.terms.isEmpty, !query.isStarredOnly, let ranked = try await reranker?.rerank(found, query: text, in: library) {
+            found = ranked
+        }
         var kept: [SearchResult] = []
         for result in found where kept.count < limit {
             guard !excluded.contains(result.frame.bundleID), try await !showsExcludedApp(at: result.frame.date, excluded) else { continue }

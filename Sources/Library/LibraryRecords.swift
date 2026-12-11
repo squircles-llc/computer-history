@@ -236,15 +236,30 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// the frame's.
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
+    /// There are some only when the frame's text holds every word of the query.
     let matches: [CGRect]
-    /// Where the frame shows the picture that matches the query, in the same terms, when
-    /// a picture led to the result.
-    var pictureBox: CGRect?
+    /// The picture of the frame that the picture model matched with the query, when it
+    /// matched one.
+    var picture: FoundPicture?
+    /// Whether the picture put the result where it stands: the picture found it alone, or
+    /// counted for more than the text that found it. The picture is called out only then.
+    var isFoundByPicture = false
+    /// The entry that led to the result, when text did.
+    var entryID: Int64?
     /// The passage of the entry that led to the result, when text did and the entry has
     /// one: a window found by its description alone has none.
     var passageID: Int64?
+    /// The ranking model's probability that the text of the entry that led to the result
+    /// answers the query, when the model judged it. It does not change what is shown.
+    var answerProbability: Float?
+    /// The results that would look the same as this one and stand behind it: other moments
+    /// of the same visit, best first. Search shows one result for them all.
+    var others: [SearchResult] = []
 
     var id: Int64 { frame.id }
+
+    /// Where the frame shows the picture that led to the result, in the terms of `matches`.
+    var pictureBox: CGRect? { isFoundByPicture ? picture?.box : nil }
 
     // Two results would look like the same thing in the list when the matched lines have
     // the same size, or when the same window was showing within five minutes.
@@ -262,12 +277,24 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     }
 }
 
+/// A picture of a frame that the picture model matched with a query.
+nonisolated struct FoundPicture: Sendable, Equatable {
+    /// Where the frame shows it, as a unit rectangle with a top-left origin.
+    let box: CGRect
+    /// The model's own probability that the picture and the query belong together.
+    let probability: Float
+}
+
 /// A moment on its way to becoming a search result.
 nonisolated struct SearchMoment: Sendable {
     let frame: FrameReference
     let date: Date
-    /// Where the frame shows the picture that led here, when a picture did.
-    var pictureBox: CGRect?
+    /// The picture of the frame that matched the query, when one did.
+    var picture: FoundPicture?
+    /// Whether the picture led here (`SearchResult.isFoundByPicture`).
+    var isFoundByPicture = false
+    /// The entry that led here, when text did.
+    var entryID: Int64?
     /// The passage of the entry that led here, when text did and the entry has one.
     var passageID: Int64?
 }

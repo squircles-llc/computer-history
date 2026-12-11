@@ -58,7 +58,7 @@ import Testing
         )
         let panel = SearchPanelView(
             library: library, imageProvider: services.imageProvider, semanticIndex: services.semanticIndex,
-            pictureSearch: services.pictureSearch, searchModel: services.searchModel, recentIndexing: services.recentIndexing
+            pictureSearch: services.pictureSearch, reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing
         )
         let stored = Mirror(reflecting: panel).children.map(\.value)
         #expect(!stored.contains { $0 is NSPopover })

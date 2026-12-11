@@ -16,6 +16,7 @@ What the app depends on that other people make, and how a change upstream is not
 | The text model, EmbeddingGemma 2 | `google/embeddinggemma-2` |
 | The picture model, SigLIP 2 base, patch 16, 256 | `google/siglip2-base-patch16-256` |
 | The finder of pictures, PP-DocLayoutV4 | `PaddlePaddle/PP-DocLayoutV4_safetensors` |
+| The ranking model, Qwen3-Reranker 0.6B | `Qwen/Qwen3-Reranker-0.6B` |
 | The transcription model with its word time heads, Cohere Transcribe 2 Nano | `FluidInference/cohere-transcribe-2.0-nano-coreml`, a conversion of `CohereLabs/cohere-transcribe-2.0-nano` (the ancestor's own ancestor) |
 | The echo canceller, DTLN-aec 512 | `breizhn/DTLN-aec` on GitHub |
 

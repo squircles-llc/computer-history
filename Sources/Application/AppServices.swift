@@ -14,6 +14,9 @@ final class AppServices {
     let searchModel: ModelStore
     let pictureModel: ModelStore
     let pictureSearch: PictureSearch
+    /// Puts the results of a search in their final order once the reranking model judged them.
+    let reranker: Reranker
+    let rerankerModel: ModelStore
     let audio: AudioCaptureController
     let speechIndexer: SpeechIndexer
     let transcriptionModel: ModelStore
@@ -138,8 +141,15 @@ final class AppServices {
                 await capture.setPictureEncoder(nil)
             }
         )
+        let reranker = Reranker(model: .standard)
+        self.reranker = reranker
+        rerankerModel = ModelStore(
+            package: RerankerModel.standard.package, location: library.location,
+            onInstalled: { await reranker.setModel(directory: $0) },
+            onDeleted: { await reranker.setModel(directory: nil) }
+        )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
-            library: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, imageProvider: imageProvider,
+            library: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
             exclusions: agentExclusions
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(

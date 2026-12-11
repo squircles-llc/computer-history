@@ -566,6 +566,79 @@
       ]
     },
     {
+      "bom-ref": "ranking-model",
+      "type": "machine-learning-model",
+      "name": "Ranking model",
+      "description": "Judges whether the text of a search result answers the query, which sets the final order of the results.",
+      "scope": "optional",
+      "isExternal": true,
+      "modelCard": {
+        "modelParameters": {
+          "task": "text ranking",
+          "inputs": [
+            {
+              "format": "text"
+            }
+          ],
+          "outputs": [
+            {
+              "format": "probability"
+            }
+          ]
+        }
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "machine-learning-model",
+            "publisher": "Qwen",
+            "name": "Qwen3-Reranker-0.6B",
+            "version": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+            "purl": "pkg:huggingface/Qwen/Qwen3-Reranker-0.6B@e61197ed45024b0ed8a2d74b80b4d909f1255473",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B"
+              }
+            ],
+            "properties": [
+              {
+                "name": "computer-history:watch:family",
+                "value": "Qwen3-Reranker"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "Qwen/Qwen3-Reranker-0.6B"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "Qwen/Qwen3-Reranker-4B"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "Qwen/Qwen3-Reranker-8B"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "Qwen/Qwen3-VL-Reranker-2B"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "Qwen/Qwen3-VL-Reranker-8B"
+              }
+            ]
+          }
+        ],
+        "notes": "The installed files were made from the publisher's files at this revision."
+      },
+      "properties": [
+        {
+          "name": "computer-history:model:folder",
+          "value": "qwen3-reranker-0.6b"
+        }
+      ]
+    },
+    {
       "bom-ref": "transcription-model",
       "type": "machine-learning-model",
       "name": "Transcription model",
@@ -753,6 +826,7 @@
         "text-model",
         "picture-model",
         "picture-finder",
+        "ranking-model",
         "transcription-model",
         "echo-canceller",
         "cyclonedx-cli"

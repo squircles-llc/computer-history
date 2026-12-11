@@ -38,7 +38,7 @@ struct AgentAccessTests {
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         return AgentTools(
-            library: library, semanticIndex: nil, pictureSearch: nil, imageProvider: FrameImageProvider(location: location),
+            library: library, semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: location),
             exclusions: exclusions, scheme: "test-links"
         )
     }

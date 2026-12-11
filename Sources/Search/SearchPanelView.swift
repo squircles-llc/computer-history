@@ -43,6 +43,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let imageProvider: FrameImageProvider
     private let semanticIndex: SemanticIndex
     private let pictureSearch: PictureSearch
+    private let reranker: Reranker
     private let searchModel: ModelStore
     private let recentIndexing: RecentIndexing
     /// Shown among the filters until the search model is installed: search is limited to
@@ -104,12 +105,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     init(
         library: Library, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
-        searchModel: ModelStore, recentIndexing: RecentIndexing
+        reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing
     ) {
         self.library = library
         self.imageProvider = imageProvider
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
+        self.reranker = reranker
         self.searchModel = searchModel
         self.recentIndexing = recentIndexing
         super.init(frame: NSRect(origin: .zero, size: Self.compactSize))
@@ -604,6 +606,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask?.cancel()
         let query = query
         setSearching(!query.isEmpty)
+        let isRanked = !query.terms.isEmpty && !query.isStarredOnly
+        // The reranking model is loaded by the first search that needs it, while typing
+        // pauses and the first stage runs.
+        if isRanked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
         searchTask = Task {
             if debounced { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
@@ -621,6 +627,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             )
             guard !Task.isCancelled else { return }
             show(found ?? [], of: query)
+            // The first stage's order shows at once; the second stage's replaces it once the
+            // reranking model has judged the text, and the next key stops that.
+            if isRanked, let found, !found.isEmpty, let ranked = try? await reranker.rerank(found, query: query.text, in: library) {
+                guard !Task.isCancelled else { return }
+                show(ranked, of: query)
+            }
+            guard !Task.isCancelled else { return }
             setSearching(false)
             emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"
             emptyLabel.isHidden = !results.isEmpty || query.isEmpty

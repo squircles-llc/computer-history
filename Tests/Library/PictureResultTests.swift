@@ -14,7 +14,7 @@ struct PictureResultTests {
             id: id, date: start.addingTimeInterval(Double(id)), chunkRelativePath: "1.mov", chunkIndex: Int(id),
             bundleID: "a", appName: "a", windowTitle: nil, url: nil
         )
-        return SearchMoment(frame: frame, date: frame.date, pictureBox: picture ? box : nil)
+        return SearchMoment(frame: frame, date: frame.date, picture: picture ? FoundPicture(box: box, probability: 1) : nil, isFoundByPicture: picture)
     }
 
     @Test func textAloneKeepsItsOrder() {
@@ -33,22 +33,22 @@ struct PictureResultTests {
         // that one order found lower down; the moment that text and a picture both
         // found rises.
         #expect(fused.map(\.frame.id) == [1, 3, 10, 2, 11])
-        #expect(fused.first { $0.frame.id == 3 }?.pictureBox == box)
-        #expect(fused.first { $0.frame.id == 2 }?.pictureBox == nil)
+        #expect(fused.first { $0.frame.id == 3 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
+        #expect(fused.first { $0.frame.id == 2 }?.isFoundByPicture == false)
     }
 
     @Test func aMomentHasOneVoteFromThePicturesItShows() {
         // Three regions of one screen match: the screen itself, a picture and a part of it.
         let other = CGRect(x: 0, y: 0, width: 1, height: 1)
         var whole = moment(10, picture: true)
-        whole.pictureBox = other
+        whole.picture = FoundPicture(box: other, probability: 1)
         let text = [(moment: moment(1), votes: Library.vote(at: 0) + Library.vote(at: 0)), (moment: moment(2), votes: Library.vote(at: 0))]
         let fused = Library.fusing(text: text, pictures: [moment(10, picture: true), whole, whole, moment(11, picture: true)])
         // Three votes would lift the screen above what both orders of text found. With
         // one it stands where its best picture does, and the next moment takes the
         // second place among the pictures, not the fourth.
         #expect(fused.map(\.frame.id) == [1, 2, 10, 11])
-        #expect(fused.first { $0.frame.id == 10 }?.pictureBox == box)
+        #expect(fused.first { $0.frame.id == 10 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
         // Places among the pictures count moments: the second moment has the second
         // vote, which is more than text at the third place of one order has.
         let pictures = [moment(2, picture: true), moment(2, picture: true), moment(2, picture: true), moment(3, picture: true)]

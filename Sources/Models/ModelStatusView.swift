@@ -29,6 +29,13 @@ final class ModelStatusView: NSView {
             installed: "Search finds pictures by what they show.",
             deleteTitle: "Delete Picture Model"
         )
+        static let ranking = Wording(
+            name: "ranking model",
+            offer: "To show the results that best answer your search first, download the ranking model (%@).",
+            withoutSource: "The ranking model, which shows the results that best answer your search first, is not available to download.",
+            installed: "Search shows the results that best answer it first.",
+            deleteTitle: "Delete Ranking Model"
+        )
         static let transcription = Wording(
             name: "transcription model",
             offer: "To also find what was said in recorded audio, download the transcription model (%@).",

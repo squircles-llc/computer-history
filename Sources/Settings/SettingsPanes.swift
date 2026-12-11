@@ -317,6 +317,7 @@ final class SearchSettingsViewController: SettingsPaneViewController {
         makeForm([
             [makeLabel("Search Model:"), ModelStatusView(store: services.searchModel, wording: .search, width: 380, offersDeletion: true)],
             [makeLabel("Picture Model:"), ModelStatusView(store: services.pictureModel, wording: .pictures, width: 380, offersDeletion: true)],
+            [makeLabel("Ranking Model:"), ModelStatusView(store: services.rerankerModel, wording: .ranking, width: 380, offersDeletion: true)],
             [
                 makeLabel("Transcription Model:"),
                 ModelStatusView(store: services.transcriptionModel, wording: .transcription, width: 380, offersDeletion: true),

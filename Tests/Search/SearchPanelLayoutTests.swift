@@ -29,7 +29,7 @@ import Testing
         let panel = SearchPanelView(
             library: library, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
-            searchModel: services.searchModel, recentIndexing: services.recentIndexing
+            reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
