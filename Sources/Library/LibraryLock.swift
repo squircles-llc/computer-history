@@ -25,14 +25,15 @@ nonisolated final class LibraryLock: Sendable {
         // Not passed on to a process this one starts, which would keep the lock after it.
         descriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // When this throws, `deinit` runs, because the descriptor is set: it is closed there,
+        // once. Closed here as well, its number could be another file's by then.
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
             let code = errno
-            close(descriptor)
             throw code == EWOULDBLOCK ? Failure.held : POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
     }
 
     deinit {
-        close(descriptor)
+        if descriptor >= 0 { close(descriptor) }
     }
 }
