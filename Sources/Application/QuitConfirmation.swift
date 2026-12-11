@@ -40,8 +40,7 @@ enum QuitConfirmation {
     }
 
     /// Asks, and says what was chosen.
-    static func ask() -> Choice {
-        NSApp.activate()
-        return choice(for: makeAlert().runModal())
+    static func ask(through foreground: Foreground) -> Choice {
+        choice(for: foreground.runModal(makeAlert()))
     }
 }

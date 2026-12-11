@@ -29,9 +29,9 @@ final class SettingsWindowController: NSWindowController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show() {
-        if window?.isVisible != true { window?.center() }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+    func show(through foreground: Foreground) {
+        guard let window else { return }
+        if !window.isVisible { window.center() }
+        foreground.show(window)
     }
 }

@@ -39,6 +39,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     }
 
     private let services: AppServices
+    private let foreground: Foreground
     private let panel: OverlayPanel
     private let viewController: TimelineViewController
     private var isOpening = false
@@ -55,8 +56,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// (Instruments' Points of Interest, or `log stream --signpost`).
     private let signposter = OSSignposter(subsystem: "Timeline", category: .pointsOfInterest)
 
-    init(services: AppServices) {
+    init(services: AppServices, foreground: Foreground) {
         self.services = services
+        self.foreground = foreground
         viewController = TimelineViewController(services: services)
         // Not deferred: the window must exist from launch, because screen capture can only
         // exclude this app once the system lists it, which takes a window.
@@ -135,8 +137,10 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             // fade-in is the one change the user sees.
             await viewController.prepare(on: screen?.displayID, opening: place)
             panel.alphaValue = 0
-            bringApplicationForward()
-            panel.makeKeyAndOrderFront(nil)
+            // The app stays the frontmost one while the overlay is up: the system delivers
+            // trackpad gestures such as the pinch only to the frontmost app (scrolling goes
+            // to whatever is under the pointer, which is why that alone works without).
+            if let previous = foreground.show(panel) { previousApplication = previous }
             signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
@@ -145,21 +149,6 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
                 panel.animator().alphaValue = 1
             }
         }
-    }
-
-    /// Makes this app the frontmost one, which it stays while the overlay is up. The system
-    /// delivers trackpad gestures such as the pinch only to the frontmost app (scrolling
-    /// goes to whatever is under the pointer, which is why that alone works without).
-    private func bringApplicationForward() {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        if frontmost != .current { previousApplication = frontmost }
-        NSApp.activate()
-        // Activation is a request, and the system declines it while another app is in use
-        // and has not yielded, which is always the case when a shortcut opens the overlay.
-        // Setting the accessibility attribute on the app's own element is not subject to
-        // that, and works without the Accessibility permission.
-        let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-        AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     /// - Parameter animated: Whether the overlay fades out; not when the app quits.

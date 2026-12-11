@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timelineWindowController: TimelineWindowController!
     private lazy var settingsWindowController = SettingsWindowController(services: services)
     private let scrollGestureMonitor = ScrollGestureMonitor()
+    /// How every window the app opens comes in front of the user.
+    private let foreground = Foreground.real
     private var pauseReminder: PauseReminder?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
@@ -39,12 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger.fault("Could not open the library: \(error)")
             let alert = NSAlert(error: error)
             alert.messageText = "Computer History can’t open its library."
-            alert.runModal()
+            _ = foreground.runModal(alert)
             NSApp.terminate(nil)
             return
         }
 
-        timelineWindowController = TimelineWindowController(services: services)
+        timelineWindowController = TimelineWindowController(services: services, foreground: foreground)
         timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings() }
         statusItemController = StatusItemController(services: services)
         statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
@@ -117,11 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The standard About panel, with the notices of the open-source software in the app as
     /// its credits.
     @objc private func openAbout() {
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: Acknowledgments.credits()])
+        foreground.showAboutPanel(options: [.credits: Acknowledgments.credits()])
     }
 
     @objc private func openSettings() {
-        settingsWindowController.show()
+        settingsWindowController.show(through: foreground)
     }
 
     /// Opens the overlay at the moment a link names (`LibraryLink`). A link that opens the
@@ -172,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let services else { return .terminateNow }
         // Quitting stops recording, so the user who quits from the app is asked first.
         if services.capture.state == .capturing, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent) {
-            switch QuitConfirmation.ask() {
+            switch QuitConfirmation.ask(through: foreground) {
             case .quit: break
             case .keepRecording:
                 timelineWindowController.close()
