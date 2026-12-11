@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 /// other windows, the states of the Mac, the rest of the record as details). A group with
 /// nothing in it is left out. Unknown is said to be unknown, an approximate time is said to
 /// be approximate, and a source that was not available is listed with its reason.
+///
+/// It holds what is shown and nothing else, so two descriptions are equal when the info of
+/// one moment looks as the info of the other: times are held as the info writes them, to the
+/// second, and how far something was from the moment only as the headline says it.
 struct MomentDescription: Equatable {
     /// What the moment is: the window in front and when.
     struct Header: Equatable {
@@ -67,8 +71,6 @@ struct MomentDescription: Equatable {
 
     /// Something said around the moment.
     struct Quote: Equatable {
-        /// Seconds from the moment to when it was said; 0 when it was being said then.
-        let offset: TimeInterval
         let time: String
         let source: String
         let symbolName: String
@@ -78,8 +80,6 @@ struct MomentDescription: Equatable {
 
     /// One thing done around the moment, a step of the timeline.
     struct Action: Equatable {
-        /// Seconds from the moment, negative before it.
-        let offset: TimeInterval
         let time: String
         let symbolName: String
         let text: String
@@ -253,8 +253,9 @@ struct MomentDescription: Equatable {
             }
         }
 
-        // What was said around the moment.
-        let quotes = moment.speech.map { speech in
+        // What was said around the moment, each with the seconds from the moment to when it
+        // was said: 0 when it was being said then.
+        let said = moment.speech.map { speech in
             let text = speech.text.passages.map(\.text).joined(separator: " ")
             let (source, symbolName) = switch speech.track {
             case .microphone: ("Heard by the microphone", "mic")
@@ -264,11 +265,11 @@ struct MomentDescription: Equatable {
             let end = speech.span.endDate ?? speech.span.startDate
             let offset = speech.span.startDate > moment.date ? speech.span.startDate.timeIntervalSince(moment.date)
                 : end < moment.date ? end.timeIntervalSince(moment.date) : 0
-            return Quote(
-                offset: offset, time: time(speech.span.startDate), source: source, symbolName: symbolName,
+            return (offset: offset, quote: Quote(
+                time: time(speech.span.startDate), source: source, symbolName: symbolName,
                 text: "“\(Self.excerpt(text, length: Self.quoteLength))”",
                 fullText: Self.fullText("What Was Said", text, length: Self.quoteLength)
-            )
+            ))
         }
 
         // Whether the sound recorded then was transcribed: while a sound is recorded, its
@@ -285,13 +286,14 @@ struct MomentDescription: Equatable {
             details.append(Detail(label: "Sound", value: "Recorded from \(time(sound.interval.start))"))
         }
 
-        // What was done around the moment.
-        let actions = moment.events.compactMap { event in
+        // What was done around the moment, each with the seconds from the moment, negative
+        // before it.
+        let done = moment.events.compactMap { event in
             Self.action(for: event).map {
-                Action(
-                    offset: event.date.timeIntervalSince(moment.date), time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
+                (offset: event.date.timeIntervalSince(moment.date), action: Action(
+                    time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
                     isAfter: event.date > moment.date, item: Self.runItem(of: event, text: $0.text), kind: event.kind
-                )
+                ))
             }
         }
 
@@ -351,20 +353,20 @@ struct MomentDescription: Equatable {
         // said or done nearest to the moment, what was said first when both are as near.
         let state = marks.first(where: \.isHeadline)
         self.marks = marks.filter { $0 != state }
-        self.quotes = quotes
-        self.actions = actions
+        quotes = said.map(\.quote)
+        actions = done.map(\.action)
         if let nothing = missing.first(where: \.isEverything) {
             let text = nothing.reason == Self.reasonText("paused") ? "Recording paused" : nothing.reason
             headline = Headline(symbolName: nothing.symbolName, text: text, note: nothing.since, group: .notRecorded)
         } else if let state {
             headline = Headline(symbolName: state.symbolName, text: state.text, note: nil, group: .states)
         } else {
-            let quote = quotes.min { abs($0.offset) < abs($1.offset) }
-            let action = actions.min { abs($0.offset) < abs($1.offset) }
-            if let quote, action.map({ abs(quote.offset) <= abs($0.offset) }) ?? true {
-                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(quote.offset), group: .said)
-            } else if let action {
-                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(action.offset), group: .done)
+            let nearestSaid = said.min { abs($0.offset) < abs($1.offset) }
+            let nearestDone = done.min { abs($0.offset) < abs($1.offset) }
+            if let (offset, quote) = nearestSaid, nearestDone.map({ abs(offset) <= abs($0.offset) }) ?? true {
+                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(offset), group: .said)
+            } else if let (offset, action) = nearestDone {
+                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(offset), group: .done)
             } else {
                 headline = nil
             }

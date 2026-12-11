@@ -149,7 +149,6 @@ import Testing
         #expect(details.speechNote == nil)
         #expect(details.actions.map(\.text) == ["Clicked “Download”", "Typed “timeline”", "Pressed ⌘C", "Copied “Fixed the timeline”"])
         #expect(details.actions.map(\.isAfter) == [false, false, true, true])
-        #expect(details.actions.map(\.offset) == [-8, -2, 4, 5])
         // The text there was.
         #expect(details.texts.map(\.title) == ["From Safari", "In the Picture", "Selected"])
         #expect(details.texts.map(\.value) == ["3 lines", "2 lines", "“Fixed the timeline”"])
@@ -402,6 +401,82 @@ import Testing
         // With no such text, the info is shown again.
         controller.show(empty, siteIcon: nil)
         #expect(controller.fullTextView == nil)
+    }
+
+    /// Following the moment changes what says something else of the new moment, and nothing
+    /// more: a row that both moments have keeps its view, a run the user opened stays open,
+    /// the header's time is written into its own label, and the info stays scrolled to where
+    /// the user left it.
+    @Test(.timeLimit(.minutes(1))) func followingChangesOnlyWhatDiffers() async throws {
+        let library = try makeLibrary()
+        try await fillRuns(library)
+        func details(at seconds: TimeInterval) async throws -> MomentDescription {
+            MomentDescription(try await library.moment(at: date(seconds)))
+        }
+        let first = try await details(at: 100)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["done", "details"]
+        let controller = Self.makeController(details: first, preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.layoutIfNeeded()
+        controller.setRunsOpen(true)
+        window.layoutIfNeeded()
+        // The user has scrolled down in the info.
+        let scrollView = try #require(controller.view.subviews.first as? NSScrollView)
+        let clip = scrollView.contentView
+        try #require((scrollView.documentView?.frame.height ?? 0) > clip.bounds.height + 60)
+        clip.scroll(to: NSPoint(x: 0, y: 40))
+        scrollView.reflectScrolledClipView(clip)
+
+        func rows() -> [MomentRow] { MomentInfoViewController.rows(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor } }
+        func text(_ row: MomentRow) -> String { (row.columns[0] as? NSTextField)?.stringValue ?? "" }
+        func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
+        let rowsAtFirst = rows()
+        // The headline; two runs with their thirteen actions, two single actions, and This Moment.
+        #expect(rowsAtFirst.count == 6 + 13)
+        let timeLabel = try #require(labels(in: controller.view).first { $0.stringValue == first.header.time })
+        let documentHeight = scrollView.documentView?.frame.height
+
+        // A moment in the same second says nothing else: nothing changes.
+        let sameSecond = try await details(at: 100.4)
+        #expect(sameSecond == first)
+        controller.show(sameSecond, siteIcon: nil)
+        window.layoutIfNeeded()
+        #expect(rows().elementsEqual(rowsAtFirst, by: ===))
+
+        // The next second: the time is another in the header, in the headline and at This
+        // Moment. Every other row is the view it was, the runs are open, and nothing moved.
+        let next = try await details(at: 101)
+        #expect(next != first && next.header.time != first.header.time)
+        controller.show(next, siteIcon: nil)
+        window.layoutIfNeeded()
+        #expect(controller.details == next)
+        #expect(timeLabel.window != nil && timeLabel.stringValue == next.header.time)
+        let rowsAtNext = rows()
+        #expect(rowsAtNext.count == rowsAtFirst.count)
+        let changed = zip(rowsAtFirst, rowsAtNext).filter { $0 !== $1 }
+        #expect(changed.map { text($0.1) } == [next.headline?.text ?? "", "This Moment"])
+        #expect(labels(in: rowsAtNext.first { text($0) == "This Moment" } ?? NSView()).contains { $0.stringValue == next.momentTime })
+        #expect(clip.bounds.minY == 40)
+        #expect(scrollView.documentView?.frame.height == documentHeight)
+
+        // Later, the moment has passed the two single actions: they come before This Moment,
+        // in views of their own. The runs are the rows they were, still open.
+        let later = try await details(at: 108)
+        controller.show(later, siteIcon: nil)
+        window.layoutIfNeeded()
+        let rowsLater = rows()
+        #expect(rowsLater.suffix(3).map(text) == ["Pressed ⌘W", "Clicked in Safari", "This Moment"])
+        #expect(rowsLater.filter { $0.level == 1 }.elementsEqual(rowsAtFirst.filter { $0.level == 1 }, by: ===))
+        #expect(clip.bounds.minY == 40)
+
+        // A moment with none of this: the info shows that moment, from its start.
+        let empty = try await details(at: 5000)
+        controller.show(empty, siteIcon: nil)
+        window.layoutIfNeeded()
+        #expect(rows().isEmpty && clip.bounds.minY == 0)
     }
 
     /// A text in full is as tall as its text up to the info's limit, and Back gives the info

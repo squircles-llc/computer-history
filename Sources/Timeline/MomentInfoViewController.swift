@@ -53,15 +53,22 @@ struct MomentInfoMotion {
 /// summary of what is in it; a group opens in place under its row, and the groups the user
 /// opened stay open for the next moment. A text can be read in full on a page of its own,
 /// which takes the info's place at once, as a level in System Settings does.
-/// It follows the moment the timeline shows, as an inspector follows the selection.
+/// It follows the moment the timeline shows, as an inspector follows the selection: each part
+/// that says something else of the new moment is changed, and no other. A row that both
+/// moments have keeps its view, with what the user did to it (a run left open, a text
+/// selected), and the info stays scrolled to where it was.
 final class MomentInfoViewController: NSViewController {
     private(set) var details: MomentDescription
     private let preferences: Preferences
-    private var siteIcon: NSImage?
-    private let siteView = NSImageView()
+    private var siteIcon: Data?
     private let infoScrollView = NSScrollView()
 
     private let stack = NSStackView()
+    private let header = HeaderView()
+    /// The line of what was happening, with what it says.
+    private var headline: (shown: MomentDescription.Headline, view: NSView)?
+    private let separator = NSBox()
+    private let groupList = NSStackView()
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
     /// The page of a text shown in full, in place of the info while it is open.
     private var textPage: TextPage?
@@ -74,7 +81,7 @@ final class MomentInfoViewController: NSViewController {
     /// - Parameters:
     ///   - siteIcon: The icon of the site the window in front showed, when the library holds one.
     ///   - preferences: Where the groups the user opened are remembered.
-    init(details: MomentDescription, siteIcon: NSImage? = nil, preferences: Preferences) {
+    init(details: MomentDescription, siteIcon: Data? = nil, preferences: Preferences) {
         self.details = details
         self.siteIcon = siteIcon
         self.preferences = preferences
@@ -93,7 +100,13 @@ final class MomentInfoViewController: NSViewController {
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: Metrics.padding, left: Metrics.padding, bottom: Metrics.padding, right: Metrics.padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        fillStack()
+        separator.boxType = .separator
+        groupList.orientation = .vertical
+        groupList.alignment = .leading
+        groupList.spacing = 6
+        for part in [header, separator, groupList] { stack.addArrangedSubview(part) }
+        separator.widthAnchor.constraint(equalToConstant: Metrics.contentWidth).isActive = true
+        showDetails()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: content.topAnchor),
@@ -124,40 +137,56 @@ final class MomentInfoViewController: NSViewController {
         view.addSubview(page)
     }
 
-    /// The info of the moment, in the stack: the header, the headline and the groups, each
-    /// open as the user left it.
-    private func fillStack() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        groupViews = [:]
-        stack.addArrangedSubview(makeHeader())
-        if let headline = details.headline { stack.addArrangedSubview(makeHeadline(headline)) }
+    /// Shows `details` in the views. Each part is asked to show what it should, and changes
+    /// only where that is something else than it shows: the header, the headline, each
+    /// group's row, and in each group the rows that the moment before did not have. A group
+    /// stays open or closed as it is; one that was not there opens as the user left it.
+    private func showDetails() {
+        header.show(details.header, siteIcon: siteIcon)
+        if headline?.shown != details.headline {
+            headline?.view.removeFromSuperview()
+            headline = details.headline.map { ($0, makeHeadline($0)) }
+            if let headline { stack.insertInOrder(headline.view, at: 1) }
+        }
         let groups = details.groups
-        guard !groups.isEmpty else { return }
-        addSeparator()
+        // Hidden, a stack view gives them no place and no spacing.
+        separator.isHidden = groups.isEmpty
+        groupList.isHidden = groups.isEmpty
+        for (kind, view) in groupViews where !groups.contains(where: { $0.kind == kind && $0.canOpen == view.canOpen }) {
+            view.removeFromSuperview()
+            groupViews[kind] = nil
+        }
         let open = preferences.openMomentInfoGroups
-        let list = NSStackView(views: groups.map { group in
-            let view = GroupView(group: group, content: group.canOpen ? makeContent(of: group.kind) : nil, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
-            view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
-            view.contents?.setOpen(view.isOpen)
-            view.onToggle = { [weak self] isOpen in self?.setGroup(group.kind, isOpen: isOpen) }
-            groupViews[group.kind] = view
-            return view
-        })
-        list.orientation = .vertical
-        list.alignment = .leading
-        list.spacing = 6
-        stack.addArrangedSubview(list)
+        // The groups come in one order always, so each new one has its place after those before it.
+        for (index, group) in groups.enumerated() {
+            let view = groupViews[group.kind] ?? {
+                let view = GroupView(
+                    kind: group.kind, canOpen: group.canOpen, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent
+                )
+                view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
+                view.contents?.setOpen(view.isOpen)
+                view.onToggle = { [weak self] isOpen in self?.setGroup(group.kind, isOpen: isOpen) }
+                groupViews[group.kind] = view
+                groupList.insertInOrder(view, at: index)
+                return view
+            }()
+            view.show(summary: group.summary, rows: group.canOpen ? rows(of: group.kind) : [], make: makeRow)
+        }
     }
 
     /// Shows another moment in place, as an inspector shows the next selection: the groups
-    /// stay as the user left them, and the popover keeps its place and its height.
+    /// stay as the user left them, and the popover keeps its place and its height. What the
+    /// new moment has as the one before stays as it is, and the info stays scrolled to where
+    /// it was: a list around the moment moves under the user as the moment moves on, as the
+    /// timeline does.
     /// A text shown in full is the same text of the new moment, or the info when the new
     /// moment has no such text.
-    func show(_ details: MomentDescription, siteIcon: NSImage?) {
+    func show(_ details: MomentDescription, siteIcon: Data?) {
+        guard details != self.details || siteIcon != self.siteIcon else { return }
         self.details = details
         self.siteIcon = siteIcon
         guard isViewLoaded else { return }
-        fillStack()
+        showDetails()
         if let page = textPage {
             if let fullText = Self.fullTexts(of: details).first(where: { $0.title == page.title }) {
                 page.show(fullText.text)
@@ -192,76 +221,7 @@ final class MomentInfoViewController: NSViewController {
         }, { part.end(opening: isOpen, change: change) })
     }
 
-    private func addSeparator() {
-        let separator = NSBox()
-        separator.boxType = .separator
-        stack.addArrangedSubview(separator)
-        separator.widthAnchor.constraint(equalToConstant: Metrics.contentWidth).isActive = true
-    }
-
     // MARK: First level
-
-    /// The app's icon beside the window's title, the site or document, and the time, with a
-    /// mark when a source was not recorded then.
-    private func makeHeader() -> NSView {
-        let icon = NSImageView()
-        if let bundleID = details.header.bundleID {
-            icon.image = AppCatalog.shared.icon(for: bundleID)
-        } else {
-            icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: "Unknown app")?
-                .withSymbolConfiguration(.init(pointSize: 28, weight: .light))
-            icon.contentTintColor = .tertiaryLabelColor
-        }
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: Metrics.iconSide), icon.heightAnchor.constraint(equalToConstant: Metrics.iconSide),
-        ])
-
-        let textWidth = Metrics.contentWidth - Metrics.iconSide - 10
-        let title = NSTextField(wrappingLabelWithString: details.header.title)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        title.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingTail
-        title.preferredMaxLayoutWidth = textWidth
-        title.isSelectable = true
-        var lines: [NSView] = [title]
-        if let subtitle = details.header.subtitle {
-            let label = NSTextField(labelWithString: subtitle)
-            label.font = Metrics.small
-            label.textColor = .secondaryLabelColor
-            label.lineBreakMode = .byTruncatingMiddle
-            label.isSelectable = true
-            if details.header.host != nil {
-                showSiteIcon()
-                siteView.contentTintColor = .secondaryLabelColor
-                siteView.imageScaling = .scaleProportionallyUpOrDown
-                siteView.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([siteView.widthAnchor.constraint(equalToConstant: 14), siteView.heightAnchor.constraint(equalToConstant: 14)])
-                let row = NSStackView(views: [siteView, label])
-                row.spacing = 4
-                lines.append(row)
-            } else {
-                lines.append(label)
-            }
-        }
-        // A star the user put near the moment, after the time, as Photos marks a favorite.
-        let timeLabel = NSTextField(labelWithString: details.header.time)
-        timeLabel.font = Metrics.small
-        timeLabel.textColor = .secondaryLabelColor
-        timeLabel.setAccessibilityLabel(details.header.isStarred ? "\(details.header.time), starred" : details.header.time)
-        var timeRow: [NSView] = [timeLabel]
-        if details.header.isStarred { timeRow.append(Self.symbolImage("star.fill", font: Metrics.small, color: .systemYellow, width: nil)) }
-        lines.append(BaselineLine(timeRow, spacing: 6))
-        let text = NSStackView(views: lines)
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 3
-        let header = NSStackView(views: [icon, text])
-        header.alignment = .top
-        header.spacing = 10
-        return header
-    }
 
     /// The one line of what was happening, under the header.
     private func makeHeadline(_ headline: MomentDescription.Headline) -> NSView {
@@ -285,15 +245,10 @@ final class MomentInfoViewController: NSViewController {
         return row
     }
 
-    /// The site's own icon, or a globe while the library holds none for it.
-    private func showSiteIcon() {
-        siteView.image = siteIcon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-    }
-
     /// Shows the icon of the site once it is known.
-    func setSiteIcon(_ icon: NSImage) {
+    func setSiteIcon(_ icon: Data) {
         siteIcon = icon
-        showSiteIcon()
+        header.show(details.header, siteIcon: icon)
     }
 
     // MARK: Groups
@@ -330,118 +285,152 @@ final class MomentInfoViewController: NSViewController {
     /// Whether a group is open.
     func isGroupOpen(_ kind: MomentDescription.Group.Kind) -> Bool { groupViews[kind]?.isOpen == true }
 
-    private func makeContent(of kind: MomentDescription.Group.Kind) -> NSView {
-        let rows: [NSView] = switch kind {
-        case .said: makeQuotes()
-        case .done: makeTimeline()
-        case .text: makeTexts()
-        case .windows: makeOtherWindows()
-        case .states: makeStates()
-        case .notRecorded: makeNotRecorded()
-        case .details: [makeDetails()]
+    /// A row of a group: one thing the group lists, as it is shown. Two rows are equal when
+    /// they look the same, so a row that the next moment has too keeps its view.
+    fileprivate enum Row: Equatable {
+        case quote(MomentDescription.Quote)
+        case action(MomentDescription.Action)
+        case run(MomentDescription.Run)
+        /// The mark of the moment in What Was Done, with the moment's time.
+        case moment(time: String)
+        case text(MomentDescription.Text)
+        case window(MomentDescription.Window)
+        case mark(MomentDescription.Mark)
+        case missing(MomentDescription.Missing)
+        case detail(MomentDescription.Detail)
+    }
+
+    private func rows(of kind: MomentDescription.Group.Kind) -> [Row] {
+        switch kind {
+        case .said: return details.quotes.map(Row.quote)
+        case .done:
+            // What was done, as a short timeline with the moment marked where it falls.
+            var rows: [Row] = []
+            var marked = false
+            for entry in details.entries {
+                if entry.isAfter, !marked {
+                    rows.append(.moment(time: details.momentTime))
+                    marked = true
+                }
+                switch entry {
+                case .action(let action): rows.append(.action(action))
+                case .run(let run): rows.append(.run(run))
+                }
+            }
+            if !marked { rows.append(.moment(time: details.momentTime)) }
+            return rows
+        case .text: return details.texts.map(Row.text)
+        case .windows: return details.otherWindows.map(Row.window)
+        case .states: return details.marks.map(Row.mark)
+        case .notRecorded: return details.missing.map(Row.missing)
+        case .details: return details.details.map(Row.detail)
         }
-        let column = NSStackView(views: rows)
+    }
+
+    private func makeRow(_ row: Row) -> NSView {
+        switch row {
+        case .quote(let quote): makeQuote(quote)
+        case .action(let action): makeActionRow(action)
+        case .run(let run): makeRun(run)
+        case .moment(let time): makeMomentMark(time: time)
+        case .text(let text): makeText(text)
+        case .window(let window): makeOtherWindow(window)
+        case .mark(let mark): makeState(mark)
+        case .missing(let missing): makeNotRecorded(missing)
+        case .detail(let detail): makeDetail(detail)
+        }
+    }
+
+    /// Something said, as a quote with who said it and when under it.
+    private func makeQuote(_ quote: MomentDescription.Quote) -> NSView {
+        let bar = NSBox()
+        bar.boxType = .custom
+        bar.borderWidth = 0
+        bar.fillColor = .quaternaryLabelColor
+        bar.cornerRadius = 1
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.widthAnchor.constraint(equalToConstant: 3).isActive = true
+        let text = NSTextField(wrappingLabelWithString: quote.text)
+        text.font = Metrics.body
+        text.isSelectable = true
+        text.preferredMaxLayoutWidth = Metrics.groupWidth - 13
+        let source = NSTextField(labelWithAttributedString: Self.symbolText(
+            quote.symbolName, "\(quote.source) · \(quote.time)", color: .secondaryLabelColor
+        ))
+        var lines: [NSView] = [text, source]
+        if let fullText = quote.fullText { lines.append(makeShowAll(fullText)) }
+        let column = NSStackView(views: lines)
         column.orientation = .vertical
         column.alignment = .leading
-        column.spacing = kind == .said ? 10 : kind == .windows ? 6 : Metrics.rowSpacing
-        // A run's actions keep their spacing inside what reveals them, so that closed it takes no space.
-        for case let run as RunRow in rows { column.setCustomSpacing(0, after: run) }
-        return column
+        column.spacing = 3
+        let row = NSStackView(views: [bar, column])
+        row.alignment = .top
+        row.spacing = 10
+        bar.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
+        return row
     }
 
-    /// What was said, each as a quote with who said it and when under it.
-    private func makeQuotes() -> [NSView] {
-        details.quotes.map { quote in
-            let bar = NSBox()
-            bar.boxType = .custom
-            bar.borderWidth = 0
-            bar.fillColor = .quaternaryLabelColor
-            bar.cornerRadius = 1
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.widthAnchor.constraint(equalToConstant: 3).isActive = true
-            let text = NSTextField(wrappingLabelWithString: quote.text)
-            text.font = Metrics.body
-            text.isSelectable = true
-            text.preferredMaxLayoutWidth = Metrics.groupWidth - 13
-            let source = NSTextField(labelWithAttributedString: Self.symbolText(
-                quote.symbolName, "\(quote.source) · \(quote.time)", color: .secondaryLabelColor
-            ))
-            var lines: [NSView] = [text, source]
-            if let fullText = quote.fullText { lines.append(makeShowAll(fullText)) }
-            let column = NSStackView(views: lines)
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 3
-            let row = NSStackView(views: [bar, column])
-            row.alignment = .top
-            row.spacing = 10
-            bar.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
-            return row
-        }
+    /// The moment in What Was Done, marked as Calendar's day view marks the current time: the
+    /// time at the leading edge, and a dot in the symbol column from which a line runs across
+    /// the list, with "This Moment" at its end. It is not a control, so it is drawn in the
+    /// quiet colours of text, never in the accent colour.
+    private func makeMomentMark(time: String) -> NSView {
+        let label = NSTextField(labelWithString: "This Moment")
+        label.font = Metrics.small
+        label.textColor = .secondaryLabelColor
+        label.alignment = .right
+        let content = NSView()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(label)
+        // The symbol column holds the place where the dot is drawn, for the row's
+        // alignment; the dot and the line are one drawing.
+        let place = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .clear)
+        let row = MomentRow(time: Self.timeLabel(time), symbol: place, content: content, baseline: label)
+        let line = MomentLine()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(line)
+        NSLayoutConstraint.activate([
+            label.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            label.topAnchor.constraint(equalTo: content.topAnchor),
+            label.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            // Across the list, to where the rows' text may reach.
+            content.widthAnchor.constraint(equalToConstant: Metrics.actionTextWidth),
+            line.leadingAnchor.constraint(equalTo: place.centerXAnchor, constant: -MomentLine.dotDiameter / 2),
+            line.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -6),
+            line.centerYAnchor.constraint(equalTo: place.centerYAnchor),
+            line.heightAnchor.constraint(equalToConstant: MomentLine.dotDiameter),
+        ])
+        return row
     }
 
-    /// What was done, as a short timeline with the moment marked where it falls.
-    private func makeTimeline() -> [NSView] {
-        var rows: [NSView] = []
-        var marked = false
-        // The moment is marked as Calendar's day view marks the current time: the time at
-        // the leading edge, and a dot in the symbol column from which a line runs across the
-        // list, with "This Moment" at its end. It is not a control, so it is drawn in the
-        // quiet colours of text, never in the accent colour.
-        func markMoment() {
-            let label = NSTextField(labelWithString: "This Moment")
-            label.font = Metrics.small
-            label.textColor = .secondaryLabelColor
-            label.alignment = .right
-            let content = NSView()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(label)
-            // The symbol column holds the place where the dot is drawn, for the row's
-            // alignment; the dot and the line are one drawing.
-            let place = Self.symbolImage("circle.fill", font: Metrics.small, scale: .small, color: .clear)
-            let row = MomentRow(
-                time: Self.timeLabel(details.momentTime), symbol: place, content: content, baseline: label
-            )
-            let line = MomentLine()
-            line.translatesAutoresizingMaskIntoConstraints = false
-            row.addSubview(line)
-            NSLayoutConstraint.activate([
-                label.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                label.topAnchor.constraint(equalTo: content.topAnchor),
-                label.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-                // Across the list, to where the rows' text may reach.
-                content.widthAnchor.constraint(equalToConstant: Metrics.actionTextWidth),
-                line.leadingAnchor.constraint(equalTo: place.centerXAnchor, constant: -MomentLine.dotDiameter / 2),
-                line.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -6),
-                line.centerYAnchor.constraint(equalTo: place.centerYAnchor),
-                line.heightAnchor.constraint(equalToConstant: MomentLine.dotDiameter),
-            ])
-            rows.append(row)
-            marked = true
-        }
-        for entry in details.entries {
-            if entry.isAfter && !marked { markMoment() }
-            switch entry {
-            case .action(let action):
-                rows.append(makeActionRow(action))
-            case .run(let run):
-                // The run's row, which opens to its actions under it, one level in. The
-                // actions stand as the list's rows do, a row's spacing apart, below the run's row.
-                let actions = NSStackView(views: run.actions.map { makeActionRow($0, isInRun: true) })
+    /// A run's row, which opens to its actions under it, one level in. The actions stand as
+    /// the list's rows do, a row's spacing apart, below the run's row; they keep their
+    /// spacing inside what reveals them, so that closed the run takes its row's height alone.
+    /// Their rows are made when the run is first opened: most runs never are, and a run can
+    /// hold more rows than the rest of the info.
+    private func makeRun(_ run: MomentDescription.Run) -> NSView {
+        let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
+        let whole = NSStackView()
+        whole.orientation = .vertical
+        whole.alignment = .leading
+        whole.spacing = 0
+        var contents: RevealView?
+        whole.addArrangedSubview(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self, weak whole] isOpen in
+            guard let self, let whole else { return }
+            let part = contents ?? {
+                let actions = NSStackView(views: run.actions.map { self.makeActionRow($0, isInRun: true) })
                 actions.orientation = .vertical
                 actions.alignment = .leading
                 actions.spacing = Metrics.rowSpacing
                 actions.edgeInsets = NSEdgeInsets(top: Metrics.rowSpacing, left: 0, bottom: 0, right: 0)
-                let contents = RevealView(actions)
-                let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
-                rows.append(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self] isOpen in
-                    self?.reveal(contents, isOpen: isOpen)
-                })
-                rows.append(contents)
-            }
-        }
-        if !marked { markMoment() }
-        return rows
+                let part = RevealView(actions)
+                whole.addArrangedSubview(part)
+                contents = part
+                return part
+            }()
+            reveal(part, isOpen: isOpen)
+        })
+        return whole
     }
 
     private func makeActionRow(_ action: MomentDescription.Action, isInRun: Bool = false) -> NSView {
@@ -472,96 +461,94 @@ final class MomentInfoViewController: NSViewController {
         return MomentRow(time: Self.timeLabel(time), symbol: symbol, content: column, baseline: text, level: isInRun ? 1 : 0)
     }
 
-    /// The text there was: from the app, in the picture, selected.
-    private func makeTexts() -> [NSView] {
-        details.texts.map { item in
-            let title = NSTextField(labelWithString: item.title)
-            title.font = Metrics.body
-            let value = NSTextField(labelWithString: item.value)
-            value.font = Metrics.body
-            value.textColor = .secondaryLabelColor
-            value.lineBreakMode = .byTruncatingTail
-            value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            var line: [NSView] = [title, value]
-            if let fullText = item.fullText { line.append(makeShowAllButton(fullText)) }
-            let first = BaselineLine(line, spacing: 6)
-            first.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth - Metrics.symbolWidth - 6).isActive = true
-            var lines: [NSView] = [first]
-            if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
-            let column = NSStackView(views: lines)
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 2
-            return MomentRow(symbol: Self.symbolImage(item.symbolName), content: column, baseline: title)
-        }
+    /// A text there was: from the app, in the picture, selected.
+    private func makeText(_ item: MomentDescription.Text) -> NSView {
+        let title = NSTextField(labelWithString: item.title)
+        title.font = Metrics.body
+        let value = NSTextField(labelWithString: item.value)
+        value.font = Metrics.body
+        value.textColor = .secondaryLabelColor
+        value.lineBreakMode = .byTruncatingTail
+        value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var line: [NSView] = [title, value]
+        if let fullText = item.fullText { line.append(makeShowAllButton(fullText)) }
+        let first = BaselineLine(line, spacing: 6)
+        first.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth - Metrics.symbolWidth - 6).isActive = true
+        var lines: [NSView] = [first]
+        if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
+        let column = NSStackView(views: lines)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return MomentRow(symbol: Self.symbolImage(item.symbolName), content: column, baseline: title)
     }
 
-    /// The other windows on screen, each with its app's icon.
-    private func makeOtherWindows() -> [NSView] {
-        details.otherWindows.map { window in
-            let icon = NSImageView(image: AppCatalog.shared.icon(for: window.bundleID))
-            // At 16 points, centred in the symbol column, as the other lists' symbols are.
-            icon.imageScaling = .scaleProportionallyDown
-            icon.imageAlignment = .alignCenter
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                icon.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth), icon.heightAnchor.constraint(equalToConstant: 16),
-            ])
-            let name = NSTextField(labelWithString: window.applicationName)
-            name.font = Metrics.body
-            let title = NSTextField(labelWithString: window.title)
-            title.font = Metrics.body
-            title.textColor = .secondaryLabelColor
-            title.lineBreakMode = .byTruncatingTail
-            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let row = NSStackView(views: [icon, name, title])
-            row.spacing = 6
-            row.translatesAutoresizingMaskIntoConstraints = false
-            row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth).isActive = true
-            return row
-        }
+    /// Another window on screen, with its app's icon.
+    private func makeOtherWindow(_ window: MomentDescription.Window) -> NSView {
+        let icon = NSImageView(image: AppCatalog.shared.icon(for: window.bundleID))
+        // At 16 points, centred in the symbol column, as the other lists' symbols are.
+        icon.imageScaling = .scaleProportionallyDown
+        icon.imageAlignment = .alignCenter
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: Metrics.symbolWidth), icon.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        let name = NSTextField(labelWithString: window.applicationName)
+        name.font = Metrics.body
+        let title = NSTextField(labelWithString: window.title)
+        title.font = Metrics.body
+        title.textColor = .secondaryLabelColor
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [icon, name, title])
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth).isActive = true
+        return row
     }
 
-    /// The states of the Mac that change what the moment was.
-    private func makeStates() -> [NSView] {
-        details.marks.map { mark in
-            let label = NSTextField(wrappingLabelWithString: mark.text)
-            label.font = Metrics.body
-            label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
-            return MomentRow(symbol: Self.symbolImage(mark.symbolName), content: label, baseline: label)
-        }
+    /// A state of the Mac that changes what the moment was.
+    private func makeState(_ mark: MomentDescription.Mark) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: mark.text)
+        label.font = Metrics.body
+        label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
+        return MomentRow(symbol: Self.symbolImage(mark.symbolName), content: label, baseline: label)
     }
 
-    /// The rest of the record, as labels and values as Get Info's sections are.
-    private func makeDetails() -> NSView {
-        let grid = NSGridView()
-        grid.rowSpacing = 6
-        grid.columnSpacing = 8
+    /// A row of the rest of the record: a label and a value, as the rows of Get Info's
+    /// sections are, the labels of all rows in one column that ends where the values begin.
+    private func makeDetail(_ detail: MomentDescription.Detail) -> NSView {
         let valueWidth = Metrics.groupWidth - Metrics.detailsLabelWidth - 8
-        for row in details.details {
-            let label = NSTextField(labelWithString: row.label)
-            label.font = Metrics.small
-            label.textColor = .secondaryLabelColor
-            label.alignment = .right
-            let value = NSTextField(wrappingLabelWithString: row.value)
-            value.font = Metrics.small
-            value.isSelectable = true
-            value.preferredMaxLayoutWidth = valueWidth
-            value.lineBreakMode = .byCharWrapping
-            var lines: [NSView] = [value]
-            if let detail = row.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: valueWidth)) }
-            let column = NSStackView(views: lines)
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 2
-            grid.addRow(with: [label, column])
+        let label = NSTextField(labelWithString: detail.label)
+        label.font = Metrics.small
+        label.textColor = .secondaryLabelColor
+        label.alignment = .right
+        let value = NSTextField(wrappingLabelWithString: detail.value)
+        value.font = Metrics.small
+        value.isSelectable = true
+        value.preferredMaxLayoutWidth = valueWidth
+        value.lineBreakMode = .byCharWrapping
+        var lines: [NSView] = [value]
+        if let note = detail.detail, !note.isEmpty { lines.append(Self.quietLabel(note, width: valueWidth)) }
+        let column = NSStackView(views: lines)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        let row = NSView()
+        for view in [label, column] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(view)
         }
-        if grid.numberOfRows > 0 {
-            grid.column(at: 0).width = Metrics.detailsLabelWidth
-            grid.column(at: 0).xPlacement = .trailing
-            grid.rowAlignment = .firstBaseline
-        }
-        return grid
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            label.widthAnchor.constraint(equalToConstant: Metrics.detailsLabelWidth),
+            label.firstBaselineAnchor.constraint(equalTo: value.firstBaselineAnchor),
+            column.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
+            column.topAnchor.constraint(equalTo: row.topAnchor),
+            column.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            column.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+        ])
+        return row
     }
 
     // MARK: Pieces
@@ -591,30 +578,28 @@ final class MomentInfoViewController: NSViewController {
         return holder
     }
 
-    /// How far a borderless button's title stands in from the button's edge: the button
-    /// centers its title in a width a little larger than the title's.
-    /// What was not recorded then: each source, why, and since when.
-    private func makeNotRecorded() -> [NSView] {
-        details.missing.map { missing in
-            let title = NSTextField(labelWithString: missing.source)
-            title.font = Metrics.body
-            let reason = NSTextField(wrappingLabelWithString: missing.reason)
-            reason.font = Metrics.body
-            reason.textColor = .secondaryLabelColor
-            reason.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
-            let column = NSStackView(views: [title, reason, Self.quietLabel(missing.since, width: Metrics.groupWidth - Metrics.symbolWidth - 6)])
-            column.orientation = .vertical
-            column.alignment = .leading
-            column.spacing = 2
-            return MomentRow(symbol: Self.symbolImage(missing.symbolName), content: column, baseline: title)
-        }
+    /// A source that was not recorded then: why, and since when.
+    private func makeNotRecorded(_ missing: MomentDescription.Missing) -> NSView {
+        let title = NSTextField(labelWithString: missing.source)
+        title.font = Metrics.body
+        let reason = NSTextField(wrappingLabelWithString: missing.reason)
+        reason.font = Metrics.body
+        reason.textColor = .secondaryLabelColor
+        reason.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
+        let column = NSStackView(views: [title, reason, Self.quietLabel(missing.since, width: Metrics.groupWidth - Metrics.symbolWidth - 6)])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return MomentRow(symbol: Self.symbolImage(missing.symbolName), content: column, baseline: title)
     }
 
+    /// How far a borderless button's title stands in from the button's edge: the button
+    /// centers its title in a width a little larger than the title's.
     private static func linkInset(of button: NSButton) -> CGFloat {
         (button.intrinsicContentSize.width - button.attributedTitle.size().width) / 2
     }
 
-    private static func timeLabel(_ string: String) -> NSTextField {
+    fileprivate static func timeLabel(_ string: String) -> NSTextField {
         let label = NSTextField(labelWithString: string)
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         label.textColor = .tertiaryLabelColor
@@ -626,7 +611,7 @@ final class MomentInfoViewController: NSViewController {
     /// A symbol of a row, at the rows' text size, centred in its column. A symbol image's
     /// alignment rectangle runs from the text's baseline to its cap height, so the view stands
     /// on the text's baseline as the symbol would in a line of that text.
-    private static func symbolImage(
+    fileprivate static func symbolImage(
         _ name: String, font: NSFont = Metrics.body, scale: NSImage.SymbolScale = .medium, color: NSColor = .secondaryLabelColor,
         width: CGFloat? = Metrics.symbolWidth
     ) -> NSImageView {
@@ -703,6 +688,156 @@ final class MomentInfoViewController: NSViewController {
         let button = ShowTextButton()
         button.fullText = fullText
         showText(button)
+    }
+}
+
+/// What the moment is, at the top of its info: the app's icon beside the window's title, the
+/// site or document, and the time. While a recording plays, the time is another at every
+/// second and the rest stays; then only the time's label changes.
+private final class HeaderView: NSStackView {
+    private var shown: MomentDescription.Header?
+    private var shownSiteIcon: Data?
+    private let siteView = NSImageView()
+    private var timeLabel: NSTextField?
+
+    init() {
+        super.init(frame: .zero)
+        alignment = .top
+        spacing = 10
+        siteView.contentTintColor = .secondaryLabelColor
+        siteView.imageScaling = .scaleProportionallyUpOrDown
+        siteView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([siteView.widthAnchor.constraint(equalToConstant: 14), siteView.heightAnchor.constraint(equalToConstant: 14)])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// - Parameter siteIcon: The icon of the site the window showed, when one is held.
+    func show(_ header: MomentDescription.Header, siteIcon: Data?) {
+        if siteIcon != shownSiteIcon || shown == nil {
+            shownSiteIcon = siteIcon
+            // The site's own icon, or a globe while none is held for it.
+            siteView.image = siteIcon.flatMap(NSImage.init(data:)) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        }
+        guard header != shown else { return }
+        if let shown, let timeLabel, header.isSameButForTime(as: shown) {
+            timeLabel.stringValue = header.time
+            timeLabel.setAccessibilityLabel(header.spokenTime)
+        } else {
+            arrangedSubviews.forEach { $0.removeFromSuperview() }
+            fill(header)
+        }
+        shown = header
+    }
+
+    private func fill(_ header: MomentDescription.Header) {
+        let icon = NSImageView()
+        if let bundleID = header.bundleID {
+            icon.image = AppCatalog.shared.icon(for: bundleID)
+        } else {
+            icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: "Unknown app")?
+                .withSymbolConfiguration(.init(pointSize: 28, weight: .light))
+            icon.contentTintColor = .tertiaryLabelColor
+        }
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: Metrics.iconSide), icon.heightAnchor.constraint(equalToConstant: Metrics.iconSide),
+        ])
+
+        let textWidth = Metrics.contentWidth - Metrics.iconSide - 10
+        let title = NSTextField(wrappingLabelWithString: header.title)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        title.maximumNumberOfLines = 2
+        title.lineBreakMode = .byTruncatingTail
+        title.preferredMaxLayoutWidth = textWidth
+        title.isSelectable = true
+        var lines: [NSView] = [title]
+        if let subtitle = header.subtitle {
+            let label = NSTextField(labelWithString: subtitle)
+            label.font = Metrics.small
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingMiddle
+            label.isSelectable = true
+            if header.host != nil {
+                let row = NSStackView(views: [siteView, label])
+                row.spacing = 4
+                lines.append(row)
+            } else {
+                lines.append(label)
+            }
+        }
+        // A star the user put near the moment, after the time, as Photos marks a favorite.
+        let timeLabel = NSTextField(labelWithString: header.time)
+        timeLabel.font = Metrics.small
+        timeLabel.textColor = .secondaryLabelColor
+        timeLabel.setAccessibilityLabel(header.spokenTime)
+        self.timeLabel = timeLabel
+        var timeRow: [NSView] = [timeLabel]
+        if header.isStarred {
+            timeRow.append(MomentInfoViewController.symbolImage("star.fill", font: Metrics.small, color: .systemYellow, width: nil))
+        }
+        lines.append(BaselineLine(timeRow, spacing: 6))
+        let text = NSStackView(views: lines)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        addArrangedSubview(icon)
+        addArrangedSubview(text)
+    }
+}
+
+private extension MomentDescription.Header {
+    /// The time as VoiceOver reads it, with the star that stands after it.
+    var spokenTime: String { isStarred ? "\(time), starred" : time }
+
+    /// Whether two headers say the same of everything but the time.
+    func isSameButForTime(as other: Self) -> Bool {
+        bundleID == other.bundleID && title == other.title && subtitle == other.subtitle && host == other.host && isStarred == other.isStarred
+    }
+}
+
+private extension NSStackView {
+    /// Arranges a view at an index, and puts it at the same place among the subviews: a stack
+    /// view adds a view it arranges after its other subviews, wherever it arranges it, and
+    /// the key view loop and VoiceOver go through the subviews in their order.
+    func insertInOrder(_ view: NSView, at index: Int) {
+        if index < arrangedSubviews.count {
+            addSubview(view, positioned: .below, relativeTo: arrangedSubviews[index])
+        } else {
+            addSubview(view)
+        }
+        insertArrangedSubview(view, at: index)
+    }
+}
+
+/// The rows of a group, one under the other. Shown other rows, it changes by their difference
+/// from the rows it shows (`CollectionDifference`): a row that is in both keeps its view, a row
+/// that is gone loses it, and a new row gets one, in its place.
+private final class RowList: NSStackView {
+    private var rows: [MomentInfoViewController.Row] = []
+
+    init(spacing: CGFloat) {
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        self.spacing = spacing
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
+        // The difference lists what to take out from the end backward, then what to put in
+        // from the start forward, so each offset holds when its turn comes.
+        for change in rows.difference(from: self.rows) {
+            switch change {
+            case .remove(let offset, _, _): arrangedSubviews[offset].removeFromSuperview()
+            case .insert(let offset, let row, _): insertInOrder(make(row), at: offset)
+            }
+        }
+        self.rows = rows
     }
 }
 
@@ -1101,8 +1236,11 @@ private final class GroupView: NSStackView {
     var onToggle: ((Bool) -> Void)?
     let canOpen: Bool
     private let disclosure = NSButton()
+    private let summary = NSTextField(labelWithString: "")
     /// The group's contents, indented under the row; `nil` when the group does not open.
     private(set) var contents: RevealView?
+    /// The rows of the contents.
+    private var list: RowList?
 
     /// Whether the triangle shows the group open; its contents follow through `contents`.
     var isOpen: Bool {
@@ -1110,26 +1248,24 @@ private final class GroupView: NSStackView {
         set { disclosure.state = newValue ? .on : .off }
     }
 
-    init(group: MomentDescription.Group, content: NSView?, width: CGFloat, column: CGFloat, indent: CGFloat) {
-        canOpen = content != nil
+    init(kind: MomentDescription.Group.Kind, canOpen: Bool, width: CGFloat, column: CGFloat, indent: CGFloat) {
+        self.canOpen = canOpen
         super.init(frame: .zero)
         disclosure.setButtonType(.pushOnPushOff)
         disclosure.bezelStyle = .disclosure
         disclosure.title = ""
         disclosure.target = self
         disclosure.action = #selector(disclosureClicked)
-        disclosure.setAccessibilityLabel(group.kind.title)
+        disclosure.setAccessibilityLabel(kind.title)
         disclosure.isHidden = !canOpen
-        let title = NSTextField(labelWithString: group.kind.title)
+        let title = NSTextField(labelWithString: kind.title)
         title.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         title.textColor = .secondaryLabelColor
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let summary = NSTextField(labelWithString: group.summary)
         summary.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         summary.textColor = .tertiaryLabelColor
         summary.alignment = .right
         summary.lineBreakMode = .byTruncatingTail
-        summary.toolTip = group.summary
         summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let holder = NSView()
@@ -1157,15 +1293,26 @@ private final class GroupView: NSStackView {
         alignment = .leading
         spacing = 0
         addArrangedSubview(row)
-        if let content {
+        if canOpen {
+            let list = RowList(spacing: kind == .said ? 10 : kind == .windows || kind == .details ? 6 : Metrics.rowSpacing)
             // The space above and below the contents is part of what opens, so that closed the
             // group takes the row's height alone.
-            let indented = NSStackView(views: [content])
+            let indented = NSStackView(views: [list])
             indented.edgeInsets = NSEdgeInsets(top: 8, left: indent, bottom: 6, right: 0)
             let contents = RevealView(indented)
             addArrangedSubview(contents)
             self.contents = contents
+            self.list = list
         }
+    }
+
+    /// Shows what is in the group: its summary, and its rows when it opens.
+    func show(summary text: String, rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
+        if summary.stringValue != text {
+            summary.stringValue = text
+            summary.toolTip = text
+        }
+        list?.show(rows, make: make)
     }
 
     @available(*, unavailable)

@@ -74,7 +74,14 @@ final class TimelineViewController: NSViewController {
 
     private var layout = TimelineLayout()
     /// The end of the timeline: the moment the overlay was opened.
-    private var now = Date()
+    private var now = Date() {
+        // The time button names a moment by how long before this one it was.
+        didSet { titledSecond = nil }
+    }
+    /// The second of the moment the time button names; `nil` while it says "Now". The
+    /// button names a moment to the second at most, so its title is written when the
+    /// moment shown is in another second, not at every step of the timeline.
+    private var titledSecond: TimeInterval?
     /// Start of the range whose recordings are loaded. Earlier ones load as the playhead nears them.
     private var loadedStart = Date()
     /// The starred moments within the loaded range.
@@ -95,6 +102,8 @@ final class TimelineViewController: NSViewController {
     private var momentDate: Date?
     /// The info of the moments the playhead was moved to while the info is shown.
     private lazy var infoRequests = LatestRequests<Date> { [weak self] in await self?.updateMomentInfo(at: $0) }
+    /// Which of the moments shown the open info is read for.
+    private var infoReadings = MomentInfoReadings()
     private let datePopover = PopoverPlace()
     private let infoPopover = PopoverPlace()
     /// Whether search is shown as the panel (true) or as the search button (false).
@@ -417,17 +426,19 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Shows what was recorded at an offset the timeline has already been moved to,
-    /// by `setPlayheadOffset` or by the user scrolling.
-    private func playheadDidMove(to offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
+    /// by `setPlayheadOffset`, by the user scrolling, or by the recording as it plays.
+    /// - Parameter isStepOfPlayback: Whether the timeline came there by itself, following
+    ///   the sound.
+    private func playheadDidMove(to offset: TimeInterval, showing exactFrame: FrameReference? = nil, isStepOfPlayback: Bool = false) {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         nowButton.isHidden = isAtNow
-        // There is no recorded frame, and so no text to highlight, at "Now"; and nothing
-        // recorded about a moment that is still going on.
-        textButton.isEnabled = !isAtNow
+        // Nothing is recorded about a moment that is still going on.
         infoButton.isEnabled = !isAtNow
-        if isAtNow { infoPopover.close() }
         if isAtNow {
+            // There is no recorded frame, and so no text to highlight, at "Now".
+            textButton.isEnabled = false
+            infoPopover.close()
             momentDate = nil
             frameRequests.dropWaiting()
             infoRequests.dropWaiting()
@@ -439,12 +450,18 @@ final class TimelineViewController: NSViewController {
             setFrameVisible(false)
             pauseView.alphaValue = 0
             timePill.title = "Now"
+            titledSecond = nil
             return
         }
         var date = layout.date(at: playheadOffset)
-        timePill.title = MomentFormatter.string(for: exactFrame?.date ?? date, relativeTo: now)
-        momentDate = exactFrame?.date ?? date
-        if infoPopover.isShown, let momentDate { infoRequests.request(momentDate) }
+        let moment = exactFrame?.date ?? date
+        let second = moment.timeIntervalSinceReferenceDate.rounded(.down)
+        if second != titledSecond {
+            titledSecond = second
+            timePill.title = MomentFormatter.string(for: moment, relativeTo: now)
+        }
+        momentDate = moment
+        followWithInfo(isStepOfPlayback: isStepOfPlayback)
         let pause = layout.gap(containing: playheadOffset)
         showPause(pause)
         if let pause, exactFrame == nil {
@@ -806,12 +823,17 @@ final class TimelineViewController: NSViewController {
         unannouncedRest = nil
         isHoldingSound = false
         let player = services.playback
-        guard isPlaying else { return player.send(.stop) }
+        guard isPlaying else {
+            // The timeline rests where the sound left it.
+            followWithInfo()
+            return player.send(.stop)
+        }
         play()
         playbackFollowing = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.playbackFollowingInterval)
-                guard let playing = await player.playing, !Task.isCancelled else { continue }
+                let playing = await player.playing
+                guard !Task.isCancelled else { break }
                 self?.followPlayback(playing)
             }
         }
@@ -819,13 +841,15 @@ final class TimelineViewController: NSViewController {
 
     /// Moves the timeline to the moment being heard, once it is drawn elsewhere or shows
     /// another second. What the player says of the sound it played before it was last
-    /// asked to play from a moment does not move the timeline.
-    private func followPlayback(_ playing: SoundPlayer.Playing) {
-        guard isPlaying, !isHoldingSound, playing.turn == playbackTurn else { return }
+    /// asked to play from a moment does not move the timeline. While no sound moves the
+    /// timeline (it has come to its end, or the user holds the timeline), the open info is
+    /// of the moment the timeline rests at.
+    private func followPlayback(_ playing: SoundPlayer.Playing?) {
+        guard isPlaying, !isHoldingSound, let playing, playing.turn == playbackTurn else { return followWithInfo() }
         let offset = layout.offset(for: playing.date)
         guard abs(offset - playheadOffset) * TimeInterval(pointsPerSecond) >= 0.5 || abs(offset - playheadOffset) >= 1 else { return }
         stripView.playheadOffset = offset
-        playheadDidMove(to: offset)
+        playheadDidMove(to: offset, isStepOfPlayback: true)
     }
 
     // MARK: Search
@@ -1070,21 +1094,35 @@ final class TimelineViewController: NSViewController {
         Task {
             guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
-                details: describe(record), siteIcon: record.site?.icon.flatMap(NSImage.init(data:)), preferences: services.preferences
+                details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences
             )
+            infoReadings = MomentInfoReadings(latest: momentDate)
             infoPopover.show(controller, relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)
-            await fetchSiteIcon(of: record, for: controller)
             // The playhead may have moved while the info was read.
-            if self.momentDate != momentDate, let date = self.momentDate { infoRequests.request(date) }
+            followWithInfo()
+            await fetchSiteIcon(of: record, for: controller)
         }
+    }
+
+    /// Has the open info show the moment the timeline shows. The library is read for it
+    /// away from the main thread, for the latest moment first.
+    /// - Parameter isStepOfPlayback: Whether the timeline came to the moment by itself,
+    ///   following the recording as it plays; then the info is read for one moment in each
+    ///   second (`MomentInfoReadings`).
+    private func followWithInfo(isStepOfPlayback: Bool = false) {
+        guard infoPopover.isShown, let momentDate, infoReadings.begin(for: momentDate, isStepOfPlayback: isStepOfPlayback) else { return }
+        infoRequests.request(momentDate)
     }
 
     /// Shows the info of the moment the timeline was moved to, in the info that is open.
     private func updateMomentInfo(at date: Date) async {
         guard infoPopover.isShown, let controller = infoPopover.contentViewController as? MomentInfoViewController,
               let record = try? await services.library.moment(at: date), infoPopover.isShown else { return }
-        controller.show(describe(record), siteIcon: record.site?.icon.flatMap(NSImage.init(data:)))
-        await fetchSiteIcon(of: record, for: controller)
+        let details = describe(record)
+        // A site is asked for its icon when the info comes to show it, not while it stays.
+        let isAnotherSite = details.header.host != controller.details.header.host
+        controller.show(details, siteIcon: record.site?.icon)
+        if isAnotherSite { await fetchSiteIcon(of: record, for: controller) }
     }
 
     private func describe(_ record: MomentRecord) -> MomentDescription {
@@ -1100,7 +1138,7 @@ final class TimelineViewController: NSViewController {
     private func fetchSiteIcon(of record: MomentRecord, for controller: MomentInfoViewController) async {
         guard record.site == nil, let host = record.windows.first(where: \.value.isFront).flatMap({ front in
             services.preferences.excludedBundleIDs.contains(front.value.bundleID) ? nil : front.value.url.flatMap(SiteRecord.host(of:))
-        }), let data = await services.siteIcons.icon(for: host), let icon = NSImage(data: data) else { return }
+        }), let icon = await services.siteIcons.icon(for: host) else { return }
         if controller.details.header.host == host { controller.setSiteIcon(icon) }
     }
 
