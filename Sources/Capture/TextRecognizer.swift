@@ -42,9 +42,10 @@ nonisolated struct FrameText: Sendable {
 /// - It looks for text of any height (`minimumTextHeight` of 0): Vision then reads
 ///   the picture at its full resolution. With the default, 1/32 of the picture's height,
 ///   it scales a frame down, and small text is misread or missed.
-/// - A frame wider or taller than Vision reads well whole is read in tiles, all at once
-///   (`RecognitionTiles`), and of a frame read after another of the same display only the
-///   tiles that changed are read again (`read(_:with:after:noise:)`).
+/// - A frame wider or taller than Vision reads well whole is read in tiles
+///   (`RecognitionTiles`), one after another or at once by the priority it is read at
+///   (`Order`), and of a frame read after another of the same display only the tiles that
+///   changed are read again (`read(_:with:after:noise:order:)`).
 /// - No language correction: it pulls what was read towards words of a dictionary, and a
 ///   screen is full of names, paths, code and numbers that are in none.
 nonisolated struct TextRecognizer: TextReader {
@@ -81,9 +82,7 @@ nonisolated struct TextRecognizer: TextReader {
     /// other work keeps the Neural Engine busy. Throws `NotReady` when the line was not read.
     func prepare() async throws {
         let sample = Self.sample
-        let lines = try await withTaskExecutorPreference(Self.thread) {
-            try await Self.perform(Self.firstLanguages, in: CGRect(x: 0, y: 0, width: 1, height: 1), whole: true, with: VNImageRequestHandler(cvPixelBuffer: sample.value))
-        }
+        let lines = try await Self.perform(Self.firstLanguages, in: CGRect(x: 0, y: 0, width: 1, height: 1), whole: true, with: VNImageRequestHandler(cvPixelBuffer: sample.value))
         guard lines.contains(where: { $0.text == Self.sampleText }) else { throw NotReady() }
     }
 
@@ -160,17 +159,37 @@ nonisolated struct TextRecognizer: TextReader {
         return (try? request.supportedRecognitionLanguages()) ?? []
     }()
 
-    /// The lines Vision reads in the part `part` of an image, with `languages` to expect.
+    /// How the tiles of a frame still to be read are read.
     ///
-    /// Vision's request-handler API is used rather than its Swift API (`RecognizeTextRequest`):
-    /// both run the same revision of the reader and read the same pixels the same way, and the
-    /// Swift API took about 30% more processor time and energy a tile (measured on frames of
-    /// 5,120 × 2,880). The call waits inside itself until the reading is done, so it is made
-    /// on the reader's own thread (`thread`, which the calling task prefers), never on the
-    /// threads tasks share. A raise of the task while it waits raises that thread. A
-    /// request is not cancelled once it has begun (`VNRequest.cancel()` was measured to take
-    /// 16 s to return); a cancelled task begins no further request, and the one in work ends
-    /// within a fraction of a second at the raised priority.
+    /// Vision has two APIs that run the same revision of the reader and, on tiles that start
+    /// and end on whole pixels, read the same lines. Its request-handler API
+    /// (`VNRecognizeTextRequest`) took about 30% less processor time and energy a tile
+    /// (measured on frames of 5,120 × 2,880), but Vision does its requests one at a time,
+    /// from however many threads they come. Its Swift API (`RecognizeTextRequest`) reads the
+    /// tiles at once, and a frame in about a third of the time. So a frame read in the
+    /// background, where only the cost counts, is read with the first, one tile after
+    /// another; a frame someone waits for is read with the second, all its tiles at once.
+    enum Order: Sendable {
+        /// The request-handler API, one tile after another.
+        case oneAfterAnother
+        /// The Swift API, the tiles at once.
+        case atOnce
+
+        /// The order for the priority a task runs at: at once from user-initiated priority up.
+        init(_ priority: TaskPriority) {
+            self = priority >= .userInitiated ? .atOnce : .oneAfterAnother
+        }
+    }
+
+    /// The lines Vision reads in the part `part` of an image with its request-handler API, with
+    /// `languages` to expect.
+    ///
+    /// The call waits inside itself until the reading is done, so it is made on the reader's
+    /// own thread (`thread`), never on the threads tasks share. A raise of the task while it
+    /// waits raises that thread. A request is not cancelled once it has begun
+    /// (`VNRequest.cancel()` was measured to take 16 s to return); a cancelled task begins no
+    /// further request, and the one in work ends within a fraction of a second at the raised
+    /// priority.
     private static func perform(
         _ languages: [Locale.Language], in part: CGRect, whole: Bool, with handler: VNImageRequestHandler
     ) async throws -> [RecognitionTiles.Reading] {
@@ -178,17 +197,40 @@ nonisolated struct TextRecognizer: TextReader {
         let request = Self.request(languages: languages)
         // Vision's origin is the bottom-left corner.
         if !whole { request.regionOfInterest = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
-        try await withTaskPriorityEscalationHandler {
-            try handler.perform([request])
-        } onPriorityEscalated: { _, priority in
-            thread.raise(to: priority)
+        try await withTaskExecutorPreference(thread) {
+            try await withTaskPriorityEscalationHandler {
+                try handler.perform([request])
+            } onPriorityEscalated: { _, priority in
+                thread.raise(to: priority)
+            }
         }
         return (request.results ?? []).compactMap { reading(of: $0, in: part) }
     }
 
-    /// The thread Vision's requests wait on (`perform`). One is enough: Vision does the
-    /// requests of this API one at a time, from however many threads they come (six tiles
-    /// asked for at once on six threads took as long as one after another).
+    /// The lines Vision reads in the part `part` of a picture with its Swift API, with
+    /// `languages` to expect: the same request as `request(languages:)`.
+    ///
+    /// As with the request-handler API, a request is not cancelled once it has begun: it runs
+    /// in a task of its own, which does not take the cancellation of the task that waits for
+    /// it, since Vision logs a request cancelled through its task as an error. Waiting for that
+    /// task raises it to the priority of the task that waits.
+    private static func perform(_ languages: [Locale.Language], in part: CGRect, whole: Bool, of buffer: UnsafeBuffer) async throws -> [RecognitionTiles.Reading] {
+        try Task.checkCancellation()
+        var request = RecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.automaticallyDetectsLanguage = true
+        request.minimumTextHeightFraction = 0
+        request.recognitionLanguages = languages
+        // Vision's origin is the bottom-left corner.
+        if !whole { request.regionOfInterest = NormalizedRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
+        let observations = try await Task { try await request.perform(on: buffer.value) }.value
+        return observations.compactMap { reading(of: $0, in: part) }
+    }
+
+    /// The thread the request-handler API's requests wait on (`perform`). One is enough:
+    /// Vision does that API's requests one at a time (six tiles asked for at once on six
+    /// threads took as long as one after another).
     private static let thread = QueueTaskExecutor(label: "Capture.TextRecognizer")
 
     /// What is kept of a frame to read the next one: its pixels and what each tile read.
@@ -202,38 +244,53 @@ nonisolated struct TextRecognizer: TextReader {
     /// The lines of a picture, read with `passes`, in tiles where it is larger than Vision
     /// reads well whole (`RecognitionTiles`). A tile whose pixels are those of the same tile of
     /// `earlier`, within `noise`, keeps what was read in it there: Vision reads a tile from its
-    /// own pixels alone, so it would read the same. The others are read one after another, at
-    /// the priority of the task that asks.
+    /// own pixels alone, so it would read the same. The others are read in `order`, or, when
+    /// it is `nil`, in the order for the priority of the task that asks, which is looked at
+    /// again before each tile: a frame raised while it is read has the tiles still to be read
+    /// read at once.
     static func read(
-        _ pixelBuffer: CVReadOnlyPixelBuffer, with passes: Passes, after earlier: Record?, noise: UInt8
+        _ pixelBuffer: CVReadOnlyPixelBuffer, with passes: Passes, after earlier: Record?, noise: UInt8, order: Order? = nil
     ) async throws -> FrameText {
         // Vision only reads the buffer, which nothing mutates once it has been captured.
         let buffer = pixelBuffer.withUnsafeBuffer { UnsafeBuffer(value: $0) }
         let tiles = RecognitionTiles(pixelWidth: CVPixelBufferGetWidth(buffer.value), pixelHeight: CVPixelBufferGetHeight(buffer.value))
+        let whole = tiles.tiles.count == 1
         var readings = [[RecognitionTiles.Reading]?](repeating: nil, count: tiles.tiles.count)
         if let earlier, earlier.tiles == tiles {
             let changed = PixelChanges.changed(tiles.tiles.map(\.rect), from: earlier.pixels, to: buffer.value, tolerance: noise)
             for index in readings.indices where !changed[index] { readings[index] = earlier.readings[index] }
         }
-        try await withTaskExecutorPreference(thread) {
-            for (index, tile) in tiles.tiles.enumerated() where readings[index] == nil {
-                readings[index] = try await read(tile.rect, whole: tiles.tiles.count == 1, of: buffer, with: passes)
+        while let next = readings.firstIndex(where: { $0 == nil }) {
+            switch order ?? Order(Task.currentPriority) {
+            case .oneAfterAnother:
+                readings[next] = try await read(tiles.tiles[next].rect, with: passes) { languages, rect in
+                    try await perform(languages, in: rect, whole: whole, with: VNImageRequestHandler(cvPixelBuffer: buffer.value))
+                }
+            case .atOnce:
+                let pending = readings.indices.filter { readings[$0] == nil }
+                try await withThrowingTaskGroup(of: (Int, [RecognitionTiles.Reading]).self) { group in
+                    for index in pending {
+                        group.addTask {
+                            (index, try await read(tiles.tiles[index].rect, with: passes) { try await perform($0, in: $1, whole: whole, of: buffer) })
+                        }
+                    }
+                    for try await (index, tileReadings) in group { readings[index] = tileReadings }
+                }
             }
         }
         let all = readings.map { $0 ?? [] }
         return FrameText(content: FrameContent(lines: tiles.lines(from: all)), record: Record(pixels: buffer.value, tiles: tiles, readings: all))
     }
 
-    /// The lines of one tile, read once or twice (`Passes`).
-    private static func read(_ rect: CGRect, whole: Bool, of buffer: UnsafeBuffer, with passes: Passes) async throws -> [RecognitionTiles.Reading] {
-        func perform(_ languages: [Locale.Language]) async throws -> [RecognitionTiles.Reading] {
-            try await Self.perform(languages, in: rect, whole: whole, with: VNImageRequestHandler(cvPixelBuffer: buffer.value))
-        }
-        let first = try await perform(passes.first)
+    /// The lines of one tile, read once or twice (`Passes`) with `perform`.
+    private static func read(
+        _ rect: CGRect, with passes: Passes, perform: @Sendable ([Locale.Language], CGRect) async throws -> [RecognitionTiles.Reading]
+    ) async throws -> [RecognitionTiles.Reading] {
+        let first = try await perform(passes.first, rect)
         guard let second = passes.second, first.isEmpty || first.contains(where: { $0.text.unicodeScalars.contains(where: Script.isLetterOutsideLatin) }) else {
             return first
         }
-        return chosen(first: first, second: try await perform(second))
+        return chosen(first: first, second: try await perform(second, rect))
     }
 
     /// Of two readings of a tile, each line once. Of a line both read, the first's where it
@@ -261,14 +318,28 @@ nonisolated struct TextRecognizer: TextReader {
         return kept
     }
 
-    /// A line Vision found in the part `rect` of the frame.
+    /// A line Vision's request-handler API found in the part `rect` of the frame.
     private static func reading(of observation: VNRecognizedTextObservation, in rect: CGRect) -> RecognitionTiles.Reading? {
         guard let candidate = observation.topCandidates(1).first else { return nil }
-        let text = candidate.string.replacingOccurrences(of: "\n", with: " ")
-        let box = frameRect(observation.boundingBox, in: rect)
         // Vision does not change a reading once it has given it.
         let recognized = Recognized(value: candidate)
-        return RecognitionTiles.Reading(text: text, box: box) { pieces(of: recognized.value, in: rect) ?? [RecognitionTiles.Piece(text: text, box: box, followsSpace: false)] }
+        return reading(candidate.string, box: observation.boundingBox, in: rect) { (try? recognized.value.boundingBox(for: $0))?.boundingBox }
+    }
+
+    /// A line Vision's Swift API found in the part `rect` of the frame.
+    private static func reading(of observation: RecognizedTextObservation, in rect: CGRect) -> RecognitionTiles.Reading? {
+        guard let candidate = observation.topCandidates(1).first else { return nil }
+        return reading(candidate.string, box: observation.boundingBox.cgRect, in: rect) { candidate.boundingBox(for: $0)?.boundingBox.cgRect }
+    }
+
+    /// A line of text `string` in the box `box`, both as Vision gives them in the part `rect`,
+    /// with `wordBox` the box Vision gives for a range of the text.
+    private static func reading(
+        _ string: String, box: CGRect, in rect: CGRect, wordBox: @escaping @Sendable (Range<String.Index>) -> CGRect?
+    ) -> RecognitionTiles.Reading {
+        let text = string.replacingOccurrences(of: "\n", with: " ")
+        let box = frameRect(box, in: rect)
+        return RecognitionTiles.Reading(text: text, box: box) { pieces(of: string, wordBox: wordBox, in: rect) ?? [RecognitionTiles.Piece(text: text, box: box, followsSpace: false)] }
     }
 
     /// A rectangle Vision gives, in units of the part it read with its origin at the
@@ -284,8 +355,7 @@ nonisolated struct TextRecognizer: TextReader {
     /// keeps it, and the zones end 200 pixels from the tiles' edges. A word Vision gives no
     /// box for goes with the word before it, or with the first one; `nil` when Vision gives a
     /// box for none.
-    private static func pieces(of candidate: VNRecognizedText, in rect: CGRect) -> [RecognitionTiles.Piece]? {
-        let string = candidate.string
+    private static func pieces(of string: String, wordBox: (Range<String.Index>) -> CGRect?, in rect: CGRect) -> [RecognitionTiles.Piece]? {
         var pieces: [RecognitionTiles.Piece] = []
         var pending = "", followsSpace = false
         var index = string.startIndex
@@ -298,7 +368,7 @@ nonisolated struct TextRecognizer: TextReader {
             let end = string[index...].firstIndex(where: \.isWhitespace) ?? string.endIndex
             let word = string[index..<end]
             defer { index = end }
-            guard let wordBox = (try? candidate.boundingBox(for: index..<end))?.boundingBox, !wordBox.isEmpty else {
+            guard let wordBox = wordBox(index..<end), !wordBox.isEmpty else {
                 if let last = pieces.popLast() {
                     pieces.append(RecognitionTiles.Piece(text: last.text + (followsSpace ? " " : "") + word, box: last.box, followsSpace: last.followsSpace))
                     followsSpace = false

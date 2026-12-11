@@ -148,6 +148,34 @@ import Testing
         #expect(following.content.lines.map { folded($0.text) }.sorted() == [folded(kept.text), folded(added.text)].sorted())
     }
 
+    /// A frame is read the same in both orders (`TextRecognizer.Order`): the lines, their boxes
+    /// and where lines that cross tiles are joined.
+    @Test(.timeLimit(.minutes(3))) func aFrameIsReadTheSameInBothOrders() async throws {
+        let frame = darkFrame([
+            ScreenLine(text: "Searched for the meeting notes from last Tuesday", language: "en", x: 40, y: 40),
+            ScreenLine(text: "下周一上午十点开会讨论 Vision 预算", language: "zh-Hans", x: 40, y: 80),
+            ScreenLine(text: "• re: “冰镇馒头” is recognized as gibberish", language: "en", x: 40, y: 120, size: 24, boldsOtherScripts: true),
+            ScreenLine(text: "明日の会議は午後三時からです", language: "ja", x: 1300, y: 200),
+            ScreenLine(text: "Встреча перенесена на четверг", language: "ru", x: 40, y: 760),
+            ScreenLine(text: "내일 회의는 오후 세 시에 시작합니다", language: "ko", x: 1800, y: 1100),
+            ScreenLine(text: "عفوًا، أين تقع أقرب محطة قطار؟", language: "ar", x: 1800, y: 1200),
+            ScreenLine(
+                text: "The quarterly report is due on Friday and every team has to send its numbers before noon",
+                language: "en", x: 1000, y: 400, size: 24
+            ),
+            ScreenLine(text: "~/Developer/App/Sources/Capture/TextRecognizer.swift:218", language: "en", x: 1150, y: 700, size: 11),
+        ])
+        guard let (oneAfterAnother, atOnce) = try await retrying({
+            try await recognizer.prepare()
+            return (
+                try await TextRecognizer.read(frame, with: TextRecognizer.passes, after: nil, noise: 0, order: .oneAfterAnother).content,
+                try await TextRecognizer.read(frame, with: TextRecognizer.passes, after: nil, noise: 0, order: .atOnce).content
+            )
+        }) else { return }
+        #expect(oneAfterAnother.lines.count >= 9)
+        #expect(oneAfterAnother == atOnce)
+    }
+
     /// Chinese read from a frame is found by a search for a word of it, which the word index
     /// splits into pairs of characters.
     @Test(.timeLimit(.minutes(3))) func chineseReadFromAFrameIsFoundBySearch() async throws {
