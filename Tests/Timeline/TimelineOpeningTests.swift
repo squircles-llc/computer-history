@@ -234,7 +234,7 @@ import Testing
         // The time is the one button with its symbol after its title.
         let time = try #require(glass.first { $0.imagePosition == .imageTrailing })
         func frame(_ button: NSButton) -> CGRect { button.convert(button.bounds, to: overlay.controller.view) }
-        #expect(time.title == MomentFormatter.string(for: overlay.recordedAt.addingTimeInterval(-400), relativeTo: overlay.recordedAt))
+        #expect(time.title == MomentFormatter(now: overlay.recordedAt).string(for: overlay.recordedAt.addingTimeInterval(-400)))
         #expect(abs(frame(time).midX - overlay.controller.view.bounds.midX) <= 0.5)
         #expect(frame(time).minX - frame(play).maxX == 8)
         #expect(frame(back).minX - frame(time).maxX == 8)

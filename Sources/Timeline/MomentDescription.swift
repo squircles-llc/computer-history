@@ -189,12 +189,10 @@ struct MomentDescription: Equatable {
 
     /// - Parameter displayNames: Names of displays by their identifier, for the displays
     ///   that the system can still name.
-    init(_ moment: MomentRecord, displayNames: [UInt32: String] = [:], timeZone: TimeZone = .current) {
-        var format = Date.FormatStyle(date: .omitted, time: .standard)
-        format.timeZone = timeZone
-        var fullFormat = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute().second()
-        fullFormat.timeZone = timeZone
-        func time(_ date: Date) -> String { date.formatted(format) }
+    /// - Parameter formatter: How times are written, with the present and calendar they count from.
+    init(_ moment: MomentRecord, displayNames: [UInt32: String] = [:], formatter: MomentFormatter = MomentFormatter()) {
+        /// A time of the record, with its day when that is not the moment's.
+        func time(_ date: Date) -> String { formatter.time(date, beside: moment.date) }
         /// When a span began, saying so when the time is not exact.
         func since(_ span: SpanRecord) -> String {
             span.resolution > 1 ? "Since about \(time(span.startDate))" : "Since \(time(span.startDate))"
@@ -211,12 +209,12 @@ struct MomentDescription: Equatable {
                 title: title ?? front.applicationName,
                 subtitle: host ?? front.document.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? (title == nil ? "No title given" : front.applicationName),
-                host: host, time: moment.date.formatted(fullFormat), isStarred: !moment.stars.isEmpty
+                host: host, time: formatter.fullString(for: moment.date), isStarred: !moment.stars.isEmpty
             )
         } else {
             header = Header(
                 bundleID: nil, title: "Unknown Window", subtitle: "No window was recorded at this time",
-                host: nil, time: moment.date.formatted(fullFormat), isStarred: !moment.stars.isEmpty
+                host: nil, time: formatter.fullString(for: moment.date), isStarred: !moment.stars.isEmpty
             )
         }
         momentTime = time(moment.date)

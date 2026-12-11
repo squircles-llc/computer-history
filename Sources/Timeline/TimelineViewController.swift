@@ -482,7 +482,7 @@ final class TimelineViewController: NSViewController {
         let second = moment.timeIntervalSinceReferenceDate.rounded(.down)
         if second != titledSecond {
             titledSecond = second
-            timePill.title = MomentFormatter.string(for: moment, relativeTo: now)
+            timePill.title = MomentFormatter(now: now).string(for: moment)
         }
         momentDate = moment
         followWithInfo(isStepOfPlayback: isStepOfPlayback)

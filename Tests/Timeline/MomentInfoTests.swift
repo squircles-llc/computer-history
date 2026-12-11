@@ -124,6 +124,30 @@ import Testing
         #expect(nothing.frame == nil && nothing.spans.isEmpty && nothing.events.isEmpty)
     }
 
+    /// A time on another day than the moment's says its day, a state's start as much as an
+    /// action's time; one on the moment's day does not.
+    @Test(.timeLimit(.minutes(1))) func timesOnAnotherDaySayTheDay() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        // Midnight at the start of Sunday, 10 May 2026, in UTC.
+        let midnight: TimeInterval = 64_000
+        try #require(utc.startOfDay(for: date(midnight)) == date(midnight))
+        let library = try makeLibrary()
+        let window = WindowValue(
+            bundleID: "com.apple.Safari", applicationName: "Safari", title: "Notes", url: nil, document: nil, displayID: 1,
+            frame: [0, 0, 800, 600], isFront: true
+        )
+        try await library.insert(span(SpanRecord.windowKind, from: midnight - 400, to: nil, identifier: "11", value: json(window)))
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: midnight - 5, value: #"{"keys":"⌘C"}"#))
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: midnight + 5, value: #"{"keys":"⌘V"}"#))
+        let formatter = MomentFormatter(now: date(midnight + 4 * 86_400), calendar: utc, locale: Locale(identifier: "en_US"))
+        let details = MomentDescription(try await library.moment(at: date(midnight + 10)), formatter: formatter)
+        func plain(_ text: String?) -> String? { text?.replacingOccurrences(of: "\u{202F}", with: " ") }
+        #expect(plain(details.details.first { $0.label == "Window" }?.detail) == "Since Saturday 11:53:20 PM")
+        #expect(details.actions.map { plain($0.time) } == ["Saturday 11:59:55 PM", "12:00:05 AM"])
+        #expect(plain(details.momentTime) == "12:00:10 AM")
+    }
+
     @Test(.timeLimit(.minutes(1))) func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)

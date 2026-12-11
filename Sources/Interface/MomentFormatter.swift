@@ -1,9 +1,26 @@
 import Foundation
 
-/// Describes a moment in time the way the timeline shows it.
-enum MomentFormatter {
-    /// "26 seconds ago", "3 minutes ago", then a clock time, then a date.
-    static func string(for date: Date, relativeTo now: Date = Date()) -> String {
+/// How the app writes a time: one rule for the time button, the search results and every time
+/// in a moment's info. A time says its day only when the day is not the one the reader already
+/// has in view, and then in the words the system's apps use for a day: "Today" and
+/// "Yesterday", the weekday within the last week, the month and day before that, and the year
+/// when it is not this year. "Today" and "Yesterday" count from the present, as everywhere else
+/// on the Mac. Days are counted in the formatter's calendar and its time zone.
+nonisolated struct MomentFormatter: Sendable {
+    /// The present, which "ago", "Today" and "Yesterday" count from.
+    var now: Date
+    var calendar: Calendar
+    var locale: Locale
+
+    init(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) {
+        self.now = now
+        self.calendar = calendar
+        self.locale = locale
+    }
+
+    /// The moment shown, as the time button and a search result write it: "26 seconds ago",
+    /// "3 minutes ago", then its day and time to the minute.
+    func string(for date: Date) -> String {
         let elapsed = now.timeIntervalSince(date)
         if elapsed < 60 {
             let seconds = max(Int(elapsed), 1)
@@ -13,16 +30,48 @@ enum MomentFormatter {
             let minutes = Int(elapsed / 60)
             return minutes == 1 ? "1 minute ago" : "\(minutes) minutes ago"
         }
-        let calendar = Calendar.current
-        if calendar.isDate(date, inSameDayAs: now) {
-            return "Today, " + date.formatted(date: .omitted, time: .shortened)
+        return dayAndTime(date, toTheSecond: false)
+    }
+
+    /// A time of something recorded around a moment, to the second: the time alone on the
+    /// moment's day, and with its day on any other.
+    func time(_ date: Date, beside moment: Date) -> String {
+        calendar.isDate(date, inSameDayAs: moment) ? date.formatted(style.hour().minute().second()) : dayAndTime(date, toTheSecond: true)
+    }
+
+    /// The moment in full, weekday, date and time to the second, as the info's header writes it.
+    func fullString(for date: Date) -> String {
+        date.formatted(style.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute().second())
+    }
+
+    private var style: Date.FormatStyle {
+        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    }
+
+    /// A time with its day, in the forms Messages and Finder use: "Yesterday at 11:02 PM",
+    /// "Monday 11:02 PM", "Dec 3 at 11:02 PM", "Dec 3, 2025 at 11:02 PM" in English, each
+    /// worded and joined by the locale.
+    private func dayAndTime(_ date: Date, toTheSecond: Bool) -> String {
+        let time = toTheSecond ? style.hour().minute().second() : style.hour().minute()
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
+        switch days {
+        case 0, 1:
+            // Only relative date formatting has the locale's words for today and yesterday and
+            // its way of joining them to a time. It counts from the system's present, which is
+            // `now` wherever the app writes a time.
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.doesRelativeDateFormatting = true
+            formatter.dateStyle = .medium
+            formatter.timeStyle = toTheSecond ? .medium : .short
+            return formatter.string(from: date)
+        case 2...6: return date.formatted(time.weekday(.wide))
+        default:
+            let isThisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+            let day = time.month(.abbreviated).day()
+            return date.formatted(isThisYear ? day : day.year())
         }
-        if calendar.isDateInYesterday(date) {
-            return "Yesterday, " + date.formatted(date: .omitted, time: .shortened)
-        }
-        if calendar.isDate(date, equalTo: now, toGranularity: .year) {
-            return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day().year().hour().minute())
     }
 }

@@ -16,7 +16,8 @@ private enum Metrics {
     /// so that they start where the text of the line above the groups starts.
     static let groupIndent: CGFloat = symbolWidth + 6
     static let groupWidth = contentWidth - groupIndent
-    /// The width of the times in the timeline: as wide as "12:59:59 PM".
+    /// The width of the times in the timeline: as wide as "12:59:59 PM". A time on another day
+    /// than the moment's says its day on a line above.
     static let timeWidth: CGFloat = 70
     /// How wide the text of a row of What Was Done may be: the group's width less the time
     /// and symbol columns and the spaces after them.
@@ -600,8 +601,11 @@ final class MomentInfoViewController: NSViewController {
         (button.intrinsicContentSize.width - button.attributedTitle.size().width) / 2
     }
 
+    /// A time of a list, in its column; a day before the time wraps to a line of its own.
     fileprivate static func timeLabel(_ string: String) -> NSTextField {
-        let label = NSTextField(labelWithString: string)
+        let label = NSTextField(wrappingLabelWithString: string)
+        label.isSelectable = false
+        label.preferredMaxLayoutWidth = Metrics.timeWidth
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         label.textColor = .tertiaryLabelColor
         label.alignment = .right
@@ -1026,6 +1030,8 @@ final class MomentRow: NSView {
                 time.widthAnchor.constraint(equalToConstant: Metrics.timeWidth),
                 time.firstBaselineAnchor.constraint(equalTo: baseline.firstBaselineAnchor),
                 time.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+                // A time with its day is two lines, which may be taller than the text beside it.
+                time.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
                 symbol.leadingAnchor.constraint(equalTo: time.trailingAnchor, constant: Self.spacing + CGFloat(level) * Self.levelIndent),
             ]
         } else {
