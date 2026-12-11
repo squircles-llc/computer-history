@@ -7,8 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timelineWindowController: TimelineWindowController!
     private lazy var settingsWindowController = SettingsWindowController(services: services)
     private let scrollGestureMonitor = ScrollGestureMonitor()
-    /// How every window the app opens comes in front of the user.
-    private let foreground = Foreground.real
+    /// How every window the app opens comes in front of the user, and the app's place in
+    /// the menu bar and the Dock.
+    private let foreground = Foreground(system: .real)
     private var pauseReminder: PauseReminder?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
@@ -88,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Brings shortcuts, the Dock icon, agents' access and retention in line with the preferences.
     private func applyPreferences() {
         let preferences = services.preferences
-        NSApp.setActivationPolicy(preferences.showsInDock ? .regular : .accessory)
+        foreground.showsInDock = preferences.showsInDock
         GlobalShortcutCenter.shared.set(preferences.timelineShortcut, for: .toggleTimeline) { [weak self] in
             self?.timelineWindowController.toggle()
         }
@@ -159,7 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A click on the Dock icon, or opening the app again, opens the overlay; while one of
+    /// the app's windows is open, it only brings the app forward with its windows.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !foreground.hasOpenWindow else { return true }
         timelineWindowController?.show()
         return false
     }

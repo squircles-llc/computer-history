@@ -6,6 +6,8 @@ final class TimelineViewController: NSViewController {
     /// Called when the overlay should close.
     var onClose: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    /// Shows a save panel in front and calls back with the answer.
+    var beginSavePanel: ((NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
 
     private let services: AppServices
     private let frameView = FrameView()
@@ -1118,7 +1120,7 @@ final class TimelineViewController: NSViewController {
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = "Computer History \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted))).png"
         // The save panel takes focus, which closes the overlay; the image is already in hand.
-        panel.begin { response in
+        beginSavePanel?(panel) { response in
             guard response == .OK, let url = panel.url,
                   let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
             try? data.write(to: url)

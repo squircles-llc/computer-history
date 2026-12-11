@@ -45,8 +45,6 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private var isOpening = false
     /// Scrolling of the open gesture that came after the overlay began to open.
     private var scrubPointsWhileOpening: CGFloat = 0
-    /// The app that was frontmost when the overlay opened, made frontmost again when it closes.
-    private var previousApplication: NSRunningApplication?
     /// When the overlay was last closed.
     private var closeInstant: ContinuousClock.Instant?
     /// Closed for longer than this, the overlay starts over at the present with an empty
@@ -80,6 +78,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         panel.animationBehavior = .none
         panel.delegate = self
         viewController.onClose = { [weak self] in self?.close() }
+        viewController.beginSavePanel = { [foreground] in foreground.begin($0, completion: $1) }
         panel.keyHandler = { [viewController] in viewController.performKey(with: $0) }
         panel.gestureHandler = { [viewController] in viewController.handleGesture($0) }
         panel.shortcutHandler = { [viewController] in viewController.performShortcut(with: $0) }
@@ -140,7 +139,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             // The app stays the frontmost one while the overlay is up: the system delivers
             // trackpad gestures such as the pinch only to the frontmost app (scrolling goes
             // to whatever is under the pointer, which is why that alone works without).
-            if let previous = foreground.show(panel) { previousApplication = previous }
+            foreground.showOverlay(panel)
             signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
@@ -163,13 +162,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         } completionHandler: { [self] in
             MainActor.assumeIsolated {
                 panel.orderOut(nil)
-                // Hand the keyboard back to the app that had it, unless the user has moved
-                // on to another app or to one of this app's own windows.
-                if NSApp.isActive, NSApp.keyWindow == nil, let previousApplication {
-                    NSApp.yieldActivation(to: previousApplication)
-                    previousApplication.activate()
-                }
-                previousApplication = nil
+                foreground.overlayDidClose()
             }
         }
     }
