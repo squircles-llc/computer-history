@@ -26,9 +26,8 @@ let symbols: [String: (Parts) -> Drawing] = [
     },
     "backward.slash.fill": { $0.status.drawing(adding: $0.status.slash) },
     "backward.badge.exclamationmark.slash.fill": { $0.status.drawing(adding: $0.status.slash + $0.status.exclamationMark) },
-    "marker": { $0.marker.drawing(adding: []) },
-    "marker.badge.plus": { $0.marker.drawing(adding: [$0.marker.plus]) },
-    "marker.badge.minus": { $0.marker.drawing(adding: [$0.marker.minus]) },
+    "marker": { $0.marker.drawing },
+    "marker.reversed": { $0.marker.reversedDrawing },
 ]
 
 /// What the symbols are made of, at one weight.
@@ -51,17 +50,14 @@ struct Drawing {
 // MARK: The marker
 
 /// The marker's parts at one weight: the ticks of `lines.measurement.horizontal.aligned.bottom`
-/// with the middle one taller, standing out as a marked tick does on the timeline, and the
-/// plus and minus of `minus.plus.lines.measurement.horizontal.aligned.bottom`.
+/// with the middle one taller, standing out as a marked tick does on the timeline.
 struct MarkerParts {
     let ticks: Glyph
-    /// The four other ticks, secondary.
-    let otherTicks: Layer
-    /// The middle tick, primary: as much taller than the tall ticks as they are taller than
-    /// the short ones.
-    let middleTick: Layer
-    let plus: Layer
-    let minus: Layer
+    /// The four other ticks.
+    let otherTicks: CGPath
+    /// The middle tick: as much taller than the tall ticks as they are taller than the short
+    /// ones.
+    let middleTick: CGPath
 
     init(weight: Int) {
         ticks = Glyph(named: "lines.measurement.horizontal.aligned.bottom", weight: weight)
@@ -70,31 +66,24 @@ struct MarkerParts {
         let boxes = parts.map(\.boundingBoxOfPath)
         // y is downward: the top of a figure is its smallest y.
         let rise = boxes[0].height - boxes[1].height
-        let middle = parts[2].movingPoints(above: boxes[2].midY, by: -rise)
+        middleTick = parts[2].movingPoints(above: boxes[2].midY, by: -rise)
         let others = CGMutablePath()
         for (index, part) in parts.enumerated() where index != 2 { others.addPath(part) }
-        otherTicks = Layer(path: others, isCutOut: false, level: "secondary")
-        middleTick = Layer(path: middle, isCutOut: false, level: "primary")
-        // The signs stand at their height in the system's symbol, beside the middle tick by the
-        // gap between two ticks, over the short tick and clear of the tall one at the right.
-        let signs = Glyph(named: "minus.plus.lines.measurement.horizontal.aligned.bottom", weight: weight)
-        let figures = signs.layers.filter { $0.level == "primary" }.flatMap { $0.path.figures }
-        precondition(figures.count == 2, "The signs are a plus and a minus.")
-        let gap = boxes[1].minX - boxes[0].maxX
-        func beside(_ sign: CGPath) -> Layer {
-            let box = sign.boundingBoxOfPath
-            var transform = CGAffineTransform(translationX: boxes[2].maxX + gap + box.width / 2 - box.midX, y: 0)
-            return Layer(path: sign.copy(using: &transform)!, isCutOut: false, level: "primary")
-        }
-        let byHeight = figures.sorted { $0.boundingBoxOfPath.height < $1.boundingBoxOfPath.height }
-        minus = beside(byHeight[0])
-        plus = beside(byHeight[1])
+        otherTicks = others
     }
 
-    /// The marker with the parts added, on the margins of the ticks, so that a badge does not
-    /// move the ticks.
-    func drawing(adding added: [Layer]) -> Drawing {
-        Drawing(layers: [otherTicks, middleTick] + added, margins: ticks.margins)
+    /// The marker: the middle tick primary and the others secondary.
+    var drawing: Drawing { drawing(middle: "primary", others: "secondary") }
+
+    /// The same outlines at the other levels: the middle tick secondary and the others primary,
+    /// so that hierarchical rendering shows the marked tick receding.
+    var reversedDrawing: Drawing { drawing(middle: "secondary", others: "primary") }
+
+    private func drawing(middle: String, others: String) -> Drawing {
+        Drawing(
+            layers: [Layer(path: otherTicks, isCutOut: false, level: others), Layer(path: middleTick, isCutOut: false, level: middle)],
+            margins: ticks.margins
+        )
     }
 }
 

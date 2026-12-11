@@ -24,7 +24,7 @@ final class TimelineZoomControl: NSView {
 
     private(set) var isExpanded = false
 
-    private static let symbolName = "plus.magnifyingglass"
+    private static let symbolName = "minus.plus.lines.measurement.horizontal.aligned.bottom"
     private static let sliderWidth: CGFloat = 140
     private static let sliderLeadingInset: CGFloat = 14
 

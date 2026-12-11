@@ -72,7 +72,9 @@ final class ToastPresenter {
 
     /// Shows `title` under a symbol for a moment, on the screen the pointer is on.
     func show(symbol: NSImage, title: String) {
-        imageView.image = symbol.withSymbolConfiguration(.init(pointSize: Metrics.symbolPointSize, weight: .medium))?.opticallyCentred()
+        // The symbol's own configuration, such as its rendering, is kept, at the toast's size.
+        let configuration = symbol.symbolConfiguration.applying(.init(pointSize: Metrics.symbolPointSize, weight: .medium))
+        imageView.image = symbol.withSymbolConfiguration(configuration)?.opticallyCentred()
         label.stringValue = title
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.frame {

@@ -1072,6 +1072,8 @@ final class TimelineViewController: NSViewController {
         func add(_ title: String, _ action: Selector, shortcut: Shortcut? = nil, isEnabled: Bool = true, image: NSImage? = nil) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
             item.image = image
+            // AppKit hides an item's image unless the item asks for it.
+            if image != nil { item.preferredImageVisibility = .visible }
             item.target = self
             item.isEnabled = isEnabled
             item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
@@ -1081,7 +1083,7 @@ final class TimelineViewController: NSViewController {
         // As Final Cut Pro names its items.
         add(hasMarker ? "Delete Marker" : "Add Marker", #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
-            shortcut: services.preferences.markerShortcut, image: (hasMarker ? MarkerSymbol.delete : MarkerSymbol.add).image)
+            shortcut: services.preferences.markerShortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
         add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
         add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
         add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
@@ -1117,7 +1119,7 @@ final class TimelineViewController: NSViewController {
     private func toggleMarker(in library: Library) async throws {
         if isAtNow {
             try await library.addMarker(at: Date())
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add.image, title: "Marker Added")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added")
             // The present moment is later than the end of this timeline, which is when
             // the overlay opened. Bring the timeline up to date so the marker can be
             // seen, searched for and opened right away.
@@ -1125,10 +1127,10 @@ final class TimelineViewController: NSViewController {
         } else if hasMarker {
             let range = markerRange
             try await library.deleteMarkers(from: range.lowerBound, to: range.upperBound)
-            ToastPresenter.shared.show(symbol: MarkerSymbol.delete.image, title: "Marker Deleted")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: "Marker Deleted")
         } else {
             try await library.addMarker(at: layout.date(at: playheadOffset))
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add.image, title: "Marker Added")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added")
         }
     }
 
