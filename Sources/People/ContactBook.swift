@@ -1,9 +1,10 @@
 import Contacts
 import OSLog
+import Synchronization
 
 /// The user's contacts, as the app reads them to show people: the card that holds each
-/// handle. The app runs with `real`; a test gives its own, so that nothing it makes reads the
-/// contacts of the Mac it runs on.
+/// handle. The app runs with `real`; a test gives its own store, so that nothing it makes
+/// reads the contacts of the Mac it runs on.
 nonisolated struct ContactBook: Sendable {
     /// The card that holds each handle, for the handles that the contacts hold.
     var cards: @Sendable (_ handles: [PersonHandleRecord]) async -> [PersonHandle: ContactCard]
@@ -11,38 +12,188 @@ nonisolated struct ContactBook: Sendable {
     /// Contacts that hold no one.
     static let empty = ContactBook { _ in [:] }
 
-    /// Each read of the contacts is a call that holds its thread until the contacts service
-    /// answers, so the reads wait on a thread of their own, not on the tasks' shared ones
-    /// (`QueueTaskExecutor`, "Calls that wait" in `Architecture.md`).
-    private static let executor = QueueTaskExecutor(label: "People.ContactBook")
+    /// The user's contacts, through the system's store.
+    static let real = ContactBook(lookup: ContactLookup(store: CNContactStore(), announcements: .default))
 
-    static let real = ContactBook { handles in
-        await withTaskExecutorPreference(executor) { ContactStoreLookup().cards(for: handles) }
+    init(cards: @escaping @Sendable (_ handles: [PersonHandleRecord]) async -> [PersonHandle: ContactCard]) {
+        self.cards = cards
+    }
+
+    init(lookup: ContactLookup) {
+        cards = { await lookup.cards(for: $0) }
     }
 }
 
-/// Finds the cards of handles in the user's contacts, by the system's own matching.
+/// The reads of a store of contacts that the app makes: `CNContactStore`, or a test's own.
+nonisolated protocol ContactStoreReading: Sendable {
+    func unifiedContacts(matching predicate: NSPredicate, keysToFetch keys: [any CNKeyDescriptor]) throws -> [CNContact]
+    func enumerateContacts(with request: CNContactFetchRequest, usingBlock block: (CNContact, UnsafeMutablePointer<ObjCBool>) -> Void) throws
+}
+
+extension CNContactStore: @retroactive @unchecked Sendable, ContactStoreReading {}
+
+/// Finds the cards of handles in the user's contacts, by the system's own matching, and
+/// keeps what it found in memory for as long as the app runs, until the contacts change.
 ///
-/// - A phone number or an address is on a card that the contacts find for it
+/// - A phone number or an address is on the card that the contacts find for it
 ///   (`CNContact.predicateForContacts(matching:)`, `predicateForContacts(matchingEmailAddress:)`),
-///   which matches a number however each side writes it.
-/// - An app's own identifier is on a card that lists it as a social profile or an instant
-///   message address of that app's service, for the services the contacts name.
-/// - A handle the contacts find on no card is on the card that the system named with it in
-///   an interaction (`PersonHandleRecord.contacts`), when that identifier is a card of these
-///   contacts and is the only one that is.
+///   which matches a number however each side writes it. The contacts have no public
+///   question for several numbers or addresses at once, so each is asked once.
+/// - An app's own identifier is on the cards that list it as a user name of that app's
+///   service, among their social profiles and messaging addresses, read in one pass over
+///   the contacts when some handle is of such an app.
+/// - A handle that the contacts find on no card is on the card
+///   that the system named with it in an interaction (`PersonHandleRecord.contacts`), when
+///   that identifier is a card of these contacts, or one unified into it, and the only
+///   one that is. Every such identifier is asked in one question.
 ///
-/// A handle that two cards hold, by either way, is on neither: which one is the person is
-/// not known.
-private nonisolated struct ContactStoreLookup {
-    private let store = CNContactStore()
-    private let logger = Logger(subsystem: "People", category: "ContactBook")
-    private var keys: [any CNKeyDescriptor] {
-        [CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactIdentifierKey as NSString, CNContactThumbnailImageDataKey as NSString]
+/// A handle that two cards hold is on neither: which one is the person is not known.
+///
+/// What a read asks for is every key the app reads and every key that the store's own
+/// steps read (`keys`): asking for less makes the store raise an exception inside the read
+/// and answer it with an error ("A property was not requested when contact was fetched").
+nonisolated final class ContactLookup: Sendable {
+    /// What a read found, and what it cost.
+    struct Report: Sendable, Equatable {
+        var fetches = 0
+        var failures = 0
     }
 
-    /// The services of the contacts' social profiles and instant message addresses, by the
-    /// bundle identifier, in lower case, of the app whose identifiers they are.
+    private let store: any ContactStoreReading
+    private let logger = Logger(subsystem: "People", category: "ContactBook")
+    /// What was found since the contacts last changed, held in memory only.
+    private final class Memory: Sendable {
+        /// The card of each handle asked about; `nil` for a handle on no card.
+        let cards = Mutex<[PersonHandle: ContactCard?]>([:])
+        /// The stored contact identifiers asked about, with the card each is, if any.
+        let identifiers = Mutex<[String: ContactCard?]>([:])
+
+        func forget() {
+            cards.withLock { $0 = [:] }
+            identifiers.withLock { $0 = [:] }
+        }
+    }
+
+    private let memory = Memory()
+    private let reports = Mutex(Report())
+    private let announcements: NotificationCenter
+    /// Read only to remove it, when the lookup goes.
+    nonisolated(unsafe) private let observer: any NSObjectProtocol
+
+    /// Each read of the contacts is a call that holds its thread until the contacts service
+    /// answers, so the reads wait on a thread of their own, not on the tasks' shared ones
+    /// (`QueueTaskExecutor`, "Calls that wait" in `Architecture.md`). One read at a time, so
+    /// that two lists of people asked for at once ask the store once.
+    private static let executor = QueueTaskExecutor(label: "People.ContactBook")
+
+    /// - Parameter announcements: Where the system says that the contacts changed
+    ///   (`CNContactStoreDidChange`).
+    init(store: any ContactStoreReading, announcements: NotificationCenter) {
+        self.store = store
+        self.announcements = announcements
+        observer = announcements.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: nil) { [memory] _ in memory.forget() }
+    }
+
+    deinit {
+        announcements.removeObserver(observer)
+    }
+
+    /// What every read so far cost.
+    var report: Report { reports.withLock { $0 } }
+
+    func cards(for handles: [PersonHandleRecord]) async -> [PersonHandle: ContactCard] {
+        await withTaskExecutorPreference(Self.executor) { find(handles) }
+    }
+
+    /// The keys of every read: those of the name as the contacts write it, the identifier
+    /// and small picture the app shows, and those the store's own steps read: the phone
+    /// numbers and addresses that a question by number or address is checked against, and
+    /// those of the step that adds the pictures people share in Messages
+    /// (`CNContactStoreContactsFetchResultSharedAvatarDecorator`, looked up by name).
+    /// The descriptors are immutable once made, so the one list is shared by every read.
+    nonisolated(unsafe) static let keys: [any CNKeyDescriptor] = {
+        var keys: [any CNKeyDescriptor] = [
+            CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactIdentifierKey as NSString,
+            CNContactThumbnailImageDataKey as NSString, CNContactImageDataAvailableKey as NSString,
+            CNContactPhoneNumbersKey as NSString, CNContactEmailAddressesKey as NSString,
+        ]
+        let selector = NSSelectorFromString("descriptorForRequiredKeys")
+        if let decorator = NSClassFromString("CNContactStoreContactsFetchResultSharedAvatarDecorator") as AnyObject?,
+           decorator.responds(to: selector), let descriptor = decorator.perform(selector)?.takeUnretainedValue() as? any CNKeyDescriptor {
+            keys.append(descriptor)
+        } else {
+            Logger(subsystem: "People", category: "ContactBook").fault(
+                "+[CNContactStoreContactsFetchResultSharedAvatarDecorator descriptorForRequiredKeys] is missing: the contacts log that keys are missing at every read."
+            )
+        }
+        return keys
+    }()
+
+    private func find(_ handles: [PersonHandleRecord]) -> [PersonHandle: ContactCard] {
+        let start = ContinuousClock.now
+        var report = Report()
+        let unknown = memory.cards.withLock { known in handles.filter { known[$0.handle] == nil } }
+        // By its own kind of identifier: an app's by the service's user names, a number or
+        // an address by one question each.
+        var listed: [PersonHandle: Set<ContactCard>] = [:]
+        let profiles = appIdentifiers(of: unknown, into: &report)
+        for record in unknown {
+            guard record.handle.app == nil else {
+                listed[record.handle] = record.handle.app.flatMap { profiles[$0]?[Self.folded(record.handle.identifier)] } ?? []
+                continue
+            }
+            let identifier = record.handle.identifier
+            let predicate = identifier.contains("@")
+                ? CNContact.predicateForContacts(matchingEmailAddress: identifier)
+                : CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: identifier))
+            listed[record.handle] = Set(read(predicate, into: &report).map(Self.card))
+        }
+        // By the contacts the system named, all in one question.
+        let named = Set(unknown.filter { (listed[$0.handle] ?? []).isEmpty }.flatMap(\.contacts))
+        let asked = memory.identifiers.withLock { known in named.filter { known[$0] == nil } }
+        if !asked.isEmpty {
+            let failures = report.failures
+            let contacts = read(CNContact.predicateForContacts(withIdentifiers: Array(asked)), into: &report)
+            let found = Dictionary(uniqueKeysWithValues: asked.map { identifier in
+                (identifier, contacts.first { $0.identifier == identifier || $0.isUnifiedWithContact(withIdentifier: identifier) }.map(Self.card))
+            })
+            if report.failures == failures { memory.identifiers.withLock { $0.merge(found) { _, new in new } } }
+        }
+        let identifiers = memory.identifiers.withLock { $0 }
+        var found: [PersonHandle: ContactCard?] = [:]
+        for record in unknown {
+            var cards = listed[record.handle] ?? []
+            if cards.isEmpty { cards = Set(record.contacts.compactMap { identifiers[$0] ?? nil }) }
+            found[record.handle] = cards.count == 1 ? cards.first : .some(nil)
+        }
+        // A read that failed is not kept, so that the handles are asked about again.
+        if report.failures == 0 { memory.cards.withLock { $0.merge(found) { _, new in new } } }
+        reports.withLock { total in
+            total.fetches += report.fetches
+            total.failures += report.failures
+        }
+        let all = memory.cards.withLock { known in handles.reduce(into: [PersonHandle: ContactCard]()) { $0[$1.handle] = (found[$1.handle] ?? known[$1.handle]) ?? nil } }
+        if report.fetches > 0 {
+            logger.notice(
+                "\(all.count, privacy: .public) of \(handles.count, privacy: .public) handles on a card; \(unknown.count, privacy: .public) asked about in \(report.fetches, privacy: .public) reads, \(report.failures, privacy: .public) failed, in \(start.duration(to: .now), privacy: .public)"
+            )
+        }
+        return all
+    }
+
+    private func read(_ predicate: NSPredicate, into report: inout Report) -> [CNContact] {
+        report.fetches += 1
+        do {
+            return try store.unifiedContacts(matching: predicate, keysToFetch: Self.keys)
+        } catch {
+            report.failures += 1
+            logger.error("Could not read the contacts: \(String(describing: error), privacy: .public)")
+            return []
+        }
+    }
+
+    /// The services whose user names the contacts can list, by the bundle identifier of the
+    /// app of each: their social profile services and messaging services.
     private static let services: [String: (profiles: Set<String>, messaging: Set<String>)] = [
         "com.atebits.tweetie2": ([CNSocialProfileServiceTwitter], []),
         "com.facebook.facebook": ([CNSocialProfileServiceFacebook], [CNInstantMessageServiceFacebook]),
@@ -53,54 +204,15 @@ private nonisolated struct ContactStoreLookup {
         "com.tencent.mqq": ([], [CNInstantMessageServiceQQ]),
     ]
 
-    func cards(for handles: [PersonHandleRecord]) -> [PersonHandle: ContactCard] {
-        let start = ContinuousClock.now
-        var found: [PersonHandle: ContactCard] = [:]
-        let profiles = appIdentifiers(of: handles)
-        var fromInteractions = 0
-        for record in handles {
-            var cards = matches(of: record.handle, profiles: profiles)
-            if cards.isEmpty, !record.contacts.isEmpty {
-                cards = contacts(matching: CNContact.predicateForContacts(withIdentifiers: record.contacts))
-                if cards.count == 1 { fromInteractions += 1 }
-            }
-            if cards.count == 1, let card = cards.first { found[record.handle] = card }
-        }
-        let elapsed = start.duration(to: .now)
-        logger.notice(
-            "\(found.count, privacy: .public) of \(handles.count, privacy: .public) handles on a card, \(fromInteractions, privacy: .public) by the contact an interaction named, in \(elapsed, privacy: .public)"
-        )
-        return found
-    }
-
-    /// The cards that hold the handle by its own kind of identifier.
-    private func matches(of handle: PersonHandle, profiles: [String: [String: Set<ContactCard>]]) -> Set<ContactCard> {
-        if let app = handle.app {
-            return profiles[app]?[Self.folded(handle.identifier)] ?? []
-        }
-        if handle.identifier.contains("@") {
-            return contacts(matching: CNContact.predicateForContacts(matchingEmailAddress: handle.identifier))
-        }
-        return contacts(matching: CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: handle.identifier)))
-    }
-
-    private func contacts(matching predicate: NSPredicate) -> Set<ContactCard> {
-        do {
-            return Set(try store.unifiedContacts(matching: predicate, keysToFetch: keys).map(Self.card))
-        } catch {
-            logger.error("Could not read the contacts: \(error.localizedDescription, privacy: .public)")
-            return []
-        }
-    }
-
     /// The cards that list each app's own identifiers, by app and identifier, read in one
-    /// pass over the contacts, and only when some handle is an app's own.
-    private func appIdentifiers(of handles: [PersonHandleRecord]) -> [String: [String: Set<ContactCard>]] {
+    /// pass over the contacts, and only when some handle is of an app in `services`.
+    private func appIdentifiers(of handles: [PersonHandleRecord], into report: inout Report) -> [String: [String: Set<ContactCard>]] {
         let apps = Set(handles.compactMap(\.handle.app)).filter { Self.services[$0] != nil }
         guard !apps.isEmpty else { return [:] }
         var found: [String: [String: Set<ContactCard>]] = [:]
-        let request = CNContactFetchRequest(keysToFetch: keys + [CNContactSocialProfilesKey as NSString, CNContactInstantMessageAddressesKey as NSString])
+        let request = CNContactFetchRequest(keysToFetch: Self.keys + [CNContactSocialProfilesKey as NSString, CNContactInstantMessageAddressesKey as NSString])
         request.unifyResults = true
+        report.fetches += 1
         do {
             try store.enumerateContacts(with: request) { contact, _ in
                 for app in apps {
@@ -113,7 +225,8 @@ private nonisolated struct ContactStoreLookup {
                 }
             }
         } catch {
-            logger.error("Could not read the contacts: \(error.localizedDescription, privacy: .public)")
+            report.failures += 1
+            logger.error("Could not read the contacts: \(String(describing: error), privacy: .public)")
         }
         return found
     }
