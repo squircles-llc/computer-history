@@ -88,4 +88,23 @@ import Testing
         #expect(SearchResultReason.content(of: []) == nil)
         await item.thumbnailSettled()
     }
+
+    /// A message or call that this Mac did not record has no picture: its tile shows what it is
+    /// and says that it was not recorded here; a recorded moment's tile says nothing of it.
+    @Test func aMessageWithoutAPictureSaysItWasNotRecordedHere() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        let value = InteractionValue(type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received", entities: [
+            InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "+15550001", name: "Sam Rivera", handleType: "phone"),
+        ])
+        let message = InteractionRecord(row: .event(1), deviceID: 2, date: Date(timeIntervalSinceReferenceDate: 800_000_000), endDate: nil, value: value)
+        func note() -> NSTextField? {
+            item.view.descendants(ofType: NSTextField.self).first { $0.stringValue == "Not recorded on this Mac" }
+        }
+        item.configure(with: SearchResult(interaction: message, frame: nil), person: nil, imageProvider: services.imageProvider)
+        #expect(note().map { !$0.isHidden } == true)
+        item.configure(with: result(bundleID: "com.example", appName: "Example"), person: nil, imageProvider: services.imageProvider)
+        #expect(note().map(\.isHidden) == true)
+        await item.thumbnailSettled()
+    }
 }

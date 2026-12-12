@@ -11,6 +11,8 @@ final class SearchResultItem: NSCollectionViewItem {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let dateLabel = NSTextField(labelWithString: "")
+    /// Said in the tile, under the symbol of a message or call that this Mac did not record.
+    private let tileNote = NSTextField(labelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
     private var thumbnailTask: Task<Void, Never>?
 
     /// What the thumbnail of a recorded moment shows.
@@ -48,16 +50,25 @@ final class SearchResultItem: NSCollectionViewItem {
         dateLabel.textColor = .secondaryLabelColor
         // By leading and trailing edges, so that the icon comes first in a language written
         // from right to left too.
-        for subview in [thumbnailView, iconView, nameLabel, dateLabel] {
+        tileNote.font = .systemFont(ofSize: 10)
+        tileNote.textColor = .secondaryLabelColor
+        tileNote.alignment = .center
+        tileNote.lineBreakMode = .byTruncatingTail
+        tileNote.isHidden = true
+        for subview in [thumbnailView, tileNote, iconView, nameLabel, dateLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
-        for label in [nameLabel, dateLabel] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for label in [nameLabel, dateLabel, tileNote] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         NSLayoutConstraint.activate([
             thumbnailView.topAnchor.constraint(equalTo: view.topAnchor),
             thumbnailView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             thumbnailView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             thumbnailView.heightAnchor.constraint(equalToConstant: SearchThumbnail.pointSize.height),
+            // Under the symbol, which stands in the middle of the tile.
+            tileNote.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
+            tileNote.leadingAnchor.constraint(greaterThanOrEqualTo: thumbnailView.leadingAnchor, constant: 6),
+            tileNote.topAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 20),
             iconView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             iconView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
@@ -92,6 +103,7 @@ final class SearchResultItem: NSCollectionViewItem {
         // When, and why it was found where the picture does not mark the words.
         dateLabel.stringValue = LocalizedText.facts([MomentFormatter().string(for: result.date)] + result.reasons.map(SearchResultReason.text(of:)))
         thumbnailTask?.cancel()
+        tileNote.isHidden = result.frame != nil
         guard let frame = result.frame else {
             // An interaction that this Mac did not record has no picture: what it is stands in for one.
             let symbol = result.interaction.map { InteractionSymbol.name(for: $0.value) }
