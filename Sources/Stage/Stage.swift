@@ -38,6 +38,10 @@ final class Stage {
         /// audio is not suggested, in place of the ones on it.
         /// Sets a list of apps of Settings, `excluded` or `notsuggested`; false for another name.
         var setApps: (String, Set<String>) -> Bool
+        /// Has a model's store say it is in a state; false for a name that is none.
+        var setModel: (String, String) -> Bool
+        /// Has Settings read the indexes as standing so; false for a name that is none.
+        var setReadiness: (String) -> Bool
     }
 
     var actions: Actions?
@@ -231,7 +235,7 @@ final class Stage {
             logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
         }
         system.openSettings = { [logger] permission in
-            logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
+            logger.error("The stage does not open System Settings for \(permission?.rawValue ?? "privacy", privacy: .public)")
         }
         return system
     }
@@ -257,6 +261,8 @@ final class Stage {
     menu                  open the menu bar item's menu on the stage
     alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
+    model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
+    readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
     windows               the app's windows on the stage
     tree                  the accessibility elements of those windows
     press <name>          press the element with this label, title or identifier
@@ -370,6 +376,15 @@ final class Stage {
         case "apps":
             let words = rest.split(separator: " ").map(String.init)
             guard let list = words.first, actions?.setApps(list, Set(words.dropFirst())) == true else { return "apps <excluded|notsuggested> [<bundle identifier> …]" }
+            return "ok"
+        case "model":
+            let words = rest.split(separator: " ").map(String.init)
+            guard words.count == 2, actions?.setModel(words[0], words[1]) == true else {
+                return "model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|waiting|preparing|installed>"
+            }
+            return "ok"
+        case "readiness":
+            guard actions?.setReadiness(rest.trimmingCharacters(in: .whitespaces)) == true else { return "readiness <checking|working|missing|done|library>" }
             return "ok"
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.

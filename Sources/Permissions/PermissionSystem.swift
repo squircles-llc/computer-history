@@ -8,15 +8,16 @@ struct PermissionSystem {
     var state: (Permission) -> PermissionState
     /// Shows the system's request for a permission (`Permission.ask()`).
     var ask: (Permission) async -> Void
-    /// Opens the list in System Settings where a permission is given.
-    var openSettings: (Permission) -> Void
+    /// Opens the list in System Settings where a permission is given, or, for none, the
+    /// pane that holds the lists.
+    var openSettings: (Permission?) -> Void
     /// Whether System Settings runs, where the user gives and takes away permissions.
     var isSettingsOpen: () -> Bool
 
     static let real = PermissionSystem(
         state: \.state,
         ask: { await $0.ask() },
-        openSettings: { NSWorkspace.shared.open($0.settingsURL) },
+        openSettings: { NSWorkspace.shared.open($0?.settingsURL ?? Permission.privacySettingsURL) },
         isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
     )
 }

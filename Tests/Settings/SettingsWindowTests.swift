@@ -27,7 +27,7 @@ import Testing
         let entries = catalog.entries + (await catalog.loadedEntries())
         let destinations = entries.map(\.destination)
         // Each row is one place. The apps that are not excluded all lead to one: the list they are added to.
-        let rows = destinations.filter { $0 != SettingsDestination(.screen, row: "screen.exclude") }
+        let rows = destinations.filter { $0 != SettingsDestination(.excludedApps, row: "excludedApps.list") }
         #expect(Set(rows).count == rows.count && rows.count == destinations.count - 2)
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
         for entry in entries {
@@ -49,7 +49,7 @@ import Testing
         await controller.indexed()
         let index = controller.sidebar.index
         // An app that is not excluded leads to the list it can be added to.
-        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.screen, row: "screen.exclude")])
+        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.list")])
         #expect(index.results(for: "microphone").first?.destination == SettingsDestination(.permissions, row: "permissions.\(Permission.microphone.rawValue)"))
         #expect(index.results(for: "shortcut").first?.destination == SettingsDestination(.shortcuts))
     }
@@ -267,10 +267,10 @@ import Testing
     @Test(arguments: [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft])
     func aResultsPlaceIsItsPartsWithAChevronBetween(direction: NSUserInterfaceLayoutDirection) throws {
         let font = NSFont.preferredFont(forTextStyle: .subheadline)
-        let line = SettingsSidebarCellView.placeLine(["Screen", "Exclude Apps"], font: font, layoutDirection: direction, textColor: .secondaryLabelColor, chevronColor: .tertiaryLabelColor)
+        let line = SettingsSidebarCellView.placeLine(["Audio", "Permissions"], font: font, layoutDirection: direction, textColor: .secondaryLabelColor, chevronColor: .tertiaryLabelColor)
         // The parts in reading order, the pane first, with one picture between them and a thin space on each side of it.
         let attachment = "\u{FFFC}"
-        #expect(line.string == "Screen\u{2009}\(attachment)\u{2009}Exclude Apps")
+        #expect(line.string == "Audio\u{2009}\(attachment)\u{2009}Permissions")
         let at = (line.string as NSString).range(of: attachment).location
         let chevron = try #require(line.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)
         let image = try #require(chevron.image)
@@ -289,8 +289,8 @@ import Testing
 
         let cell = SettingsSidebarCellView(identifier: NSUserInterfaceItemIdentifier("result"))
         cell.userInterfaceLayoutDirection = direction
-        cell.show(title: NSAttributedString(string: "Notes"), place: ["Screen", "Exclude Apps"], locale: Locale(identifier: "en"), symbolName: "display")
-        #expect(cell.placeField.accessibilityLabel() == "Screen, Exclude Apps")
+        cell.show(title: NSAttributedString(string: "Notes"), place: ["Audio", "Permissions"], locale: Locale(identifier: "en"), symbolName: "display")
+        #expect(cell.placeField.accessibilityLabel() == "Audio, Permissions")
         #expect(cell.placeField.attributedStringValue.string == line.string)
         cell.show(title: NSAttributedString(string: "Screen"), place: [], locale: Locale(identifier: "en"), symbolName: "display")
         #expect(cell.placeField.isHidden)

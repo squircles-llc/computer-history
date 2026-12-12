@@ -91,6 +91,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: return false
                 }
                 return true
+            },
+            setModel: { [services] model, state in
+                guard let services else { return false }
+                let stores = ["search": services.searchModel, "pictures": services.pictureModel, "ranking": services.rerankerModel, "transcription": services.transcriptionModel]
+                guard let store = stores[model] else { return false }
+                switch state {
+                case "absent": store.show(.notDownloaded)
+                case "failed": store.show(.notDownloaded, error: .unavailable(status: 503))
+                case "downloading": store.show(.downloading(0.4))
+                case "paused": store.show(.waiting(0.4, .constrainedNetwork))
+                case "waiting": store.show(.waiting(0.4, .network))
+                case "preparing": store.show(.installing)
+                case "installed": store.show(.installed)
+                default: return false
+                }
+                return true
+            },
+            setReadiness: { [services] name in
+                guard let services else { return false }
+                let done = IndexingProgress.Count(done: 26_576, total: 26_576)
+                switch name {
+                case "checking": services.stageIndexingProgress = IndexingProgress(text: done, speech: .checking, words: done, meaning: .checking, pictures: .checking)
+                case "working":
+                    services.stageIndexingProgress = IndexingProgress(
+                        text: .init(done: 25_100, total: 26_576), speech: .counted(.init(done: 12, total: 14)), words: done,
+                        meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .counted(.init(done: 23_576, total: 26_576))
+                    )
+                case "missing": services.stageIndexingProgress = IndexingProgress(text: done, speech: .needsModel, words: done, meaning: .needsModel, pictures: .needsModel)
+                case "done":
+                    services.stageIndexingProgress = IndexingProgress(text: done, speech: .counted(.init(done: 14, total: 14)), words: done, meaning: .counted(done), pictures: .counted(done))
+                case "library": services.stageIndexingProgress = nil
+                default: return false
+                }
+                return true
             }
         )
         #endif

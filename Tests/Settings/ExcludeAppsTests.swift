@@ -2,11 +2,11 @@ import AppKit
 import Testing
 @testable import App
 
-/// Settings, Screen: the list of excluded apps, and the sheet that adds apps to it.
+/// Settings, Excluded Apps: the list of excluded apps, and the sheet that adds apps to it.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ExcludeAppsTests {
     private let apps = AppCatalog()
 
-    /// A pane of Screen on a Mac with these apps installed, one of them running, and bundles at two places.
+    /// The pane on a Mac with these apps installed, one of them running, and bundles at two places.
     private func makePane(installed names: [String] = ["Notes", "Café Noté", "Calendar", "Mail"], clock: TestClock = TestClock()) async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, list: SettingsAppList, catalog: SettingsCatalog) {
         let directory = TemporaryFolder.current.appending(path: "ExcludeAppsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -21,7 +21,7 @@ import Testing
         await apps.restore(from: library, sources: system.applications)
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludeAppsTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
-        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
+        let (pane, window) = settingsPane(.excludedApps, services: services, apps: apps)
         await pane.loaded()
         return (pane, window, preferences, try #require(pane.groupViews.compactMap(\.apps).first), SettingsCatalog(services: services, apps: apps))
     }
@@ -48,10 +48,11 @@ import Testing
         let (pane, window, preferences, list, _) = try await makePane()
         defer { window.close() }
         pane.view.layoutSubtreeIfNeeded()
-        // What the list is for stands between its title and the list.
-        let group = try #require(pane.groupViews.first { $0.group.id == "screen.exclude" })
+        // What the list is for stands over the list; the pane's title is the list's.
+        let group = try #require(pane.groupViews.first { $0.group.id == "excludedApps.list" })
         let description = try #require(group.descriptionLabel)
-        #expect(group.group.title == "Exclude Apps" && description.stringValue == "The windows of these apps are left out of every frame.")
+        #expect(pane.page.title == "Excluded Apps" && group.group.title == nil && list.tableView.accessibilityLabel() == "Excluded Apps")
+        #expect(description.stringValue.hasSuffix("leaves these apps out of everything it records: their windows, their sound, and what you do in them. While one of them uses the microphone, the microphone isn’t recorded. What was recorded before you added an app is kept."))
         #expect(description.frame.minY >= group.plate.frame.maxY + 8 - 0.5 && group.footerLabel == nil)
         // With nothing excluded the list says so, at the middle of the space of one row.
         #expect(list.tableView.isHidden && list.placeholder.text == "No Apps" && !list.placeholder.isHidden && !list.removeButton.isEnabled)
@@ -132,14 +133,14 @@ import Testing
         preferences.excludedBundleIDs = ["com.example.mail"]
         let entries = await catalog.loadedEntries()
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
-        #expect(index.results(for: "mail").map(\.destination) == [SettingsDestination(.screen, row: "screen.exclude.com.example.mail")])
-        #expect(index.results(for: "calendar").map(\.destination) == [SettingsDestination(.screen, row: "screen.exclude")])
-        #expect(entries.first { $0.title == "Calendar" }?.place == ["Screen", "Exclude Apps"])
-        await pane.reveal("screen.exclude.com.example.mail")
+        #expect(index.results(for: "mail").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.com.example.mail")])
+        #expect(index.results(for: "calendar").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.list")])
+        #expect(entries.first { $0.title == "Calendar" }?.place == ["Excluded Apps"])
+        await pane.reveal("excludedApps.com.example.mail")
         let cell = try #require(list.tableView.view(atColumn: 0, row: 0, makeIfNecessary: false) as? SettingsListCellView)
         #expect(cell.isMarked)
         await clock.advance(by: .seconds(1))
         while cell.isMarked { await Task.yield() }
-        await pane.reveal("screen.exclude")
+        await pane.reveal("excludedApps.list")
     }
 }

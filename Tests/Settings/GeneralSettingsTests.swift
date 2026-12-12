@@ -9,7 +9,7 @@ import Testing
     /// user does not see while they are not shown on the desktop; and both go when
     /// notifications are allowed, while the pane is shown.
     @Test func theReminderSaysWhenNotificationsAreOffOrNotShown() async throws {
-        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission?] = [] }
         let record = Record()
         var notifications = PermissionState.notDecided
         var system = SystemSources.test()

@@ -1,104 +1,128 @@
 import Foundation
 
 /// What Settings says about whether everything recorded can be searched yet, in the words
-/// of someone who uses the app: whether search is complete, what is still being prepared,
-/// about how long that takes, and what waits for a model to be installed.
+/// of someone who uses the app: for each kind of work that prepares recordings for search,
+/// how much is left, and for all of it how far it has come and about how long it takes.
 nonisolated struct SearchReadiness: Equatable {
-    /// One line: whether everything can be searched, or that recordings are being prepared.
-    let headline: String
+    /// A kind of work that prepares recordings for search, by what search finds with it.
+    enum Kind: String, CaseIterable, Sendable {
+        /// The text read in pictures of the screen.
+        case text
+        /// What was said in recorded sound.
+        case speech
+        /// The index of words.
+        case words
+        /// Text found by its meaning.
+        case meaning
+        /// What pictures show.
+        case pictures
+    }
+
+    /// Where a kind of work stands.
+    enum Work: Equatable, Sendable {
+        /// This many things are still to be done.
+        case left(Int)
+        /// Being made again; this much of it is done, 0 to 1.
+        case rebuilding(Double)
+        case upToDate
+        /// Not counted yet.
+        case checking
+        /// Its model is not installed, so nothing is done.
+        case needsModel
+    }
+
+    /// Where each kind stands.
+    let work: [Kind: Work]
     /// How much of the preparing is done, 0 to 1; `nil` when nothing is left to do.
     let fraction: Double?
-    /// What is still being prepared, one line each.
-    let work: [String]
     /// About how long the preparing takes still; `nil` when there is nothing left, or
     /// when it cannot be told.
     let timeRemaining: String?
-    /// What search leaves out until a model is installed; `nil` when nothing.
-    let needsDownload: String?
+
+    /// Before the first reading: nothing is counted yet.
+    static let checking = SearchReadiness(work: Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, Work.checking) }), fraction: nil, timeRemaining: nil)
+
+    private init(work: [Kind: Work], fraction: Double?, timeRemaining: String?) {
+        self.work = work
+        self.fraction = fraction
+        self.timeRemaining = timeRemaining
+    }
 
     /// - Parameters:
     ///   - secondsRemaining: The estimate of `SearchReadinessEstimate`; `nil` while there is none.
     ///   - isEstimating: Whether an estimate may still come.
     init(_ progress: IndexingProgress, secondsRemaining: TimeInterval? = nil, isEstimating: Bool = false) {
-        var work: [String] = []
+        var work: [Kind: Work] = [:]
         var fractions: [Double] = []
-        func left(_ count: IndexingProgress.Count) -> Int? {
+        func counted(_ count: IndexingProgress.Count) -> Work {
+            fractions.append(count.fraction)
             let left = count.total - min(count.done, count.total)
-            return left > 0 ? left : nil
+            return left > 0 ? .left(left) : .upToDate
         }
-        // Each stage the user can tell apart, by what it means for their searches.
-        let text = progress.text
-        if let left = left(text) {
-            work.append(String(localized: "Reading the text in \(left) pictures of the screen", comment: "In Settings, a line of what is still being prepared for search: how many pictures of the screen still have their text read."))
-        }
-        fractions.append(text.fraction)
-        var missing = Missing()
-        if case .counted(let speech) = progress.speech {
-            if let left = left(speech) {
-                work.append(String(localized: "Transcribing \(left) audio recordings", comment: "In Settings, a line of what is still being prepared for search: how many recordings of sound are still to be turned into text."))
+        func stage(_ stage: IndexingProgress.Stage) -> Work {
+            switch stage {
+            case .counted(let count): counted(count)
+            case .checking: .checking
+            case .needsModel: .needsModel
             }
-            fractions.append(speech.fraction)
-        } else if progress.speech == .needsModel {
-            missing.insert(.speech)
         }
+        work[.text] = counted(progress.text)
+        work[.speech] = stage(progress.speech)
         // The index of words lacks text only while it is being made again.
-        if let left = left(progress.words), left > 0 {
-            work.append(String(localized: "Updating the search index", comment: "In Settings, a line of what is still being prepared for search."))
+        if progress.words.done < progress.words.total {
             fractions.append(progress.words.fraction)
-        }
-        if case .counted(let meaning) = progress.meaning {
-            if let left = left(meaning) {
-                work.append(String(localized: "Preparing \(left) pieces of text so search can find similar wording", comment: "In Settings, a line of what is still being prepared for search: how many pieces of text are still to be prepared for finding text by meaning."))
-            }
-            fractions.append(meaning.fraction)
-        } else if progress.meaning == .needsModel {
-            missing.insert(.meaning)
-        }
-        if case .counted(let pictures) = progress.pictures {
-            if let left = left(pictures) {
-                work.append(String(localized: "Looking at \(left) pictures of the screen to find what they show", comment: "In Settings, a line of what is still being prepared for search: how many pictures of the screen are still to be looked at for what they show."))
-            }
-            fractions.append(pictures.fraction)
-        } else if progress.pictures == .needsModel {
-            missing.insert(.pictures)
-        }
-
-        self.work = work
-        if work.isEmpty {
-            headline = String(localized: "Everything recorded can be searched.", comment: "In Settings: nothing is left to prepare for search.")
-            fraction = nil
-            timeRemaining = nil
+            work[.words] = .rebuilding(progress.words.fraction)
         } else {
-            headline = String(localized: "Preparing recordings for search…", comment: "In Settings, over the lines of what is still being prepared for search.")
+            work[.words] = .upToDate
+        }
+        work[.meaning] = stage(progress.meaning)
+        work[.pictures] = stage(progress.pictures)
+        self.work = work
+        let isWorking = work.values.contains { if case .left = $0 { true } else if case .rebuilding = $0 { true } else { false } }
+        if isWorking {
             fraction = fractions.reduce(0, +) / Double(fractions.count)
             timeRemaining = secondsRemaining.map(Self.duration)
                 ?? (isEstimating ? String(localized: "Estimating time remaining…", comment: "In Settings, until the app can tell how long preparing for search takes.") : nil)
-        }
-        needsDownload = Self.sentence(missing)
-    }
-
-    /// What search leaves out until a model is installed.
-    private struct Missing: OptionSet {
-        let rawValue: Int
-        static let speech = Missing(rawValue: 1)
-        static let meaning = Missing(rawValue: 2)
-        static let pictures = Missing(rawValue: 4)
-    }
-
-    /// What search leaves out until its models are installed, each combination a sentence of
-    /// its own, so that each language words it whole.
-    private static func sentence(_ missing: Missing) -> String? {
-        switch missing {
-        case []: nil
-        case .speech: String(localized: "Search doesn’t include what was said until its model is installed.", comment: "In Settings: what search leaves out until the transcription model is downloaded.")
-        case .meaning: String(localized: "Search doesn’t include similar wording until its model is installed.", comment: "In Settings: what search leaves out until the search model is downloaded.")
-        case .pictures: String(localized: "Search doesn’t include what pictures show until its model is installed.", comment: "In Settings: what search leaves out until the picture model is downloaded.")
-        case [.speech, .meaning]: String(localized: "Search doesn’t include what was said or similar wording until their models are installed.", comment: "In Settings: what search leaves out until the transcription and search models are downloaded.")
-        case [.speech, .pictures]: String(localized: "Search doesn’t include what was said or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the transcription and picture models are downloaded.")
-        case [.meaning, .pictures]: String(localized: "Search doesn’t include similar wording or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the search and picture models are downloaded.")
-        default: String(localized: "Search doesn’t include what was said, similar wording, or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the transcription, search and picture models are downloaded.")
+        } else {
+            fraction = nil
+            timeRemaining = nil
         }
     }
+
+    /// Whether any kind is still being counted.
+    private var isChecking: Bool { work.values.contains(.checking) }
+
+    /// The state of the whole in a word or two.
+    var value: String {
+        if fraction != nil { return String(localized: "search.status.preparing", defaultValue: "Preparing…", comment: "In Settings, Search: the state of the row Status while recordings are being prepared for search.") }
+        return isChecking ? Self.checkingText : Self.upToDateText
+    }
+
+    /// What is said under the state of the whole: about how long the preparing takes, or
+    /// that nothing is left; `nil` while a kind waits for its model or is being counted.
+    var note: String? {
+        if fraction != nil { return timeRemaining }
+        return work.values.allSatisfy { $0 == .upToDate } ? String(localized: "Everything recorded can be searched.", comment: "In Settings: nothing is left to prepare for search.") : nil
+    }
+
+    /// Where a kind stands, in words: how much is left, counted in what the kind works on.
+    func value(of kind: Kind) -> String {
+        switch work[kind] ?? .checking {
+        case .left(let left):
+            switch kind {
+            case .text, .pictures: String(localized: "\(left) pictures left", comment: "In Settings, Search: how many pictures of the screen are still to be read for their text, or to be looked at for what they show.")
+            case .speech: String(localized: "\(left) recordings left", comment: "In Settings, Search: how many recordings of sound are still to be turned into text.")
+            case .words, .meaning: String(localized: "\(left) passages left", comment: "In Settings, Search: how many pieces of recorded text are still to be prepared for search.")
+            }
+        case .rebuilding(let fraction): fraction.formatted(.percent.precision(.fractionLength(0)))
+        case .upToDate: Self.upToDateText
+        case .checking: Self.checkingText
+        case .needsModel: String(localized: "Model Not Downloaded", comment: "In Settings, Search: the state of a kind of work that prepares recordings for search, when the model it needs is not on this Mac.")
+        }
+    }
+
+    private static var checkingText: String { String(localized: "Checking…", comment: "In Settings, while the app counts what is still to be prepared for search.") }
+    private static var upToDateText: String { String(localized: "Up to Date", comment: "In Settings, Search: the state of the work that prepares recordings for search, or of one kind of it, when nothing is left to do.") }
 
     /// "Less than a minute remaining", "About 12 minutes remaining", "About 3 hours remaining",
     /// the way the Finder says how long a copy takes.

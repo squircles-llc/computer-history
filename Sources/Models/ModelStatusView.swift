@@ -1,7 +1,8 @@
 import AppKit
 
-/// Says what a model adds and whether it is on this Mac, and offers to download, cancel,
-/// resume or delete it. Shown in the search panel's popover and in Settings.
+/// Says what a model adds and whether it is on this Mac, and offers to download it, or to
+/// cancel or resume its download. Shown in the search panel's popover. Its words are also
+/// those of the model's row in Settings.
 final class ModelStatusView: NSView {
     /// The words for one model, each a whole sentence so that each language words it whole.
     enum Wording {
@@ -27,12 +28,23 @@ final class ModelStatusView: NSView {
             }
         }
 
+        /// What the alert asks before the model is deleted.
+        var deleteQuestion: String {
+            switch self {
+            case .search: String(localized: "Are you sure you want to delete the search model?", comment: "In Settings, Search: an alert shown before the downloaded search model is deleted.")
+            case .pictures: String(localized: "Are you sure you want to delete the picture model?", comment: "In Settings, Search: an alert shown before the downloaded picture model is deleted.")
+            case .ranking: String(localized: "Are you sure you want to delete the ranking model?", comment: "In Settings, Search: an alert shown before the downloaded ranking model is deleted.")
+            case .transcription: String(localized: "Are you sure you want to delete the transcription model?", comment: "In Settings, Search: an alert shown before the downloaded transcription model is deleted.")
+            }
+        }
+
+        /// The button of that alert that deletes the model.
         var deleteTitle: String {
             switch self {
-            case .search: String(localized: "Delete Search Model", comment: "A button that deletes the downloaded search model.")
-            case .pictures: String(localized: "Delete Picture Model", comment: "A button that deletes the downloaded picture model.")
-            case .ranking: String(localized: "Delete Ranking Model", comment: "A button that deletes the downloaded ranking model.")
-            case .transcription: String(localized: "Delete Transcription Model", comment: "A button that deletes the downloaded transcription model.")
+            case .search: String(localized: "Delete Search Model", comment: "The button of an alert that deletes the downloaded search model.")
+            case .pictures: String(localized: "Delete Picture Model", comment: "The button of an alert that deletes the downloaded picture model.")
+            case .ranking: String(localized: "Delete Ranking Model", comment: "The button of an alert that deletes the downloaded ranking model.")
+            case .transcription: String(localized: "Delete Transcription Model", comment: "The button of an alert that deletes the downloaded transcription model.")
             }
         }
 
@@ -98,14 +110,18 @@ final class ModelStatusView: NSView {
     private let progress = NSProgressIndicator()
     private let button = NSButton(title: "", target: nil, action: nil)
     /// Lets a download paused for the network's limits go on over it.
-    private let resumeButton = NSButton(title: String(localized: "download.resume", defaultValue: "Resume", comment: "A button that goes on with a download paused to save network data."), target: nil, action: nil)
-    /// Whether an installed model can be deleted from here.
-    private let offersDeletion: Bool
+    private let resumeButton = NSButton(title: ModelStatusView.resumeTitle, target: nil, action: nil)
 
-    init(store: ModelStore, wording: Wording, width: CGFloat, offersDeletion: Bool) {
+    /// The words that are the same for every model.
+    static var resumeTitle: String { String(localized: "download.resume", defaultValue: "Resume", comment: "A button that goes on with a download paused to save network data.") }
+    static var downloadTitle: String { String(localized: "Download", comment: "A button that downloads a model.") }
+    static var pausedForLowDataMode: String { String(localized: "The download is paused while in Low Data Mode to reduce network data usage.", comment: "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting.") }
+    static var pausedForCellularData: String { String(localized: "The download is paused to save cellular data.", comment: "While a download waits because the network is a cellular one.") }
+    static var waiting: String { String(localized: "Waiting…", comment: "While a download waits for the network.") }
+
+    init(store: ModelStore, wording: Wording, width: CGFloat) {
         self.store = store
         self.wording = wording
-        self.offersDeletion = offersDeletion
         super.init(frame: .zero)
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
@@ -159,17 +175,17 @@ final class ModelStatusView: NSView {
             var text = wording.offer(size: size)
             if let error = store.lastError { text = String(localized: "\(wording.message(for: error))\n\n\(text)", comment: "Why a download failed, then, as a paragraph of its own, the offer to download again.") }
             note.stringValue = text
-            button.title = String(localized: "Download", comment: "A button that downloads a model.")
+            button.title = Self.downloadTitle
         case .downloading(let fraction), .waiting(let fraction, _):
             switch store.state {
             case .waiting(_, .constrainedNetwork):
-                note.stringValue = String(localized: "The download is paused while in Low Data Mode to reduce network data usage.", comment: "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting.")
+                note.stringValue = Self.pausedForLowDataMode
                 resumeButton.isHidden = false
             case .waiting(_, .expensiveNetwork):
-                note.stringValue = String(localized: "The download is paused to save cellular data.", comment: "While a download waits because the network is a cellular one.")
+                note.stringValue = Self.pausedForCellularData
                 resumeButton.isHidden = false
             case .waiting:
-                note.stringValue = String(localized: "Waiting…", comment: "While a download waits for the network.")
+                note.stringValue = Self.waiting
             default:
                 note.stringValue = wording.downloading(size: size)
             }
@@ -185,8 +201,7 @@ final class ModelStatusView: NSView {
             button.isHidden = true
         case .installed:
             note.stringValue = wording.installed
-            button.title = wording.deleteTitle
-            button.isHidden = !offersDeletion
+            button.isHidden = true
         }
         // A row with nothing in it would leave a gap under the note.
         button.superview?.isHidden = progress.isHidden && button.isHidden
@@ -201,7 +216,7 @@ final class ModelStatusView: NSView {
         case .notDownloaded: store.download()
         case .downloading, .waiting: store.cancelDownload()
         case .installing: break
-        case .installed: store.delete()
+        case .installed: break
         }
     }
 }

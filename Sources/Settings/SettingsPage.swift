@@ -16,7 +16,7 @@ nonisolated struct SettingsDestination: Hashable, Sendable {
 /// tests all read this.
 struct SettingsPage {
     nonisolated enum ID: String, CaseIterable, Sendable {
-        case general, screen, audio, storage, search, devices, permissions, shortcuts
+        case general, excludedApps, screen, audio, storage, search, devices, permissions, shortcuts
     }
 
     /// What a row holds besides its title and note.
@@ -31,19 +31,40 @@ struct SettingsPage {
         case button(title: String, isDestructive: Bool, action: (NSView) -> Void)
         /// A shortcut, recorded in place, with a button that restores the default.
         case shortcut(get: () -> Shortcut?, set: (Shortcut?) -> Void, default: Shortcut)
-        /// A text the user gives; `commit` stores it.
+        /// A text the user gives, shown as a value until it is clicked; `commit` stores it.
         case textField(value: String, placeholder: String, commit: (String) async -> Void)
-        /// A state the app reads, with a button to change it.
-        case status(() -> Status, action: () -> Void)
+        /// What the app reads of something, with what can be done about it now.
+        case state(() -> State)
         /// A view of the app's own under the title.
         case view(() -> NSView)
     }
 
-    /// Whether something is as it should be, in a word, and the button that changes it.
-    struct Status: Equatable {
-        var isGood: Bool
-        var text: String
-        var buttonTitle: String
+    /// What a row shows of something the app reads, at the trailing edge and in this order:
+    /// a symbol that asks for attention, a value in words, how far work has come, and the
+    /// buttons that act on it now. A part that is `nil` or empty is not shown.
+    struct State {
+        /// Without a colour, the symbol has its own colours (its multicolour rendering).
+        var symbol: (name: String, color: NSColor?)?
+        var value: String?
+        var progress: Progress?
+        var actions: [Action] = []
+    }
+
+    /// How far work has come.
+    enum Progress: Equatable {
+        /// A bar, for the work of a whole group: 0 to 1.
+        case bar(Double)
+        /// A circle that fills, for one thing being fetched: 0 to 1.
+        case circle(Double)
+        /// Work whose end cannot be told.
+        case spinning
+    }
+
+    /// A button of a row's state.
+    struct Action {
+        var title: String
+        var isDestructive = false
+        var perform: (NSView) -> Void
     }
 
     struct Row {
@@ -142,6 +163,8 @@ struct SettingsPage {
     var refreshes: [(name: Notification.Name, object: AnyObject?)] = []
     /// Called each time the pane is about to be shown.
     var willAppear: () -> Void = {}
+    /// Called each time the pane is no longer shown.
+    var didDisappear: () -> Void = {}
 }
 
 /// A view of the app's own in a row that does work only while its pane is shown.

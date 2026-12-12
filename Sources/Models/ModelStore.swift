@@ -105,6 +105,15 @@ final class ModelStore {
         Task { await onDeleted() }
     }
 
+    #if DEBUG
+    /// Has the store say it is in a state, for the stage to look at what the interface
+    /// shows in it. Nothing is downloaded, installed or deleted.
+    func show(_ state: State, error: ModelDownloadError? = nil) {
+        lastError = error
+        self.state = state
+    }
+    #endif
+
     private func start() {
         guard state == .notDownloaded else { return }
         lastError = nil

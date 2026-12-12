@@ -33,13 +33,20 @@ import Testing
         #expect(progress.pictures == .needsModel)
         #expect(progress.speech == .needsModel)
 
-        // The pane in Settings that shows them, as it reads them itself.
-        guard PreviewImage.directory != nil else { return }
+        // The pane in Settings shows them once it has read them itself: the whole, then each kind of work.
         let (pane, window) = settingsPane(.search, services: services)
         defer { window.close() }
         pane.viewWillAppear()
-        let readiness = try #require(pane.rowView("search.status")?.content as? SearchReadinessView)
-        while readiness.readiness == nil { await Task.yield() }
+        let status = try #require(pane.rowView("search.status"))
+        while status.valueText != "Preparing…" { await Task.yield() }
+        let kinds = ["text", "speech", "words", "meaning", "pictures"].compactMap { pane.rowView("search.status.\($0)") }
+        #expect(kinds.map(\.row.title) == ["Text on Screen", "Speech", "Search Index", "Similar Wording", "Picture Contents"])
+        #expect(kinds.map(\.valueText) == ["1 picture left", "Model Not Downloaded", "Up to Date", "Model Not Downloaded", "Model Not Downloaded"])
+        #expect(status.progress?.isHidden == false && status.progress?.style == .bar && status.progress?.doubleValue == 2.0 / 3)
+        #expect(status.noteText == "Estimating time remaining…")
+        // Search finds the status as one row.
+        let entries = SettingsCatalog(services: services).entries
+        #expect(entries.contains { $0.destination.row == "search.status" } && !entries.contains { $0.destination.row?.hasPrefix("search.status.") == true })
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-search-\(name)")
         }
@@ -52,19 +59,27 @@ import Testing
             meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .needsModel
         )
         let readiness = SearchReadiness(working)
-        #expect(readiness.headline == "Preparing recordings for search…")
-        #expect(readiness.work == [
-            "Reading the text in 1,476 pictures of the screen", "Transcribing 2 audio recordings",
-            "Preparing 812 pieces of text so search can find similar wording",
-        ])
-        #expect(readiness.needsDownload == "Search doesn’t include what pictures show until its model is installed.")
+        #expect(readiness.value == "Preparing…" && readiness.note == nil)
+        #expect(SearchReadiness.Kind.allCases.map(readiness.value(of:)) == ["1,476 pictures left", "2 recordings left", "Up to Date", "812 passages left", "Model Not Downloaded"])
+        #expect(SearchReadiness(working, secondsRemaining: 275).note == "About 5 minutes remaining")
+        #expect(SearchReadiness(working, isEstimating: true).note == "Estimating time remaining…")
         let done = IndexingProgress(
-            text: .init(done: 26_576, total: 26_576), speech: .needsModel, words: .init(done: 9_812, total: 9_812),
-            meaning: .needsModel, pictures: .needsModel
+            text: .init(done: 26_576, total: 26_576), speech: .counted(.init(done: 14, total: 14)), words: .init(done: 9_812, total: 9_812),
+            meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .counted(.init(done: 26_576, total: 26_576))
         )
-        #expect(SearchReadiness(done).headline == "Everything recorded can be searched.")
-        #expect(SearchReadiness(done).fraction == nil && SearchReadiness(done).work.isEmpty)
-        #expect(SearchReadiness(done).needsDownload == "Search doesn’t include what was said, similar wording, or what pictures show until their models are installed.")
+        #expect(SearchReadiness(done).value == "Up to Date" && SearchReadiness(done).note == "Everything recorded can be searched." && SearchReadiness(done).fraction == nil)
+        #expect(SearchReadiness.Kind.allCases.map(SearchReadiness(done).value(of:)) == Array(repeating: "Up to Date", count: 5))
+        // What waits for a model is said in its own row, and the whole does not claim that everything can be searched.
+        var lacking = done
+        lacking.pictures = .needsModel
+        #expect(SearchReadiness(lacking).value == "Up to Date" && SearchReadiness(lacking).note == nil && SearchReadiness(lacking).value(of: .pictures) == "Model Not Downloaded")
+        // The index of words being made again, and a kind not counted yet.
+        var rebuilding = done
+        rebuilding.words = .init(done: 4_906, total: 9_812)
+        rebuilding.meaning = .checking
+        #expect(SearchReadiness(rebuilding).value(of: .words) == "50%" && SearchReadiness(rebuilding).value(of: .meaning) == "Checking…" && SearchReadiness(rebuilding).fraction != nil)
+        // Before the first reading nothing is counted.
+        #expect(SearchReadiness.checking.value == "Checking…" && SearchReadiness.checking.note == nil && SearchReadiness.checking.value(of: .text) == "Checking…")
 
         // The time left comes from how fast the stages went, the slowest of them.
         var estimate = SearchReadinessEstimate()
@@ -84,26 +99,16 @@ import Testing
         _ = stalled.update(working, at: start)
         #expect(stalled.update(working, at: start.addingTimeInterval(20)) == (nil, false) as (TimeInterval?, Bool))
 
-        guard PreviewImage.directory != nil else { return }
-        let view = SearchReadinessView(width: 380)
-        for (stateName, readiness) in [
-            ("working", SearchReadiness(working, secondsRemaining: 275)),
-            ("estimating", SearchReadiness(working, isEstimating: true)),
-            ("done", SearchReadiness(done)),
-        ] {
-            view.show(readiness)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            let holder = NSStackView(views: [view])
-            holder.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-            window.contentView = holder
-            window.setContentSize(holder.fittingSize)
-            window.layoutIfNeeded()
-            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                try PreviewImage.write(holder, appearance: appearance, name: "search-status-\(stateName)-\(name)")
-            }
-            holder.removeView(view)
-        }
+        // The reader says a change once, and keeps the estimate between readings.
+        let reader = SearchReadinessReader(clock: ContinuousClock()) { nil }
+        @MainActor final class Count { var value = 0 }
+        let count = Count()
+        let observer = NotificationCenter.default.addObserver(forName: .searchReadinessDidChange, object: reader, queue: nil) { _ in MainActor.assumeIsolated { count.value += 1 } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        reader.take(working, at: start)
+        reader.take(working, at: start.addingTimeInterval(1))
+        #expect(count.value == 1 && reader.readiness.note == "Estimating time remaining…")
+        reader.take(later, at: start.addingTimeInterval(20))
+        #expect(count.value == 2 && reader.readiness.note == "About 5 minutes remaining")
     }
 }

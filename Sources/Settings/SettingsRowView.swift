@@ -1,8 +1,9 @@
 import AppKit
 
 /// One row of a group in Settings: a title with a note under it in one column, and at the
-/// trailing edge, on the title's line, the control the row's declaration names. The note
-/// wraps before the control. Every pane's rows are this view.
+/// trailing edge, on the title's line, the control the row's declaration names, or what the
+/// app reads of the row's thing: its state in words, its progress, and the buttons that act
+/// on it now. The note wraps before the control. Every pane's rows are this view.
 final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The least height of a row: one line of text with the tallest control beside it.
     static let minimumHeight: CGFloat = 38
@@ -25,6 +26,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// The views a row has only when its declaration needs them.
     private lazy var symbol = NSImageView()
+    /// The symbol of a row's state, before its value.
+    private lazy var stateSymbol = NSImageView()
     private let titleLabel: NSTextField
     private lazy var noteLabel: NSTextField = {
         let label = NSTextField(wrappingLabelWithString: "")
@@ -36,6 +39,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private lazy var valueLabel: NSTextField = {
         let label = NSTextField(labelWithString: "")
         label.textColor = .secondaryLabelColor
+        // A count that changes keeps its width, so nothing beside it moves.
+        label.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         label.setContentCompressionResistancePriority(.required, for: .horizontal)
         return label
     }()
@@ -49,18 +54,32 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The frames of the title and of the note, in the row, for tests.
     var titleFrame: NSRect { frame(of: titleLabel) }
     var noteFrame: NSRect { hasNote && !noteLabel.isHidden ? frame(of: noteLabel) : .zero }
+    /// The frame of the words of a row's state.
+    var valueFrame: NSRect { valueLabel.isHidden ? .zero : frame(of: valueLabel) }
     private func frame(of label: NSTextField) -> NSRect { convert(label.alignmentRect(forFrame: label.frame), from: label.superview) }
     private(set) var toggle: NSSwitch?
     private(set) var popUp: NSPopUpButton?
     private(set) var button: NSButton?
     private(set) var recorder: ShortcutRecorderButton?
-    private(set) var field: NSTextField?
+    private(set) var field: SettingsValueField?
+    /// How far the work of a row's state has come.
+    private(set) var progress: NSProgressIndicator?
+    /// The buttons of a row's state, as many as any state of the row has.
+    private(set) var actionButtons: [NSButton] = []
+    private var actions: [SettingsPage.Action] = []
+    private var progressWidth: NSLayoutConstraint?
+    /// The areas of a row's state and of its buttons, which a group makes as wide as its widest.
+    private(set) var areas: (state: NSView, actions: NSView)?
+    /// The space before the buttons, kept only while the row has one.
+    private var actionGap: NSLayoutConstraint?
+    /// The widths of a bar and of a circle of progress.
+    private static let barWidth: CGFloat = 120
+    private static let circleWidth: CGFloat = 16
     private var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
     private(set) var content: NSView?
 
     /// What the row says, for tests.
-    private(set) var statusText = ""
     var noteText: String { hasNote ? noteLabel.stringValue : "" }
     private(set) var valueText = ""
 
@@ -125,24 +144,43 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             button = restore
             trailing += [recorder, restore]
         case .textField(let value, let placeholder, _):
-            let field = NSTextField(string: value)
+            let field = SettingsValueField(string: value)
             field.placeholderString = placeholder
             field.delegate = self
             field.setAccessibilityLabel(String(localized: "Name, \(row.title)", comment: "In Settings, Devices: the VoiceOver label of the field for the name the user gives a device. The placeholder is what the device is, such as iPhone."))
-            field.widthAnchor.constraint(equalToConstant: 170).isActive = true
             self.field = field
             trailing.append(field)
-        case .status:
-            hasSymbol = true
-            let button = NSButton(title: "", target: self, action: #selector(buttonPressed))
-            self.button = button
-            trailing.append(button)
+        case .state(let read):
+            // Every part a state of the row can have; `refresh` shows those of the state now.
+            let progress = NSProgressIndicator()
+            progress.controlSize = .small
+            progress.minValue = 0
+            progress.maxValue = 1
+            self.progress = progress
+            actionButtons = (0..<max(read().actions.count, 2)).map { index in
+                let button = NSButton(title: "", target: self, action: #selector(actionPressed))
+                button.tag = index
+                return button
+            }
+            for view in [stateSymbol, valueLabel, progress] + actionButtons {
+                view.setContentCompressionResistancePriority(.required, for: .horizontal)
+                view.setContentHuggingPriority(.required, for: .horizontal)
+            }
+            // Two areas, each at the trailing edge of its own width, which a group makes as
+            // wide as its widest: the state, then its buttons. So a state stands at one place
+            // in every row of a group, whether the row has a button now or not.
+            let (stateArea, _) = Self.area(of: [stateSymbol, valueLabel, progress])
+            let (actionArea, actionStack) = Self.area(of: actionButtons)
+            let gap = actionStack.leadingAnchor.constraint(greaterThanOrEqualTo: actionArea.leadingAnchor, constant: 8)
+            actionGap = gap
+            areas = (stateArea, actionArea)
+            trailing += [stateArea, actionArea]
         case .view(let make):
             below = make()
             content = below
         }
         // Whoever presses a row's control by name finds it by the row's identifier.
-        (toggle ?? popUp ?? field ?? recorder ?? button)?.setAccessibilityIdentifier(row.id)
+        (toggle ?? popUp ?? field ?? recorder ?? button ?? actionButtons.first)?.setAccessibilityIdentifier(row.id)
 
         // The title with what is said under it, in one column that ends before the controls.
         var under: [NSView] = [titleLabel]
@@ -186,15 +224,29 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         if trailing.isEmpty {
             constraints.append(column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset))
         } else {
-            let controls = NSStackView(views: trailing)
+            // At the trailing edge of their area, which a group makes as wide as its widest.
+            let controls = NSStackView()
+            for view in trailing { controls.addView(view, in: .trailing) }
             controls.orientation = .horizontal
             controls.alignment = .centerY
-            controls.spacing = 8
+            // The areas of a state keep their own space before the buttons.
+            controls.spacing = areas == nil ? 8 : 0
             controls.translatesAutoresizingMaskIntoConstraints = false
-            controls.setHuggingPriority(.required, for: .horizontal)
-            for view in trailing {
+            // As wide as what it holds, unless its group asks for more.
+            controls.setHuggingPriority(.defaultHigh + 1, for: .horizontal)
+            for view in trailing where areas == nil {
                 view.setContentCompressionResistancePriority(.required, for: .horizontal)
                 view.setContentHuggingPriority(.required, for: .horizontal)
+            }
+            if let field {
+                // A long name is cut short at half the row.
+                field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                constraints.append(field.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.5))
+            }
+            if let progress {
+                let width = progress.widthAnchor.constraint(equalToConstant: Self.circleWidth)
+                progressWidth = width
+                constraints.append(width)
             }
             addSubview(controls)
             self.controls = controls
@@ -244,7 +296,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             noteButton.isHidden = note == nil
         }
         let isEnabled = row.isEnabled()
-        for control in [toggle, popUp, button, recorder, field] as [NSControl?] { control?.isEnabled = isEnabled }
+        for control in [toggle, popUp, button, recorder, field] + actionButtons as [NSControl?] { control?.isEnabled = isEnabled }
 
         switch row.control {
         case .toggle(let isOn, _):
@@ -261,19 +313,40 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             }
         case .shortcut(let get, _, _):
             recorder?.shortcut = get()
-        case .status(let read, _):
-            let status = read()
-            statusText = status.text
-            // The state follows the title in its line, and goes to the next line with it
-            // where the title is long.
-            let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            let text = NSMutableAttributedString(string: row.title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
-            text.append(NSAttributedString(string: "  " + status.text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            titleLabel.attributedStringValue = text
-            // The warning is the system's: the symbol carries its colours itself.
-            show(symbolName: status.isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", color: status.isGood ? .systemGreen : nil)
-            button?.title = status.buttonTitle
-            button?.setAccessibilityLabel(Self.label(of: status.buttonTitle, in: row))
+        case .state(let read):
+            let state = read()
+            if let symbol = state.symbol {
+                show(symbolName: symbol.name, color: symbol.color, in: stateSymbol)
+            }
+            stateSymbol.isHidden = state.symbol == nil
+            valueText = state.value ?? ""
+            valueLabel.stringValue = valueText
+            valueLabel.isHidden = state.value == nil
+            if let progress {
+                progress.isHidden = state.progress == nil
+                switch state.progress {
+                case .bar(let fraction):
+                    show(fraction, as: .bar, in: progress)
+                case .circle(let fraction):
+                    show(fraction, as: .spinning, in: progress)
+                case .spinning:
+                    progress.style = .spinning
+                    progressWidth?.constant = Self.circleWidth
+                    progress.isIndeterminate = true
+                    progress.startAnimation(nil)
+                case nil:
+                    progress.stopAnimation(nil)
+                }
+            }
+            actions = state.actions
+            actionGap?.isActive = !actions.isEmpty
+            for (index, button) in actionButtons.enumerated() {
+                button.isHidden = index >= actions.count
+                guard index < actions.count else { continue }
+                button.title = actions[index].title
+                button.hasDestructiveAction = actions[index].isDestructive
+                button.setAccessibilityLabel(Self.label(of: actions[index].title, in: row))
+            }
         case .none, .button, .textField, .view:
             break
         }
@@ -281,10 +354,43 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Shows a symbol in a colour, or in its own colours (its multicolour rendering) where
     /// none is given.
-    private func show(symbolName: String, color: NSColor?) {
+    private func show(symbolName: String, color: NSColor?, in view: NSImageView? = nil) {
+        let view = view ?? symbol
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-        symbol.image = color == nil ? image?.withSymbolConfiguration(.preferringMulticolor()) : image
-        symbol.contentTintColor = color
+        view.image = color == nil ? image?.withSymbolConfiguration(.preferringMulticolor()) : image
+        view.contentTintColor = color
+    }
+
+    /// A view that holds views in a line at its trailing edge, as wide as they are unless a
+    /// group asks for more.
+    private static func area(of views: [NSView]) -> (NSView, NSStackView) {
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let area = NSView()
+        area.translatesAutoresizingMaskIntoConstraints = false
+        area.addSubview(stack)
+        let fit = area.widthAnchor.constraint(equalToConstant: 0)
+        fit.priority = .defaultHigh + 1
+        NSLayoutConstraint.activate([
+            stack.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: area.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: area.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            fit,
+        ])
+        return (area, stack)
+    }
+
+    /// Shows how far work has come, as a bar or as a circle that fills.
+    private func show(_ fraction: Double, as style: NSProgressIndicator.Style, in progress: NSProgressIndicator) {
+        progress.stopAnimation(nil)
+        progress.style = style
+        progressWidth?.constant = style == .bar ? Self.barWidth : Self.circleWidth
+        progress.isIndeterminate = false
+        progress.doubleValue = fraction
     }
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for
@@ -318,11 +424,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     @objc private func noteButtonPressed() { row.noteButton?.action() }
 
     @objc private func buttonPressed() {
-        switch row.control {
-        case .button(_, _, let action): action(self)
-        case .status(_, let action): action()
-        default: break
-        }
+        if case .button(_, _, let action) = row.control { action(self) }
+    }
+
+    @objc private func actionPressed(_ sender: NSButton) {
+        guard sender.tag < actions.count else { return }
+        actions[sender.tag].perform(self)
     }
 
     @objc private func restoreDefault() {
@@ -330,6 +437,18 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         recorder?.shortcut = defaultShortcut
         set(defaultShortcut)
     }
+
+    /// Escape puts the stored text back and ends the editing, as in a form of the system.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)), case .textField(let value, _, _) = row.control else { return false }
+        control.abortEditing()
+        control.stringValue = value
+        control.invalidateIntrinsicContentSize()
+        window?.makeFirstResponder(nil)
+        return true
+    }
+
+    func controlTextDidChange(_ notification: Notification) { field?.invalidateIntrinsicContentSize() }
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard case .textField(let value, _, let commit) = row.control, let field else { return }

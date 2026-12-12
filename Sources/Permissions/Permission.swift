@@ -144,21 +144,17 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         }
     }
 
-    /// What the permission gives, said to the user in Settings.
+    /// What the permission gives, said to the user in Settings: one sentence, of one voice.
     var purpose: String {
         switch self {
-        case .screenRecording: String(localized: "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text.", comment: "In Settings, what the Screen Recording permission gives the app.")
-        case .accessibility: String(localized: "Records what you type and click, the text of windows, what you select and the address of web pages.", comment: "In Settings, what the Accessibility permission gives the app.")
-        case .microphone: String(localized: "Records the microphone while Audio is on, so you can search what was said.", comment: "In Settings, what the Microphone permission gives the app.")
-        case .systemAudio:
-            // The tap of Core Audio needs this permission of its own, whatever the app may do
-            // with the screen: macOS keeps a list for apps that record sound without it.
-            String(
-                localized: "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(Self.screenRecording.settingsPlace) because \(LocalizedText.appName) records sound separately from the screen.",
-                comment: "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
-            )
-        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. \(LocalizedText.appName) reads only that activity, and never the text of a message.", comment: "In Settings, what the Full Disk Access permission gives the app. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-        case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists.", comment: "In Settings, what the Contacts permission gives the app.")
+        case .screenRecording: String(localized: "Records what is on the screen and the titles of windows.", comment: "In Settings, what the Screen Recording permission gives the app.")
+        case .accessibility: String(localized: "Records what you type, click and select, the text of windows and the addresses of web pages.", comment: "In Settings, what the Accessibility permission gives the app.")
+        case .microphone: String(localized: "Records the microphone while Record Audio is on.", comment: "In Settings, what the Microphone permission gives the app. Record Audio is the name of a switch in Settings.")
+        // The tap of Core Audio needs this permission of its own, whatever the app may do
+        // with the screen: macOS keeps a list for apps that record sound without it.
+        case .systemAudio: String(localized: "Records the sound your Mac plays while Record Audio is on.", comment: "In Settings, what the System Audio Recording permission gives the app. Record Audio is the name of a switch in Settings.")
+        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your other devices, such as the apps you used and who you messaged or called. The text of messages is never read.", comment: "In Settings, what the Full Disk Access permission gives the app.")
+        case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts.", comment: "In Settings, what the Contacts permission gives the app.")
         case .notifications: String(localized: "Sends you notifications, such as a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
         }
     }
@@ -208,6 +204,9 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         }
         return URL(string: "x-apple.systempreferences:\(page)")!
     }
+
+    /// The pane of System Settings that holds the lists of permissions.
+    static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!
 
     /// A step of what allowing a permission does.
     enum Step: Equatable {

@@ -5,6 +5,10 @@ import AppKit
 /// footer below it.
 final class SettingsGroupView: NSView {
     static let cornerRadius: CGFloat = 12
+    /// What the plate is filled with.
+    static let plateFill = NSColor.quaternarySystemFill
+    /// What the line between two rows is filled with.
+    static let separatorFill = NSColor.tertiarySystemFill
 
     let group: SettingsPage.Group
     /// Called after a row stored a text.
@@ -14,10 +18,11 @@ final class SettingsGroupView: NSView {
     /// The description over the plate and the footer under it, where the group has them.
     private(set) var descriptionLabel: NSTextField?
     private(set) var footerLabel: NSTextField?
-    let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: SettingsGroupView.cornerRadius)
+    let plate = SettingsFillView(fill: SettingsGroupView.plateFill, cornerRadius: SettingsGroupView.cornerRadius)
     private let rows = NSStackView()
 
-    init(group: SettingsPage.Group, page: SettingsPage.ID) {
+    /// - Parameter pageTitle: The title of the group's pane, which names a list of apps in a group without a title.
+    init(group: SettingsPage.Group, pageTitle: String) {
         self.group = group
         super.init(frame: .zero)
         setAccessibilityRole(.group)
@@ -66,7 +71,7 @@ final class SettingsGroupView: NSView {
             // Nothing is known of its rows until they are read.
             isHidden = true
         case .apps(let list):
-            let apps = SettingsAppList(list: list, title: group.title)
+            let apps = SettingsAppList(list: list, title: group.title ?? pageTitle)
             self.apps = apps
             content = apps.view
         }
@@ -110,6 +115,15 @@ final class SettingsGroupView: NSView {
             rows.addArrangedSubview(view)
         }
         NSLayoutConstraint.activate(rows.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: rows.widthAnchor) })
+        // The rows that show a state keep one width for it and one for its buttons, the
+        // widest's, so that every state stands at one place and the text of every such row of
+        // the group wraps at the same place.
+        let areas = rowViews.compactMap(\.areas)
+        if let first = areas.first {
+            NSLayoutConstraint.activate(areas.dropFirst().flatMap {
+                [$0.state.widthAnchor.constraint(equalTo: first.state.widthAnchor), $0.actions.widthAnchor.constraint(equalTo: first.actions.widthAnchor)]
+            })
+        }
     }
 
     /// What is said of a group over or under its plate, in the secondary colour.
@@ -121,10 +135,10 @@ final class SettingsGroupView: NSView {
         return label
     }
 
-    /// The system's separator, kept away from the plate's edges as a row's content is.
+    /// The line between two rows, kept away from the plate's edges as a row's content is: one
+    /// point of the fill a grouped form of the system draws between its rows.
     static func makeSeparator() -> NSView {
-        let line = NSBox()
-        line.boxType = .separator
+        let line = SettingsFillView(fill: separatorFill)
         line.translatesAutoresizingMaskIntoConstraints = false
         let holder = NSView()
         holder.addSubview(line)

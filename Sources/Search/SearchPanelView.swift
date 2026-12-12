@@ -669,7 +669,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     @objc private func showSearchModel() {
         guard !modelPopover.isShown else { return modelPopover.close() }
         let controller = NSViewController()
-        let status = ModelStatusView(store: searchModel, wording: .search, width: 260, offersDeletion: false)
+        let status = ModelStatusView(store: searchModel, wording: .search, width: 260)
         status.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(status)

@@ -45,7 +45,7 @@ final class SettingsPageViewController: NSViewController {
     func rowView(_ id: String) -> SettingsRowView? { rowViews.first { $0.row.id == id } }
 
     override func loadView() {
-        groupViews = page.groups.map { SettingsGroupView(group: $0, page: page.id) }
+        groupViews = page.groups.map { SettingsGroupView(group: $0, pageTitle: page.title) }
         let stack = NSStackView(views: groupViews)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -118,6 +118,7 @@ final class SettingsPageViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         rowViews.forEach { $0.paneDidDisappear() }
+        page.didDisappear()
     }
 
     /// Reads the rows that come from data again, one reading after the other.

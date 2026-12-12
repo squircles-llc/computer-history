@@ -1,0 +1,189 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import App
+
+/// The one layout of a row of Settings where the row shows a state or takes a text, and the
+/// plate and the line between rows measured against a grouped form of the system.
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SettingsRowViewTests {
+    /// The state of every row of a group stands in one place: on the title's line, in one
+    /// line, in an area as wide as the widest state, so that all the text wraps at one column.
+    @Test func statesStandInOneColumnAndNeverWrap() async throws {
+        @MainActor final class Record { var opened: [Permission?] = [] }
+        let record = Record()
+        var system = SystemSources.test()
+        let states: [Permission: PermissionState] = [.accessibility: .refused, .microphone: .notDecided, .fullDiskAccess: .refused, .notifications: .limited]
+        system.permissions.state = { states[$0] ?? .allowed }
+        system.permissions.openSettings = { record.opened.append($0) }
+        let directory = TemporaryFolder.current.appending(path: "SettingsRowViewTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsRowViewTests-\(UUID().uuidString)")))
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let (pane, window) = settingsPane(.permissions, services: services)
+        defer { window.close() }
+        pane.viewWillAppear()
+        pane.view.layoutSubtreeIfNeeded()
+        let rows = try #require(pane.groupViews.first).rowViews
+        #expect(rows.map(\.valueText) == ["Allowed", "Not Allowed", "Not Asked", "Allowed", "Not Allowed", "Allowed", "Allowed"])
+        // A button only where it does something: what is not allowed is allowed with it.
+        #expect(rows.map { $0.actionButtons.filter { !$0.isHidden }.map(\.title) } == [[], ["Allow…"], ["Allow…"], [], ["Allow…"], [], []])
+        let areas = try rows.map { try #require($0.controls).frame }
+        let line = NSFont.systemFont(ofSize: NSFont.systemFontSize).boundingRectForFont.height
+        for (row, area) in zip(rows, areas) {
+            // One line, at the middle of the title's line, at the trailing edge.
+            #expect(row.valueFrame.height <= line && abs(row.valueFrame.midY - (row.bounds.maxY - SettingsRowView.minimumHeight / 2)) <= 1.5, "\(row.row.id)")
+            #expect(abs(area.maxX - (row.bounds.maxX - SettingsRowView.inset)) <= 0.5)
+            // The title and the note end before the state's area, at the same place in every row.
+            #expect(area.width == areas[0].width && area.minX == areas[0].minX)
+            #expect(row.titleFrame.maxX <= area.minX - 8 + 0.5 && row.noteFrame.maxX <= area.minX - 8 + 0.5 && row.noteFrame.minX == rows[0].noteFrame.minX)
+        }
+        // The longest note wraps, before the column of the states.
+        let longest = try #require(rows.max { $0.noteFrame.height < $1.noteFrame.height })
+        #expect(longest.noteFrame.height > 20 && longest.noteFrame.maxX > areas[0].minX - 60)
+
+        // The pane's one button opens where a permission that is given is taken away.
+        let settings = try #require(pane.rowView("permissions.settings"))
+        #expect(settings.button?.title == "Open \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)…")
+        settings.button?.performClick(nil)
+        #expect(record.opened == [nil])
+    }
+
+    /// A text the user gives stands at the trailing edge as a value does, without a box, as
+    /// wide as its text, and is edited in place.
+    @Test func aTextTheUserGivesLooksLikeAValueUntilItIsEdited() async throws {
+        actor Stored { var text: String?; func set(_ new: String) { text = new } }
+        let stored = Stored()
+        let declared = SettingsPage.Row("devices.1", "iPhone", note: "Build 24C65", control: .textField(value: "Laptop", placeholder: "Name") { await stored.set($0) })
+        let row = SettingsRowView(row: declared)
+        let holder = Self.hold(row)
+        let field = try #require(row.field)
+        #expect(!field.isBordered && !field.isBezeled && !field.drawsBackground && field.isEditable && field.alignment == .right && field.focusRingType == .none)
+        #expect(field.textColor == .controlTextColor && field.font == .systemFont(ofSize: NSFont.systemFontSize))
+        // The field's frame in the row.
+        var frame: NSRect { row.convert(field.alignmentRect(forFrame: field.frame), from: field.superview) }
+        let width = frame.width
+        let text = ("Laptop" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
+        #expect(width >= text && width <= text + 8)
+        #expect(abs(frame.maxX - (row.bounds.maxX - SettingsRowView.inset)) <= 0.5)
+        #expect(abs(frame.midY - (row.bounds.maxY - SettingsRowView.minimumHeight / 2)) <= 1.5)
+
+        // The field follows its text, up to half the row.
+        field.stringValue = "The laptop on the desk in the study"
+        row.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        holder.layoutSubtreeIfNeeded()
+        #expect(frame.width > width + 100 && abs(frame.maxX - (row.bounds.maxX - SettingsRowView.inset)) <= 0.5)
+        field.stringValue = String(repeating: "A long name ", count: 12)
+        row.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        holder.layoutSubtreeIfNeeded()
+        #expect(frame.width <= 250.5 && row.titleFrame.maxX <= frame.minX)
+
+        // Escape puts the stored text back; ending the editing stores what was typed.
+        #expect(row.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(field.stringValue == "Laptop")
+        #expect(!row.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        field.stringValue = " Desk "
+        row.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        while await stored.text != "Desk" { await Task.yield() }
+
+        // Without a name the field shows its placeholder, and is as wide as it.
+        let empty = SettingsRowView(row: SettingsPage.Row("devices.2", "iPhone", control: .textField(value: "", placeholder: "Name") { _ in }))
+        _ = Self.hold(empty)
+        let emptyField = try #require(empty.field)
+        #expect(emptyField.stringValue.isEmpty && emptyField.placeholderString == "Name" && emptyField.frame.width >= 40 && emptyField.frame.width < 60)
+    }
+
+    /// Lays a row out 500 points wide, as a group holds it.
+    private static func hold(_ row: SettingsRowView) -> NSView {
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 200))
+        row.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: holder.leadingAnchor), row.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            row.topAnchor.constraint(equalTo: holder.topAnchor),
+        ])
+        holder.layoutSubtreeIfNeeded()
+        return holder
+    }
+
+    private struct FormOfTwoRows: View {
+        var body: some View {
+            Form {
+                LabeledContent("First", value: "One")
+                LabeledContent("Second", value: "Two")
+            }
+            .formStyle(.grouped)
+            .frame(width: 500, height: 140)
+        }
+    }
+
+    /// The plate of a group and the line between two rows are those of a grouped form of
+    /// the system, drawn here: the plate's fill and corners, the line's thickness, fill and
+    /// distance from the plate's edges, in the light and in the dark.
+    @Test(.timeLimit(.minutes(1)), arguments: [NSAppearance.Name.aqua, .darkAqua]) func thePlateAndTheLineBetweenRowsAreAGroupedFormsOwn(appearanceName: NSAppearance.Name) async throws {
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        let host = NSHostingView(rootView: FormOfTwoRows())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = appearance
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let scale = 2
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 500 * scale, pixelsHigh: 140 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = host.bounds.size
+        func pixel(_ x: Int, _ y: Int) -> Int {
+            var parts = [Int](repeating: 0, count: 4)
+            bitmap.getPixel(&parts, atX: x, y: y)
+            return parts[0]
+        }
+        // Down the middle: the background, the plate, the line, the plate, the background.
+        let middle = 250 * scale
+        var runs: [(start: Int, value: Int)] = []
+        // The form draws its plate once SwiftUI has updated it, after a turn of the run loop.
+        while runs.count != 5 {
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            runs = []
+            for y in 0..<bitmap.pixelsHigh where runs.last?.value != pixel(middle, y) { runs.append((y, pixel(middle, y))) }
+            if runs.count != 5 { await Task.yield() }
+        }
+        try #require(runs.count == 5, "\(runs)")
+        let (background, plate, line) = (runs[0].value, runs[1].value, runs[2].value)
+        #expect(runs[3].value == plate && runs[4].value == background)
+        let lineRow = runs[2].start
+        let plateStart = try #require((0..<bitmap.pixelsWide).first { pixel($0, lineRow - 2) != background })
+        let lineStart = try #require((0..<bitmap.pixelsWide).first { pixel($0, lineRow) == line })
+        let lineEnd = try #require((0..<bitmap.pixelsWide).last { pixel($0, lineRow) == line })
+        let plateEnd = try #require((0..<bitmap.pixelsWide).last { pixel($0, lineRow - 2) != background })
+
+        // The line: one point thick, as far from the plate's edges as a row's content.
+        #expect(runs[3].start - runs[2].start == scale)
+        #expect(lineStart - plateStart == Int(SettingsRowView.inset) * scale && plateEnd - lineEnd == Int(SettingsRowView.inset) * scale)
+        // The fills: this app's colours over the form's background give the form's pixels, to
+        // within the rounding of one colour.
+        func over(_ colour: NSColor, _ below: Double) -> Double {
+            var result = below
+            appearance.performAsCurrentDrawingAppearance {
+                let fill = colour.usingColorSpace(.deviceRGB) ?? colour
+                result = Double(fill.redComponent) * 255 * Double(fill.alphaComponent) + below * (1 - Double(fill.alphaComponent))
+            }
+            return result
+        }
+        let ownPlate = over(SettingsGroupView.plateFill, Double(background))
+        #expect(abs(ownPlate - Double(plate)) <= 1.5, "plate \(ownPlate) and the form's \(plate)")
+        let ownLine = over(SettingsGroupView.separatorFill, Double(plate))
+        #expect(abs(ownLine - Double(line)) <= 1.5, "line \(ownLine) and the form's \(line)")
+        // AppKit's separator is not the form's line.
+        let separator = over(.separatorColor, Double(plate))
+        #expect(abs(separator - Double(line)) > 3, "separator \(separator) and the form's \(line)")
+        // The corner: the plate begins where a corner of this app's radius does, on the rows of pixels under its top.
+        let top = runs[1].start
+        for (down, inset) in [(4, 5.0), (8, 2.8), (16, 0.6), (24, 0)] {
+            let first = try #require((0..<bitmap.pixelsWide).first { pixel($0, top + down) != background })
+            #expect(abs(Double(first - plateStart) / Double(scale) - inset) <= 0.75, "\(down) px down: \(Double(first - plateStart) / Double(scale))")
+        }
+        #expect(SettingsGroupView.cornerRadius == 12)
+    }
+}

@@ -512,6 +512,25 @@ struct AgentAccessTests {
         ]))
         #expect(timeline["items"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
 
+        // What names no app, as typed text, is left out while an excluded app was in front,
+        // in the timeline and in the moment, and kept otherwise.
+        let device = try await library.deviceID(identifier: "MAC", model: "Test1,1")
+        for minutes in [0.0, 10] {
+            try await library.insert(EventRecord(
+                kind: InputEventRecorder.typedTextKind, deviceID: device, date: start.addingTimeInterval(minutes * 60), identifier: nil,
+                value: #"{"text":"typed at \#(Int(minutes))"}"#, source: "test"
+            ))
+        }
+        let typed = try answer(await tools.call("timeline", arguments: [
+            "from": .string(LibraryLink.format(start.addingTimeInterval(-60))), "to": .string(LibraryLink.format(start.addingTimeInterval(3600))),
+            "include": ["events"],
+        ]))
+        #expect(typed["items"]?.array?.count == 1)
+        let typedHidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
+        #expect(typedHidden["events"] == [] && typedHidden["speech"] == [])
+        // A helper that plays for an excluded app is the app's.
+        #expect(AgentTools.names(["secret"], nil, #"{"bundleID":"helper","parentBundleID":"secret"}"#))
+
         let apps = try answer(await tools.call("apps", arguments: [:]))
         #expect(apps["apps"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
         #expect(apps["apps"]?.array?.first?["link"] == "test-links://app/editor")

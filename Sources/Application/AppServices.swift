@@ -38,6 +38,10 @@ final class AppServices {
     let siteIcons: SiteIcons
     /// Answers agents while they are allowed; nothing listens otherwise.
     let agents: AgentServer
+    #if DEBUG
+    /// What the stage has Settings read of the indexes in place of the library's own counts.
+    var stageIndexingProgress: IndexingProgress?
+    #endif
     let agentExclusions = AgentExclusions()
     /// Reads what the system reported of the user's devices, while the system lets it.
     let importer: BiomeImporter

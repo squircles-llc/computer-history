@@ -31,9 +31,14 @@ import Testing
         defer { window.close() }
         await pane.loaded()
         #expect(pane.rowViews.map(\.row.title) == ["iPhone", "Apple TV"])
-        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: " · ").first } == ["Build 24C65", "Build 23K54"])
-        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: "\n").last } == ["Most used: com.example.maps, com.example.mail", "Most used: com.example.films"])
-        #expect(pane.rowViews.allSatisfy { $0.field?.stringValue == "" && $0.field?.placeholderString == $0.row.title })
+        // Under what the device is: the start of its identifier, its build, its days and its records.
+        #expect(pane.rowViews.map { Array($0.noteText.components(separatedBy: " · ").prefix(2)) } == [["ID PHONE", "Build 24C65"], ["ID TV", "Build 23K54"]])
+        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: " · ").last } == ["3 records", "1 record"])
+        // An app is named only where its name is known: an identifier alone says nothing.
+        #expect(pane.rowViews.allSatisfy { !$0.noteText.contains("Most used") && !$0.noteText.contains("com.example") })
+        // The name the user gives is a value at the trailing edge, with a placeholder while there is none.
+        #expect(pane.rowViews.allSatisfy { $0.field?.stringValue == "" && $0.field?.placeholderString == "Name" && $0.field?.isBordered == false })
+        #expect(pane.rowViews.map(\.row.toolTip) == ["PHONE", "TV"])
 
         // A name typed into a device's field is stored, and the rows are read again.
         let phone = try #require(try await library.devices().first { $0.syncIdentifier == "PHONE" })
@@ -46,5 +51,30 @@ import Testing
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-devices-\(appearanceName)")
         }
+    }
+
+    /// The device used most recently is first, by the day of its latest record and no
+    /// closer; on one day, the one with the most records; then the one the library knew first.
+    @Test func theDevicesAreInTheOrderOfTheirLastDayThenTheirRecords() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        func moment(_ day: Int, _ hour: Int) throws -> Date { try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))) }
+        func device(_ id: Int64, last: Date, records: Int) -> ReportedDevice {
+            ReportedDevice(device: DeviceRecord(id: id), interval: DateInterval(start: last.addingTimeInterval(-86_400), end: last), recordCount: records, applications: [])
+        }
+        let devices = [
+            device(1, last: try moment(10, 23), records: 900),
+            // The same day as the next two: the hour does not count, the records do.
+            device(2, last: try moment(11, 1), records: 50),
+            device(3, last: try moment(11, 22), records: 20),
+            device(4, last: try moment(11, 9), records: 50),
+            device(5, last: try moment(9, 12), records: 5_000),
+        ]
+        #expect(SettingsCatalog.ordered(devices, calendar: calendar).map(\.device.id) == [2, 4, 3, 1, 5])
+        #expect(SettingsCatalog.ordered(devices.reversed(), calendar: calendar).map(\.device.id) == [2, 4, 3, 1, 5])
+        // The day is the user's: an hour after midnight elsewhere is still the day before here.
+        var eastern = calendar
+        eastern.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        #expect(SettingsCatalog.ordered(devices, calendar: eastern).map(\.device.id) != [2, 4, 3, 1, 5])
     }
 }

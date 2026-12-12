@@ -10,9 +10,12 @@ import Testing
         (try #require(descendants(of: view).compactMap { $0 as? NSTextField }.first), try #require(descendants(of: view).compactMap { $0 as? NSButton }.last))
     }
 
-    /// What the row in Settings says in each state a store can be in. Images go to the
-    /// preview folder when one is given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-    @Test(.timeLimit(.minutes(1))) func theRowSaysWhatIsTrueOfTheModel() async throws {
+    /// The visible buttons of a row of Settings, by title.
+    private func buttons(of row: SettingsRowView) -> [String] { row.actionButtons.filter { !$0.isHidden }.map(\.title) }
+
+    /// What the search panel's view and the row in Settings say in each state a store can
+    /// be in. Images go to the preview folder when one is given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
+    @Test(.timeLimit(.minutes(1))) func theViewAndTheRowSayWhatIsTrueOfTheModel() async throws {
         let directory = TemporaryFolder.current.appending(path: "ModelStatusViewTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let server = try await TestHTTPServer()
@@ -25,12 +28,18 @@ import Testing
             package: PictureModel.standard.package, location: location, conditions: .test(network: .constrained), preferences: preferences,
             onInstalled: { _ in }, onDeleted: {}
         )
-        let pictures = ModelStatusView(store: paused, wording: .pictures, width: 380, offersDeletion: true)
+        let pictures = ModelStatusView(store: paused, wording: .pictures, width: 380)
+        let picturesRow = SettingsRowView(row: SettingsCatalog.modelRow("search.pictureModel", "Picture Model", store: paused, wording: .pictures))
+        #expect(picturesRow.valueText == ByteCountFormatter.string(fromByteCount: paused.package.byteCount, countStyle: .file) && buttons(of: picturesRow) == ["Download"])
         paused.download()
         while paused.state != .waiting(0, .constrainedNetwork) { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try parts(of: pictures).note.stringValue == "The download is paused while in Low Data Mode to reduce network data usage.")
         let pausedButtons = descendants(of: pictures).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
         #expect(pausedButtons == ["Resume", "Cancel"])
+        // The row: the reason under the title, a circle for how far it came, and the same buttons.
+        picturesRow.refresh()
+        #expect(picturesRow.noteText == "The download is paused while in Low Data Mode to reduce network data usage." && buttons(of: picturesRow) == ["Resume", "Cancel"])
+        #expect(picturesRow.progress?.isHidden == false && picturesRow.progress?.style == .spinning && picturesRow.progress?.isIndeterminate == false && picturesRow.valueText.isEmpty)
 
         // A model whose download fails and then succeeds.
         let archiveFolder = TemporaryFolder.current.appending(path: "archive-\(UUID().uuidString)")
@@ -42,16 +51,23 @@ import Testing
             package: ModelPackage(identifier: "test-model", productNames: ["tokenizer.json"], archives: [archive]), location: location,
             conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
         )
-        let search = ModelStatusView(store: store, wording: .search, width: 380, offersDeletion: true)
+        let search = ModelStatusView(store: store, wording: .search, width: 380)
+        let searchRow = SettingsRowView(row: SettingsCatalog.modelRow("search.searchModel", "Search Model", store: store, wording: .search))
         let size = ByteCountFormatter.string(fromByteCount: archive.byteCount, countStyle: .file)
         #expect(try parts(of: search).note.stringValue == "Search finds the words you type. To also find text with a similar meaning, download the search model (\(size)).")
         #expect(try parts(of: search).button.title == "Download")
         #expect(try !parts(of: search).button.isHiddenOrHasHiddenAncestor)
+        #expect(searchRow.noteText == "Search finds the words you type. To also find text with a similar meaning, download the search model (\(size)).")
+        #expect(searchRow.valueText == size && buttons(of: searchRow) == ["Download"] && searchRow.progress?.isHidden == true)
 
         store.download()
         while store.state != .notDownloaded { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try parts(of: search).note.stringValue.hasPrefix("The search model could not be downloaded. Please try again later.\n\n"))
         #expect(try parts(of: search).button.title == "Download")
+        // The row says why in one paragraph with the offer, and marks its state.
+        searchRow.refresh()
+        #expect(searchRow.noteText == "The search model could not be downloaded. Please try again later. Search finds the words you type. To also find text with a similar meaning, download the search model (\(size)).")
+        #expect(buttons(of: searchRow) == ["Download"] && searchRow.valueText == size)
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -71,8 +87,16 @@ import Testing
         store.download()
         while store.state != .installed { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try parts(of: search).note.stringValue == "Search finds the words you type and text with a similar meaning.")
-        #expect(try parts(of: search).button.title == "Delete Search Model")
-        #expect(try !parts(of: search).button.isHiddenOrHasHiddenAncestor)
+        // The search panel's view offers nothing for a model that is installed; the row in
+        // Settings says what deleting gives back and asks before it deletes.
+        #expect(try parts(of: search).button.isHiddenOrHasHiddenAncestor)
+        searchRow.refresh()
+        #expect(searchRow.noteText == "Search finds the words you type and text with a similar meaning.")
+        #expect(searchRow.valueText == ByteCountFormatter.string(fromByteCount: 5, countStyle: .file) && buttons(of: searchRow) == ["Delete…"] && searchRow.actionButtons[0].hasDestructiveAction)
+        #expect(ModelStatusView.Wording.search.deleteQuestion == "Are you sure you want to delete the search model?" && ModelStatusView.Wording.search.deleteTitle == "Delete Search Model")
+        // Without a window there is nothing to ask in, and nothing is deleted.
+        searchRow.actionButtons[0].performClick(nil)
+        #expect(store.state == .installed)
         paused.cancelDownload()
     }
 }

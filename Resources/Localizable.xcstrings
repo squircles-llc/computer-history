@@ -188,16 +188,11 @@
     "%@ is using the microphone. Recording stops when the microphone is no longer in use." : {
       "comment" : "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."
     },
-    "%@ keeps working without a permission and records what it can. Each permission is given in %@." : {
-      "comment" : "In Settings, Permissions: the description over the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ keeps working without a permission and records what it can. Each permission is given in %2$@."
-          }
-        }
-      }
+    "%@ keeps working without a permission and records what it can." : {
+      "comment" : "In Settings, Permissions: the description over the list of permissions. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "%@ leaves these apps out of everything it records: their windows, their sound, and what you do in them. While one of them uses the microphone, the microphone isn’t recorded. What was recorded before you added an app is kept." : {
+      "comment" : "In Settings, Excluded Apps: the description over the list of excluded apps. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "%@ was not running" : {
       "comment" : "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
@@ -504,6 +499,52 @@
         }
       }
     },
+    "%lld passages left" : {
+      "comment" : "In Settings, Search: how many pieces of recorded text are still to be prepared for search.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld passage left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld passages left"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld pictures left" : {
+      "comment" : "In Settings, Search: how many pictures of the screen are still to be read for their text, or to be looked at for what they show.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld picture left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pictures left"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld quotes within %@" : {
       "comment" : "The summary of a moment's What Was Said: how many things were said that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.",
       "localizations" : {
@@ -520,6 +561,29 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld quotes within %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld recordings left" : {
+      "comment" : "In Settings, Search: how many recordings of sound are still to be turned into text.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recording left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recordings left"
                 }
               }
             }
@@ -571,8 +635,8 @@
     "Address" : {
       "comment" : "A label in a moment's details: the address of the web page in front."
     },
-    "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. %@ reads only that activity, and never the text of a message." : {
-      "comment" : "In Settings, what the Full Disk Access permission gives the app. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    "Adds the activity that macOS reports from your other devices, such as the apps you used and who you messaged or called. The text of messages is never read." : {
+      "comment" : "In Settings, what the Full Disk Access permission gives the app."
     },
     "Agents" : {
       "comment" : "In Settings, General: the title of the group of settings about AI agents that read the recordings."
@@ -610,8 +674,23 @@
     "Apps on Other Devices" : {
       "comment" : "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices."
     },
-    "Apps you exclude in Screen settings are left out of the sound your Mac plays. While one of them uses the microphone, the microphone isn’t recorded." : {
-      "comment" : "In Settings, Audio: the note under the switch Record Audio. Screen is the name of another pane of Settings, where apps are excluded from the recording."
+    "Apps you exclude are left out of audio recordings." : {
+      "comment" : "In Settings, Audio: a line beside the button that opens the Excluded Apps pane."
+    },
+    "Apps you exclude are left out of screen recordings." : {
+      "comment" : "In Settings, Screen: a line beside the button that opens the Excluded Apps pane."
+    },
+    "Are you sure you want to delete the picture model?" : {
+      "comment" : "In Settings, Search: an alert shown before the downloaded picture model is deleted."
+    },
+    "Are you sure you want to delete the ranking model?" : {
+      "comment" : "In Settings, Search: an alert shown before the downloaded ranking model is deleted."
+    },
+    "Are you sure you want to delete the search model?" : {
+      "comment" : "In Settings, Search: an alert shown before the downloaded search model is deleted."
+    },
+    "Are you sure you want to delete the transcription model?" : {
+      "comment" : "In Settings, Search: an alert shown before the downloaded transcription model is deleted."
     },
     "Are you sure you want to permanently delete all %@ recordings?" : {
       "comment" : "In Settings, Storage: an alert shown before all recordings are deleted. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
@@ -859,19 +938,19 @@
       "comment" : "A command that deletes the marker at the moment shown."
     },
     "Delete Picture Model" : {
-      "comment" : "A button that deletes the downloaded picture model."
+      "comment" : "The button of an alert that deletes the downloaded picture model."
     },
     "Delete Ranking Model" : {
-      "comment" : "A button that deletes the downloaded ranking model."
+      "comment" : "The button of an alert that deletes the downloaded ranking model."
     },
     "Delete Search Model" : {
-      "comment" : "A button that deletes the downloaded search model."
+      "comment" : "The button of an alert that deletes the downloaded search model."
     },
     "Delete Transcription Model" : {
-      "comment" : "A button that deletes the downloaded transcription model."
+      "comment" : "The button of an alert that deletes the downloaded transcription model."
     },
     "Delete…" : {
-      "comment" : "In Settings, Storage: a button that asks whether to delete all recordings, then deletes them."
+      "comment" : "In Settings: a button that asks whether to delete what its row names, then deletes it."
     },
     "Deleted %lld characters before" : {
       "comment" : "Under a text the user typed: how many characters they deleted before typing it.",
@@ -995,8 +1074,14 @@
     "Everything recorded can be searched." : {
       "comment" : "In Settings: nothing is left to prepare for search."
     },
-    "Exclude Apps" : {
-      "comment" : "In Settings, Screen: the title of the list of the apps whose windows are left out of the recording."
+    "exclude, hide, block, ignore, private, privacy, incognito, apps, windows" : {
+      "comment" : "Search words for the Excluded Apps pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
+    },
+    "Excluded Apps" : {
+      "comment" : "The name of the Excluded Apps pane of Settings, which lists the apps that are left out of everything the app records, in its sidebar and its window’s title."
+    },
+    "Excluded Apps…" : {
+      "comment" : "In Settings, Screen and Audio: a button that opens the Excluded Apps pane of Settings."
     },
     "External Agents" : {
       "comment" : "In Settings, General: the short name of the switch that lets AI agents on this Mac read the recordings, shown as a search result."
@@ -1064,6 +1149,9 @@
     "icon, app switcher, menu bar" : {
       "comment" : "Search words for the switch Show in Dock in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
     },
+    "ID %@" : {
+      "comment" : "In Settings, Devices: the first characters of the identifier macOS gives a device, which tells two devices of one kind apart. The placeholder is those characters, such as 2C554EC7."
+    },
     "If you reduce the retention period, you will save more space. This will also limit how far back you can search." : {
       "comment" : "In Settings, Storage: the note under the retention period."
     },
@@ -1111,29 +1199,6 @@
     },
     "Loading…" : {
       "comment" : "What VoiceOver says of a button while what it does is being prepared."
-    },
-    "Looking at %lld pictures of the screen to find what they show" : {
-      "comment" : "In Settings, a line of what is still being prepared for search: how many pictures of the screen are still to be looked at for what they show.",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Looking at %lld picture of the screen to find what it shows"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Looking at %lld pictures of the screen to find what they show"
-                }
-              }
-            }
-          }
-        }
-      }
     },
     "Low Power Mode" : {
       "comment" : "A state of the Mac in a moment's info, by the name System Settings gives the setting."
@@ -1246,6 +1311,9 @@
     "Minimize" : {
       "comment" : "A command of the Window menu."
     },
+    "Model Not Downloaded" : {
+      "comment" : "In Settings, Search: the state of a kind of work that prepares recordings for search, when the model it needs is not on this Mac."
+    },
     "model, download, image, photo, visual, AI" : {
       "comment" : "Search words for the picture model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
     },
@@ -1330,11 +1398,11 @@
     "Most used: %@" : {
       "comment" : "In Settings, Devices: the apps used most on a device. The placeholder is a list of app names."
     },
-    "Most used: none reported" : {
-      "comment" : "In Settings, Devices: under a device, when macOS reported no app used on it."
-    },
     "music, media" : {
       "comment" : "Search words for the warning that Now Playing can’t be read in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
+    },
+    "Name" : {
+      "comment" : "In Settings, Devices: what the field for the name the user gives a device shows while it has none."
     },
     "Name, %@" : {
       "comment" : "In Settings, Devices: the VoiceOver label of the field for the name the user gives a device. The placeholder is what the device is, such as iPhone."
@@ -1386,6 +1454,9 @@
     },
     "Not Allowed in %@" : {
       "comment" : "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings."
+    },
+    "Not Asked" : {
+      "comment" : "In Settings, Permissions: beside a permission’s name, when macOS has not asked the user about it yet."
     },
     "Not Now" : {
       "comment" : "A button that puts a question off without answering it."
@@ -1455,9 +1526,6 @@
     "OK" : {
       "comment" : "A button that accepts what an alert says."
     },
-    "Open %@" : {
-      "comment" : "In Settings, Permissions: a button beside a permission that is given, which opens where it can be taken away. The placeholder is the name of System Settings."
-    },
     "Open %@ Settings…" : {
       "comment" : "In Settings, General: a button under the pause reminder that opens the app’s page in the Notifications settings. The placeholder is the name of that pane of System Settings, such as Notifications."
     },
@@ -1500,6 +1568,9 @@
     "Pause Reminder" : {
       "comment" : "In Settings, General: the short name of the switch that reminds the user after recording has been paused for an hour, shown as a search result."
     },
+    "pause, resume, stop, start, capture, recording" : {
+      "comment" : "Search words for the switch Record Screen in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
+    },
     "Paused" : {
       "comment" : "Why something was not recorded at a moment: the user paused recording."
     },
@@ -1512,11 +1583,17 @@
     "Permissions" : {
       "comment" : "The name of the Permissions pane of Settings, in its sidebar and its window’s title."
     },
+    "Permissions are turned on and off in %@." : {
+      "comment" : "In Settings, Permissions: a line beside the button that opens Privacy & Security in System Settings. The placeholder is the name of System Settings."
+    },
     "Personal Focus on" : {
       "comment" : "A row of a moment's Your Devices: the Focus Personal was on, by its name in Control Center."
     },
     "Picture" : {
       "comment" : "A label in a moment's details, and an item of the summary of its Text: the picture of the screen."
+    },
+    "Picture Contents" : {
+      "comment" : "In Settings, Search: a kind of work that prepares recordings for search: looking at pictures of the screen for what they show. Beside it is how much is left."
     },
     "Picture could not be read" : {
       "comment" : "The summary of a moment's Text when its only text is that of the picture, which could not be read."
@@ -1570,32 +1647,6 @@
     },
     "Power Adapter" : {
       "comment" : "In a moment's details, beside Power: the Mac ran on its power adapter."
-    },
-    "Preparing %lld pieces of text so search can find similar wording" : {
-      "comment" : "In Settings, a line of what is still being prepared for search: how many pieces of text are still to be prepared for finding text by meaning.",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Preparing %lld piece of text so search can find similar wording"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Preparing %lld pieces of text so search can find similar wording"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Preparing recordings for search…" : {
-      "comment" : "In Settings, over the lines of what is still being prepared for search."
     },
     "Preparing the picture model…" : {
       "comment" : "While the downloaded picture model is made ready."
@@ -1663,29 +1714,6 @@
     "Read up to a limit, not to the end" : {
       "comment" : "Under a text of a moment's info: the app had more text than was read."
     },
-    "Reading the text in %lld pictures of the screen" : {
-      "comment" : "In Settings, a line of what is still being prepared for search: how many pictures of the screen still have their text read.",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Reading the text in %lld picture of the screen"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Reading the text in %lld pictures of the screen"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Reason unknown" : {
       "comment" : "Why something was not recorded at a moment, when it is not known."
     },
@@ -1700,6 +1728,9 @@
     },
     "Record Audio with %@?" : {
       "comment" : "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "Record Screen" : {
+      "comment" : "In Settings, Screen: a switch. While it is on, the app records the screen, and with it everything else it records."
     },
     "Record Shortcut" : {
       "comment" : "In Settings, Shortcuts: the title of the button that records a keyboard shortcut, while no shortcut is set."
@@ -1734,24 +1765,16 @@
     "Recording, needs attention" : {
       "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed."
     },
-    "Records the microphone while Audio is on, so you can search what was said." : {
-      "comment" : "In Settings, what the Microphone permission gives the app."
+    "Records the microphone while Record Audio is on." : {
+      "comment" : "In Settings, what the Microphone permission gives the app. Record Audio is the name of a switch in Settings."
     },
-    "Records the sound the Mac plays while Audio is on. macOS lists it apart from %@ because %@ records sound separately from the screen." : {
-      "comment" : "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Records the sound the Mac plays while Audio is on. macOS lists it apart from %1$@ because %2$@ records sound separately from the screen."
-          }
-        }
-      }
+    "Records the sound your Mac plays while Record Audio is on." : {
+      "comment" : "In Settings, what the System Audio Recording permission gives the app. Record Audio is the name of a switch in Settings."
     },
-    "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text." : {
+    "Records what is on the screen and the titles of windows." : {
       "comment" : "In Settings, what the Screen Recording permission gives the app."
     },
-    "Records what you type and click, the text of windows, what you select and the address of web pages." : {
+    "Records what you type, click and select, the text of windows and the addresses of web pages." : {
       "comment" : "In Settings, what the Accessibility permission gives the app."
     },
     "Redo" : {
@@ -1826,27 +1849,6 @@
     "Search %@…" : {
       "comment" : "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name."
     },
-    "Search doesn’t include similar wording or what pictures show until their models are installed." : {
-      "comment" : "In Settings: what search leaves out until the search and picture models are downloaded."
-    },
-    "Search doesn’t include similar wording until its model is installed." : {
-      "comment" : "In Settings: what search leaves out until the search model is downloaded."
-    },
-    "Search doesn’t include what pictures show until its model is installed." : {
-      "comment" : "In Settings: what search leaves out until the picture model is downloaded."
-    },
-    "Search doesn’t include what was said or similar wording until their models are installed." : {
-      "comment" : "In Settings: what search leaves out until the transcription and search models are downloaded."
-    },
-    "Search doesn’t include what was said or what pictures show until their models are installed." : {
-      "comment" : "In Settings: what search leaves out until the transcription and picture models are downloaded."
-    },
-    "Search doesn’t include what was said until its model is installed." : {
-      "comment" : "In Settings: what search leaves out until the transcription model is downloaded."
-    },
-    "Search doesn’t include what was said, similar wording, or what pictures show until their models are installed." : {
-      "comment" : "In Settings: what search leaves out until the transcription, search and picture models are downloaded."
-    },
     "Search finds pictures by what they show." : {
       "comment" : "Says what the picture model does, once it is installed."
     },
@@ -1859,6 +1861,9 @@
     "Search finds what was said in recorded audio." : {
       "comment" : "Says what the transcription model does, once it is installed."
     },
+    "Search Index" : {
+      "comment" : "In Settings, Search: a kind of work that prepares recordings for search: the index of the words of all recorded text. Beside it is how much is left."
+    },
     "Search isn’t available right now." : {
       "comment" : "Shown in the search panel when the search failed."
     },
@@ -1868,6 +1873,18 @@
     "Search shows the results that best answer it first." : {
       "comment" : "Says what the ranking model does, once it is installed."
     },
+    "search.status.preparing" : {
+      "comment" : "In Settings, Search: the state of the row Status while recordings are being prepared for search.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Preparing…"
+          }
+        }
+      }
+    },
     "Searching…" : {
       "comment" : "What VoiceOver says of the indicator shown while a search runs."
     },
@@ -1875,7 +1892,7 @@
       "comment" : "A command of the Edit menu."
     },
     "Select apps to exclude from recordings." : {
-      "comment" : "In Settings, Screen: the sentence at the top of the sheet that adds apps to the list of apps to exclude."
+      "comment" : "In Settings, Excluded Apps: the sentence at the top of the sheet that adds apps to the list of excluded apps."
     },
     "Select apps to stop audio recording suggestions for." : {
       "comment" : "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For."
@@ -1958,8 +1975,11 @@
     "Show in Dock" : {
       "comment" : "In Settings, General: a switch that shows the app’s icon in the Dock."
     },
-    "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists." : {
+    "Shows the people you messaged or called with the names and pictures in your contacts." : {
       "comment" : "In Settings, what the Contacts permission gives the app."
+    },
+    "Similar Wording" : {
+      "comment" : "In Settings, Search: a kind of work that prepares recordings for search: preparing text so that search finds text with a similar meaning. Beside it is how much is left."
     },
     "Since %@" : {
       "comment" : "When a state began. The time may have its day before it."
@@ -2000,6 +2020,9 @@
     "Space" : {
       "comment" : "The space bar, as a keyboard shortcut names it, such as Control-Option-Space."
     },
+    "Speech" : {
+      "comment" : "In Settings, Search: a kind of work that prepares recordings for search: writing down what was said in recorded audio. Beside it is how much is left."
+    },
     "startup, start, launch, boot, login items, autostart" : {
       "comment" : "Search words for the switch Open at Login in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
     },
@@ -2038,6 +2061,9 @@
     },
     "Text in the Picture" : {
       "comment" : "The title of a window that shows the whole text read in a picture of the screen."
+    },
+    "Text on Screen" : {
+      "comment" : "In Settings, Search: a kind of work that prepares recordings for search: reading the text in pictures of the screen. Beside it is how much is left."
     },
     "The download is paused to save cellular data." : {
       "comment" : "While a download waits because the network is a cellular one."
@@ -2113,9 +2139,6 @@
     "The transcription model could not be verified. It may be damaged." : {
       "comment" : "When the downloaded transcription model is not the one expected."
     },
-    "The windows of these apps are left out of every frame." : {
-      "comment" : "In Settings, Screen: the description of the list of apps to exclude from the recording, between the list’s title and the list."
-    },
     "There is not enough disk space available to download the picture model." : {
       "comment" : "When the picture model could not be downloaded."
     },
@@ -2189,29 +2212,6 @@
     "trackpad, mouse, gesture, wheel" : {
       "comment" : "Search words for the switch Open with Scroll in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
     },
-    "Transcribing %lld audio recordings" : {
-      "comment" : "In Settings, a line of what is still being prepared for search: how many recordings of sound are still to be turned into text.",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Transcribing %lld audio recording"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Transcribing %lld audio recordings"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Transcription Model" : {
       "comment" : "In Settings, Search: the name of the model that writes down what was said in recorded audio."
     },
@@ -2248,8 +2248,8 @@
     "Unknown Window" : {
       "comment" : "The title of a moment's info when no window in front was recorded."
     },
-    "Updating the search index" : {
-      "comment" : "In Settings, a line of what is still being prepared for search."
+    "Up to Date" : {
+      "comment" : "In Settings, Search: the state of the work that prepares recordings for search, or of one kind of it, when nothing is left to do."
     },
     "Use Control + Option + Scroll to open %@" : {
       "comment" : "In Settings, Shortcuts: a switch. While it is on, scrolling while holding the Control and Option keys opens the app’s timeline. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
@@ -2260,11 +2260,17 @@
     "Websites" : {
       "comment" : "A heading of the suggestions under the search field: websites to keep the search to."
     },
+    "What is on your screen, the text of its windows, and what you type and click. While this is off, nothing is recorded." : {
+      "comment" : "In Settings, Screen: the note under the switch Record Screen, which says what is recorded."
+    },
     "What Was Done" : {
       "comment" : "A group of a moment's info: what the user did around the moment, such as clicks and typing."
     },
     "What Was Said" : {
       "comment" : "A group of a moment's info: what was said around the moment."
+    },
+    "While one of them uses the microphone, the microphone isn’t recorded." : {
+      "comment" : "In Settings, Audio: the note under the line that says excluded apps are left out of audio recordings."
     },
     "Window" : {
       "comment" : "A label in a moment's details: the window in front, by its title."
@@ -2274,6 +2280,9 @@
     },
     "Work Focus on" : {
       "comment" : "A row of a moment's Your Devices: the Focus Work was on, by its name in Control Center."
+    },
+    "You can download it again later." : {
+      "comment" : "In Settings, Search: the text of the alert shown before a downloaded model is deleted."
     },
     "Your Devices" : {
       "comment" : "A group of a moment's info: what macOS reported of the user's devices then."

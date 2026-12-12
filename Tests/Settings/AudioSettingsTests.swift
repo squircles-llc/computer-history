@@ -179,10 +179,10 @@ import Testing
     @Test func thePaneHoldsEverythingAboutAudioAndGeneralNothingOfIt() async throws {
         let (pane, window, preferences, catalog) = try await makePane()
         defer { window.close() }
-        #expect(catalog.pages.map(\.id) == [.general, .screen, .audio, .storage, .search, .devices, .permissions, .shortcuts])
+        #expect(catalog.pages.map(\.id) == [.general, .excludedApps, .screen, .audio, .storage, .search, .devices, .permissions, .shortcuts])
         #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform")
         #expect(pane.groupViews.map(\.group.id) == ["audio.local", "audio.recording", "audio.suggestion", "audio.notSuggested", "audio.permissions"])
-        #expect(pane.rowViews.map(\.row.id) == ["audio.local", "audio.record", "audio.suggestion", "audio.microphone", "audio.systemSound"])
+        #expect(pane.rowViews.map(\.row.id) == ["audio.local", "audio.record", "audio.excludedApps", "audio.suggestion", "audio.microphone", "audio.systemSound"])
         for group in catalog.page(.general).groups {
             guard case .rows(let rows) = group.content else { continue }
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")
@@ -217,7 +217,7 @@ import Testing
 
         // The permissions for sound are the Permissions pane's rows; search finds them there.
         let microphone = try #require(pane.rowView("audio.microphone"))
-        #expect(microphone.row.title == Permission.microphone.settingsPlace && microphone.statusText == "Allowed" && microphone.button != nil)
+        #expect(microphone.row.title == Permission.microphone.settingsPlace && microphone.valueText == "Allowed" && microphone.actionButtons.allSatisfy(\.isHidden))
         let entries = catalog.entries
         #expect(!entries.contains { $0.destination.row == "audio.microphone" } && entries.contains { $0.destination.row == "permissions.microphone" })
         #expect(entries.first { $0.destination.row == "audio.record" }?.title == "Record Audio")

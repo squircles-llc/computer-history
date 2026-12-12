@@ -121,6 +121,10 @@ final class PermissionMonitor {
         }
     }
 
+    /// Opens the pane of System Settings that holds the lists of permissions, where one
+    /// that is given is taken away.
+    func openPrivacySettings() { system.openSettings(nil) }
+
     /// Asks about every permission again, and says so when any changed.
     func check() {
         let asked = Self.ask(system)

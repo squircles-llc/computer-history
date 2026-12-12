@@ -36,6 +36,9 @@ nonisolated struct IndexingProgress: Sendable, Equatable {
 extension AppServices {
     /// Reads where every index stands.
     func indexingProgress() async throws -> IndexingProgress {
+        #if DEBUG
+        if let stageIndexingProgress { return stageIndexingProgress }
+        #endif
         let text = try await library.textProgress()
         let entryCount = try await library.entryCount(after: 0)
         // The index of words lacks entries only while it is being made again; otherwise

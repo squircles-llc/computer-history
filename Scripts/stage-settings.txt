@@ -1,5 +1,5 @@
-# Settings: every pane, the search, each list of apps empty and with apps, and the sheet
-# that adds apps.
+# Settings: every pane, the search, each list of apps empty and with apps, the sheet that
+# adds apps, every state of a permission, of a model and of the preparing for search.
 apps excluded
 apps notsuggested
 settings
@@ -10,34 +10,37 @@ wait 1.2
 shot general-notifications-off
 permission notifications allowed
 wait 0.5
-settings screen
+settings excludedApps
 wait 2
-shot screen-empty
+shot excluded-empty
 apps excluded com.apple.Safari com.apple.MobileSMS com.example.unknown
 wait 1.5
-shot screen
+shot excluded
 # The sheet that adds apps: opened, searching, several selected, and what it added selected in the list.
-press screen.exclude.add
+press excludedApps.add
 wait 2.5
-shot screen-add
+shot excluded-add
 type ma
 wait 1
-shot screen-add-search
+shot excluded-add-search
 key down
 key shift+down
 wait 0.8
-shot screen-add-selected
+shot excluded-add-selected
 press Add
 wait 1.5
-shot screen-added
-press screen.exclude.add
+shot excluded-added
+press excludedApps.add
 wait 2
 type zzzz
 wait 1
-shot screen-add-no-results
+shot excluded-add-no-results
 press Cancel
 wait 1
 apps excluded
+settings screen
+wait 2
+shot screen
 settings audio
 wait 2
 shot audio-empty
@@ -52,16 +55,49 @@ apps notsuggested
 settings storage
 wait 2
 shot storage
+# Search: each model in a state, then in another, and the preparing for search in each state.
+model search installed
+model pictures downloading
+model ranking failed
+model transcription paused
+readiness working
 settings search
-wait 2
+wait 2.5
 shot search
-# With no library given, no other device has reported.
+model search absent
+model pictures preparing
+model ranking waiting
+model transcription installed
+readiness missing
+wait 2.5
+shot search-models
+readiness done
+wait 2.5
+shot search-done
+readiness checking
+wait 2.5
+shot search-checking
+readiness library
+# The devices of the library given; with none, no other device has reported.
 settings devices
 wait 2
-shot devices-empty
+shot devices
+# Permissions: allowed, refused, not asked yet and limited, in one pane.
+permission accessibility refused
+permission microphone notDecided
+permission systemSound notDecided
+permission fullDiskAccess refused
+permission notifications limited
 settings permissions
-wait 2
+wait 2.5
 shot permissions
+permission accessibility allowed
+permission microphone allowed
+permission systemSound allowed
+permission fullDiskAccess allowed
+permission notifications allowed
+wait 2.5
+shot permissions-allowed
 settings shortcuts
 wait 2
 shot shortcuts

@@ -1,6 +1,6 @@
 import AppKit
 
-/// What Settings holds: the seven panes, each as groups of rows, declared once. The window
+/// What Settings holds: the panes, each as groups of rows, declared once. The window
 /// shows them, search finds them, and a link from elsewhere in the app names a row by its
 /// identifier here.
 final class SettingsCatalog {
@@ -13,12 +13,15 @@ final class SettingsCatalog {
     private(set) var pages: [SettingsPage] = []
     /// Where the panes take the names and icons of apps from.
     private let apps: AppCatalog
+    /// How far the recordings are prepared for search, read while the Search pane is shown.
+    let readiness: SearchReadinessReader
 
     init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         self.services = services
         self.strings = strings
         self.apps = apps
-        pages = [general, screen, audio, storage, search, devices, permissions, shortcuts]
+        readiness = SearchReadinessReader(clock: services.clock) { [services] in try? await services.indexingProgress() }
+        pages = [general, excludedApps, screen, audio, storage, search, devices, permissions, shortcuts]
     }
 
     func page(_ id: SettingsPage.ID) -> SettingsPage {
@@ -163,34 +166,80 @@ final class SettingsCatalog {
     static func reminderButtonTitle(strings s: SettingsStrings = .app) -> String {
         let place = Permission.notifications.settingsPlace
         return place == SystemSettingsNames.systemSettings
-            ? s(.init("Open \(place)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings."))
+            ? open(place, strings: s)
             : s(.init("Open \(place) Settings…", comment: "In Settings, General: a button under the pause reminder that opens the app’s page in the Notifications settings. The placeholder is the name of that pane of System Settings, such as Notifications."))
     }
 
+
+    /// The title of a button that opens a place in System Settings.
+    private static func open(_ place: String, strings s: SettingsStrings) -> String {
+        s(.init("Open \(place)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings."))
+    }
+
+    /// A row that says what excluding apps does to what its pane records, with a button that
+    /// opens the pane where apps are excluded.
+    private func excludedAppsRow(_ id: String, _ title: String, note: String? = nil) -> SettingsPage.Row {
+        var row = SettingsPage.Row(
+            id, title, note: note,
+            control: .button(title: strings(.init("Excluded Apps…", comment: "In Settings, Screen and Audio: a button that opens the Excluded Apps pane of Settings.")), isDestructive: false) { view in
+                (view.window?.windowController as? SettingsWindowController)?.open(SettingsDestination(.excludedApps))
+            }
+        )
+        // Search finds the pane itself.
+        row.isSearchable = false
+        return row
+    }
+
+    // MARK: - Excluded Apps
+
+    private var excludedApps: SettingsPage {
+        let preferences = services.preferences
+        let s = strings, k = strings.words
+        let list = SettingsPage.AppList(
+            rowPrefix: "excludedApps.", chosen: { preferences.excludedBundleIDs },
+            add: { preferences.excludedBundleIDs.formUnion($0) }, remove: { preferences.excludedBundleIDs.subtract($0) }, isEnabled: { true },
+            empty: s(Self.noApps), prompt: s(.init("Select apps to exclude from recordings.", comment: "In Settings, Excluded Apps: the sentence at the top of the sheet that adds apps to the list of excluded apps.")),
+            findsOtherApps: true, icons: apps, strings: strings
+        )
+        return SettingsPage(
+            id: .excludedApps, title: s(.init("Excluded Apps", comment: "The name of the Excluded Apps pane of Settings, which lists the apps that are left out of everything the app records, in its sidebar and its window’s title.")), symbolName: "eye.slash",
+            keywords: k(.init("exclude, hide, block, ignore, private, privacy, incognito, apps, windows", comment: "Search words for the Excluded Apps pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            groups: [
+                // The pane's title is the list's: the group has none of its own.
+                SettingsPage.Group(
+                    id: "excludedApps.list",
+                    description: s(.init(
+                        "\(LocalizedText.appName) leaves these apps out of everything it records: their windows, their sound, and what you do in them. While one of them uses the microphone, the microphone isn’t recorded. What was recorded before you added an app is kept.",
+                        comment: "In Settings, Excluded Apps: the description over the list of excluded apps. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+                    )),
+                    content: .apps(list)
+                ),
+            ]
+        )
+    }
 
     // MARK: - Screen
 
     private var screen: SettingsPage {
         let preferences = services.preferences
         let s = strings, k = strings.words
-        let list = SettingsPage.AppList(
-            rowPrefix: "screen.exclude.", chosen: { preferences.excludedBundleIDs },
-            add: { preferences.excludedBundleIDs.formUnion($0) }, remove: { preferences.excludedBundleIDs.subtract($0) }, isEnabled: { true },
-            empty: s(Self.noApps), prompt: s(.init("Select apps to exclude from recordings.", comment: "In Settings, Screen: the sentence at the top of the sheet that adds apps to the list of apps to exclude.")),
-            findsOtherApps: true, icons: apps, strings: strings
-        )
         var local = SettingsPage.Row("screen.local", s(.init("Screen recordings are stored locally and never leave this Mac.", comment: "In Settings, Screen: a note at the top of the pane.")))
         // It says something and sets nothing: the pane is found by its words.
         local.isSearchable = false
+        // The menu's switch.
+        let record = SettingsPage.Row(
+            "screen.record", s(.init("Record Screen", comment: "In Settings, Screen: a switch. While it is on, the app records the screen, and with it everything else it records.")),
+            note: s(.init("What is on your screen, the text of its windows, and what you type and click. While this is off, nothing is recorded.", comment: "In Settings, Screen: the note under the switch Record Screen, which says what is recorded.")),
+            keywords: k(.init("pause, resume, stop, start, capture, recording", comment: "Search words for the switch Record Screen in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            control: .toggle(isOn: { preferences.isRecordingEnabled }) { isOn, _ in preferences.isRecordingEnabled = isOn }
+        )
+        let excluded = excludedAppsRow("screen.excludedApps", s(.init("Apps you exclude are left out of screen recordings.", comment: "In Settings, Screen: a line beside the button that opens the Excluded Apps pane.")))
         return SettingsPage(
             id: .screen, title: s(.init("settings.screen", defaultValue: "Screen", comment: "The name of the Screen pane of Settings, which holds the settings about recording the screen, in its sidebar and its window’s title.")), symbolName: "display",
             keywords: k(.init("display, recording, capture, privacy, local, cloud, upload", comment: "Search words for the Screen pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             groups: [
                 SettingsPage.Group(id: "screen.local", content: .rows([local])),
-                SettingsPage.Group(
-                    id: "screen.exclude", title: s(.init("Exclude Apps", comment: "In Settings, Screen: the title of the list of the apps whose windows are left out of the recording.")),
-                    description: s(.init("The windows of these apps are left out of every frame.", comment: "In Settings, Screen: the description of the list of apps to exclude from the recording, between the list’s title and the list.")), content: .apps(list)
-                ),
+                SettingsPage.Group(id: "screen.recording", content: .rows([record, excluded])),
             ]
         )
     }
@@ -215,6 +264,10 @@ final class SettingsCatalog {
         )
         record.noteVaries = true
         record.isEnabled = { preferences.isRecordingEnabled }
+        let excluded = excludedAppsRow(
+            "audio.excludedApps", s(.init("Apps you exclude are left out of audio recordings.", comment: "In Settings, Audio: a line beside the button that opens the Excluded Apps pane.")),
+            note: s(.init("While one of them uses the microphone, the microphone isn’t recorded.", comment: "In Settings, Audio: the note under the line that says excluded apps are left out of audio recordings."))
+        )
         let apps = apps
         let suggestion = SettingsPage.Row(
             "audio.suggestion", s(.init("Suggest recording audio when an app uses the microphone", comment: "In Settings, Audio: a switch. While it is on, the app offers to record audio when another app starts to use the microphone.")),
@@ -242,11 +295,7 @@ final class SettingsCatalog {
             keywords: k(.init("sound, microphone, recording, transcription, speech, privacy, local", comment: "Search words for the Audio pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             groups: [
                 SettingsPage.Group(id: "audio.local", content: .rows([local])),
-                SettingsPage.Group(
-                    id: "audio.recording",
-                    footer: s(.init("Apps you exclude in Screen settings are left out of the sound your Mac plays. While one of them uses the microphone, the microphone isn’t recorded.", comment: "In Settings, Audio: the note under the switch Record Audio. Screen is the name of another pane of Settings, where apps are excluded from the recording.")),
-                    content: .rows([record])
-                ),
+                SettingsPage.Group(id: "audio.recording", content: .rows([record, excluded])),
                 SettingsPage.Group(
                     id: "audio.suggestion",
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")), content: .rows([suggestion])
@@ -265,30 +314,44 @@ final class SettingsCatalog {
         )
     }
 
-    /// A permission's row: its name in System Settings, whether it is allowed, what it is
-    /// for, and the button that asks for it or opens where it is given.
+    /// A permission's row: its name in System Settings, what it is for, whether it is
+    /// allowed, and, while it is not, the button that asks for it or opens where it is given.
     private func permissionRow(_ permission: Permission, id: String, keywords: [String]) -> SettingsPage.Row {
         let monitor = services.permissions
         let s = strings
-        return SettingsPage.Row(
-                id, permission.settingsPlace,
-                note: LocalizedText.sentences([permission.purpose, permission.advice(in: monitor.state(of: permission))].compactMap { $0 }),
-                keywords: keywords,
-                control: .status({
-                    let isGranted = !monitor.missing.contains(permission)
-                    // Allowing shows the system's request where it still shows one, else the
-                    // list in System Settings; what is allowed is taken away there.
-                    return SettingsPage.Status(
-                        isGood: isGranted,
-                        text: isGranted
-                            ? s(.init("Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has given it."))
-                            : s(.init("Not Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has not given it.")),
-                        buttonTitle: isGranted
-                            ? s(.init("Open \(SystemSettingsNames.systemSettings)", comment: "In Settings, Permissions: a button beside a permission that is given, which opens where it can be taken away. The placeholder is the name of System Settings."))
-                            : s(.init("Allow…", comment: "In Settings, Permissions: a button beside a permission that is not given, which asks for it or opens where it is given."))
+        var row = SettingsPage.Row(
+            id, permission.settingsPlace,
+            note: LocalizedText.sentences([permission.purpose, permission.advice(in: monitor.state(of: permission))].compactMap { $0 }),
+            keywords: keywords,
+            control: .state {
+                switch monitor.state(of: permission) {
+                case .allowed, .limited:
+                    return SettingsPage.State(value: s(.init("Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has given it.")))
+                case .refused:
+                    return SettingsPage.State(
+                        symbol: ("exclamationmark.triangle.fill", .systemOrange),
+                        value: s(.init("Not Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has not given it.")),
+                        actions: [Self.allow(permission, monitor: monitor, strings: s)]
                     )
-                }, action: { monitor.allow(permission) })
-            )
+                case .notDecided:
+                    return SettingsPage.State(
+                        value: s(.init("Not Asked", comment: "In Settings, Permissions: beside a permission’s name, when macOS has not asked the user about it yet.")),
+                        actions: [Self.allow(permission, monitor: monitor, strings: s)]
+                    )
+                }
+            }
+        )
+        // The steps that give Full Disk Access are said only while it is not given.
+        row.noteVaries = true
+        return row
+    }
+
+    /// Allowing shows the system's request where it still shows one, else the list in
+    /// System Settings.
+    private static func allow(_ permission: Permission, monitor: PermissionMonitor, strings s: SettingsStrings) -> SettingsPage.Action {
+        SettingsPage.Action(title: s(.init("Allow…", comment: "In Settings, Permissions: a button beside a permission that is not given, which asks for it or opens where it is given."))) { _ in
+            monitor.allow(permission)
+        }
     }
 
     // MARK: - Storage
@@ -333,7 +396,7 @@ final class SettingsCatalog {
                     SettingsPage.Row(
                         "storage.deleteAll", s(Self.deleteAllDataTitle),
                         keywords: k(.init("erase, reset, remove, clear, wipe, trash, recordings", comment: "Search words for the row Delete All Data in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
-                        control: .button(title: s(.init("Delete…", comment: "In Settings, Storage: a button that asks whether to delete all recordings, then deletes them.")), isDestructive: true) { view in Self.deleteAllData(services: services, strings: s, from: view) }
+                        control: .button(title: s(Self.deleteTitle), isDestructive: true) { view in Self.deleteAllData(services: services, strings: s, from: view) }
                     ),
                 ])),
             ],
@@ -393,43 +456,122 @@ final class SettingsCatalog {
     // MARK: - Search
 
     private var search: SettingsPage {
-        let services = services
+        let services = services, readiness = readiness
         let s = strings, k = strings.words
-        func model(_ id: String, _ title: String, _ store: ModelStore, _ wording: ModelStatusView.Wording, keywords: [String]) -> SettingsPage.Row {
-            SettingsPage.Row(id, title, keywords: keywords, control: .view {
-                ModelStatusView(store: store, wording: wording, width: Self.rowContentWidth, offersDeletion: true)
-            })
+        let models: [(id: String, title: String, store: ModelStore, wording: ModelStatusView.Wording, keywords: [String])] = [
+            (
+                "search.searchModel", s(.init("Search Model", comment: "The name of the search model, which finds text by meaning: a button of the search panel that offers it, and its row in Settings.")), services.searchModel, .search,
+                k(.init("model, download, meaning, semantic, similar, AI", comment: "Search words for the search model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+            ),
+            (
+                "search.pictureModel", s(.init("Picture Model", comment: "In Settings, Search: the name of the model that finds pictures by what they show.")), services.pictureModel, .pictures,
+                k(.init("model, download, image, photo, visual, AI", comment: "Search words for the picture model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+            ),
+            (
+                "search.rankingModel", s(.init("Ranking Model", comment: "In Settings, Search: the name of the model that puts the best results first.")), services.rerankerModel, .ranking,
+                k(.init("model, download, order, relevance, best, AI", comment: "Search words for the ranking model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+            ),
+            (
+                "search.transcriptionModel", s(.init("Transcription Model", comment: "In Settings, Search: the name of the model that writes down what was said in recorded audio.")), services.transcriptionModel, .transcription,
+                k(.init("model, download, speech, audio, voice, transcript, said, AI", comment: "Search words for the transcription model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+            ),
+        ]
+        // How far the recordings are prepared: the whole first, then each kind of work, every
+        // kind always there so that no row comes or goes as the work does.
+        var status = SettingsPage.Row(
+            "search.status", s(.init("Status", comment: "In Settings, Search: the label of the row that shows how far the recordings are prepared for search.")),
+            note: readiness.readiness.note,
+            keywords: k(.init("indexing, progress, preparing, ready", comment: "Search words for the search status in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            control: .state { SettingsPage.State(value: readiness.readiness.value, progress: readiness.readiness.fraction.map { .bar($0) }) }
+        )
+        status.noteVaries = true
+        let kinds: [(SearchReadiness.Kind, String)] = [
+            (.text, s(.init("Text on Screen", comment: "In Settings, Search: a kind of work that prepares recordings for search: reading the text in pictures of the screen. Beside it is how much is left."))),
+            (.speech, s(.init("Speech", comment: "In Settings, Search: a kind of work that prepares recordings for search: writing down what was said in recorded audio. Beside it is how much is left."))),
+            (.words, s(.init("Search Index", comment: "In Settings, Search: a kind of work that prepares recordings for search: the index of the words of all recorded text. Beside it is how much is left."))),
+            (.meaning, s(.init("Similar Wording", comment: "In Settings, Search: a kind of work that prepares recordings for search: preparing text so that search finds text with a similar meaning. Beside it is how much is left."))),
+            (.pictures, s(.init("Picture Contents", comment: "In Settings, Search: a kind of work that prepares recordings for search: looking at pictures of the screen for what they show. Beside it is how much is left."))),
+        ]
+        let work = kinds.map { kind, title in
+            var row = SettingsPage.Row("search.status.\(kind.rawValue)", title, control: .state { SettingsPage.State(value: readiness.readiness.value(of: kind)) })
+            // Search finds the status as one row.
+            row.isSearchable = false
+            return row
         }
         return SettingsPage(id: .search, title: s(.init("settings.search", defaultValue: "Search", comment: "The name of the Search pane of Settings, which holds the models search uses and how far the recordings are prepared, in its sidebar and its window’s title.")),
             symbolName: "magnifyingglass", keywords: k(.init("models, indexing, find", comment: "Search words for the Search pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")), groups: [
-            SettingsPage.Group(id: "search.models", content: .rows([
-                model(
-                    "search.searchModel", s(.init("Search Model", comment: "The name of the search model, which finds text by meaning: a button of the search panel that offers it, and its row in Settings.")), services.searchModel, .search,
-                    keywords: k(.init("model, download, meaning, semantic, similar, AI", comment: "Search words for the search model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
-                ),
-                model(
-                    "search.pictureModel", s(.init("Picture Model", comment: "In Settings, Search: the name of the model that finds pictures by what they show.")), services.pictureModel, .pictures,
-                    keywords: k(.init("model, download, image, photo, visual, AI", comment: "Search words for the picture model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
-                ),
-                model(
-                    "search.rankingModel", s(.init("Ranking Model", comment: "In Settings, Search: the name of the model that puts the best results first.")), services.rerankerModel, .ranking,
-                    keywords: k(.init("model, download, order, relevance, best, AI", comment: "Search words for the ranking model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
-                ),
-                model(
-                    "search.transcriptionModel", s(.init("Transcription Model", comment: "In Settings, Search: the name of the model that writes down what was said in recorded audio.")), services.transcriptionModel,
-                    .transcription, keywords: k(.init("model, download, speech, audio, voice, transcript, said, AI", comment: "Search words for the transcription model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
-                ),
-            ])),
-            SettingsPage.Group(id: "search.status", content: .rows([
-                SettingsPage.Row(
-                    "search.status", s(.init("Status", comment: "In Settings, Search: the label of the row that shows how far the recordings are prepared for search.")),
-                    keywords: k(.init("indexing, progress, preparing, ready", comment: "Search words for the search status in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")), control: .view {
-                    let readiness = SearchReadinessView(width: Self.rowContentWidth)
-                    readiness.read = { try? await services.indexingProgress() }
-                    return readiness
-                }),
-            ])),
-        ])
+                SettingsPage.Group(id: "search.models", content: .rows(models.map { Self.modelRow($0.id, $0.title, store: $0.store, wording: $0.wording, keywords: $0.keywords, strings: s) })),
+                SettingsPage.Group(id: "search.status", content: .rows([status] + work)),
+            ],
+            refreshes: models.map { (.modelStateDidChange, $0.store) } + [(.searchReadinessDidChange, readiness)],
+            willAppear: { readiness.start() }, didDisappear: { readiness.stop() }
+        )
+    }
+
+    /// The button that asks whether to delete what its row names.
+    private static let deleteTitle = LocalizedStringResource("Delete…", comment: "In Settings: a button that asks whether to delete what its row names, then deletes it.")
+
+    /// A model's row: what search does with it or lacks without it, its size, how far its
+    /// download has come, and the button for what can be done with it now.
+    static func modelRow(
+        _ id: String, _ title: String, store: ModelStore, wording: ModelStatusView.Wording, keywords: [String] = [], strings s: SettingsStrings = .app
+    ) -> SettingsPage.Row {
+        let download = ByteCountFormatter.string(fromByteCount: store.package.byteCount, countStyle: .file)
+        // What deleting the model gives back.
+        let installed = ByteCountFormatter.string(fromByteCount: store.package.unpackedByteCount, countStyle: .file)
+        let cancel = SettingsPage.Action(title: s(.cancel)) { _ in store.cancelDownload() }
+        var row = SettingsPage.Row(
+            id, title,
+            note: {
+                switch store.state {
+                case .notDownloaded: LocalizedText.sentences([store.lastError.map(wording.message(for:)), wording.offer(size: download)].compactMap { $0 })
+                case .downloading: wording.downloading(size: download)
+                case .waiting(_, .constrainedNetwork): ModelStatusView.pausedForLowDataMode
+                case .waiting(_, .expensiveNetwork): ModelStatusView.pausedForCellularData
+                case .waiting: ModelStatusView.waiting
+                case .installing: wording.preparing
+                case .installed: wording.installed
+                }
+            }(),
+            keywords: keywords,
+            control: .state {
+                switch store.state {
+                case .notDownloaded:
+                    SettingsPage.State(
+                        symbol: store.lastError == nil ? nil : ("exclamationmark.triangle.fill", .systemOrange), value: download,
+                        actions: [SettingsPage.Action(title: ModelStatusView.downloadTitle) { _ in store.download() }]
+                    )
+                case .downloading(let fraction):
+                    SettingsPage.State(progress: .circle(fraction), actions: [cancel])
+                case .waiting(let fraction, let wait):
+                    SettingsPage.State(
+                        progress: .circle(fraction),
+                        actions: (wait == .constrainedNetwork || wait == .expensiveNetwork ? [SettingsPage.Action(title: ModelStatusView.resumeTitle) { _ in store.resume() }] : []) + [cancel]
+                    )
+                case .installing:
+                    SettingsPage.State(progress: .spinning)
+                case .installed:
+                    SettingsPage.State(value: installed, actions: [SettingsPage.Action(title: s(deleteTitle), isDestructive: true) { view in
+                        delete(store, wording: wording, strings: s, from: view)
+                    }])
+                }
+            }
+        )
+        row.noteVaries = true
+        return row
+    }
+
+    private static func delete(_ store: ModelStore, wording: ModelStatusView.Wording, strings s: SettingsStrings, from view: NSView) {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = wording.deleteQuestion
+        alert.informativeText = s(.init("You can download it again later.", comment: "In Settings, Search: the text of the alert shown before a downloaded model is deleted."))
+        alert.addButton(withTitle: wording.deleteTitle)
+        alert.addButton(withTitle: s(.cancel))
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { store.delete() }
+        }
     }
 
     // MARK: - Devices
@@ -450,7 +592,7 @@ final class SettingsCatalog {
                     content: .loaded({
                         let reported = (try? await library.reportedDevices()) ?? []
                         // This Mac is the one with a hardware identifier; it is named by the system.
-                        return reported.filter { $0.device.identifier == nil }.sorted { $0.interval.end > $1.interval.end }.map { Self.row(for: $0, library: library, strings: s, apps: apps) }
+                        return Self.ordered(reported.filter { $0.device.identifier == nil }).map { Self.row(for: $0, library: library, strings: s, apps: apps) }
                     }, empty: s(.init(
                         "No other device’s activity has been reported. It is read with \(Permission.fullDiskAccess.settingsPlace) once you allow it.",
                         comment: "In Settings, Devices: what the list of devices shows when it is empty. The placeholder is the name of the Full Disk Access permission in System Settings."
@@ -462,8 +604,23 @@ final class SettingsCatalog {
         )
     }
 
-    /// A device's row: what macOS says it is, its system's build, the days and number of
-    /// records reported and the apps most used on it, with a field for the name the user gives it.
+    /// The devices in the order of the pane: the one used most recently first, by the day
+    /// of its latest record and no closer; among those of one day, the one with the most
+    /// records first. The device's number in the library settles the rest, so that no two
+    /// rows change places between two readings.
+    static func ordered(_ devices: [ReportedDevice], calendar: Calendar = .current) -> [ReportedDevice] {
+        devices.sorted { first, second in
+            let days = (calendar.startOfDay(for: first.interval.end), calendar.startOfDay(for: second.interval.end))
+            if days.0 != days.1 { return days.0 > days.1 }
+            if first.recordCount != second.recordCount { return first.recordCount > second.recordCount }
+            return first.device.id < second.device.id
+        }
+    }
+
+    /// A device's row: what macOS says it is, and under it what tells it from another of
+    /// its kind (the start of the identifier the system's sync gives it, its system's build,
+    /// the days and number of records reported, the apps most used on it), with the name
+    /// the user gives it at the trailing edge.
     private static func row(for reported: ReportedDevice, library: Library, strings s: SettingsStrings, apps: AppCatalog) -> SettingsPage.Row {
         let device = reported.device
         let kind = MomentDescription.platformName(device.platform)
@@ -473,17 +630,16 @@ final class SettingsCatalog {
             : (interval.start..<interval.end).formatted(.interval.month(.abbreviated).day())
         let records = s(.init("\(reported.recordCount) records", comment: "In Settings, Devices: how many records of a device’s activity macOS reported."))
         let build = device.systemBuild.map { s(.init("Build \($0)", comment: "In Settings, Devices: the build of the system a device runs. The placeholder is the build’s identifier, such as 24C65.")) }
-        let facts = LocalizedText.facts([build, days, records].compactMap { $0 })
-        let applications = reported.applications.prefix(2).map(apps.name(for:))
-        let used = applications.isEmpty
-            ? s(.init("Most used: none reported", comment: "In Settings, Devices: under a device, when macOS reported no app used on it."))
-            : s(.init("Most used: \(applications.formatted(.list(type: .and, width: .narrow)))", comment: "In Settings, Devices: the apps used most on a device. The placeholder is a list of app names."))
+        let identifier = device.syncIdentifier.map { s(.init("ID \(String($0.prefix(8)))", comment: "In Settings, Devices: the first characters of the identifier macOS gives a device, which tells two devices of one kind apart. The placeholder is those characters, such as 2C554EC7.")) }
+        let facts = LocalizedText.facts([identifier, build, days, records].compactMap { $0 })
+        // The apps the app has a name for; an identifier alone says nothing to the user.
+        let applications = reported.applications.map { ($0, apps.name(for: $0)) }.filter { $0.0 != $0.1 }.prefix(2).map(\.1)
+        let used = applications.isEmpty ? nil : s(.init("Most used: \(applications.formatted(.list(type: .and, width: .narrow)))", comment: "In Settings, Devices: the apps used most on a device. The placeholder is a list of app names."))
         var row = SettingsPage.Row(
-            "devices.\(device.id)", kind, note: facts + "\n" + used, keywords: [device.label ?? ""] + applications,
-            control: .textField(value: device.label ?? "", placeholder: kind) { try? await library.setLabel($0, forDevice: device.id) }
+            "devices.\(device.id)", kind, note: [facts, used].compactMap { $0 }.joined(separator: "\n"), keywords: [device.label ?? ""] + applications,
+            control: .textField(value: device.label ?? "", placeholder: s(.init("Name", comment: "In Settings, Devices: what the field for the name the user gives a device shows while it has none."))) { try? await library.setLabel($0, forDevice: device.id) }
         )
-        // The identifier that the system's sync gives the device, for whoever needs to tell
-        // two devices of one kind apart by it.
+        // The whole identifier that the system's sync gives the device.
         row.toolTip = device.syncIdentifier
         return row
     }
@@ -509,6 +665,12 @@ final class SettingsCatalog {
             searchTitle: s(Self.nowPlaying), keywords: k(.init("music, media", comment: "Search words for the warning that Now Playing can’t be read in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
         )
         unreadable.symbol = ("exclamationmark.triangle.fill", nil)
+        // Where a permission that is given is taken away: one button for the pane.
+        var settings = SettingsPage.Row(
+            "permissions.settings", s(.init("Permissions are turned on and off in \(SystemSettingsNames.systemSettings).", comment: "In Settings, Permissions: a line beside the button that opens Privacy & Security in System Settings. The placeholder is the name of System Settings.")),
+            control: .button(title: Self.open(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings, strings: s), isDestructive: false) { _ in monitor.openPrivacySettings() }
+        )
+        settings.isSearchable = false
         return SettingsPage(
             id: .permissions, title: s(.init("Permissions", comment: "The name of the Permissions pane of Settings, in its sidebar and its window’s title.")), symbolName: "hand.raised",
             keywords: k(.init("privacy, security, access, allow", comment: "Search words for the Permissions pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
@@ -516,11 +678,12 @@ final class SettingsCatalog {
                 SettingsPage.Group(
                     id: "permissions.list",
                     description: s(.init(
-                        "\(LocalizedText.appName) keeps working without a permission and records what it can. Each permission is given in \(SystemSettingsNames.systemSettings).",
-                        comment: "In Settings, Permissions: the description over the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+                        "\(LocalizedText.appName) keeps working without a permission and records what it can.",
+                        comment: "In Settings, Permissions: the description over the list of permissions. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
                     )),
                     content: .rows(rows)
                 ),
+                SettingsPage.Group(id: "permissions.settings", content: .rows([settings])),
                 // What the app cannot read on this Mac, whatever is allowed.
                 SettingsPage.Group(id: "permissions.unreadable", content: .loaded({ activity.canReadNowPlaying ? [] : [unreadable] }, empty: nil)),
             ],

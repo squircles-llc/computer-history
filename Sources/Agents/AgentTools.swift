@@ -397,7 +397,9 @@ nonisolated struct AgentTools: Sendable {
         let excluded = exclusions.current
         var items: [(date: Date, item: JSONValue)] = []
         let devices = try await deviceRecords()
+        let hidden = try await excludedStretches(from: period.start, to: period.end, excluded)
         for span in try await library.spans(from: period.start, to: period.end) where !Self.names(excluded, span.identifier, span.value) {
+            guard !Self.isOfNoApp(span.identifier, span.value) || !hidden.contains(where: { $0.contains(span.startDate) }) else { continue }
             let isWindow = span.kind == SpanRecord.windowKind
             let window = isWindow ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             let wanted = switch span.kind {
@@ -411,6 +413,7 @@ nonisolated struct AgentTools: Sendable {
         }
         if include.contains("events") {
             for event in try await library.events(from: period.start, to: period.end) where !Self.names(excluded, event.identifier, event.value) {
+                guard !Self.isOfNoApp(event.identifier, event.value) || !hidden.contains(where: { $0.contains(event.date) }) else { continue }
                 items.append((event.date, Self.describe(event, devices: devices)))
             }
         }
@@ -493,16 +496,19 @@ nonisolated struct AgentTools: Sendable {
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
         }
+        // While an excluded app was on screen, what names no app (typed text, keys, what was
+        // selected or copied, what was said) may be of it, and is left out.
         let others = moment.spans.filter {
             $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
+                && !(showsExcluded && Self.isOfNoApp($0.identifier, $0.value))
         }
         answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
-        answer["speech"] = .array(try await moment.speech.asyncMap { speech in
+        answer["speech"] = .array(try await (showsExcluded ? [] : moment.speech).asyncMap { speech in
             var item = try await describe(speech.span, window: nil, devices: devices).object ?? [:]
             item["text"] = Self.text(of: speech.text)
             return .object(item)
         })
-        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map { Self.describe($0, devices: devices) })
+        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) && !(showsExcluded && Self.isOfNoApp($0.identifier, $0.value)) }.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
     }
@@ -699,16 +705,34 @@ nonisolated struct AgentTools: Sendable {
         }
     }
 
+    /// The stretches of a period in which a window of an excluded app was in front.
+    private func excludedStretches(from start: Date, to end: Date, _ excluded: Set<String>) async throws -> [DateInterval] {
+        guard !excluded.isEmpty else { return [] }
+        return try await library.spans(from: start, to: end, kinds: [SpanRecord.windowKind]).compactMap { span in
+            guard Self.names(excluded, span.identifier, span.value),
+                  (try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)))?.isFront == true else { return nil }
+            return DateInterval(start: span.startDate, end: max(span.startDate, span.endDate ?? end))
+        }
+    }
+
+    /// Whether a span or an event names no app at all, so that only its time tells whose it is.
+    static func isOfNoApp(_ identifier: String?, _ value: String) -> Bool {
+        identifier == nil && !value.contains("undleID")
+    }
+
     /// Whether a span's or an event's identifier or value names an excluded app: as its
-    /// `bundleID`, at any depth, or as its identifier.
+    /// `bundleID` or `parentBundleID` (the app a helper plays for), at any depth, or as its
+    /// identifier.
     static func names(_ excluded: Set<String>, _ identifier: String?, _ value: String) -> Bool {
         guard !excluded.isEmpty else { return false }
         if let identifier, excluded.contains(identifier) { return true }
-        guard value.contains("bundleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
+        guard value.contains("undleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
         func holds(_ value: JSONValue) -> Bool {
             switch value {
             case .object(let object):
-                if let bundleID = object["bundleID"]?.string, excluded.contains(bundleID) { return true }
+                for key in ["bundleID", "parentBundleID"] {
+                    if let bundleID = object[key]?.string, excluded.contains(bundleID) { return true }
+                }
                 return object.values.contains(where: holds)
             case .array(let array): return array.contains(where: holds)
             default: return false
