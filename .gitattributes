@@ -1,0 +1,2 @@
+# String catalogs are merged string by string (Scripts/merge-strings.py; see AGENTS.md).
+*.xcstrings merge=xcstrings
