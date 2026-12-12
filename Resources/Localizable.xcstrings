@@ -148439,6 +148439,12 @@
             "value" : "Mac"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mac"
+          }
+        },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -148701,6 +148707,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Mac, μόνο αυτή τη φορά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mac, This Time Only"
           }
         },
         "en-AU" : {
@@ -148967,6 +148979,12 @@
             "value" : "Μικρόφωνο"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Microphone"
+          }
+        },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -149229,6 +149247,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Μικρόφωνο, μόνο αυτή τη φορά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Microphone, This Time Only"
           }
         },
         "en-AU" : {
@@ -149495,6 +149519,12 @@
             "value" : "Δεν γίνεται εγγραφή"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not Recording"
+          }
+        },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -149757,6 +149787,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Ανενεργό"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
           }
         },
         "en-AU" : {

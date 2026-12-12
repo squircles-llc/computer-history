@@ -14,6 +14,8 @@ struct LocalizationTests {
         struct Entry: Decodable {
             let key: String
             let comment: String?
+            /// The English given in the source with `defaultValue:`, for a key that is not its English.
+            let value: String?
         }
 
         let tables: [String: [Entry]]
@@ -62,6 +64,7 @@ struct LocalizationTests {
         let table = try Self.catalog("Localizable")
         // One key is one meaning: a key used in two places has the same note in both.
         let comments = Dictionary(grouping: extracted, by: \.key).mapValues { Set($0.map { $0.comment ?? "" }) }
+        let sourceEnglish = Dictionary(extracted.compactMap { entry in entry.value.map { (entry.key, $0) } }, uniquingKeysWith: { first, _ in first })
         for (key, notes) in comments {
             #expect(notes.count == 1, "“\(key)” has \(notes.count) notes: give each meaning its own key")
             #expect(notes.allSatisfy { !$0.isEmpty }, "“\(key)” has no note for the translator")
@@ -74,8 +77,18 @@ struct LocalizationTests {
         for (key, entry) in table {
             #expect(entry["comment"] as? String == comments[key]?.first, "“\(key)”: the catalog's note is not the source's")
             #expect(entry["extractionState"] as? String != "stale", "“\(key)” is stale")
-            // A count has its plural forms, in English as in every language.
             let english = (entry["localizations"] as? [String: Any])?["en"] as? [String: Any]
+            // A key with its English in the source has that English in the catalog, so that a
+            // translator, and the export, read the words the app shows.
+            if let value = sourceEnglish[key] {
+                #expect(english != nil, "“\(key)” has no English in the catalog: \(value)")
+                if let unit = english?["stringUnit"] as? [String: Any] {
+                    // The catalog numbers its placeholders (`%1$@`); the source need not.
+                    let catalogValue = (unit["value"] as? String)?.replacing(/%\d+\$/, with: "%")
+                    #expect(catalogValue == value, "“\(key)”: the catalog's English is not the source's, \(value)")
+                }
+            }
+            // A count has its plural forms, in English as in every language.
             if Self.specifiers(key).contains(where: { $0.hasSuffix("d") || $0.hasSuffix("u") }) || entry["extractionState"] as? String == "extracted_with_value"
                 && Self.specifiers((english?["stringUnit"] as? [String: Any])?["value"] as? String ?? "").contains(where: { $0.hasSuffix("d") }) {
                 #expect(english?["variations"] != nil || english?["substitutions"] != nil, "“\(key)” counts something and has no plural forms")
