@@ -2671,10 +2671,15 @@ actor Library {
             let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
             let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
+            let readingSources = try sources(ofReadings: readings.map(\.readingID))
+            let foundByWords = Set(byWords)
             let found = readings.compactMap { reading in
                 shownMoments[reading.readingID].map {
                     (
-                        moment: SearchMoment(frame: $0.frame, date: $0.date, entryID: reading.entryID, passageID: entryPassages[reading.entryID]),
+                        moment: SearchMoment(
+                            frame: $0.frame, date: $0.date, entryID: reading.entryID, passageID: entryPassages[reading.entryID],
+                            source: readingSources[reading.readingID], isFoundByMeaningAlone: !foundByWords.contains(reading.entryID)
+                        ),
                         votes: entryVotes[reading.entryID] ?? 0
                     )
                 }
@@ -2715,11 +2720,13 @@ actor Library {
         var seen = Set<Int64>()
         let result = { (moment: SearchMoment) -> SearchResult in
             let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
-            return SearchResult(
+            var result = SearchResult(
                 frame: moment.frame, date: moment.date,
                 matches: WordIndex.lines(holdingAnyOf: markedTerms[moment.frame.id] ?? terms, among: lines.map(\.text)).map { lines[$0].box },
                 picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
             )
+            result.reasons = Self.reasons(for: moment, marksLines: !result.matches.isEmpty)
+            return result
         }
         var candidates: [SearchResult] = []
         var candidateVotes: [Double] = []
@@ -2769,9 +2776,36 @@ actor Library {
         var results = terms.isEmpty || query.isLimitedToMarked ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
         // The pictures the model is less sure of come after everything else, beyond the limit.
         for moment in uncertain where seen.insert(moment.frame.id).inserted {
-            results.append(SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true))
+            var result = SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true)
+            result.reasons = [.picture]
+            results.append(result)
         }
         return results
+    }
+
+    /// Why a moment was found, where its frame does not mark the query's words: a picture,
+    /// text matched by meaning alone, what was said, or text the window held but did not
+    /// show. Text on screen whose lines are marked needs no reason, nor a window's title,
+    /// address or file, which the moment shows.
+    nonisolated static func reasons(for moment: SearchMoment, marksLines: Bool) -> [SearchResult.MatchReason] {
+        if moment.isFoundByPicture { return [.picture] }
+        guard let source = moment.source else { return [] }
+        var reasons: [SearchResult.MatchReason] = []
+        if moment.isFoundByMeaningAlone { reasons.append(.similarWording) }
+        switch source {
+        case .transcription: reasons.append(.speech)
+        case .accessibility where !marksLines: reasons.append(.hiddenWindowText)
+        case .accessibility, .recognition, .window, .nowPlaying: break
+        }
+        return reasons
+    }
+
+    /// Where each reading was read, by reading.
+    private func sources(ofReadings readingIDs: [Int64]) throws -> [Int64: TextReading.Source] {
+        guard !readingIDs.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: try database.query(
+            "SELECT reading.id, reading.source FROM json_each(?) AS asked JOIN reading ON reading.id = asked.value", [Self.jsonArray(readingIDs)]
+        ) { ($0.integer(0), TextReading.Source(rawValue: $0.text(1))) }.compactMap { id, source in source.map { (id, $0) } })
     }
 
     /// The moments whose text holds a name, best first, each with the name: the entries that

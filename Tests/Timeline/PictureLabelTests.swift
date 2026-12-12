@@ -4,7 +4,7 @@ import Testing
 
 /// The label on the picture in a stretch without recording too short to be a pause: where it
 /// shows, what it says, and that it is read as one text.
-@MainActor struct NotRecordedLabelTests {
+@MainActor struct PictureLabelTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private func date(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
 
@@ -92,15 +92,15 @@ import Testing
         let picture = try #require(ISO8601DateFormatter().date(from: "2026-12-11T08:18:03Z"))
         let note = MomentDescription.pictureNote(picture, beside: picture.addingTimeInterval(2), formatter: formatter)
         #expect(note == "Picture from 8:18:03\u{202F}AM")
-        let label = NotRecordedLabel()
+        let label = PictureLabel()
         #expect(label.isHidden)
         let line = MomentDescription.NotRecordedLine(symbolName: "pause.circle", text: "Recording paused")
-        label.show(line, note: note)
+        label.show(PictureLabel.Content(symbolName: line.symbolName, text: line.text, note: note))
         #expect(!label.isHidden)
         #expect(label.isAccessibilityElement())
         #expect(label.accessibilityRole() == .staticText)
         #expect(label.accessibilityLabel() == "Recording paused, \(note)")
-        label.show(nil, note: nil)
+        label.show(nil)
         #expect(label.isHidden)
     }
 }

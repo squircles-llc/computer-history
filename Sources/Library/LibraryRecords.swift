@@ -358,6 +358,21 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// The name that led a search about a person to the result, when no interaction and no
     /// stretch about one did.
     var nameMatch: NameMatch?
+    /// Why the result was found, where the picture shown does not show it: in their order,
+    /// what was found and where.
+    var reasons: [MatchReason] = []
+
+    /// Why a result was found, where the frame shown does not mark the words of the query.
+    enum MatchReason: Sendable, Equatable {
+        /// What a picture shows matched the query.
+        case picture
+        /// Text matched by its meaning, without the query's words.
+        case similarWording
+        /// What was said matched.
+        case speech
+        /// Text that the window held but did not show matched.
+        case hiddenWindowText
+    }
 
     init(
         frame: FrameReference, date: Date, matches: [CGRect], picture: FoundPicture? = nil, isFoundByPicture: Bool = false,
@@ -430,6 +445,10 @@ nonisolated struct SearchMoment: Sendable {
     var entryID: Int64?
     /// The passage of the entry that led here, when text did and the entry has one.
     var passageID: Int64?
+    /// Where the text that led here was read, when text did.
+    var source: TextReading.Source?
+    /// Whether the text led here by its meaning alone, none of the query's words.
+    var isFoundByMeaningAlone = false
 }
 
 nonisolated struct LibraryStatistics: Sendable {

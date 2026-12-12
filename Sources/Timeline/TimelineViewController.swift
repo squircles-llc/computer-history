@@ -58,10 +58,18 @@ final class TimelineViewController: NSViewController {
     /// The glass controls in the row above the timeline.
     private var glassControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
     /// Everything that floats over the picture and takes its own light or dark side from it.
-    private var adaptiveControls: [NSView] { glassControls + [notRecordedLabel, recordingNotice] }
+    private var adaptiveControls: [NSView] { glassControls + [pictureLabel, recordingNotice] }
     /// Says, over the picture, why it is older than the moment shown, in a stretch without
-    /// recording too short to be a pause.
-    private let notRecordedLabel = NotRecordedLabel()
+    /// recording too short to be a pause, or why the search result opened was found.
+    private let pictureLabel = PictureLabel()
+    /// The search result opened, while the frame shown is still its frame: its lines are
+    /// marked on the picture, and the label says why it was found where they cannot.
+    private var openedResult: SearchResult? {
+        didSet {
+            frameView.highlights = openedResult?.matches ?? []
+            updatePictureLabel()
+        }
+    }
     /// Says at "Now" why the screen is not being recorded, with the action that changes it.
     private let recordingNotice = RecordingNotice()
     /// Observers of what decides whether the screen is being recorded.
@@ -135,8 +143,9 @@ final class TimelineViewController: NSViewController {
         var pictureDate: Date
         /// The frame to show, when it is known, as a search result's.
         var frame: FrameReference?
-        /// The outlines to draw on that frame; `nil` keeps those of a frame that stays.
-        var highlights: [CGRect]?
+        /// The search result whose frame it is: its outlines are drawn on that frame and its
+        /// reason said. `nil` keeps those of a frame that stays.
+        var result: SearchResult?
         /// Whether the timeline came there by itself, following the recording as it plays.
         var isStepOfPlayback = false
     }
@@ -228,7 +237,7 @@ final class TimelineViewController: NSViewController {
         stripView.pointsPerSecond = pointsPerSecond
         stripView.onScroll = { [weak self] offset, movement in
             guard let self else { return }
-            frameView.highlights = []
+            openedResult = nil
             collapseSearchIfIdle()
             playheadDidMove(to: offset)
             switch movement {
@@ -302,8 +311,8 @@ final class TimelineViewController: NSViewController {
         }
         // Over the time it qualifies, where the picture is least likely to hold what is looked
         // for: above the row of controls, under the search panel.
-        notRecordedLabel.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(notRecordedLabel)
+        pictureLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(pictureLabel)
         recordingNotice.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(recordingNotice)
         // Play, the time and the way back to the present, which stand together in the middle.
@@ -354,8 +363,8 @@ final class TimelineViewController: NSViewController {
             transport.rightAnchor.constraint(equalTo: nowButton.rightAnchor),
             searchPill.trailingAnchor.constraint(lessThanOrEqualTo: transport.leadingAnchor, constant: -Self.controlSpacing),
             zoomControl.leadingAnchor.constraint(greaterThanOrEqualTo: transport.trailingAnchor, constant: Self.controlSpacing),
-            notRecordedLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
-            notRecordedLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
+            pictureLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
+            pictureLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
             // In the label's place, which is empty at "Now".
             recordingNotice.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
             recordingNotice.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
@@ -423,7 +432,7 @@ final class TimelineViewController: NSViewController {
             // come back to.
             currentFrame = nil
             frameView.show(nil)
-            frameView.highlights = []
+            openedResult = nil
             searchPanel.clear()
             // Opened at a moment, the overlay shows that moment, not the search.
             if case .moment = opening { isSearchExpanded = false } else { isSearchExpanded = true }
@@ -594,10 +603,10 @@ final class TimelineViewController: NSViewController {
     /// Moves the timeline to an offset and shows what was recorded there.
     /// - Parameters:
     ///   - exactFrame: The frame to show there, when it is known.
-    ///   - highlights: The outlines to draw on that frame.
-    private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil, highlights: [CGRect]? = nil) {
+    ///   - result: The search result whose frame it is, outlined and explained on it.
+    private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil, result: SearchResult? = nil) {
         stripView.playheadOffset = min(max(offset, 0), layout.duration)
-        playheadDidMove(to: offset, showing: exactFrame, highlights: highlights)
+        playheadDidMove(to: offset, showing: exactFrame, result: result)
         playheadDidJumpWhilePlaying()
     }
 
@@ -606,7 +615,7 @@ final class TimelineViewController: NSViewController {
     /// - Parameter isStepOfPlayback: Whether the timeline came there by itself, following
     ///   the sound.
     private func playheadDidMove(
-        to offset: TimeInterval, showing exactFrame: FrameReference? = nil, highlights: [CGRect]? = nil, isStepOfPlayback: Bool = false
+        to offset: TimeInterval, showing exactFrame: FrameReference? = nil, result: SearchResult? = nil, isStepOfPlayback: Bool = false
     ) {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
@@ -624,10 +633,10 @@ final class TimelineViewController: NSViewController {
             currentFrame = nil
             unreadableFrame = nil
             updateNotice()
-            frameView.highlights = []
+            openedResult = nil
             setFrameVisible(false)
             pauseView.alphaValue = 0
-            notRecordedLabel.show(nil, note: nil)
+            pictureLabel.show(nil)
             updateRecordingNotice()
             setTimeTitle(Self.nowTitle)
             updateStripAccessibility()
@@ -648,7 +657,7 @@ final class TimelineViewController: NSViewController {
             Task { await loadEarlier() }
         }
         momentRequests.request(MomentRequest(
-            date: date, pictureDate: pictureDate, frame: exactFrame, highlights: highlights, isStepOfPlayback: isStepOfPlayback
+            date: date, pictureDate: pictureDate, frame: exactFrame, result: result, isStepOfPlayback: isStepOfPlayback
         ))
     }
 
@@ -676,14 +685,16 @@ final class TimelineViewController: NSViewController {
         } else if let frame, isAnotherFrame, frame.id != unreadableFrame?.id {
             showUnreadable(frame)
         }
-        if let highlights = request.highlights {
-            frameView.highlights = highlights
+        // The opened result's marks and reason belong to its own frame only, however the
+        // playhead left it: a scroll, playback or a zoom.
+        if let result = request.result {
+            openedResult = result
         } else if isAnotherFrame {
-            frameView.highlights = []
+            openedResult = nil
         }
         momentDate = request.date
         updateTimeTitle()
-        updateNotRecordedLabel()
+        updatePictureLabel()
         followWithInfo(isStepOfPlayback: request.isStepOfPlayback)
         updateStripAccessibility()
     }
@@ -738,7 +749,7 @@ final class TimelineViewController: NSViewController {
         unreadableFrame = frame
         currentFrame = nil
         frameView.show(nil)
-        frameView.highlights = []
+        openedResult = nil
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
         noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
         updateNotice()
@@ -767,18 +778,20 @@ final class TimelineViewController: NSViewController {
 
     /// Shows the label on the picture while the moment shown lies in a stretch without
     /// recording that the timeline joins to the frames around it, with when the picture shown
-    /// was taken; hides it elsewhere, and while a notice stands in for the picture. It changes
-    /// only when what it says changes.
+    /// was taken; otherwise, while an opened search result's frame is shown, why it was found;
+    /// hides it elsewhere, and while a notice stands in for the picture. It changes only when
+    /// what it says changes.
     /// - Parameter date: The moment shown, `momentDate` unless the recording as it plays has
     ///   moved the timeline on since.
-    private func updateNotRecordedLabel(at date: Date? = nil) {
+    private func updatePictureLabel(at date: Date? = nil) {
         guard let date = date ?? momentDate, !hasLoadFailed, unreadableFrame == nil else {
-            return notRecordedLabel.show(nil, note: nil)
+            return pictureLabel.show(nil)
         }
-        notRecordedLabel.show(
-            MomentDescription.notRecordedLine(for: layout.unrecorded(at: date)),
-            note: currentFrame.map { MomentDescription.pictureNote($0.date, beside: date, formatter: MomentFormatter(now: now)) }
-        )
+        if let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date)) {
+            let note = currentFrame.map { MomentDescription.pictureNote($0.date, beside: date, formatter: MomentFormatter(now: now)) }
+            return pictureLabel.show(PictureLabel.Content(symbolName: line.symbolName, text: line.text, note: note))
+        }
+        pictureLabel.show(openedResult.flatMap { SearchResultReason.content(of: $0.reasons) })
     }
 
     /// How far into a pause, in points on the timeline, its picture has fully replaced
@@ -824,7 +837,7 @@ final class TimelineViewController: NSViewController {
         pauseView.alphaValue = presence
         // There is no text to select in a pause.
         textButton.isEnabled = false
-        frameView.highlights = []
+        openedResult = nil
         let isDark = presence > 0.5
         if isDark != isAdaptedToPause {
             isAdaptedToPause = isDark
@@ -948,8 +961,8 @@ final class TimelineViewController: NSViewController {
 
     /// A place the overlay is sent to (`destinations`).
     private enum Destination {
-        /// A moment, with the frame and the outlines of a search result.
-        case moment(Date, frame: FrameReference? = nil, highlights: [CGRect]? = nil)
+        /// A moment, with the frame of a search result and the result.
+        case moment(Date, frame: FrameReference? = nil, result: SearchResult? = nil)
         /// The first moment recorded from a time on, as the date chooser names it.
         case firstRecording(from: Date)
         /// The present.
@@ -968,24 +981,24 @@ final class TimelineViewController: NSViewController {
             // A chosen time may fall in a pause; show the first thing recorded from then on.
             let target = (try? await services.library.firstFrameDate(onOrAfter: date)) ?? date
             await go(to: .moment(target))
-        case .moment(let date, let frame, let highlights):
+        case .moment(let date, let frame, let result):
             // The timeline reaches the moment: back to it, or on to the present.
             if date > now { await extendToPresent() }
             if date < loadedStart { await loadEarlier(until: date) }
             guard !destinations.hasWaiting else { return }
-            setPlayheadOffset(layout.offset(for: min(date, now)), showing: frame, highlights: highlights)
+            setPlayheadOffset(layout.offset(for: min(date, now)), showing: frame, result: result)
         }
     }
 
     /// Shows a moment a link named, while the overlay is open.
     func show(_ date: Date) {
         collapseSearch()
-        frameView.highlights = []
+        openedResult = nil
         destinations.request(.moment(date))
     }
 
     private func jump(to date: Date) {
-        frameView.highlights = []
+        openedResult = nil
         destinations.request(.firstRecording(from: date))
     }
 
@@ -1200,7 +1213,7 @@ final class TimelineViewController: NSViewController {
         stripView.follow(offset)
         playheadOffset = offset
         // The label follows the moment as the timeline does, not only by the second.
-        updateNotRecordedLabel(at: date)
+        updatePictureLabel(at: date)
         if playbackMoments.isDue(at: date) { playheadDidMove(to: offset, isStepOfPlayback: true) }
         // At the end of what can be heard, Play turns off.
         if playing.hasEnded { setPlaying(false) }
@@ -1265,8 +1278,8 @@ final class TimelineViewController: NSViewController {
     /// Goes to a result's moment, and shows its frame with what matched outlined.
     func show(_ result: SearchResult) {
         collapseSearch()
-        frameView.highlights = []
-        destinations.request(.moment(result.date, frame: result.frame, highlights: result.matches))
+        openedResult = nil
+        destinations.request(.moment(result.date, frame: result.frame, result: result))
     }
 
     // MARK: Keyboard

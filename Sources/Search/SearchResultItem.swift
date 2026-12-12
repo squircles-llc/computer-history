@@ -89,7 +89,8 @@ final class SearchResultItem: NSCollectionViewItem {
         }
         nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
-        dateLabel.stringValue = MomentFormatter().string(for: result.date)
+        // When, and why it was found where the picture does not mark the words.
+        dateLabel.stringValue = LocalizedText.facts([MomentFormatter().string(for: result.date)] + result.reasons.map(SearchResultReason.text(of:)))
         thumbnailTask?.cancel()
         guard let frame = result.frame else {
             // An interaction that this Mac did not record has no picture: what it is stands in for one.

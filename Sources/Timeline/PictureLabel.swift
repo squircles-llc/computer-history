@@ -1,18 +1,28 @@
 import AppKit
 
-/// The label on the picture while the timeline shows a stretch in which the screen was not
-/// recorded, too short to be a pause: the picture there is the last one taken before it, and
-/// the label says why nothing newer was taken and when the picture was ("Recording paused",
-/// then "Picture from 8:18:03 AM" in the secondary colour), in the words and the form of the first line of the moment's
-/// info. It stands on regular glass, as the controls do, and takes the light or dark side of
-/// the picture behind it from its owner.
-final class NotRecordedLabel: NSView {
+/// The label on the picture: a symbol, a line and a note in the secondary colour. While the
+/// timeline shows a stretch in which the screen was not recorded, too short to be a pause, the
+/// picture there is the last one taken before it, and the label says why nothing newer was
+/// taken and when the picture was ("Recording paused", then "Picture from 8:18:03 AM"), in the
+/// words and the form of the first line of the moment's info. At the moment of a search result
+/// that was opened, it says why the result was found where the picture does not show it
+/// ("Speech"). It stands on regular glass, as the controls do, and takes the light or dark side
+/// of the picture behind it from its owner.
+final class PictureLabel: NSView {
+    /// What the label says.
+    struct Content: Equatable {
+        let symbolName: String
+        let text: String
+        /// Said after the text in the secondary colour.
+        var note: String?
+    }
+
     private let glass = NSGlassEffectView()
     private let symbolView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let noteLabel = NSTextField(labelWithString: "")
     /// What the label says, `nil` while it is hidden.
-    private(set) var shown: (line: MomentDescription.NotRecordedLine, note: String?)?
+    private(set) var shown: Content?
 
     private enum Metrics {
         static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -71,26 +81,21 @@ final class NotRecordedLabel: NSView {
         glass.cornerRadius = bounds.height / 2
     }
 
-    /// Shows why the screen was not recorded and when the picture shown was taken, or hides
-    /// the label. It is changed only when what it says changes, so that it can follow the
-    /// timeline at every refresh of the display.
-    /// - Parameters:
-    ///   - line: Why the screen was not recorded; `nil` hides the label.
-    ///   - note: When the picture shown was taken, as `MomentDescription.pictureNote` writes
-    ///     it; `nil` while no picture is shown.
-    func show(_ line: MomentDescription.NotRecordedLine?, note: String?) {
-        guard let line else {
+    /// Shows what the label says, or hides it when `nil`. It is changed only when what it says
+    /// changes, so that it can follow the timeline at every refresh of the display.
+    func show(_ content: Content?) {
+        guard let content else {
             shown = nil
             isHidden = true
             return
         }
-        if shown?.line != line || shown?.note != note {
-            shown = (line, note)
-            symbolView.image = NSImage(systemSymbolName: line.symbolName, accessibilityDescription: nil)
-            titleLabel.stringValue = line.text
-            noteLabel.stringValue = note ?? ""
-            noteLabel.isHidden = note == nil
-            setAccessibilityLabel([line.text, note].compactMap { $0 }.joined(separator: ", "))
+        if shown != content {
+            shown = content
+            symbolView.image = NSImage(systemSymbolName: content.symbolName, accessibilityDescription: nil)
+            titleLabel.stringValue = content.text
+            noteLabel.stringValue = content.note ?? ""
+            noteLabel.isHidden = content.note == nil
+            setAccessibilityLabel([content.text, content.note].compactMap { $0 }.joined(separator: ", "))
         }
         isHidden = false
     }

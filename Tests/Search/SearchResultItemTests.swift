@@ -51,4 +51,41 @@ import Testing
         #expect(item.thumbnailState == .missing)
         #expect(item.view.descendants(ofType: NSImageView.self).contains { $0.image?.accessibilityDescription == "Picture Not Available" })
     }
+
+    /// Why a moment was found is said where its picture does not mark the words: a picture,
+    /// wording found by meaning alone, speech, and window text that the screen did not show;
+    /// text on screen whose lines are marked needs no reason.
+    @Test func eachReasonIsSaidOnlyWhereThePictureDoesNotShowIt() {
+        let frame = result(bundleID: "com.example", appName: "Example").frame!
+        func moment(_ source: TextReading.Source?, byMeaning: Bool = false, byPicture: Bool = false) -> SearchMoment {
+            var moment = SearchMoment(frame: frame, date: frame.date)
+            moment.source = source
+            moment.isFoundByMeaningAlone = byMeaning
+            moment.isFoundByPicture = byPicture
+            return moment
+        }
+        #expect(Library.reasons(for: moment(.recognition), marksLines: true) == [])
+        #expect(Library.reasons(for: moment(.accessibility), marksLines: true) == [])
+        #expect(Library.reasons(for: moment(.accessibility), marksLines: false) == [.hiddenWindowText])
+        #expect(Library.reasons(for: moment(.transcription), marksLines: false) == [.speech])
+        #expect(Library.reasons(for: moment(.transcription, byMeaning: true), marksLines: false) == [.similarWording, .speech])
+        #expect(Library.reasons(for: moment(.recognition, byMeaning: true), marksLines: true) == [.similarWording])
+        #expect(Library.reasons(for: moment(nil, byPicture: true), marksLines: false) == [.picture])
+        #expect(Library.reasons(for: moment(.window), marksLines: false) == [])
+    }
+
+    /// The result says why it was found after its time, and the label on the picture of the
+    /// moment opened says it with the first reason's symbol.
+    @Test func aResultSaysWhyItWasFound() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        var found = result(bundleID: "com.example", appName: "Example")
+        found.reasons = [.similarWording, .speech]
+        item.configure(with: found, person: nil, imageProvider: services.imageProvider)
+        let date = try #require(item.view.descendants(ofType: NSTextField.self).first { $0.font?.pointSize == 9 }).stringValue
+        #expect(date.hasSuffix(" · Similar Wording · Speech"))
+        #expect(SearchResultReason.content(of: found.reasons) == PictureLabel.Content(symbolName: "text.magnifyingglass", text: "Similar Wording · Speech"))
+        #expect(SearchResultReason.content(of: []) == nil)
+        await item.thumbnailSettled()
+    }
 }
