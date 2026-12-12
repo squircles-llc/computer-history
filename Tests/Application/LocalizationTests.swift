@@ -142,26 +142,65 @@ struct LocalizationTests {
         #expect(found.isEmpty, "Literals shown in the interface:\n\(found.joined(separator: "\n"))")
     }
 
-    /// The Info.plist's words for the system (why a permission is asked for) are in their
-    /// catalog, with the same English.
+    /// The Info.plist's words for the system (why a permission is asked for, the copyright
+    /// line) are in their catalog, with the same English.
     @Test func theInfoPlistsWordsAreInTheirCatalog() throws {
         let table = try Self.catalog("InfoPlist")
         let keys = Bundle.main.infoDictionary!.keys.filter { $0.hasSuffix("UsageDescription") }
-        // The app's name takes its English from the Info.plist, which a Debug build changes,
-        // and is translated. The copyright line is empty: in the catalog, so that Xcode's
-        // export does not add it again, and marked not to be translated.
+        // The app's name takes its English from the Info.plist, which a Debug build changes:
+        // its extraction state keeps the catalog's English (the export's copy) out of the build.
         let names = ["CFBundleDisplayName", "CFBundleName"]
-        let copyright = "NSHumanReadableCopyright"
-        #expect(Set(table.keys) == Set(keys + names + [copyright]))
-        #expect(table[copyright]?["shouldTranslate"] as? Bool == false)
+        #expect(Set(table.keys) == Set(keys + names + ["NSHumanReadableCopyright"]))
         for name in names {
             #expect(table[name]?["shouldTranslate"] == nil, "\(name)")
+            #expect(table[name]?["extractionState"] as? String == "extracted_with_value", "\(name)")
             #expect((table[name]?["comment"] as? String)?.contains("Translate it") == true, "\(name)")
         }
-        for (key, entry) in table where !names.contains(key) && key != copyright {
+        for (key, entry) in table where !names.contains(key) {
             let english = (((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
             #expect(english == Bundle.main.object(forInfoDictionaryKey: key) as? String, "\(key)")
             #expect((entry["comment"] as? String)?.isEmpty == false, "\(key)")
+        }
+    }
+
+    /// The Info.plist's catalog compiles, in every language, to words and never to a key, and
+    /// in English leaves the app's name to the Info.plist, which differs by configuration.
+    @Test func theInfoPlistsCatalogCompilesToWords() throws {
+        let output = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let compiler = Process()
+        compiler.executableURL = URL(filePath: "/usr/bin/xcrun")
+        compiler.arguments = ["xcstringstool", "compile", Self.repository.appending(path: "Resources/InfoPlist.xcstrings").path, "--output-directory", output.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        #expect(compiler.terminationStatus == 0)
+        let folders = try FileManager.default.contentsOfDirectory(at: output, includingPropertiesForKeys: nil)
+        #expect(folders.contains { $0.lastPathComponent == "en.lproj" })
+        for folder in folders {
+            let file = folder.appending(path: "InfoPlist.strings")
+            let words = try #require(NSDictionary(contentsOf: file) as? [String: String], "\(file.path)")
+            for (key, value) in words {
+                #expect(value != key && !value.isEmpty, "\(folder.lastPathComponent): \(key)")
+            }
+            if folder.lastPathComponent == "en.lproj" {
+                #expect(words["CFBundleDisplayName"] == nil && words["CFBundleName"] == nil)
+            }
+        }
+    }
+
+    /// The built app names itself by the Info.plist's name. A Debug build, which runs the
+    /// tests, carries no translation of the Info.plist's words, so that it has its own name in
+    /// every language.
+    @Test func theBuiltAppHasItsOwnName() throws {
+        let localized = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+        #expect((localized ?? Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String) == Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String)
+        #expect(LocalizedText.appName == Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String)
+        let resources = try #require(Bundle.main.resourceURL)
+        let folders = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil).filter { $0.pathExtension == "lproj" }
+        #expect(!folders.isEmpty)
+        for folder in folders {
+            let file = folder.appending(path: "InfoPlist.strings")
+            #expect(!FileManager.default.fileExists(atPath: file.path), "\(folder.lastPathComponent) translates the Info.plist in a Debug build")
         }
     }
 

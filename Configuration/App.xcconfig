@@ -6,6 +6,10 @@ APP_BUNDLE_IDENTIFIER = llc.squircles.computer-history
 // app, and launching it (as the UI tests do) never ends the installed app.
 APP_DISPLAY_NAME[config=Debug] = Computer History Debug
 APP_BUNDLE_IDENTIFIER[config=Debug] = llc.squircles.computer-history.debug
+// The translations of the Info.plist's words name the app by its released name, so a Debug
+// build leaves them out: it has its own name in every language, and its permission requests
+// are in English.
+EXCLUDED_SOURCE_FILE_NAMES[config=Debug] = InfoPlist.xcstrings
 // The scheme of the links to moments, spans, passages and things that the app opens
 // (`LibraryLink`). A Debug build's links open the Debug build.
 APP_LINK_SCHEME = computer-history
@@ -40,7 +44,8 @@ INFOPLIST_KEY_NSMicrophoneUsageDescription = While Audio is on, Computer History
 INFOPLIST_KEY_NSContactsUsageDescription = Computer History uses Contacts to show the names and pictures of the people you messaged or called.
 // Keys that Xcode does not generate, merged into the generated Info.plist.
 INFOPLIST_FILE = Configuration/Info.plist
-INFOPLIST_KEY_NSHumanReadableCopyright =
+// The form of Apple’s apps; the year is the first of publication, a range once a later year is published.
+INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Squircles LLC. All rights reserved.
 
 // The word index (Packages/WordIndex/) is a Rust library that a script phase builds with Cargo.
 // Cargo reads its toolchain and its packages outside the project folder, which a
