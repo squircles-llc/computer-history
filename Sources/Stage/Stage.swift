@@ -165,9 +165,11 @@ final class Stage {
     private static let keyAppearanceQuestions = ["hasKeyAppearance", "_hasKeyAppearance", "_hasActiveAppearance", "_hasActiveAppearanceIgnoringKeyFocus"]
     /// The windows that have the key look for as long as they live.
     private nonisolated(unsafe) static let keyLookWindows = NSHashTable<NSWindow>.weakObjects()
+    /// The windows that have the look of an inactive window for as long as they live.
+    private nonisolated(unsafe) static let inactiveWindows = NSHashTable<NSWindow>.weakObjects()
 
     /// Makes `NSWindow` answer yes to each question about the key look for the windows in
-    /// `keyLookWindows`, and as before for every other window.
+    /// `keyLookWindows`, no for those in `inactiveWindows`, and as before for every other window.
     private func installKeyAppearanceAnswers() {
         for question in Self.keyAppearanceQuestions {
             let selector = NSSelectorFromString(question)
@@ -178,7 +180,7 @@ final class Stage {
             typealias Answer = @convention(c) (NSWindow, Selector) -> Bool
             let original = unsafeBitCast(method_getImplementation(method), to: Answer.self)
             let answer: @convention(block) (NSWindow) -> Bool = { window in
-                Self.keyLookWindows.contains(window) || original(window, selector)
+                Self.keyLookWindows.contains(window) || !Self.inactiveWindows.contains(window) && original(window, selector)
             }
             method_setImplementation(method, imp_implementationWithBlock(answer))
         }
@@ -196,6 +198,23 @@ final class Stage {
         }
         window.perform(acquire)
         Self.keyLookWindows.add(window)
+    }
+
+    /// Takes the look of the key window from every window on the stage, as when another app
+    /// is in front: the window's answers about the key look turn to no, and AppKit's
+    /// `_sendForcedWindowChangedKeyState` tells its views, such as a list's selection, which
+    /// follow it.
+    private func takeKeyAppearance() -> String {
+        let tell = NSSelectorFromString("_sendForcedWindowChangedKeyState")
+        let chosen = windows.filter { Self.keyLookWindows.contains($0) }
+        guard !chosen.isEmpty else { return "no window has the key look" }
+        for window in chosen {
+            Self.keyLookWindows.remove(window)
+            Self.inactiveWindows.add(window)
+            guard window.responds(to: tell) else { return "-[NSWindow _sendForcedWindowChangedKeyState] is missing" }
+            window.perform(tell)
+        }
+        return "ok"
     }
 
     /// The app's windows on the stage, the front one first.
@@ -264,6 +283,7 @@ final class Stage {
     model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
     windows               the app's windows on the stage
+    inactive              take the key window's look from the app's windows, as when another app is in front
     tree                  the accessibility elements of those windows
     press <name>          press the element with this label, title or identifier
     click <x> <y>         press and release the mouse button at a point
@@ -302,6 +322,8 @@ final class Stage {
             guard let menu = actions?.statusMenu(), let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
             // The menu's loop runs until the menu closes; the answer does not wait for it.
             later { menu.popUp(positioning: nil, at: point, in: nil) }
+        case "inactive":
+            return takeKeyAppearance()
         case "windows":
             return windows.map { window in
                 let responder = window.firstResponder.map { " first responder \(type(of: $0))" } ?? ""

@@ -13,6 +13,8 @@ final class SettingsSidebarCellView: NSTableCellView {
     private static let edge: CGFloat = 6
     private let place = NSTextField(labelWithString: "")
     private var parts: [String] = []
+    private var title = NSAttributedString()
+    private var symbol: NSImage?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -54,13 +56,13 @@ final class SettingsSidebarCellView: NSTableCellView {
 
     /// `place` is where a result is, the outermost part first; empty for a pane.
     func show(title: NSAttributedString, place parts: [String], locale: Locale, symbolName: String) {
-        textField?.attributedStringValue = title
+        self.title = title
         self.parts = parts
         place.isHidden = parts.isEmpty
-        showPlace()
+        symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        showColors()
         // The place is read as its parts, not as the symbol between them.
         place.setAccessibilityLabel(parts.formatted(.list(type: .and, width: .narrow).locale(locale)))
-        imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
         // A title that is cut is read whole in its help tag.
         textField?.allowsExpansionToolTips = true
         place.allowsExpansionToolTips = true
@@ -68,20 +70,30 @@ final class SettingsSidebarCellView: NSTableCellView {
 
     // The list tells a row's cell when the row is drawn on the selection's colour.
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { if backgroundStyle != oldValue { showPlace() } }
+        didSet { if backgroundStyle != oldValue { showColors() } }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        showPlace()
+        showColors()
     }
 
-    private func showPlace() {
-        let isEmphasized = backgroundStyle == .emphasized
+    /// On the emphasized selection, which a source list fills with the accent colour, AppKit
+    /// draws a row's text and symbol white whatever the accent, while its controls on the
+    /// accent (a checkbox's mark, a selected segment, a highlighted menu item) turn black on
+    /// a light one. The row takes the colour those controls take (`AccentContent`). The text
+    /// takes it as the field's colour, which the selection keeps; the symbol in its own
+    /// colour, as the selection draws a template symbol white whatever its tint. Elsewhere
+    /// the list's own colours hold: the label colour, and the template symbol the list tints.
+    private func showColors() {
+        let content: NSColor? = backgroundStyle == .emphasized ? AccentContent.color(in: effectiveAppearance) : nil
+        textField?.attributedStringValue = title
+        textField?.textColor = content ?? .labelColor
+        imageView?.image = content.flatMap { symbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [$0])) } ?? symbol
         place.attributedStringValue = Self.placeLine(
             parts, font: place.font ?? .preferredFont(forTextStyle: .subheadline), layoutDirection: userInterfaceLayoutDirection,
-            textColor: isEmphasized ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor,
-            chevronColor: isEmphasized ? .alternateSelectedControlTextColor.withAlphaComponent(0.6) : .tertiaryLabelColor
+            textColor: content?.withAlphaComponent(0.8) ?? .secondaryLabelColor,
+            chevronColor: content?.withAlphaComponent(0.6) ?? .tertiaryLabelColor
         )
     }
 

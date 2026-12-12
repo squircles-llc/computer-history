@@ -296,6 +296,30 @@ import Testing
         #expect(cell.placeField.isHidden)
     }
 
+    /// AppKit draws a row's content white on the emphasized selection whatever the accent; the
+    /// sidebar's rows take the colour AppKit's controls take on it instead.
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func aSelectedRowsContentTakesTheColourOfContentOnTheAccent(appearance name: NSAppearance.Name) throws {
+        let appearance = try #require(NSAppearance(named: name))
+        let cell = SettingsSidebarCellView(identifier: NSUserInterfaceItemIdentifier("result"))
+        cell.appearance = appearance
+        cell.show(title: NSAttributedString(string: "Notes"), place: ["Screen", "Exclude Apps"], locale: Locale(identifier: "en"), symbolName: "display")
+        #expect(cell.textField?.textColor == .labelColor)
+        #expect(cell.imageView?.image?.isTemplate == true)
+
+        cell.backgroundStyle = .emphasized
+        let content = AccentContent.color(in: appearance)
+        #expect(cell.textField?.textColor == content)
+        // A template symbol is drawn white on the selection whatever its tint; a symbol in its own colour is not.
+        #expect(cell.imageView?.image?.isTemplate == false)
+        let place = cell.placeField.attributedStringValue
+        #expect((place.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == content.withAlphaComponent(0.8))
+
+        cell.backgroundStyle = .normal
+        #expect(cell.textField?.textColor == .labelColor)
+        #expect(cell.imageView?.image?.isTemplate == true)
+    }
+
     @Test func aSwitchWritesItsPreferenceAndFollowsIt() async throws {
         let services = try await makeServices()
         let shortcuts = settingsPane(.shortcuts, services: services)
