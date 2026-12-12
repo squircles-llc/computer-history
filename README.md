@@ -1,6 +1,6 @@
 # Computer History
 
-A Mac app inspired by [the discontinued Rewind app](https://web.archive.org/web/20250409143016/https://www.rewind.ai/), referred to in this project as the original Rewind. It records the screen continuously, recognizes the text in every frame, and lets you scrub back through time or search for anything you have seen. Everything runs and stays on the Mac: no account, no subscription, no server. The one thing it fetches, and only when you ask for it, is the model that lets search find text by meaning.
+A Mac app inspired by [the discontinued Rewind app](https://web.archive.org/web/20250409143016/https://www.rewind.ai/), referred to in this project as the original Rewind. It records the screen continuously, recognizes the text in every frame, and lets you scrub back through time or search for anything you have seen. Everything runs and stays on the Mac: no account, no subscription, no server. What it fetches is the models it runs, from this repository's releases; the icons of the sites it shows, from those sites, and the names and icons of apps it cannot find on the Mac, from the App Store.
 
 ## Installing
 
@@ -31,7 +31,7 @@ open "build/Build/Products/Release/Computer History.app"
 
 A Debug build (Computer History Debug, bundle identifier `llc.squircles.computer-history.debug`, with its own library, settings and privacy permissions) is for development: it records nothing, whatever its switches say, and it runs only to host the unit tests, under a debugger (run the `App` scheme in Xcode), or for the process whose identifier it is given with `-launchOwner <pid>`, and quits when that process ends. Launched any other way, it quits at once.
 
-On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows. Turning on **Audio Recording** in the menu asks for the **Microphone** permission, and the first recording of the Mac's sound for **System Audio Recording** (in the same place as Screen Recording).
+The permissions the app asks for, and what each gives, are in `Documentation/Behavior.md`, "Permissions".
 
 ## Tests
 
@@ -64,5 +64,6 @@ To look things up in:
 
 | Document | Contents |
 | --- | --- |
+| [Documentation/Dependencies.md](Documentation/Dependencies.md) | What the app depends on that others make, and how a change upstream is noticed |
 | [Documentation/LiquidGlass.md](Documentation/LiquidGlass.md) | Apple's Liquid Glass guidance with sources; section 5 is how this app applies it |
 

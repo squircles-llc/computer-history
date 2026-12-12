@@ -196,11 +196,11 @@ Do not:
 
 ## 5. How this app applies it
 
-The state of the app on 2026-12-02. Where it departs from the guidance above, the departure is named.
+The app as it is built now. Where it departs from the guidance above, the departure is named.
 
 **Layers.** In the overlay the recorded frame (or the live desktop at "Now") is the content layer. Everything else floats above it: the buttons, the time, the zoom control, the search panel and the timeline.
 
-**Controls.** The floating controls are `NSButton` `.glass` bezels at the large control size, regular glass, in one `NSGlassEffectContainerView`. Sizes and symbol scales are the system's. Only "Return to Now" is tinted, as the one primary action. Symbol-only buttons carry accessibility labels.
+**Controls.** The floating controls are `NSButton` `.glass` bezels at the large control size, regular glass, in one `NSGlassEffectContainerView`. Sizes and symbol scales are the system's. Only "Return to Now" is tinted, as the one primary action; the Highlight Text toggle is filled with the accent only while it is on (`ProgressButton`; "A glass toggle that is on" in `Lessons.md`). Symbol-only buttons carry accessibility labels.
 
 **Light and dark.** Section 1 says small glass elements flip with the content beneath them. In this overlay, a borderless transparent panel, they did not, so the app measures what is drawn behind each control, the frame or the black around a frame smaller than the screen, and sets its appearance (`BackdropTone`). Each control flips by itself, as bar items do. This answers open question 6 below.
 
@@ -211,13 +211,15 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 
 **Search panel.** One untinted regular `NSGlassEffectView` with a 22-point radius; the field and filter buttons sit on it as ordinary controls, and results scroll to the panel's edges, under a hairline wherever a row of the panel stands between them and an edge (the system's scroll edge effect is not offered for a scroll view inside a custom view). The panel and the Search button are one object in two states and morph into each other; with Reduce Motion the swap is immediate.
 
-**Popovers and menus.** Popovers are standard `NSPopover`s with no backgrounds of their own. Menus are plain `NSMenu`s; the menu bar item uses a template symbol.
+**Popovers and menus.** Popovers are standard `NSPopover`s with no backgrounds of their own. Menus are plain `NSMenu`s; the menu bar item uses a template symbol (`StatusIcon`). The menu bar menu's header is a view of the app's own with a regular `NSSwitch` (`StatusMenuHeaderView`), whose window is given the key appearance so that the switch is drawn in the accent colour ("A control in a menu draws as inactive" in `Lessons.md`).
 
 **Settings.** An `NSSplitViewController` with a sidebar item (full-height glass sidebar, a search field as its top accessory with the soft scroll edge effect, a source list) and a toolbar with a navigational Back and Forward control, under which the pane shows the system's line only while rows are scrolled under it (`Lessons.md`); the pane is grouped rows on plates of `quaternarySystemFill` with a continuous 12-point corner, mini switches and standard controls; the window cannot be minimized.
 
 **Accessibility settings.** Reduce Motion turns off the search morph and the tick trail. Reduce Transparency turns the soft edge into a nearly solid veil. Increase Contrast has not been checked.
 
-**Not done.** The app icon, concentric corners, and checks of the overlay over light, dark and photographic frames in each appearance and accessibility setting.
+**App icon.** An Icon Composer file, `Resources/AppIcon.icon`.
+
+**Not done.** Concentric corners, and checks of the overlay over light, dark and photographic frames in each appearance and accessibility setting.
 
 ## 6. Open questions and unverified points
 
