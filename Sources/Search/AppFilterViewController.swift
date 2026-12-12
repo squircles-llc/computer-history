@@ -4,8 +4,11 @@ import AppKit
 /// checkbox, for choosing which apps to search in.
 ///
 /// It is a popover with a table instead of a menu, because a choice of several things
-/// should stay open while they are being ticked, which a menu does not.
-final class AppFilterViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+/// should stay open while they are being ticked, which a menu does not. A list longer than the
+/// popover shows has a search field above it, which keeps the rows whose app's name holds the
+/// words typed. The arrow keys move a selection through the rows, from the field too, and
+/// Space ticks the selected row, the popover staying open.
+final class AppFilterViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     /// Called with the chosen bundle identifiers whenever the choice changes. An empty
     /// set means every app.
     var onChange: ((Set<String>) -> Void)?
@@ -13,14 +16,22 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
     private let applications: [(bundleID: String, name: String)]
     private var selection: Set<String>
     private let catalog: AppCatalog
-    private let tableView = NSTableView()
-    /// The row of each app, by bundle identifier as listed.
-    private let rows: [String: Int]
+    let tableView = AppFilterTable()
+    let scrollView = NSScrollView()
+    /// The field that narrows the list, when the list is long; `nil` otherwise.
+    private(set) var searchField: NSSearchField?
+    /// The apps listed, in the order given: all of them, or those whose name holds the words
+    /// in the search field.
+    private var shown: [(bundleID: String, name: String)]
+    /// The row of each app shown, by bundle identifier.
+    private var rows: [String: Int] = [:]
     private var observation: (any NSObjectProtocol)?
 
     private static let rowHeight: CGFloat = 26
     private static let width: CGFloat = 240
     private static let maximumVisibleRowCount = 14
+    /// The search field's distance from the popover's edges.
+    private static let fieldInset: CGFloat = 10
     private static let cellIdentifier = NSUserInterfaceItemIdentifier("app")
     fileprivate static let iconPoints: CGFloat = 18
 
@@ -28,9 +39,14 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         self.applications = applications
         self.selection = selection
         self.catalog = catalog
-        // The first row stands for all apps.
-        rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0 + 1) }) { first, _ in first }
+        shown = applications
         super.init(nibName: nil, bundle: nil)
+        updateRows()
+    }
+
+    /// The first row stands for all apps; the apps shown follow.
+    private func updateRows() {
+        rows = Dictionary(shown.enumerated().map { ($1.bundleID, $0 + 1) }) { first, _ in first }
     }
 
     isolated deinit {
@@ -46,18 +62,49 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         tableView.style = .inset
         tableView.rowHeight = Self.rowHeight
         tableView.backgroundColor = .clear
-        tableView.selectionHighlightStyle = .none
+        // The selection shows where the arrow keys are; a click ticks a row as well.
+        tableView.selectionHighlightStyle = .regular
+        tableView.onSpace = { [weak self] in
+            guard let self, tableView.selectedRow >= 0 else { return }
+            toggle(row: tableView.selectedRow)
+        }
         tableView.dataSource = self
         tableView.delegate = self
         // A click anywhere on a row ticks it, not only one on the small checkbox.
         tableView.target = self
         tableView.action = #selector(rowClicked)
 
-        let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
-        view = scrollView
+        let isLong = applications.count + 1 > Self.maximumVisibleRowCount
+        let container = NSView()
+        var fieldHeight: CGFloat = 0
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        if isLong {
+            let field = NSSearchField()
+            field.controlSize = .regular
+            field.delegate = self
+            field.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(field)
+            NSLayoutConstraint.activate([
+                field.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.fieldInset),
+                field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.fieldInset),
+                field.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.fieldInset),
+                scrollView.topAnchor.constraint(equalTo: field.bottomAnchor, constant: Self.fieldInset / 2),
+            ])
+            fieldHeight = Self.fieldInset * 1.5 + field.fittingSize.height
+            searchField = field
+        } else {
+            scrollView.topAnchor.constraint(equalTo: container.topAnchor).isActive = true
+        }
+        view = container
         let visibleRowCount = min(numberOfRows(in: tableView), Self.maximumVisibleRowCount)
         // An inset table pads itself above its first row but not below its last, so
         // the same space is added under the list, as part of what scrolls. The padding
@@ -67,7 +114,7 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: padding, right: 0)
         preferredContentSize = NSSize(
-            width: Self.width, height: tableView.rect(ofRow: visibleRowCount - 1).maxY + padding
+            width: Self.width, height: fieldHeight + tableView.rect(ofRow: visibleRowCount - 1).maxY + padding
         )
         observation = NotificationCenter.default.addObserver(forName: AppCatalog.didDrawIconNotification, object: catalog, queue: nil) {
             [weak self] notification in
@@ -89,6 +136,38 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         super.viewDidAppear()
         tableView.reloadData()
         if let iconStyle { catalog.drawIcons(for: applications.map(\.bundleID), style: iconStyle) }
+        if let searchField { view.window?.makeFirstResponder(searchField) }
+    }
+
+    // MARK: Narrowing the list
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let searchField else { return }
+        narrow(to: searchField.stringValue)
+    }
+
+    /// Keeps the rows whose app's name holds the words typed, ignoring case and accents, as
+    /// Finder's search does.
+    func narrow(to text: String) {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        shown = words.isEmpty ? applications : applications.filter { application in words.allSatisfy { application.name.localizedStandardContains($0) } }
+        updateRows()
+        tableView.reloadData()
+    }
+
+    /// Down Arrow in the field moves into the list, at its first app.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)):
+            guard tableView.numberOfRows > 0 else { return false }
+            view.window?.makeFirstResponder(tableView)
+            let row = min(shown.isEmpty ? 0 : 1, tableView.numberOfRows - 1)
+            tableView.selectRowIndexes([row], byExtendingSelection: false)
+            tableView.scrollRowToVisible(row)
+            return true
+        default:
+            return false
+        }
     }
 
     private func iconDrawn(for bundleID: String, style: AppCatalog.IconStyle) {
@@ -98,7 +177,7 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     // The first row stands for all apps; the apps follow.
-    func numberOfRows(in tableView: NSTableView) -> Int { applications.count + 1 }
+    func numberOfRows(in tableView: NSTableView) -> Int { shown.count + 1 }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? AppFilterCellView ?? {
@@ -114,7 +193,7 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
                 isOn: selection.isEmpty
             )
         } else {
-            let application = applications[row - 1]
+            let application = shown[row - 1]
             let icon = iconStyle.flatMap { catalog.drawnIcon(for: application.bundleID, style: $0) }
             if icon == nil, let iconStyle { catalog.drawIcons(for: [application.bundleID], style: iconStyle, first: true) }
             cell.configure(title: application.name, icon: icon, isOn: selection.contains(application.bundleID))
@@ -135,11 +214,27 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         if row == 0 {
             selection = []
         } else {
-            let bundleID = applications[row - 1].bundleID
+            let bundleID = shown[row - 1].bundleID
             if selection.remove(bundleID) == nil { selection.insert(bundleID) }
         }
+        // The selection stays where it was through the new values.
+        let selected = tableView.selectedRowIndexes
         tableView.reloadData()
+        tableView.selectRowIndexes(selected, byExtendingSelection: false)
         onChange?(selection)
+    }
+}
+
+/// The app filter's list: Space ticks the selected row.
+final class AppFilterTable: NSTableView {
+    var onSpace: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " ", event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            onSpace?()
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 

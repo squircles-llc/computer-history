@@ -16,7 +16,8 @@ import Testing
         window.isReleasedWhenClosed = false
         window.setContentSize(controller.preferredContentSize)
         window.layoutIfNeeded()
-        let table = try #require((controller.view as? NSScrollView)?.documentView as? NSTableView)
+        _ = controller.view
+        let table: NSTableView = controller.tableView
         return (controller, table, window)
     }
 
@@ -50,7 +51,7 @@ import Testing
     @Test func theListIsPaddedEvenlyAboveAndBelow() throws {
         let (controller, table, window) = try makeFilter(selection: [])
         defer { window.close() }
-        let view = controller.view
+        let view = controller.scrollView
         let first = table.convert(table.rect(ofRow: 0), to: view)
         let last = table.convert(table.rect(ofRow: table.numberOfRows - 1), to: view)
         let above = view.isFlipped ? first.minY - view.bounds.minY : view.bounds.maxY - first.maxY
@@ -65,7 +66,7 @@ import Testing
         let many = (0..<30).map { (bundleID: "app.\($0)", name: "App \($0)") }
         let (controller, table, window) = try makeFilter(selection: [], applications: many)
         defer { window.close() }
-        let scrollView = try #require(controller.view as? NSScrollView)
+        let scrollView = controller.scrollView
         let clip = scrollView.contentView
         let above = table.rect(ofRow: 0).minY - clip.bounds.minY
         table.scrollToEndOfDocument(nil)
@@ -74,6 +75,33 @@ import Testing
         let below = clip.bounds.maxY - table.rect(ofRow: table.numberOfRows - 1).maxY
         #expect(above > 0)
         #expect(abs(above - below) < 0.5, "above \(above), below \(below)")
+    }
+
+    /// A short list has no search field. A long one has one, which keeps the apps whose name
+    /// holds the words typed; Space ticks the selected row and leaves the list as it is.
+    @Test func aLongListIsNarrowedByTypingAndSpaceTicksARow() throws {
+        let (short, _, shortWindow) = try makeFilter(selection: [])
+        defer { shortWindow.close() }
+        #expect(short.searchField == nil)
+        let many = (0..<30).map { (bundleID: "app.\($0)", name: "App \($0)") } + [(bundleID: "com.apple.Notes", name: "Notes")]
+        let (controller, table, window) = try makeFilter(selection: [], applications: many)
+        defer { window.close() }
+        var reported: Set<String>?
+        controller.onChange = { reported = $0 }
+        #expect(controller.searchField != nil)
+        controller.narrow(to: "not")
+        #expect(table.numberOfRows == 2)
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        let space = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        ))
+        table.keyDown(with: space)
+        #expect(reported == ["com.apple.Notes"])
+        #expect(table.selectedRow == 1)
+        #expect(try checkbox(in: table, row: 1).state == .on)
+        controller.narrow(to: "")
+        #expect(table.numberOfRows == 32)
     }
 
     /// Writes images of the list to the preview folder, when one is given
