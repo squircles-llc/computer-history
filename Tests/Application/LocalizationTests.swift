@@ -138,8 +138,12 @@ struct LocalizationTests {
     @Test func theInfoPlistsWordsAreInTheirCatalog() throws {
         let table = try Self.catalog("InfoPlist")
         let keys = Bundle.main.infoDictionary!.keys.filter { $0.hasSuffix("UsageDescription") }
-        #expect(Set(table.keys) == Set(keys))
-        for (key, entry) in table {
+        // The app's name is a product name, and the copyright line is empty: in the catalog,
+        // so that Xcode's export does not add them again, and marked not to be translated.
+        let names = ["CFBundleDisplayName", "CFBundleName", "NSHumanReadableCopyright"]
+        #expect(Set(table.keys) == Set(keys + names))
+        for name in names { #expect(table[name]?["shouldTranslate"] as? Bool == false) }
+        for (key, entry) in table where !names.contains(key) {
             let english = (((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
             #expect(english == Bundle.main.object(forInfoDictionaryKey: key) as? String, "\(key)")
             #expect((entry["comment"] as? String)?.isEmpty == false, "\(key)")

@@ -2,32 +2,18 @@
   "sourceLanguage" : "en",
   "strings" : {
     "CFBundleDisplayName" : {
-      "comment" : "Bundle display name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Computer History"
-          }
-        }
-      }
+      "comment" : "The app's name, a product name: not translated.",
+      "extractionState" : "manual",
+      "shouldTranslate" : false
     },
     "CFBundleName" : {
-      "comment" : "Bundle name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Computer History"
-          }
-        }
-      }
+      "comment" : "The app's name, a product name: not translated.",
+      "extractionState" : "manual",
+      "shouldTranslate" : false
     },
     "NSAudioCaptureUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to record the sound the Mac plays.",
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -46,19 +32,13 @@
             "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
           }
         }
-      }
+      },
+      "extractionState" : "manual"
     },
     "NSHumanReadableCopyright" : {
-      "comment" : "Copyright (human-readable)",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : ""
-          }
-        }
-      }
+      "comment" : "Empty: the About panel shows no copyright line.",
+      "extractionState" : "manual",
+      "shouldTranslate" : false
     },
     "NSMicrophoneUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to record the microphone.",
@@ -69,7 +49,8 @@
             "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
           }
         }
-      }
+      },
+      "extractionState" : "manual"
     }
   },
   "version" : "1.0"
