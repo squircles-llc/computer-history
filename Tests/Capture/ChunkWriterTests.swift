@@ -10,7 +10,7 @@ import Testing
     /// waiting for later ones.
     @Test(.timeLimit(.minutes(1))) func earlierFramesAreReleasedWithoutWaitingForLaterOnes() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
-        let writer = try ChunkWriter(url: url, width: 5120, height: 2880)
+        let writer = try await ChunkWriter(url: url, width: 5120, height: 2880)
         var surfaces: [IOSurfaceRef] = []
         for index in 0..<4 {
             // The capture stream's own format, on a surface, as its frames are.

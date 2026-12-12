@@ -20,7 +20,7 @@ nonisolated final class SoundFileWriter {
     private let receivers: [SoundTrack: AVAssetWriterInput.SampleBufferReceiver]
     private let format: CMAudioFormatDescription
 
-    init(url: URL) throws {
+    init(url: URL) async throws {
         self.url = url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
@@ -44,8 +44,11 @@ nonisolated final class SoundFileWriter {
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1,
             mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0
         ))
-        try writer.start()
-        writer.startSession(atSourceTime: .zero)
+        // Starting makes the encoders and waits for them (`AssetThread`).
+        try await AssetThread.writing.run { [writer] in
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+        }
     }
 
     /// Appends the same length of sound to each track.
@@ -69,9 +72,12 @@ nonisolated final class SoundFileWriter {
     /// Finishes the file and returns its size in bytes.
     func finish() async -> Int64 {
         if writer.status == .writing {
-            for receiver in receivers.values { receiver.finish() }
-            writer.endSession(atSourceTime: CMTime(value: CMTimeValue(sampleCount), timescale: CMTimeScale(SoundTrack.sampleRate)))
-            await writer.finishWriting()
+            // Ending the session waits until the encoders have given every packet (`AssetThread`).
+            await AssetThread.writing.run {
+                for receiver in receivers.values { receiver.finish() }
+                writer.endSession(atSourceTime: CMTime(value: CMTimeValue(sampleCount), timescale: CMTimeScale(SoundTrack.sampleRate)))
+                await writer.finishWriting()
+            }
         }
         return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }

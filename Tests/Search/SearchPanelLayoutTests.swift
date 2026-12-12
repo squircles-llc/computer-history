@@ -1058,7 +1058,7 @@ import Testing
             ("com.apple.Safari", "Safari", ["Farmers market"], .fruit, 0.120),
         ]
         let path = "preview.mov"
-        let writer = try ChunkWriter(url: library.location.chunkURL(relativePath: path), width: 1920, height: 1080)
+        let writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: path), width: 1920, height: 1080)
         try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: 1920, height: 1080, startDate: start))
         for (offset, screen) in screens.enumerated() {
             let id = Int64(offset + 1)

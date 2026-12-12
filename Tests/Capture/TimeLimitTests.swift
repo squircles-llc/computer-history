@@ -87,4 +87,21 @@ struct TimeLimitTests {
         }
         #expect(priorities == [.background, .utility])
     }
+
+    /// The work also runs at a priority the waiting task was raised to before it began to wait:
+    /// work of background priority, awaited from utility priority, is done at utility priority.
+    @Test(.timeLimit(.minutes(1))) func theWorkTakesARaiseFromBeforeTheWait() async throws {
+        let waiting = Task(priority: .background) {
+            while Task.currentPriority == .background { try await Task.sleep(for: .milliseconds(1)) }
+            return try await TimeLimit.run(.seconds(3600), on: TestClock()) { Task.currentPriority }
+        }
+        let (answers, answer) = AsyncStream.makeStream(of: TaskPriority?.self)
+        Task(priority: .utility) { answer.yield(try? await waiting.value) }
+        var priority: TaskPriority?
+        for await given in answers {
+            priority = given
+            break
+        }
+        #expect(priority == .utility)
+    }
 }

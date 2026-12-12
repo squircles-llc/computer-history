@@ -132,7 +132,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aSoundFileHoldsBothTracksAtTheirLength() async throws {
         let folder = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let url = folder.appending(path: "sound.m4a")
-        let writer = try SoundFileWriter(url: url)
+        let writer = try await SoundFileWriter(url: url)
         let rate = SoundTrack.sampleRate
         let tone = (0..<(rate * 3)).map { Float(sin(Double($0) * 2 * .pi * 440 / Double(rate)) * 0.5) }
         // One second at a time, as the recorder writes; the microphone gave nothing at first.
@@ -159,7 +159,7 @@ import Testing
         let url = folder.appending(path: "sound.m4a")
         let rate = SoundTrack.sampleRate
         do {
-            let writer = try SoundFileWriter(url: url)
+            let writer = try await SoundFileWriter(url: url)
             let noise = (0..<rate).map { _ in Float.random(in: -0.3...0.3) }
             for _ in 0..<25 { try await writer.append([.system: noise]) }
             // The file writer's own threads write each fragment some time after its sound

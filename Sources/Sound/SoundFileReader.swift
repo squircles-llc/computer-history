@@ -32,7 +32,7 @@ nonisolated enum SoundFileReader {
         ])
         let provider = reader.outputProvider(for: output)
         return try await withTaskCancellationHandler {
-            try await AssetReading.run {
+            try await AssetThread.reading.run {
                 try Task.checkCancellation()
                 try reader.start()
                 var samples: [Float] = []

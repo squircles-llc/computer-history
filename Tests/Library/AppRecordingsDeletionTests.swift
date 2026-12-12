@@ -61,7 +61,7 @@ struct AppRecordingsDeletionTests {
         )
         try await library.insert(record)
         let url = location.chunkURL(relativePath: record.relativePath)
-        let writer = try ChunkWriter(url: url, width: width, height: height)
+        let writer = try await ChunkWriter(url: url, width: width, height: height)
         for frame in frames {
             let index = try await writer.append(self.frame(grey: frame.grey))
             try await library.insert(FrameRecord(

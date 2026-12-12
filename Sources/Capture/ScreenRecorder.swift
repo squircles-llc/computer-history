@@ -10,9 +10,16 @@ import Synchronization
 /// display's next turns are skipped, not queued. An image that does not arrive within the
 /// time limit is given up on, and so is the round of capture it belongs to: the display is
 /// asked nothing more until capture is started again.
+///
+/// The recorder runs on a queue with a thread of its own: bringing a kept image into the
+/// encoder's format waits inside the call for Core Image's render (`FrameConverter`), which
+/// on the threads all tasks share would hold one of them (`QueueTaskExecutor`).
 actor ScreenRecorder {
     /// An image normally arrives within a tenth of a second.
     static let imageTimeLimit: Duration = .seconds(10)
+
+    private nonisolated let queue = DispatchSerialQueue(label: "Capture.ScreenRecorder")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private struct Target {
         let display: CaptureDisplay

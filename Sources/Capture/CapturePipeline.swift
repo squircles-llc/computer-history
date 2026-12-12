@@ -158,7 +158,7 @@ actor CapturePipeline {
             id: id, relativePath: library.location.chunkRelativePath(id: id, startDate: sample.date),
             displayID: sample.displayID, width: width, height: height, startDate: sample.date, scale: sample.scale
         )
-        let writer = try ChunkWriter(
+        let writer = try await ChunkWriter(
             url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height
         )
         try await library.insert(record)
@@ -174,8 +174,10 @@ actor CapturePipeline {
         do {
             byteCount = try await open.writer.finish()
         } catch {
-            // The frames that reached the disk before the failure stay.
+            // The frames that reached the disk before the failure stay. The others are lost,
+            // which the frames recorded until then did not tell.
             logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
+            storage = .notStoring(StorageFailure(error))
             (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
         }
         do {

@@ -302,7 +302,7 @@ actor SoundRecorder {
     private func beginFile(at date: Date) async {
         do {
             let record = try await library.beginSound(at: date)
-            let writer = try SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
+            let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
             file = OpenFile(record: record, writer: writer)
         } catch {
             logger.error("Could not begin a sound file: \(error.localizedDescription)")

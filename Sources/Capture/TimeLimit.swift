@@ -35,40 +35,55 @@ nonisolated enum TimeLimit {
         }
         // The work and its timer run apart from the task that waits, so that waiting can end
         // whether or not the work heeds cancellation.
-        let work = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
-        let timer = OSAllocatedUnfairLock<Task<Void, any Error>?>(initialState: nil)
+        let tasks = OSAllocatedUnfairLock(initialState: Tasks())
         @Sendable func stop(with error: any Error) {
             finish(.failure(error))
-            timer.withLock { $0 }?.cancel()
-            work.withLock { $0 }?.cancel()
+            let (timer, work) = tasks.withLock { ($0.timer, $0.work) }
+            timer?.cancel()
+            work?.cancel()
         }
         return try await withTaskCancellationHandler {
-            // The work is the waiting task's own, so it follows that task's priority when it is raised.
             try await withTaskPriorityEscalationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                waiting.withLock { $0 = continuation }
-                timer.withLock {
-                    $0 = Task {
-                        try await clock.sleep(for: limit)
-                        stop(with: Exceeded())
+                try await withCheckedThrowingContinuation { continuation in
+                    waiting.withLock { $0 = continuation }
+                    tasks.withLock { made in
+                        // The work is the waiting task's own, so it runs at that task's priority:
+                        // the one it has now, a raise included (a task made without a priority
+                        // takes the base priority of the task that makes it, not its raise), and
+                        // any it is raised to later. A raise is noted under the same lock, so
+                        // none is lost while the tasks are made.
+                        let priority = max(Task.currentPriority, made.raise ?? Task.currentPriority)
+                        made.timer = Task(priority: priority) {
+                            try await clock.sleep(for: limit)
+                            stop(with: Exceeded())
+                        }
+                        made.work = Task(priority: priority) {
+                            let result: Result<Value, any Error>
+                            do { result = .success(try await operation()) } catch { result = .failure(error) }
+                            tasks.withLock { $0.timer }?.cancel()
+                            finish(result)
+                        }
                     }
+                    // Cancelled before the work began: the handler found nothing to stop.
+                    if Task.isCancelled { stop(with: CancellationError()) }
                 }
-                work.withLock {
-                    $0 = Task {
-                        let result: Result<Value, any Error>
-                        do { result = .success(try await operation()) } catch { result = .failure(error) }
-                        timer.withLock { $0 }?.cancel()
-                        finish(result)
-                    }
-                }
-                // Cancelled before the work began: the handler found nothing to stop.
-                if Task.isCancelled { stop(with: CancellationError()) }
-            }
             } onPriorityEscalated: { _, priority in
-                work.withLock { $0 }?.escalatePriority(to: priority)
+                let (timer, work) = tasks.withLock { made in
+                    made.raise = max(made.raise ?? priority, priority)
+                    return (made.timer, made.work)
+                }
+                timer?.escalatePriority(to: priority)
+                work?.escalatePriority(to: priority)
             }
         } onCancel: {
             stop(with: CancellationError())
         }
+    }
+
+    /// The tasks of one wait, and the highest priority the waiting task was raised to.
+    private struct Tasks {
+        var timer: Task<Void, any Error>?
+        var work: Task<Void, Never>?
+        var raise: TaskPriority?
     }
 }

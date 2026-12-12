@@ -10,7 +10,7 @@ import Testing
         let location = LibraryLocation(directory: directory)
         let path = "chunk.mov"
         let url = location.chunkURL(relativePath: path)
-        let writer = try ChunkWriter(url: url, width: 1920, height: 1080)
+        let writer = try await ChunkWriter(url: url, width: 1920, height: 1080)
         let provider = FrameImageProvider(location: location, clock: TestClock())
         func frame(_ index: Int) -> FrameReference {
             FrameReference(
@@ -47,7 +47,7 @@ import Testing
         let location = LibraryLocation(directory: directory)
         let url = location.chunkURL(relativePath: "chunk.mov")
         do {
-            let writer = try ChunkWriter(url: url, width: 640, height: 360)
+            let writer = try await ChunkWriter(url: url, width: 640, height: 360)
             for index in 0..<6 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"])) }
             _ = try await writer.finish()
         }

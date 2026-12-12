@@ -327,7 +327,7 @@ import Testing
     /// readings at once, more than the Mac has cores, all end.
     @Test(.timeLimit(.minutes(2))) func manyReadingsOfASoundFileAtOnceAllEnd() async throws {
         let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
-        let writer = try SoundFileWriter(url: url)
+        let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
         for _ in 0..<40 { try await writer.append([.system: tone, .microphone: tone]) }
         _ = await writer.finish()
@@ -346,40 +346,9 @@ import Testing
         #expect(lengths == [Int](repeating: 16 * Self.rate, count: count))
     }
 
-    /// Waits that hold their thread, as an asset reader's do, more of them than the Mac has
-    /// cores, all held at once inside `AssetReading.run`: the tasks' own threads stay free,
-    /// so a task of the same priority runs to its end meanwhile. Were the waits on the
-    /// tasks' threads, it would never run, and the test's time limit would end it.
-    @Test(.timeLimit(.minutes(1))) func waitsInsideAssetReadingHoldNoTasksUp() async {
-        final class Gate: Sendable {
-            private let semaphore = DispatchSemaphore(value: 0)
-            let entered = Mutex(0)
-
-            /// Holds the thread it is called on until `open` lets it go.
-            func pass() { semaphore.wait() }
-            func open(_ count: Int) { for _ in 0..<count { semaphore.signal() } }
-        }
-        let gate = Gate()
-        let count = 3 * ProcessInfo.processInfo.activeProcessorCount
-        let held = Task.detached(priority: .userInitiated) {
-            await withTaskGroup(of: Void.self) { group in
-                for _ in 0..<count {
-                    group.addTask(priority: .userInitiated) {
-                        gate.entered.withLock { $0 += 1 }
-                        await AssetReading.run { gate.pass() }
-                    }
-                }
-            }
-        }
-        while gate.entered.withLock({ $0 }) < count { await Task.yield() }
-        await Task.detached(priority: .userInitiated) {}.value
-        gate.open(count)
-        await held.value
-    }
-
     @Test(.timeLimit(.minutes(1))) func aReadingOfASoundFileThatIsCancelledEnds() async throws {
         let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
-        let writer = try SoundFileWriter(url: url)
+        let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
         for _ in 0..<120 { try await writer.append([.system: tone]) }
         _ = await writer.finish()
@@ -477,7 +446,7 @@ import Testing
         let blockStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength))
         let soundStart = blockStart.addingTimeInterval(2)
         let sound = try await library.beginSound(at: soundStart)
-        let writer = try SoundFileWriter(url: library.location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: sound.relativePath))
         let tone = Self.tone(sampleCount: Self.rate)
         for second in 0..<4 {
             try await writer.append(second < 2 ? [.system: tone] : [.system: tone, .microphone: tone])

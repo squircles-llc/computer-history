@@ -8,7 +8,7 @@ import Testing
     /// format; those the file does not hold are named once the file has no more.
     @Test(.timeLimit(.minutes(1))) func theFramesAskedForComeInOrder() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkFramesTests-\(UUID().uuidString)/chunk.mov")
-        let writer = try ChunkWriter(url: url, width: 640, height: 360)
+        let writer = try await ChunkWriter(url: url, width: 640, height: 360)
         for index in 0..<40 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360)) }
         _ = try await writer.finish()
 

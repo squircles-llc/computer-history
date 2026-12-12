@@ -186,7 +186,7 @@ import os
         let rate = SoundTrack.sampleRate
         func record(_ seconds: [Bool], track: SoundTrack) async throws {
             let sound = try await library.beginSound(at: start)
-            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
             for isLoud in seconds {
                 let samples = (0..<rate).map { Float(sin(Double($0) * 0.3)) * (isLoud ? 0.5 : 0) }
                 try await writer.append([track: samples])
@@ -251,7 +251,7 @@ import os
         try await library.prepareSpeech(for: testSpeechProvenance)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         for _ in 0..<2 {
             try await writer.append([.microphone: (0..<SoundTrack.sampleRate).map { Float(sin(Double($0) * 0.3)) * 0.5 }])
         }
@@ -283,7 +283,7 @@ import os
         try await library.prepareSpeech(for: testSpeechProvenance)
         let rate = SoundTrack.sampleRate
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         // Speech on both tracks, its level rising and falling, so that windows end in pauses.
         func write(seconds: Range<Int>) async throws {
             for second in seconds {
@@ -365,7 +365,7 @@ import os
         // Sounds that wait: two of 4 s each. And a sound of 6 s the recorder has just ended.
         func record(seconds: Int, at date: Date) async throws -> SoundRecord {
             let sound = try await library.beginSound(at: date)
-            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
             let samples = (0..<(seconds * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
             try await writer.append([.system: samples])
             try await library.endSound(id: sound.id, at: date.addingTimeInterval(Double(seconds)), byteCount: await writer.finish())
@@ -404,7 +404,7 @@ import os
         try await library.prepareSpeech(for: testSpeechProvenance)
         let rate = SoundTrack.sampleRate
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         // The Mac plays throughout; the microphone, as with earphones, hears only the user.
         let played = (0..<(10 * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.5 }
         let said = (0..<(10 * rate)).map { Float(sin(Double($0) * 2 * .pi * 150 / Double(rate))) * 0.1 }
@@ -437,7 +437,7 @@ import os
         try await library.prepareSpeech(for: testSpeechProvenance)
         let rate = SoundTrack.sampleRate
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         let speech = (0..<(5 * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
         try await writer.append([.system: speech, .microphone: speech])
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(5), byteCount: await writer.finish())
@@ -498,7 +498,7 @@ import os
             let count = max(microphone.count, system.count)
             let soundStart = start.addingTimeInterval(Double(index) * 100_000)
             let sound = try await library.beginSound(at: soundStart)
-            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
             let clock = ContinuousClock.now
             for second in stride(from: 0, to: count, by: rate) {
                 func piece(_ samples: [Float]) -> [Float] {

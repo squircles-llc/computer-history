@@ -4,8 +4,9 @@ import Testing
 @testable import App
 
 /// The order in which frames are worked on and the priority: the newest first, frames just
-/// captured before the frames that wait in the library, at background priority; the frames
-/// since a time at user-initiated priority while they are raised.
+/// captured before the frames that wait in the library, at background priority, the frames
+/// that wait at the priority of who asked; the frames since a time at user-initiated priority
+/// while they are raised.
 struct FrameWorkQueueTests {
     private static func name(of priority: TaskPriority) -> String {
         switch priority {
@@ -70,9 +71,12 @@ struct FrameWorkQueueTests {
         #expect(work.done.withLock { $0 } == ["waiting", "captured", "waiting", "waiting", "waiting", "waiting"])
     }
 
-    /// Indexing gives way to everything else: a frame just captured as much as one that waits.
-    /// The test hears of the frame done through a stream, since draining would raise it.
-    @Test(.timeLimit(.minutes(1))) func everyFrameIsDoneAtBackgroundPriority() async {
+    /// Indexing gives way to everything else: a frame just captured is done at background
+    /// priority, whatever the priority of capture. The frames that wait are done at the
+    /// priority of who asked for them, as a wait raises what it waits for: the system's
+    /// scheduler asks at background priority. The test hears of the captured frame done
+    /// through a stream, since draining would raise it.
+    @Test(.timeLimit(.minutes(1))) func capturedFramesAreDoneAtBackgroundPriorityAndWaitingOnesAtTheAskers() async {
         let priorities = Mutex<[String: TaskPriority]>([:])
         let isWaitingDone = Mutex(false)
         let (capturedDone, doneCapturing) = AsyncStream.makeStream(of: Void.self)
@@ -90,13 +94,17 @@ struct FrameWorkQueueTests {
                 return .continuing
             }
         )
-        // Asked from a higher priority, as capture does.
-        await Task(priority: .utility) {
+        // Enqueued from a higher priority, as capture does, and asked from one too. The task
+        // that asks is raised by the test's wait, so its priority is read when it asks.
+        let asker = await Task(priority: .utility) {
             queue.enqueue("captured")
             for await _ in capturedDone { break }
+            let asker = Task.currentPriority
             #expect(await queue.doWaitingFrames(shouldDefer: { false }))
+            return asker
         }.value
-        #expect(priorities.withLock { $0 } == ["captured": .background, "waiting": .background])
+        #expect(asker > .background)
+        #expect(priorities.withLock { $0 } == ["captured": .background, "waiting": asker])
     }
 
     /// Of the frames just captured the newest is done first, and when more come than are

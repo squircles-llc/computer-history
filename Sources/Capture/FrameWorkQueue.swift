@@ -14,7 +14,9 @@ import Synchronization
 /// (let go, failed, or all of them when new models or new code make what is stored again) are
 /// done when asked (`doWaitingFrames`, which the system's scheduler calls through
 /// `WaitingWork`), a batch at a time until none is left; a batch stops before its next frame
-/// as soon as a captured frame waits.
+/// as soon as a captured frame waits. They are done at the priority of who asked, as a wait
+/// raises what it waits for, and so are the frames just captured that come before them: the
+/// system's scheduler asks at background priority.
 ///
 /// The rule has one exception, the raise, for the time someone looks for what was recorded
 /// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
@@ -47,6 +49,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// A request to do the frames that wait in the library.
     private struct Request: Sendable {
         let identifier: Int
+        /// The priority of who asked: their batches are done at it.
+        let priority: TaskPriority
         let shouldDefer: @Sendable () -> Bool
         let continuation: CheckedContinuation<Bool, Never>
     }
@@ -110,9 +114,14 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// is left. Returns `false` when it stopped before that: the work failed, `shouldDefer`
     /// returned `true`, or the work was given up.
     func doWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
-        await withCheckedContinuation { continuation in
+        // Who waits on a continuation raises nothing, so the batches are made at the asker's
+        // priority (`Task.currentPriority`, a raise included), and the piece in work, which is
+        // in their way, is raised to it.
+        let priority = Task.currentPriority
+        return await withCheckedContinuation { continuation in
             state.withLock { state in
-                state.requests.append(Request(identifier: state.makeIdentifier(), shouldDefer: shouldDefer, continuation: continuation))
+                state.requests.append(Request(identifier: state.makeIdentifier(), priority: priority, shouldDefer: shouldDefer, continuation: continuation))
+                state.inWork?.escalatePriority(to: priority)
                 beginNext(&state)
             }
         }
@@ -184,8 +193,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     private func beginNext(_ state: inout State) {
         guard state.inWork == nil, let captured = state.captured, let waiting = state.waiting else { return }
         state.isCapturedInWork = !state.jobs.isEmpty
+        // Who asked for the frames that wait waits behind every piece until none is left, so
+        // each piece is done at least at the highest priority among them.
+        let asked = state.requests.map(\.priority).max() ?? .background
         if let job = state.jobs.popLast() {
-            state.inWork = Task(priority: state.raise == nil ? .background : .userInitiated) { [self] in
+            state.inWork = Task(priority: state.raise == nil ? asked : .userInitiated) { [self] in
                 await captured(job)
                 ended(.captured, outcome: .continuing)
             }
@@ -197,7 +209,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 ended(.raise(raise.identifier), outcome: outcome)
             }
         } else if let request = state.requests.first {
-            state.inWork = Task(priority: .background) { [self] in
+            state.inWork = Task(priority: asked) { [self] in
                 // What the system asks to stop is not begun again, and has failed for now.
                 var outcome = BatchOutcome.failed
                 if !request.shouldDefer() {

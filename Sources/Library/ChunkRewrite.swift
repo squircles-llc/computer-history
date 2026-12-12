@@ -32,7 +32,7 @@ nonisolated enum ChunkRewrite {
         var writer: ChunkWriter?
         do {
             let frames = try await ChunkFrames(indexes, ofChunkAt: source, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-            writer = try ChunkWriter(url: destination, width: width, height: height)
+            writer = try await ChunkWriter(url: destination, width: width, height: height)
             while let frame = try await frames.next() {
                 _ = try await writer?.append(frame.pixelBuffer)
             }
