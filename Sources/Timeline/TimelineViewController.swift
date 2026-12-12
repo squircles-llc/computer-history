@@ -28,6 +28,13 @@ final class TimelineViewController: NSViewController {
     private let services: AppServices
     /// Confirms what an action did, on the screen the user is at.
     private let toasts: ToastPresenter
+    /// The reading whose shortfall was last shown (`FrameView.readingNumber`), so that each is
+    /// shown once.
+    private var toldReading: Int?
+    /// Whether the picture shown is the one of the moment under the playhead: not from the
+    /// playhead's move until that moment's picture is shown, so that nothing is told of a
+    /// picture about to be replaced.
+    private var isPictureOfPlayhead = false
     private let frameView: FrameView
     private lazy var pauseView = PauseView(motion: services.motion)
     /// Stands in for the frame when it cannot be read, and for the timeline when it
@@ -634,6 +641,7 @@ final class TimelineViewController: NSViewController {
     ) {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
+        isPictureOfPlayhead = false
         nowButton.isHidden = isAtNow
         // Nothing is recorded about a moment that is still going on.
         infoButton.isEnabled = !isAtNow
@@ -708,6 +716,9 @@ final class TimelineViewController: NSViewController {
             openedResult = nil
         }
         momentDate = request.date
+        // A newer request shows another moment next.
+        isPictureOfPlayhead = !momentRequests.hasWaiting
+        updateTextProgress()
         updateTimeTitle()
         updatePictureLabel()
         followWithInfo(isStepOfPlayback: request.isStepOfPlayback)
@@ -838,6 +849,7 @@ final class TimelineViewController: NSViewController {
         guard let pause, pause == shownPause else {
             pauseView.alphaValue = 0
             textButton.isEnabled = true
+            updateTextProgress()
             if isAdaptedToPause {
                 isAdaptedToPause = false
                 adaptToFrame()
@@ -1088,6 +1100,8 @@ final class TimelineViewController: NSViewController {
     @objc private func toggleTextHighlight() {
         let isOn = textButton.state == .on
         frameView.isSelectableTextHighlighted = isOn
+        // Turned on again, the toggle tells again what the reading came to.
+        if !isOn { toldReading = nil }
         // AppKit fills a glass toggle that is on with the accent colour but, at the automatic
         // prominence, draws its symbol in the label colour of its appearance: dark on the fill
         // in the light appearance. At the primary prominence the symbol is drawn on the fill as
@@ -1097,9 +1111,18 @@ final class TimelineViewController: NSViewController {
     }
 
     /// The Highlight Text button, on, spins from the moment the picture shown has no
-    /// selectable text yet until it has, or until its reading ends without any.
+    /// selectable text yet until it has, or until its reading ends without any; then, when the
+    /// reading did not make all of it selectable, a toast says so, once for each picture.
     private func updateTextProgress() {
-        textButton.showsProgress = textButton.state == .on && frameView.isTextPending
+        let isOn = textButton.state == .on
+        textButton.showsProgress = isOn && frameView.isTextPending
+        // Only over a picture whose text can be selected, once it is the picture of the moment
+        // under the playhead: not at Now, in a pause or on the way to another moment, where a
+        // reading that ends late is told once its picture shows again.
+        guard isOn, textButton.isEnabled, isPictureOfPlayhead, let result = frameView.readingResult, frameView.readingNumber != toldReading else { return }
+        toldReading = frameView.readingNumber
+        guard let shortfall = FrameView.shortfall(of: result) else { return }
+        toasts.show(symbol: NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil) ?? NSImage(), title: shortfall, over: view.window)
     }
 
     // MARK: Playback

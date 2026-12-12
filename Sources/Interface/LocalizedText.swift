@@ -48,19 +48,12 @@ nonisolated enum LocalizedText {
     }
 
     /// Names one after the other, without a conjunction, for names that may themselves hold
-    /// one: "Input and Window Text, Sound".
+    /// one: "Safari, Yesterday, Marked".
     static func names(_ items: [String]) -> String {
         guard var text = items.first else { return "" }
         for item in items.dropFirst() {
-            text = String(localized: "\(text), \(item)", comment: "Names one after the other in a short list without “and”, such as the kinds of recording missing at a moment: “Input and Window Text, Sound”. The first may itself be names one after the other.")
+            text = String(localized: "\(text), \(item)", comment: "Names one after the other in a short list without “and”, such as the parts of a search: “Safari, Yesterday, Marked”. The first may itself be names one after the other.")
         }
         return text
-    }
-
-    /// The first items of a list, and how many more there are: "Safari, Mail and 3 more".
-    static func someOf(_ items: [String], shown: Int) -> String {
-        guard items.count > shown + 1 else { return items.formatted(.list(type: .and)) }
-        let more = String(localized: "\(items.count - shown) more", comment: "The last item of a list that shows only its first items: how many items are not shown.")
-        return (items.prefix(shown) + [more]).formatted(.list(type: .and))
     }
 }

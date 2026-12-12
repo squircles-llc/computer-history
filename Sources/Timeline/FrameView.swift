@@ -33,8 +33,14 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
 
     /// The image whose reading ended, and what it came to.
     private var reading: (image: CGImage, result: ReadingResult)? {
-        didSet { setAccessibilityValue(readingResult.map(Self.spokenResult)) }
+        didSet {
+            readingNumber += 1
+            setAccessibilityValue(readingResult.map(Self.spokenResult))
+        }
     }
+    /// Counts the readings that ended, so that one can be told apart from the next without
+    /// holding its image.
+    private(set) var readingNumber = 0
     /// What the reading of the text of the image shown came to; `nil` until it ends.
     var readingResult: ReadingResult? { reading.flatMap { $0.image === image ? $0.result : nil } }
     /// Whether the text of the image shown is read: only while someone can look at it.
@@ -247,11 +253,17 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
 
     /// What VoiceOver says of a reading's result, as the picture's value.
     private static func spokenResult(_ result: ReadingResult) -> String {
+        shortfall(of: result) ?? String(localized: "Text can be selected", comment: "What VoiceOver says of the picture of the screen once its text was read and can be selected.")
+    }
+
+    /// What a reading that did not make all the picture's text selectable came to, in the
+    /// words both VoiceOver and the overlay say it in; `nil` when it did.
+    static func shortfall(of result: ReadingResult) -> String? {
         switch result {
-        case .text: String(localized: "Text can be selected", comment: "What VoiceOver says of the picture of the screen once its text was read and can be selected.")
-        case .noText: String(localized: "No text found", comment: "What VoiceOver says of the picture of the screen once its text was read and none was found.")
-        case .failed: String(localized: "Text could not be read", comment: "What VoiceOver says of the picture of the screen when reading its text failed.")
-        case .partlyFailed: String(localized: "Some text could not be read", comment: "What VoiceOver says of the picture of the screen when reading part of its text failed; the text of the rest can be selected.")
+        case .text: nil
+        case .noText: String(localized: "No Text Found", comment: "Said by VoiceOver of the picture of the screen, and shown briefly over it while Highlight Text is on, once its text was read and none was found.")
+        case .failed: String(localized: "Couldn’t Read Text", comment: "Said by VoiceOver of the picture of the screen, and shown briefly over it while Highlight Text is on, when reading its text failed.")
+        case .partlyFailed: String(localized: "Couldn’t Read Some Text", comment: "Said by VoiceOver of the picture of the screen, and shown briefly over it while Highlight Text is on, when reading part of its text failed; the text of the rest can be selected.")
         }
     }
 

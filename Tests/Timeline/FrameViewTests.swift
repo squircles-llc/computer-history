@@ -183,7 +183,7 @@ import VisionKit
         #expect(failing.readingResult == nil && failing.accessibilityValue() == nil)
         await failing.settled()
         #expect(failing.readingResult == .failed)
-        #expect(failing.accessibilityValue() as? String == "Text could not be read")
+        #expect(failing.accessibilityValue() as? String == "Couldn’t Read Text")
         #expect(failing.accessibilityRole() == .image && failing.accessibilityLabel() == "Picture of the screen")
         // Another picture has no result until its own reading ends.
         failing.show(picture("Next"))
@@ -194,7 +194,7 @@ import VisionKit
         empty.show(picture("Nothing"))
         await empty.settled()
         #expect(empty.readingResult == .noText)
-        #expect(empty.accessibilityValue() as? String == "No text found")
+        #expect(empty.accessibilityValue() as? String == "No Text Found")
 
         // Of a picture read in parts, one part fails.
         var asked = 0
@@ -208,6 +208,6 @@ import VisionKit
         await partly.settled()
         #expect(asked == 6)
         #expect(partly.readingResult == .partlyFailed)
-        #expect(partly.accessibilityValue() as? String == "Some text could not be read")
+        #expect(partly.accessibilityValue() as? String == "Couldn’t Read Some Text")
     }
 }

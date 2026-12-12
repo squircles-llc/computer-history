@@ -141,14 +141,14 @@ import Testing
         let formatter = MomentFormatter(now: date(midnight + 4 * 86_400), calendar: utc, locale: Locale(identifier: "en_US"))
         let details = MomentDescription(try await library.moment(at: date(midnight + 10)), formatter: formatter)
         func plain(_ text: String?) -> String? { text?.replacingOccurrences(of: "\u{202F}", with: " ") }
-        #expect(plain(details.details.first { $0.label == "Window" }?.detail) == "Since Saturday 11:53:20 PM")
+        #expect(plain(details.details.first { $0.label == "Window" }?.value) == "Since Saturday 11:53:20 PM")
         #expect(details.actions.map { plain($0.time) } == ["Saturday 11:59:55 PM", "12:00:05 AM"])
         #expect(plain(details.momentTime) == "12:00:10 AM")
         // Read the next day, the day before is "Yesterday" on its own and "yesterday" in a
         // sentence, as the middle of a sentence writes it.
         let nextDay = MomentFormatter(now: date(midnight + 3600), calendar: utc, locale: Locale(identifier: "en_US"))
         let read = MomentDescription(try await library.moment(at: date(midnight + 10)), formatter: nextDay)
-        #expect(plain(read.details.first { $0.label == "Window" }?.detail) == "Since yesterday at 11:53:20 PM")
+        #expect(plain(read.details.first { $0.label == "Window" }?.value) == "Since yesterday at 11:53:20 PM")
         #expect(plain(read.actions.first?.time) == "Yesterday at 11:59:55 PM")
         #expect(plain(MomentDescription.pictureNote(date(midnight - 5), beside: date(midnight + 10), formatter: nextDay)) == "Picture from yesterday at 11:59:55 PM")
     }
@@ -168,7 +168,7 @@ import Testing
         let headline = try #require(details.headline)
         #expect(headline == .init(
             symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment", group: .said,
-            whole: .init(source: headline.whole.source, title: "What Was Said", text: "Let's ship the timeline fix today.")
+            whole: .init(source: headline.whole.source, title: "What Was Said", text: "Let's ship the timeline fix today.", subtitle: headline.whole.subtitle)
         ))
         // The states that stand out; the rest in the details.
         #expect(details.stateLines.map(\.text) == ["Microphone in use by zoom.us"])
@@ -189,16 +189,9 @@ import Testing
         #expect(details.otherWindows.map(\.title) == ["Inbox"])
         #expect(details.missing.map(\.source) == ["Input and Window Text"])
         #expect(details.missing.first?.reason == "Not allowed in Privacy & Security")
-        // Each group in a row of its own, with what is in it in a few words. What Was Said held
-        // only the quote the headline shows, so it is left out.
+        // Each group in a row of its own. What Was Said held only the quote the headline shows,
+        // so it is left out.
         #expect(details.groups.map(\.kind) == [.done, .text, .windows, .states, .notRecorded, .details])
-        #expect(details.groups.map(\.summary).prefix(5) == [
-            "4 actions within 30 seconds", "Safari, Picture, and Selection", "Mail", "Microphone in use by zoom.us",
-            "Input and Window Text",
-        ])
-        #expect(details.groups.last?.summary.hasPrefix("Picture, Display, App, and ") == true)
-        // A group whose summary says all there is does not open.
-        #expect(details.groups.map(\.canOpen) == [true, true, true, false, true, true])
         // Every symbol named is one the system has.
         let symbols = details.stateLines.map(\.symbolName) + details.quotes.map(\.symbolName) + details.actions.map(\.symbolName) + details.texts.map(\.symbolName)
         for symbol in symbols { #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)") }
@@ -236,11 +229,11 @@ import Testing
         let lockedHeadline = try #require(locked.headline)
         #expect(lockedHeadline == .init(
             symbolName: "lock", text: "Screen locked", note: nil, group: .states,
-            whole: .init(source: lockedHeadline.whole.source, title: "State of the Mac", text: "Screen locked")
+            whole: .init(source: lockedHeadline.whole.source, title: "State of the Mac", text: "Screen locked", subtitle: lockedHeadline.whole.subtitle)
         ))
         #expect(locked.stateLines.map(\.text) == ["Microphone in use by zoom.us"])
-        // The single action is not in the headline here, so its group stays whole.
-        #expect(locked.groups.first { $0.kind == .done }?.summary == "1 action within 30 seconds")
+        // The single action is not in the headline here, so its group is shown.
+        #expect(locked.groups.contains { $0.kind == .done })
 
         let quiet = try makeLibrary()
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 97, value: #"{"keys":"⌘L"}"#))
@@ -249,10 +242,10 @@ import Testing
         let headline = try #require(description.headline)
         #expect(headline == .init(
             symbolName: "command", text: "Pressed \(LocalizedText.keys("⌘C"))", note: "1 second after", group: .done,
-            whole: .init(source: .event(2), title: "What Was Done", text: "Pressed \(LocalizedText.keys("⌘C"))")
+            whole: .init(source: .event(2), title: "What Was Done", text: "Pressed \(LocalizedText.keys("⌘C"))", subtitle: headline.whole.subtitle)
         ))
-        // The group the headline is taken from counts only the rest; with nothing more, it is left out.
-        #expect(description.groups.first { $0.kind == .done }?.summary == "1 more action within 30 seconds")
+        // The group the headline is taken from is shown while it holds more; with nothing more, it is left out.
+        #expect(description.groups.contains { $0.kind == .done })
         let single = try makeLibrary()
         try await single.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
         let one = MomentDescription(try await single.moment(at: date(100)))
@@ -270,8 +263,8 @@ import Testing
         ))
         try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
         let some = MomentDescription(try await library.moment(at: date(100)))
-        let group = try #require(some.groups.first { $0.kind == .notRecorded })
-        #expect(group.summary == "Input and Window Text, Sound")
+        #expect(some.groups.contains { $0.kind == .notRecorded })
+        #expect(some.missing.map(\.source) == ["Input and Window Text", "Sound"])
         #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio was off"])
         // A pause has one name, whichever source it kept from being recorded.
         let pausedSound = try makeLibrary()
@@ -299,9 +292,9 @@ import Testing
         #expect(details.missing.map(\.reason) == ["Turned off in Settings"])
     }
 
-    /// What macOS reported is a group of its own, each row with its device and its source,
-    /// and none of it reads as a state of the Mac or as something done; a source that could
-    /// not be read is said by name.
+    /// What macOS reported is a group of its own: "Reported by macOS" once, then each device
+    /// once over what it reported; none of it reads as a state of the Mac or as something
+    /// done; a source that could not be read is said by name.
     @Test(.timeLimit(.minutes(1))) func whatMacOSReportedIsAGroupByDevice() async throws {
         let library = try makeLibrary()
         let phone = try await library.deviceID(syncIdentifier: "PHONE", platform: "iPhone", systemBuild: "24C65")
@@ -321,12 +314,22 @@ import Testing
         try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: BiomeStream.nowPlaying.source, value: #"{"reason":"formatChanged"}"#))
 
         let details = MomentDescription(try await library.moment(at: date(100)))
-        #expect(details.reported.map(\.label) == ["This Mac", "iPhone", "Work iPad", "iPhone"])
-        #expect(details.reported.map(\.value) == [
-            "Work Focus on", "com.example.maps in front", "Playing “A Song” by A Band", "Message from Alex Example in com.apple.MobileSMS",
+        // Each device once, with what it reported in order.
+        #expect(details.reported.map(\.device) == ["This Mac", "iPhone", "Work iPad"])
+        #expect(details.reported.map { $0.items.map(\.text) } == [
+            ["Work Focus on"], ["com.example.maps in front", "Message from Alex Example in com.apple.MobileSMS"], ["Playing “A Song” by A Band"],
         ])
-        #expect(details.reported.allSatisfy { $0.detail?.hasSuffix("Reported by macOS") == true })
-        #expect(details.groups.first { $0.kind == .reported }?.summary == "This Mac, iPhone, and Work iPad")
+        // That macOS reported it is said once, over the devices.
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["reported"]
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func texts(in view: NSView) -> [String] { ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts(in:)) }
+        let shown = texts(in: controller.view)
+        #expect(shown.filter { $0 == "Reported by macOS" }.count == 1)
+        #expect(shown.filter { $0 == "iPhone" }.count == 1)
+        #expect(details.groups.contains { $0.kind == .reported })
         #expect(!details.details.contains { $0.label.hasPrefix("appFocus") || $0.label.hasPrefix("nowPlaying") || $0.label.hasPrefix("focus") })
         #expect(details.actions.isEmpty)
         #expect(details.missing.map(\.source) == ["Now Playing"])
@@ -335,7 +338,27 @@ import Testing
         // The apps are named by their names where the catalog knows them.
         let names = ["com.example.maps": "Maps", "com.apple.MobileSMS": "Messages"]
         let named = MomentDescription(try await library.moment(at: date(100)), appName: { names[$0] ?? $0 })
-        #expect(named.reported.map(\.value) == ["Work Focus on", "Maps in front", "Playing “A Song” by A Band", "Message from Alex Example in Messages"])
+        #expect(named.reported.flatMap { $0.items.map(\.text) } == ["Work Focus on", "Maps in front", "Message from Alex Example in Messages", "Playing “A Song” by A Band"])
+
+        // Two devices of the same name stay two.
+        let otherPhone = try await library.deviceID(syncIdentifier: "PHONE-2", platform: "iPhone", systemBuild: nil)
+        try await library.insert(reported(SpanRecord.appFocusKind, on: otherPhone, from: 70, to: nil, value: json(AppFocusValue(bundleID: "com.example.notes", focusType: "App"))))
+        let two = MomentDescription(try await library.moment(at: date(100)))
+        #expect(two.reported.map(\.device) == ["This Mac", "iPhone", "Work iPad", "iPhone"])
+        #expect(two.reported.last?.items.map(\.text) == ["com.example.notes in front"])
+
+        // A call is a span and a message an event; a device's calls and messages go by their time.
+        let call = InteractionValue(
+            type: "INStartCallIntent", bundleID: "com.apple.FaceTime", direction: "outgoing",
+            entities: [.init(role: "contacts", type: "Person", name: "Sam Example")]
+        )
+        try await library.insert(reported(SpanRecord.interactionKind, on: phone, from: 98, to: 99, value: json(call)))
+        try await library.insert(EventRecord(kind: SpanRecord.interactionKind, deviceID: phone, date: date(101), value: json(message), source: "Biome.Test"))
+        let calls = MomentDescription(try await library.moment(at: date(100)))
+        let phoneItems = try #require(calls.reported.first { $0.device == "iPhone" }).items.map(\.text)
+        #expect(phoneItems.count == 4, "\(phoneItems)")
+        #expect(phoneItems.first == "com.example.maps in front")
+        #expect(phoneItems.dropFirst().map { $0.contains("Sam Example") } == [false, true, false], "\(phoneItems)")
     }
 
     /// What the app read playing on this Mac is a state of the Mac, in the words used for
@@ -389,7 +412,7 @@ import Testing
     }
 
     /// Actions of one kind one after another are one row that counts them and opens to them;
-    /// the moment splits a run; the group's summary counts actions, not rows.
+    /// the moment splits a run.
     @Test(.timeLimit(.minutes(1))) func runsOfActionsAreFolded() async throws {
         let library = try makeLibrary()
         try await fillRuns(library)
@@ -408,7 +431,7 @@ import Testing
         ])
         #expect(details.actions.last?.detail == "Release Notes")
         if case .run(let run) = details.entries[0] { #expect(run.actions.count == 11) } else { Issue.record("not a run") }
-        #expect(details.groups.first { $0.kind == .done }?.summary == "14 more actions within 30 seconds")
+        #expect(details.actions.count == 15)
 
         // Opened, a run shows its actions one by one under it.
         let controller = Self.makeController(details: details, preferences: Preferences(
@@ -536,12 +559,12 @@ import Testing
 
         // A typed text in full stays while the moment around it holds it, though another typed
         // text comes into reach.
-        let typed = try #require(later.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
+        let typed = try #require(later.actions.map(\.whole).first { $0.title == "Typed Text" })
         controller.showFullText(typed)
         controller.show(MomentDescription(try await library.moment(at: date(125))), siteIcon: nil)
         #expect(controller.fullTextView?.string == longer)
         // A moment without it shows the info again, though it has another typed text.
-        #expect(first.actions.contains { $0.fullText?.text == earlier })
+        #expect(first.actions.contains { $0.whole.text == earlier })
         controller.show(first, siteIcon: nil)
         #expect(controller.fullTextView == nil)
         // The text of the picture is of the moment shown: it follows to the next moment's.
@@ -647,7 +670,7 @@ import Testing
         window.layoutIfNeeded()
         let infoHeight = controller.preferredContentSize.height
 
-        let typed = try #require(details.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
+        let typed = try #require(details.actions.map(\.whole).first { $0.title == "Typed Text" && $0.text == short })
         controller.showFullText(typed)
         window.layoutIfNeeded()
         let textView = try #require(controller.fullTextView)
@@ -717,13 +740,13 @@ import Testing
         first.setGroup(.done, isOpen: true)
         first.setGroup(.details, isOpen: true)
         first.setGroup(.details, isOpen: false)
-        // A group that does not open stays closed.
+        // Every group opens, a group of one row as well.
         first.setGroup(.states, isOpen: true)
-        #expect(preferences.openMomentInfoGroups == ["done"])
+        #expect(preferences.openMomentInfoGroups == ["done", "states"])
 
         let next = Self.makeController(details: details, preferences: preferences)
         _ = next.view
-        #expect(next.isGroupOpen(.done) && !next.isGroupOpen(.said) && !next.isGroupOpen(.details))
+        #expect(next.isGroupOpen(.done) && next.isGroupOpen(.states) && !next.isGroupOpen(.said) && !next.isGroupOpen(.details))
     }
 
     /// In every row of the info, the texts and symbols side by side stand on one baseline, and
@@ -898,9 +921,13 @@ import Testing
         func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
             ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
         }
-        func triangles() -> [NSButton] { views(NSButton.self, in: controller.view).filter { $0.bezelStyle == .disclosure && !$0.isHidden } }
+        func triangles() -> [NSButton] {
+            views(NSButton.self, in: controller.view).filter { $0.bezelStyle == .disclosure && !$0.isHidden && $0.identifier?.rawValue != "runChevron" }
+        }
         /// Where each group's row stands in the window.
         groupRows = { triangles().map { $0.convert($0.bounds, to: nil).midY } }
+        // The controller holds the motion, which holds this; let go of it at the end.
+        defer { groupRows = { [] } }
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -915,7 +942,10 @@ import Testing
         #expect(layoutChanges == 1 && controller.isGroupOpen(.done))
         #expect(atStart == before)
         let after = groupRows()
-        #expect(after.first == before.first && zip(after.dropFirst(), before.dropFirst()).allSatisfy { $0 < $1 })
+        // The rows below move down from the group's row; the info scrolls only as far as
+        // shows the group's first row, which here stood at the bottom of the popover.
+        let shift = try #require(after.first) - (try #require(before.first))
+        #expect(shift >= 0 && zip(after.dropFirst(), before.dropFirst()).allSatisfy { $0 - shift < $1 })
         #expect(controller.preferredContentSize.height == height)
         // A press on a run's row: the same, inside the group.
         let run = try #require(views(NSView.self, in: controller.view).first { $0.accessibilityRole() == .disclosureTriangle && !($0 is NSButton) })
@@ -1062,14 +1092,14 @@ import Testing
             forSound: sound.id, deviceID: deviceID
         )
         let details = MomentDescription(try await library.moment(at: date(100)))
-        #expect(Set(details.quotes.compactMap(\.fullText?.title)) == ["What Was Said"])
+        #expect(Set(details.quotes.map(\.whole.title)) == ["What Was Said"] && details.quotes.allSatisfy(\.isInPart))
         let controller = Self.makeController(
             details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         )
         let window = makeWindow(controller)
         defer { window.close() }
         #expect(details.headline?.whole.text == second)
-        let shown = try #require(details.quotes.compactMap(\.fullText).first { $0.text == first })
+        let shown = try #require(details.quotes.map(\.whole).first { $0.text == first })
         controller.showFullText(shown)
         controller.show(MomentDescription(try await library.moment(at: date(101))), siteIcon: nil)
         #expect(controller.fullTextView?.string == first)
@@ -1124,6 +1154,32 @@ import Testing
         #expect(window.firstResponder === (button.canBecomeKeyView ? button as NSResponder : window))
     }
 
+    /// Back from the first line's text in full, after the info followed the timeline to a moment
+    /// whose first line has no Show All, gives the focus to the first group's row.
+    @Test(.timeLimit(.minutes(1))) func backFromTheFirstLineFindsAPlace() async throws {
+        let library = try makeLibrary()
+        let long = String(repeating: "typed words ", count: 20)
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 100, value: #"{"duration":1,"text":"\#(long)"}"#))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let controller = Self.makeController(
+            details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = makeWindow(controller)
+        defer { window.close() }
+        let button = try #require(Self.showAllButtons(in: controller.view).first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(button.sendAction(button.action, to: button.target))
+        #expect(controller.backFocusTarget === button)
+        let plain = try makeLibrary()
+        try await fillRichMoment(plain)
+        let next = MomentDescription(try await plain.moment(at: date(100)))
+        controller.show(next, siteIcon: nil)
+        window.layoutIfNeeded()
+        #expect(!Self.showAllButtons(in: controller.view).contains { !$0.isHiddenOrHasHiddenAncestor })
+        let target = try #require(controller.backFocusTarget)
+        #expect(target is NSButton && (target as? NSButton)?.bezelStyle == .disclosure)
+        #expect(target.accessibilityLabel() == next.groups.first?.kind.title)
+    }
+
     /// A locked screen is recorded: what was not recorded then is still listed. Only a first
     /// line that says nothing at all was recorded (the Mac asleep) leaves the group out.
     @Test(.timeLimit(.minutes(1))) func notRecordedIsLeftOutOnlyWhenNothingWasRecorded() async throws {
@@ -1165,8 +1221,17 @@ import Testing
         let window = makeWindow(controller)
         defer { window.close() }
         func cutLabels(in view: NSView) -> [NSTextField] {
+            // A text on one line is cut when it is wider than its line; one in more lines when
+            // it needs more than its lines at its width.
+            func isCut(_ label: NSTextField) -> Bool {
+                guard label.maximumNumberOfLines > 1, let font = label.font else { return label.intrinsicContentSize.width > label.frame.width + 0.5 }
+                let needed = (label.stringValue as NSString).boundingRect(
+                    with: NSSize(width: label.frame.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+                ).height
+                return needed > label.frame.height + 0.5
+            }
             let own = (view as? NSTextField).flatMap {
-                $0.lineBreakMode == .byTruncatingTail && $0.intrinsicContentSize.width > $0.frame.width + 0.5 && !$0.isHiddenOrHasHiddenAncestor ? [$0] : nil
+                ($0.lineBreakMode == .byTruncatingTail || $0.cell?.truncatesLastVisibleLine == true) && isCut($0) && !$0.isHiddenOrHasHiddenAncestor ? [$0] : nil
             } ?? []
             return own + view.subviews.flatMap(cutLabels(in:))
         }
@@ -1178,6 +1243,257 @@ import Testing
             #expect(controller.fullTextView?.string == label.stringValue)
             try #require(controller.fullTextBackButton).performClick(nil)
         }
+    }
+
+    /// The first line says how far from the moment it was before what was said or done, whole:
+    /// what it shows may have happened after the moment.
+    @Test(.timeLimit(.minutes(1))) func theTimeRelationComesFirstAndWhole() async throws {
+        let library = try makeLibrary()
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 101, value: #"{"duration":1,"text":"a long text typed, and typed on, and on, far past the end of the line it stands in"}"#))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let headline = try #require(details.headline)
+        let note = try #require(headline.note)
+        let controller = Self.makeController(
+            details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func label(_ string: String, in view: NSView) -> NSTextField? {
+            (view as? NSTextField).flatMap { $0.stringValue == string ? $0 : nil } ?? view.subviews.lazy.compactMap { label(string, in: $0) }.first
+        }
+        let noteLabel = try #require(label(note, in: controller.view))
+        let textLabel = try #require(label(headline.text, in: controller.view))
+        let noteFrame = noteLabel.convert(noteLabel.bounds, to: nil)
+        let textFrame = textLabel.convert(textLabel.bounds, to: nil)
+        #expect(noteFrame.maxX <= textFrame.minX)
+        #expect(noteLabel.intrinsicContentSize.width <= noteLabel.frame.width + 0.5)
+        #expect(noteLabel.textColor == .secondaryLabelColor)
+    }
+
+    /// The popover keeps its height, so a group opened at the bottom of what is in view would
+    /// open out of sight: the info scrolls just far enough to show its first row.
+    @Test(.timeLimit(.minutes(1))) func openingAGroupShowsItsFirstRow() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        // Every group open but the last, so that the info is taller than the popover.
+        let kinds = details.groups.map(\.kind)
+        preferences.openMomentInfoGroups = Set(kinds.dropLast().map(\.rawValue))
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        let scrollView = controller.infoScrollViewForTests
+        try #require(try #require(scrollView.documentView).frame.height > scrollView.contentView.bounds.height)
+        let height = controller.preferredContentSize.height
+        let last = try #require(kinds.last)
+        controller.setGroup(last, isOpen: true)
+        controller.view.layoutSubtreeIfNeeded()
+        let row = try #require(controller.firstRowForTests(of: last))
+        let rect = row.convert(row.bounds, to: scrollView.documentView)
+        let visible = scrollView.contentView.bounds
+        // In view with about a row's space under it, and scrolled no further.
+        #expect(visible.contains(rect))
+        #expect((0...10).contains(visible.maxY - rect.maxY))
+        #expect(controller.preferredContentSize.height == height)
+
+        // A group whose first row is already in view scrolls nothing.
+        let top = Self.makeController(details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)"))))
+        let topWindow = makeWindow(top)
+        defer { topWindow.close() }
+        top.setGroup(kinds[0], isOpen: true)
+        top.view.layoutSubtreeIfNeeded()
+        #expect(top.infoScrollViewForTests.contentView.bounds.origin.y == 0)
+    }
+
+    /// A text in full says who or what it is of and when under its title, and its page finds
+    /// words in it with ⌘F.
+    @Test(.timeLimit(.minutes(1))) func aTextInFullSaysItsSourceAndCanBeSearched() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        // The text typed, under its title, says when it was typed: the time of its row.
+        let action = try #require(details.actions.first { $0.whole.title == "Typed Text" })
+        let typed = action.whole
+        #expect(typed.subtitle == action.time && !action.time.isEmpty)
+        let controller = Self.makeController(
+            details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = makeWindow(controller)
+        defer { window.close() }
+        controller.showFullText(typed)
+        #expect(controller.fullTextSubtitle == typed.subtitle)
+        let find = try #require(controller.fullTextFindButton)
+        #expect(find.keyEquivalent == "f" && find.keyEquivalentModifierMask == .command)
+        #expect(controller.fullTextView?.usesFindBar == true)
+        #expect(find.target === controller.fullTextView && find.tag == NSTextFinder.Action.showFindInterface.rawValue)
+        // A click shows the text view's own find bar.
+        let scrollView = try #require(controller.fullTextView?.enclosingScrollView)
+        #expect(!scrollView.isFindBarVisible)
+        #expect(find.sendAction(find.action, to: find.target))
+        #expect(scrollView.isFindBarVisible)
+    }
+
+    /// A long title of another window goes on in a second line, with all of it in its help tag.
+    @Test(.timeLimit(.minutes(1))) func aLongWindowTitleTakesTwoLines() async throws {
+        let library = try makeLibrary()
+        let title = "A window with a title that is longer than one line of the list"
+        let front = WindowValue(bundleID: "com.apple.Safari", applicationName: "Safari", title: "Notes", url: nil, document: nil, displayID: 1, frame: [0, 0, 800, 600], isFront: true)
+        let other = WindowValue(bundleID: "com.apple.mail", applicationName: "Mail", title: title, url: nil, document: nil, displayID: 1, frame: [0, 0, 800, 600], isFront: false)
+        try await library.insert(span(SpanRecord.windowKind, from: 0, to: nil, identifier: "1", value: json(front)))
+        try await library.insert(span(SpanRecord.windowKind, from: 0, to: nil, identifier: "2", value: json(other)))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["windows"]
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func label(_ string: String, in view: NSView) -> NSTextField? {
+            (view as? NSTextField).flatMap { $0.stringValue == string ? $0 : nil } ?? view.subviews.lazy.compactMap { label(string, in: $0) }.first
+        }
+        let titleLabel = try #require(label(title, in: controller.view))
+        #expect(titleLabel.maximumNumberOfLines == 2 && titleLabel.toolTip == title)
+        // As high as two lines of a label of one line in the same font.
+        let oneLine = NSTextField(labelWithString: "X")
+        oneLine.font = titleLabel.font
+        #expect(titleLabel.frame.height >= 2 * oneLine.intrinsicContentSize.height - 1)
+        // Two lines hold it, so nothing is cut and there is no Show All.
+        #expect(Self.showAllButtons(in: controller.view).isEmpty)
+
+        // An app's name longer than half the line is cut at its end, so that the title keeps
+        // its room and Show All its place.
+        let longName = String(repeating: "Long App Name ", count: 6)
+        let longTitle = String(repeating: "A long window title ", count: 12)
+        let crowded = WindowValue(bundleID: "com.example.long", applicationName: longName, title: longTitle, url: nil, document: nil, displayID: 1, frame: [0, 0, 800, 600], isFront: false)
+        try await library.insert(span(SpanRecord.windowKind, from: 0, to: nil, identifier: "3", value: json(crowded)))
+        let crowdedInfo = Self.makeController(details: MomentDescription(try await library.moment(at: date(100))), preferences: preferences)
+        let otherWindow = makeWindow(crowdedInfo)
+        defer { otherWindow.close() }
+        let nameLabel = try #require(label(longName, in: crowdedInfo.view))
+        let crowdedTitle = try #require(label(longTitle, in: crowdedInfo.view))
+        #expect(nameLabel.toolTip == longName && nameLabel.frame.width < crowdedInfo.view.frame.width / 2, "\(nameLabel.frame) in \(crowdedInfo.view.frame)")
+        #expect(crowdedTitle.frame.width > 60, "\(crowdedTitle.frame)")
+        #expect(Self.showAllButtons(in: crowdedInfo.view).count == 1)
+    }
+
+    /// Details add what the header does not say: the app's identifier where the header names
+    /// the app, and since when the window was in front, not its title again.
+    @Test(.timeLimit(.minutes(1))) func detailsDoNotRepeatTheHeader() async throws {
+        let library = try makeLibrary()
+        let front = WindowValue(bundleID: "com.apple.TextEdit", applicationName: "TextEdit", title: "Notes", url: nil, document: nil, displayID: 1, frame: [0, 0, 800, 600], isFront: true)
+        try await library.insert(span(SpanRecord.windowKind, from: 0, to: nil, identifier: "1", value: json(front)))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.header.title == "Notes" && details.header.subtitle == "TextEdit")
+        let app = try #require(details.details.first { $0.label == "App" })
+        #expect(app.value == "com.apple.TextEdit" && app.isIdentifier)
+        let windowRow = try #require(details.details.first { $0.label == "Window" })
+        #expect(windowRow.value.hasPrefix("Since"))
+        #expect(!details.details.contains { $0.value == "Notes" || $0.value == "TextEdit" })
+
+        let rich = try makeLibrary()
+        try await fillRichMoment(rich)
+        let site = MomentDescription(try await rich.moment(at: date(100)))
+        // The header names the site, so the app is named here, with its identifier under it.
+        let siteApp = try #require(site.details.first { $0.label == "App" })
+        #expect(siteApp.value == "Safari" && siteApp.detail == "com.apple.Safari")
+    }
+
+    /// A group that holds only a note opens to it like any other: What Was Said to a sound
+    /// not transcribed yet, Text to a picture not read for search yet.
+    @Test(.timeLimit(.minutes(1))) func aGroupOfANoteOpensToIt() async throws {
+        let library = try makeLibrary()
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 3024, height: 1964, startDate: date(0)))
+        try await library.insert(FrameRecord(id: 1, date: date(97), chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 10)
+        let sound = try await library.beginSound(at: date(80))
+        try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.quotes.isEmpty && details.speechNote == "Not transcribed yet")
+        #expect(details.texts.map(\.value) == ["Not read for search yet"])
+        #expect(details.groups.map(\.kind).prefix(2) == [.said, .text])
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["said", "text"]
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func texts(in view: NSView) -> [String] {
+            guard !view.isHidden else { return [] }
+            return ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts(in:))
+        }
+        let shown = texts(in: controller.view)
+        #expect(shown.contains("Not transcribed yet"), "\(shown)")
+        #expect(shown.contains("Not read for search yet"), "\(shown)")
+    }
+
+    /// A closed group's row is its disclosure triangle and its title, with nothing at its
+    /// trailing edge; every group opens, a group of one row as well.
+    @Test(.timeLimit(.minutes(1))) func aClosedGroupIsItsTitleOnly() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.stateLines.count == 1)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        let width = controller.view.frame.width
+        for kind in details.groups.map(\.kind) {
+            let title = try #require(views(NSTextField.self, in: controller.view).first { $0.stringValue == kind.title }, "\(kind)")
+            let row = try #require(title.superview)
+            #expect(views(NSTextField.self, in: row) == [title], "\(kind)")
+            #expect(views(NSButton.self, in: row).map(\.bezelStyle) == [.disclosure], "\(kind)")
+            // As wide as its group, so that a click anywhere across it opens the group.
+            #expect(abs(row.frame.width - (row.superview?.frame.width ?? 0)) < 0.5, "\(kind): \(row.frame) in \(row.superview?.frame ?? .zero)")
+        }
+        let state = try #require(details.stateLines.first?.text)
+        func shown(_ text: String) -> Bool {
+            views(NSTextField.self, in: controller.view).contains { $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        #expect(!shown(state))
+        // As a click on its triangle opens it.
+        let statesTitle = try #require(views(NSTextField.self, in: controller.view).first { $0.stringValue == MomentDescription.Group.Kind.states.title })
+        let statesRow = try #require(statesTitle.superview)
+        try #require(views(NSButton.self, in: statesRow).first).performClick(nil)
+        controller.view.layoutSubtreeIfNeeded()
+        #expect(shown(state))
+        #expect(controller.view.frame.width == width)
+    }
+
+    /// A run's row has the system's disclosure chevron at its trailing end, pointing right
+    /// while the run is closed and down while it is open; VoiceOver reads the row alone.
+    @Test(.timeLimit(.minutes(1))) func aRunHasAChevronThatFollowsIt() async throws {
+        let library = try makeLibrary()
+        for second in [96.0, 97, 98] { try await library.insert(event(InputEventRecorder.keyPressKind, at: second, value: #"{"keys":"⌘W"}"#)) }
+        try await library.insert(event(InputEventRecorder.keyPressKind, at: 104, value: #"{"keys":"⌘C"}"#))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["done"]
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let chevrons = descendants(of: controller.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue == "runChevron" }
+        let chevron = try #require(chevrons.first)
+        #expect(chevrons.count == 1 && chevron.bezelStyle == .disclosure)
+        let row = try #require(chevron.superview)
+        #expect(abs(chevron.frame.maxX - row.bounds.maxX) < 0.5)
+        #expect(row.accessibilityRole() == .disclosureTriangle)
+        // VoiceOver finds the row alone, not the chevron in it.
+        func elements(_ element: Any) -> [any NSAccessibilityElementProtocol] {
+            ((element as? any NSAccessibilityProtocol)?.accessibilityChildren() ?? []).flatMap { child in
+                ((child as? any NSAccessibilityElementProtocol).map { [$0] } ?? []) + elements(child)
+            }
+        }
+        let inRow = elements(row).compactMap { $0 as? any NSAccessibilityProtocol }.filter { $0.accessibilityRole() == .disclosureTriangle }
+        #expect(inRow.isEmpty)
+        #expect(chevron.state == .off)
+        controller.setRunsOpen(true)
+        #expect(chevron.state == .on)
+        controller.setRunsOpen(false)
+        #expect(chevron.state == .off)
     }
 
     /// A value in words breaks between words; an address or a path, which has no spaces,

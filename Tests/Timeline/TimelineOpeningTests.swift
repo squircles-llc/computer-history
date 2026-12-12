@@ -68,7 +68,10 @@ import Testing
     private static let pointsPerSecond: CGFloat = 8
 
     /// - Parameter pictureOfTheMiddle: The screen 400 seconds ago, when it is not the white one.
-    private func makeOverlay(newestWhiteScale: Double = 1, pictureOfTheMiddle: CVReadOnlyPixelBuffer? = nil) async throws -> Overlay {
+    /// - Parameter orderIn: Takes each toast's window as it is shown.
+    private func makeOverlay(
+        newestWhiteScale: Double = 1, pictureOfTheMiddle: CVReadOnlyPixelBuffer? = nil, orderIn: @escaping (NSWindow) -> Void = { _ in }
+    ) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
@@ -97,7 +100,7 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
 
-        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
+        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: orderIn))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
@@ -159,6 +162,68 @@ import Testing
         button.performClick(nil)
         #expect(button.state == .off)
         #expect(!button.isShowingProgress)
+    }
+
+    /// Highlight Text, on, says briefly over the picture what its reading came to when it made
+    /// no text selectable, once for each picture, in the words VoiceOver says it in; turned
+    /// off and on again, it says it again.
+    @Test(.timeLimit(.minutes(2))) func highlightTextSaysWhenItFoundNoText() async throws {
+        var shown: [NSWindow] = []
+        let overlay = try await makeOverlay(orderIn: { shown.append($0) })
+        defer { overlay.close() }
+        try await openAtAnOldMoment(overlay)
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        func titles() -> [String] { shown.map { descendants(of: $0.contentView!).compactMap { ($0 as? NSTextField)?.stringValue }.joined() } }
+        let button = try #require(descendants(of: overlay.controller.view).compactMap { $0 as? ProgressButton }.first)
+        let frameView = overlay.frameView
+        button.performClick(nil)
+        // The test's reader finds no text in any picture.
+        while frameView.isTextPending {
+            await overlay.clock.advance(by: FrameView.readingDelay)
+            await frameView.settled()
+        }
+        #expect(frameView.readingResult == .noText)
+        #expect(titles() == ["No Text Found"])
+        #expect(frameView.accessibilityValue() as? String == "No Text Found")
+        // Told once for the reading, however often its state is told again.
+        frameView.onTextPendingChange?()
+        frameView.onTextPendingChange?()
+        #expect(titles().count == 1)
+        button.performClick(nil)
+        button.performClick(nil)
+        #expect(titles() == ["No Text Found", "No Text Found"])
+    }
+
+    /// A reading that ends while the timeline is at Now, where no picture shows, is not told
+    /// over the present, nor on the way back before the moment's picture shows.
+    @Test(.timeLimit(.minutes(2))) func highlightTextSaysNothingAtNow() async throws {
+        var shown: [NSWindow] = []
+        let overlay = try await makeOverlay(orderIn: { shown.append($0) })
+        defer { overlay.close() }
+        try await openAtAnOldMoment(overlay)
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let button = try #require(descendants(of: overlay.controller.view).compactMap { $0 as? ProgressButton }.first)
+        let frameView = overlay.frameView
+        button.performClick(nil)
+        #expect(frameView.isTextPending)
+        overlay.controller.scrub(byPoints: -1_000_000)
+        #expect(!button.isEnabled)
+        while frameView.isTextPending {
+            await overlay.clock.advance(by: FrameView.readingDelay)
+            await frameView.settled()
+        }
+        frameView.onTextPendingChange?()
+        #expect(shown.isEmpty)
+        // Nor on the way back, while the picture shown is still the one from before: what its
+        // reading came to is told once the moment's picture shows and is read.
+        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        #expect(button.isEnabled && shown.isEmpty)
+        while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
+        while frameView.isTextPending {
+            await overlay.clock.advance(by: FrameView.readingDelay)
+            await frameView.settled()
+        }
+        #expect(shown.count == 1)
     }
 
     /// Closed on an old moment and opened again after the reset delay, the overlay starts

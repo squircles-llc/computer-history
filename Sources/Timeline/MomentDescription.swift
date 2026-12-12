@@ -2,9 +2,10 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// What the moment's info shows, in words, in levels: what the moment is (the window, its site
-/// or document, the time) and one line of what was happening then; then groups, each with a
-/// summary of what is in it (what was said, what was done around it, the text there was, the
-/// other windows, the states of the Mac, the rest of the record as details). A group with
+/// or document, the time) and one line of what was happening then; then groups (what was
+/// said, what was done around it, the text there was, the other windows, the states of the
+/// Mac, what the user's devices reported, what was not recorded, the rest of the record as
+/// details). A group with
 /// nothing in it is left out. Unknown is said to be unknown, an approximate time is said to
 /// be approximate, and a source that was not available is listed with its reason.
 ///
@@ -57,7 +58,7 @@ struct MomentDescription: Equatable {
         var saysNothingWasRecorded = false
     }
 
-    /// A group of the info after the first lines, shown closed as one row with a summary.
+    /// A group of the info after the first lines, shown closed as one row with its title.
     struct Group: Equatable {
         enum Kind: String, CaseIterable {
             case said, done, text, windows, states, reported, notRecorded, details
@@ -77,10 +78,6 @@ struct MomentDescription: Equatable {
         }
 
         let kind: Kind
-        /// What is in the group, in a few words.
-        let summary: String
-        /// Whether opening it shows more than the summary says.
-        let canOpen: Bool
     }
 
     /// Something said around the moment.
@@ -89,7 +86,10 @@ struct MomentDescription: Equatable {
         let source: String
         let symbolName: String
         let text: String
-        let fullText: FullText?
+        /// The whole of what was said.
+        let whole: FullText
+        /// Whether `text` shows only the start of it.
+        let isInPart: Bool
     }
 
     /// One thing done around the moment, a step of the timeline.
@@ -98,7 +98,10 @@ struct MomentDescription: Equatable {
         let symbolName: String
         let text: String
         var detail: String? = nil
-        var fullText: FullText? = nil
+        /// The whole of the action's text, which a text typed or copied is titled by.
+        let whole: FullText
+        /// Whether `text` shows only the start of a text typed or copied.
+        var isInPart = false
         /// Whether it happened after the moment; the timeline marks the moment between.
         let isAfter: Bool
         /// What it is one of, in a run of actions of its kind: the keys of a key press, the
@@ -140,9 +143,6 @@ struct MomentDescription: Equatable {
     struct Text: Equatable {
         let symbolName: String
         let title: String
-        /// What the text is, for the group's summary ("Safari", "Picture"); `nil` when
-        /// the row says only that it was not read.
-        let name: String?
         let value: String
         var detail: String? = nil
         /// The whole text the value stands for: the text itself, or the value.
@@ -203,6 +203,8 @@ struct MomentDescription: Equatable {
         let source: Source
         let title: String
         let text: String
+        /// Who or what the text is of, and when, under the title on its page.
+        var subtitle: String? = nil
     }
 
     let header: Header
@@ -212,22 +214,18 @@ struct MomentDescription: Equatable {
     let quotes: [Quote]
     /// Whether the sound recorded then was transcribed, when it was not.
     let speechNote: String?
-    /// Whether the picture's text was read, when it was not and no other text is there.
-    let textNote: String?
-    /// Every action, one by one; the group's summary counts these.
+    /// Every action, one by one.
     let actions: [Action]
     /// The actions as What Was Done shows them, with runs folded.
     var entries: [Entry] { Self.entries(of: actions) }
     /// The time of the moment, where the timeline of actions marks it.
     let momentTime: String
-    /// How far before and after the moment what was said and done is included, in seconds.
-    let reachSeconds: Int
     let texts: [Text]
     let otherWindows: [Window]
     let details: [Detail]
     /// What macOS reported of the user's devices, this Mac among them, each with its device.
-    let reported: [Detail]
-    /// The sources that were not available at the moment, shown as a symbol by the header.
+    let reported: [DeviceReport]
+    /// The sources that were not available at the moment, which Not Recorded lists.
     let missing: [Missing]
 
     /// - Parameter displayNames: Names of displays by their identifier, for the displays
@@ -271,7 +269,6 @@ struct MomentDescription: Equatable {
             )
         }
         momentTime = time(moment.date)
-        reachSeconds = Int((moment.surroundings.duration / 2).rounded())
 
         // The states that stand out, and the rest of the record as details.
         var stateLines: [StateLine] = []
@@ -291,10 +288,17 @@ struct MomentDescription: Equatable {
             details.append(Detail(label: Self.pictureLabel, value: String(localized: "None recorded", comment: "In a moment's details, beside Picture: no picture of the screen was recorded.")))
         }
         if let front {
-            details.append(Detail(label: String(localized: "App", comment: "A label in a moment's details: the app in front."), value: front.value.applicationName, detail: front.value.bundleID))
+            // The header names the window by its title, and the app by its name where the title
+            // does not; the details add what the header does not say: the app's identifier, and
+            // since when the window was in front.
+            let appLabel = String(localized: "App", comment: "A label in a moment's details: the app in front, by its name, or by its identifier when the info's header names it.")
+            if [header.title, header.subtitle].contains(front.value.applicationName) {
+                details.append(Detail(label: appLabel, value: front.value.bundleID, isIdentifier: true))
+            } else {
+                details.append(Detail(label: appLabel, value: front.value.applicationName, detail: front.value.bundleID))
+            }
             details.append(Detail(
-                label: String(localized: "Window", comment: "A label in a moment's details: the window in front, by its title."), value: front.value.title ?? Self.noTitle,
-                detail: since(front.span)
+                label: String(localized: "Window", comment: "A label in a moment's details: since when the window in front, which the info's header names, was in front."), value: since(front.span)
             ))
             if let url = front.value.url {
                 details.append(Detail(label: String(localized: "Address", comment: "A label in a moment's details: the address of the web page in front."), value: url, isIdentifier: true))
@@ -331,11 +335,13 @@ struct MomentDescription: Equatable {
             let end = speech.span.endDate ?? speech.span.startDate
             let offset = speech.span.startDate > moment.date ? speech.span.startDate.timeIntervalSince(moment.date)
                 : end < moment.date ? end.timeIntervalSince(moment.date) : 0
-            let whole = FullText(source: .span(speech.span.id), title: Group.Kind.said.title, text: text)
+            let whole = FullText(
+                source: .span(speech.span.id), title: Group.Kind.said.title, text: text, subtitle: LocalizedText.facts([source, time(speech.span.startDate)])
+            )
             return (offset: offset, whole: whole, quote: Quote(
                 time: time(speech.span.startDate), source: source, symbolName: symbolName,
                 text: LocalizedText.quoted(Self.excerpt(text, length: Self.quoteLength)),
-                fullText: Self.fullText(whole, length: Self.quoteLength)
+                whole: whole, isInPart: Self.excerpt(text, length: Self.quoteLength) != text
             ))
         }
 
@@ -359,19 +365,21 @@ struct MomentDescription: Equatable {
         // What was done around the moment, each with the seconds from the moment, negative
         // before it.
         let done = moment.events.filter { !$0.isImported }.compactMap { event in
-            Self.action(for: event).map {
-                (offset: event.date.timeIntervalSince(moment.date),
-                 whole: $0.fullText ?? FullText(source: .event(event.id), title: Group.Kind.done.title, text: $0.text),
-                 action: Action(
-                    time: time(event.date), symbolName: $0.symbolName, text: $0.text, detail: $0.detail, fullText: $0.fullText,
-                    isAfter: event.date > moment.date, item: Self.runItem(of: event, text: $0.text), kind: event.kind
-                 ))
+            Self.action(for: event).map { action in
+                // A text in full says when it was typed or copied.
+                let whole = FullText(
+                    source: .event(event.id), title: action.typed?.title ?? Group.Kind.done.title, text: action.typed?.text ?? action.text, subtitle: time(event.date)
+                )
+                return (offset: event.date.timeIntervalSince(moment.date), whole: whole, action: Action(
+                    time: time(event.date), symbolName: action.symbolName, text: action.text, detail: action.detail, whole: whole,
+                    isInPart: action.typed.map { Self.excerpt($0.text) != $0.text } ?? false,
+                    isAfter: event.date > moment.date, item: Self.runItem(of: event, text: action.text), kind: event.kind
+                ))
             }
         }
 
         // The text there was.
         var texts: [Text] = []
-        var textNote: String?
         if let windowText = moment.windowText {
             let text = windowText.text.passages.map(\.text).joined(separator: "\n")
             let name = front?.value.applicationName
@@ -379,37 +387,34 @@ struct MomentDescription: Equatable {
                 symbolName: "macwindow",
                 title: name.map { String(localized: "From \($0)", comment: "A row of a moment's Text: the text of the window in front, read from its app. The placeholder is the app's name.") }
                     ?? String(localized: "From the App", comment: "A row of a moment's Text: the text of the window in front, when the app's name is not known."),
-                name: name ?? String(localized: "momentInfo.text.app", defaultValue: "App", comment: "In the summary of a moment's Text, a list: the text of the window in front, when the app's name is not known."),
                 value: Self.lineCount(text),
                 detail: windowText.isTruncated ? String(localized: "Read up to a limit, not to the end", comment: "Under a text of a moment's info: the app had more text than was read.") : nil,
                 whole: FullText(
                     source: .windowText,
                     title: name.map { String(localized: "Text from \($0)", comment: "The title of a window that shows the whole text read from an app. The placeholder is the app's name.") }
                         ?? String(localized: "Text from the App", comment: "The title of a window that shows the whole text read from the app in front, when its name is not known."),
-                    text: text
+                    text: text, subtitle: front?.value.title
                 ),
                 isInPart: true
             ))
         }
         if let frame = moment.frame {
             let title = String(localized: "In the Picture", comment: "A row of a moment's Text: the text read in the picture of the screen.")
-            let pictureText = { (text: String) in FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text) }
+            let pictureText = { (text: String) in FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text, subtitle: Self.pictureNote(frame.reference.date, beside: moment.date, formatter: formatter)) }
             // A frame that waits to be read again keeps the text it was read with before.
             let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
             if !text.isEmpty {
                 texts.append(Text(
-                    symbolName: "text.viewfinder", title: title, name: Self.pictureLabel, value: Self.lineCount(text), whole: pictureText(text), isInPart: true
+                    symbolName: "text.viewfinder", title: title, value: Self.lineCount(text), whole: pictureText(text), isInPart: true
                 ))
             } else {
                 switch frame.textState {
                 case .notRead, .unfinished:
-                    let value = String(localized: "Not read yet", comment: "Beside In the Picture in a moment's info: the picture's text is not yet read.")
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: value, whole: pictureText(value)))
-                    textNote = String(localized: "Picture not read yet", comment: "The summary of a moment's Text when its only text is that of the picture, which is not yet read.")
+                    let value = String(localized: "Not read for search yet", comment: "Beside In the Picture in a moment's info: the picture's text is not yet read for search. Highlight Text reads the picture on its own, so its text may be selectable already.")
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, value: value, whole: pictureText(value)))
                 case .unreadable:
                     let value = String(localized: "Could not be read", comment: "Beside In the Picture in a moment's info: the picture's text could not be read.")
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: value, whole: pictureText(value)))
-                    textNote = String(localized: "Picture could not be read", comment: "The summary of a moment's Text when its only text is that of the picture, which could not be read.")
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, value: value, whole: pictureText(value)))
                 case .read:
                     break
                 }
@@ -419,14 +424,12 @@ struct MomentDescription: Equatable {
             guard let value = Self.object(span.value), let text = value["text"] as? String else { continue }
             texts.append(Text(
                 symbolName: "selection.pin.in.out", title: String(localized: "Selected", comment: "A row of a moment's Text: the text the user had selected."),
-                name: String(localized: "Selection", comment: "In the summary of a moment's Text, a list: the text the user had selected."),
                 value: LocalizedText.quoted(Self.excerpt(text)), detail: since(span),
-                whole: FullText(source: .span(span.id), title: String(localized: "Selected Text", comment: "The title of a window that shows the whole of the text the user had selected."), text: text),
+                whole: FullText(source: .span(span.id), title: String(localized: "Selected Text", comment: "The title of a window that shows the whole of the text the user had selected."), text: text, subtitle: since(span)),
                 isInPart: Self.excerpt(text) != text
             ))
         }
         self.texts = texts
-        self.textNote = texts.contains { $0.name != nil } ? nil : textNote
 
         otherWindows = windows.filter { !$0.value.isFront }.map {
             Window(spanID: $0.span.id, bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? Self.noTitle)
@@ -454,20 +457,22 @@ struct MomentDescription: Equatable {
            let line = Self.notRecordedLine(for: [nothing]) {
             headline = Headline(
                 symbolName: line.symbolName, text: line.text, note: since(nothing), group: .notRecorded,
-                whole: FullText(source: .span(nothing.id), title: Group.Kind.notRecorded.title, text: line.text), saysNothingWasRecorded: true
+                whole: FullText(source: .span(nothing.id), title: Group.Kind.notRecorded.title, text: line.text, subtitle: since(nothing)), saysNothingWasRecorded: true
             )
         } else if let state {
             headline = Headline(
                 symbolName: state.symbolName, text: state.text, note: nil, group: .states,
-                whole: FullText(source: .span(state.spanID), title: Group.Kind.states.title, text: state.text), saysNothingWasRecorded: state.meansNothingRecorded
+                whole: FullText(
+                    source: .span(state.spanID), title: Group.Kind.states.title, text: state.text, subtitle: moment.spans.first { $0.id == state.spanID }.map(since)
+                ), saysNothingWasRecorded: state.meansNothingRecorded
             )
         } else {
             let nearestSaid = said.min { abs($0.offset) < abs($1.offset) }
             let nearestDone = done.min { abs($0.offset) < abs($1.offset) }
             if let (offset, whole, quote) = nearestSaid, nearestDone.map({ abs(offset) <= abs($0.offset) }) ?? true {
-                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(offset), group: .said, whole: whole, isInPart: quote.fullText != nil)
+                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(offset), group: .said, whole: whole, isInPart: quote.isInPart)
             } else if let (offset, whole, action) = nearestDone {
-                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(offset), group: .done, whole: whole, isInPart: action.fullText != nil)
+                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(offset), group: .done, whole: whole, isInPart: action.isInPart)
             } else {
                 headline = nil
             }
@@ -477,49 +482,19 @@ struct MomentDescription: Equatable {
     /// The groups after the first lines, in order, each only when it holds something more
     /// than the headline shows. A group the headline is taken from counts only the rest.
     var groups: [Group] {
-        var groups: [Group] = []
-        let reach = Self.length(seconds: reachSeconds)
-        // A group the headline is taken from counts only the rest, and calls them more.
-        let said = quotes.count - (headline?.group == .said ? 1 : 0)
-        if said > 0 {
-            let summary = headline?.group == .said
-                ? String(localized: "\(said) more quotes within \(reach)", comment: "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
-                : String(localized: "\(said) quotes within \(reach)", comment: "The summary of a moment's What Was Said: how many things were said that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
-            groups.append(Group(kind: .said, summary: summary, canOpen: true))
-        } else if let speechNote {
-            groups.append(Group(kind: .said, summary: speechNote, canOpen: false))
-        }
-        let done = actions.count - (headline?.group == .done ? 1 : 0)
-        if done > 0 {
-            let summary = headline?.group == .done
-                ? String(localized: "\(done) more actions within \(reach)", comment: "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
-                : String(localized: "\(done) actions within \(reach)", comment: "The summary of a moment's What Was Done: how many actions that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
-            groups.append(Group(kind: .done, summary: summary, canOpen: true))
-        }
-        let names = texts.compactMap(\.name)
-        if !names.isEmpty {
-            groups.append(Group(kind: .text, summary: names.formatted(.list(type: .and)), canOpen: true))
-        } else if let textNote {
-            groups.append(Group(kind: .text, summary: textNote, canOpen: false))
-        }
-        if !otherWindows.isEmpty {
-            groups.append(Group(kind: .windows, summary: LocalizedText.someOf(Self.unique(otherWindows.map(\.applicationName)), shown: 2), canOpen: true))
-        }
-        if !stateLines.isEmpty {
-            groups.append(Group(kind: .states, summary: LocalizedText.someOf(stateLines.map(\.text), shown: 1), canOpen: stateLines.count > 1))
-        }
-        if !reported.isEmpty {
-            groups.append(Group(kind: .reported, summary: LocalizedText.someOf(Self.unique(reported.map(\.label)), shown: 2), canOpen: true))
-        }
+        var kinds: [Group.Kind] = []
+        // A group the headline is taken from holds more only when there is more of it.
+        if quotes.count > (headline?.group == .said ? 1 : 0) || speechNote != nil { kinds.append(.said) }
+        if actions.count > (headline?.group == .done ? 1 : 0) { kinds.append(.done) }
+        if !texts.isEmpty { kinds.append(.text) }
+        if !otherWindows.isEmpty { kinds.append(.windows) }
+        if !stateLines.isEmpty { kinds.append(.states) }
+        if !reported.isEmpty { kinds.append(.reported) }
         // When nothing at all was recorded the first line says so, and what else was missing
         // says nothing more.
-        if !missing.isEmpty, headline?.saysNothingWasRecorded != true {
-            groups.append(Group(kind: .notRecorded, summary: LocalizedText.names(Self.unique(missing.map(\.source))), canOpen: true))
-        }
-        if !details.isEmpty {
-            groups.append(Group(kind: .details, summary: LocalizedText.someOf(Self.unique(details.map(\.label)), shown: 3), canOpen: true))
-        }
-        return groups
+        if !missing.isEmpty, headline?.saysNothingWasRecorded != true { kinds.append(.notRecorded) }
+        if !details.isEmpty { kinds.append(.details) }
+        return kinds.map(Group.init)
     }
 
     /// What a window without a title is called.
@@ -527,24 +502,24 @@ struct MomentDescription: Equatable {
         String(localized: "No title given", comment: "In place of a window's title, when the window had none.")
     }
 
-    /// The label of the picture of the screen, in the details and in the summary of Text.
+    /// The label of the picture of the screen in the details.
     private static var pictureLabel: String {
-        String(localized: "Picture", comment: "A label in a moment's details, and an item of the summary of its Text: the picture of the screen.")
+        String(localized: "Picture", comment: "A label in a moment's details: the picture of the screen.")
     }
 
-    private static func unique(_ items: [String]) -> [String] {
-        var seen = Set<String>()
+    static func unique<Item: Hashable>(_ items: [Item]) -> [Item] {
+        var seen = Set<Item>()
         return items.filter { seen.insert($0).inserted }
     }
 
     /// How far from the moment something was, in whole seconds.
     static func distance(_ offset: TimeInterval) -> String {
         let seconds = Int(abs(offset).rounded())
-        guard seconds > 0 else { return String(localized: "At this moment", comment: "Under the first line of a moment's info: what it says happened at the moment itself.") }
+        guard seconds > 0 else { return String(localized: "At this moment", comment: "Before the first line of a moment's info: what it says happened at the moment itself.") }
         let length = length(seconds: seconds)
         return offset < 0
-            ? String(localized: "\(length) before", comment: "Under the first line of a moment's info: how long before the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
-            : String(localized: "\(length) after", comment: "Under the first line of a moment's info: how long after the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
+            ? String(localized: "\(length) before", comment: "Before the first line of a moment's info: how long before the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
+            : String(localized: "\(length) after", comment: "Before the first line of a moment's info: how long after the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
     }
 
     /// A length of time in whole seconds, in the locale's words: "12 seconds", "1 minute, 5 seconds".
@@ -611,7 +586,9 @@ struct MomentDescription: Equatable {
         )
     }
 
-    private static func action(for event: EventRecord) -> (symbolName: String, text: String, detail: String?, fullText: FullText?)? {
+    /// - Returns: The action's symbol and words, and for a text typed or copied, the text and
+    ///   the title it has in full.
+    private static func action(for event: EventRecord) -> (symbolName: String, text: String, detail: String?, typed: (title: String, text: String)?)? {
         let value = object(event.value) ?? [:]
         switch event.kind {
         case InputEventRecorder.clickKind:
@@ -644,14 +621,14 @@ struct MomentDescription: Equatable {
             return (
                 "keyboard", String(localized: "Typed \(LocalizedText.quoted(excerpt(text)))", comment: "A row of a moment's What Was Done: the text the user typed, quoted."),
                 deleted > 0 ? String(localized: "Deleted \(deleted) characters before", comment: "Under a text the user typed: how many characters they deleted before typing it.") : nil,
-                fullText(FullText(source: .event(event.id), title: String(localized: "Typed Text", comment: "The title of a window that shows the whole of a text the user typed."), text: text))
+                (String(localized: "Typed Text", comment: "The title of a window that shows the whole of a text the user typed."), text)
             )
         case InputEventRecorder.clipboardKind:
             if let text = value["text"] as? String {
                 return (
                     "doc.on.clipboard", String(localized: "Copied \(LocalizedText.quoted(excerpt(text)))", comment: "A row of a moment's What Was Done: the text or the file the user copied, quoted."),
                     (value["isTruncated"] as? Bool ?? false) ? String(localized: "Kept up to a limit", comment: "Under a text the user copied: it was longer than what was kept.") : nil,
-                    fullText(FullText(source: .event(event.id), title: String(localized: "Copied Text", comment: "The title of a window that shows the whole of a text the user copied."), text: text))
+                    (String(localized: "Copied Text", comment: "The title of a window that shows the whole of a text the user copied."), text)
                 )
             }
             // Files by their names; anything else by the kind of content, in the system's words.
@@ -961,11 +938,6 @@ struct MomentDescription: Equatable {
 
     private static func object(_ json: String) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
-    }
-
-    /// A text to offer in full, when its row shows only the start of it.
-    private static func fullText(_ fullText: FullText, length: Int = 80) -> FullText? {
-        excerpt(fullText.text, length: length) == fullText.text ? nil : fullText
     }
 
     /// The start of a text on one line, for a row.

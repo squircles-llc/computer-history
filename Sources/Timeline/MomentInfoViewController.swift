@@ -28,9 +28,8 @@ private enum Metrics {
 }
 
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
-/// the moment is: the header, with a symbol when a source was not recorded then, and one line
-/// of what was happening. Then one row for each group that holds something, closed, with a
-/// summary of what is in it; a group opens in place under its row, and the groups the user
+/// the moment is: the header, and one line of what was happening. Then one row for each group
+/// that holds something, closed, with its title only; a group opens in place under its row, and the groups the user
 /// opened stay open for the next moment. A text can be read in full on a page of its own,
 /// which takes the info's place at once, as a level in System Settings does.
 /// It follows the moment the timeline shows, as an inspector follows the selection: each part
@@ -54,9 +53,9 @@ final class MomentInfoViewController: NSViewController {
     private var textPage: TextPage?
     /// The info's height, kept while a text in full is shown in its place.
     private var infoHeight: CGFloat = 0
-    /// The Show All that opened the text shown in full, and the group it stands in, to which
-    /// Back gives the keyboard focus: the button while it is still in the info, else its
-    /// group's row.
+    /// The Show All that opened the text shown in full, and the group it stands in (`nil` for
+    /// the first line), to which Back gives the keyboard focus: the button while it is still in
+    /// the info, else the place it stood.
     private weak var showAllButton: NSButton?
     private var showAllGroup: MomentDescription.Group.Kind?
     /// How changes are shown.
@@ -139,7 +138,7 @@ final class MomentInfoViewController: NSViewController {
         // Hidden, a stack view gives them no place and no spacing.
         separator.isHidden = groups.isEmpty
         groupList.isHidden = groups.isEmpty
-        for (kind, view) in groupViews where !groups.contains(where: { $0.kind == kind && $0.canOpen == view.canOpen }) {
+        for (kind, view) in groupViews where !groups.contains(where: { $0.kind == kind }) {
             view.removeFromSuperview()
             groupViews[kind] = nil
         }
@@ -147,17 +146,15 @@ final class MomentInfoViewController: NSViewController {
         // The groups come in one order always, so each new one has its place after those before it.
         for (index, group) in groups.enumerated() {
             let view = groupViews[group.kind] ?? {
-                let view = GroupView(
-                    kind: group.kind, canOpen: group.canOpen, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent
-                )
-                view.isOpen = group.canOpen && open.contains(group.kind.rawValue)
-                view.contents?.setOpen(view.isOpen)
+                let view = GroupView(kind: group.kind, width: Metrics.contentWidth, column: Metrics.symbolWidth, indent: Metrics.groupIndent)
+                view.isOpen = open.contains(group.kind.rawValue)
+                view.contents.setOpen(view.isOpen)
                 view.onToggle = { [weak self] isOpen in self?.setGroup(group.kind, isOpen: isOpen) }
                 groupViews[group.kind] = view
                 groupList.insertInOrder(view, at: index)
                 return view
             }()
-            view.show(summary: group.summary, rows: group.canOpen ? rows(of: group.kind) : [], make: makeRow)
+            view.show(rows: rows(of: group.kind), make: makeRow)
         }
     }
 
@@ -176,7 +173,7 @@ final class MomentInfoViewController: NSViewController {
         showDetails()
         if let page = textPage {
             if let fullText = Self.fullTexts(of: details).first(where: { $0.source == page.source }) {
-                page.show(fullText.text)
+                page.show(fullText)
             } else {
                 showInfo()
             }
@@ -185,7 +182,7 @@ final class MomentInfoViewController: NSViewController {
 
     /// Every text of a moment that can be read in full.
     private static func fullTexts(of details: MomentDescription) -> [MomentDescription.FullText] {
-        [details.headline?.whole].compactMap { $0 } + details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText)
+        [details.headline?.whole].compactMap { $0 } + details.quotes.map(\.whole) + details.actions.map(\.whole)
             + details.texts.map(\.whole) + details.otherWindows.map(\.whole)
     }
 
@@ -199,14 +196,31 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// Opens or closes part of the info: what is below it moves, and the part is revealed or
-    /// covered from its top as its height changes, as `motion` shows changes.
-    private func reveal(_ part: RevealView, isOpen: Bool) {
+    /// covered from its top as its height changes, as `motion` shows changes. The popover keeps
+    /// its height, so a part opened at the bottom of what is in view would open out of sight:
+    /// the info scrolls in the same motion just far enough to show `showing`.
+    private func reveal(_ part: RevealView, isOpen: Bool, showing: NSView? = nil) {
         let change = part.begin(opening: isOpen)
         view.layoutSubtreeIfNeeded()
         motion.animate(nil, {
             part.move(opening: isOpen)
             view.layoutSubtreeIfNeeded()
-        }, { part.end(opening: isOpen, change: change) })
+            if let showing { scrollToShow(showing) }
+        }, { [weak self] in
+            part.end(opening: isOpen, change: change)
+            guard let self else { return }
+            infoScrollView.reflectScrolledClipView(infoScrollView.contentView)
+        })
+    }
+
+    /// Scrolls the info as little as shows all of `target` with the space of a row under it,
+    /// as `scrollToVisible` does; nothing when that is in view.
+    private func scrollToShow(_ target: NSView) {
+        infoScrollView.documentView?.layoutSubtreeIfNeeded()
+        var rect = target.bounds
+        rect.size.height += Metrics.rowSpacing
+        if !target.isFlipped { rect.origin.y -= Metrics.rowSpacing }
+        target.scrollToVisible(rect)
     }
 
     // MARK: First level
@@ -214,17 +228,19 @@ final class MomentInfoViewController: NSViewController {
     /// The one line of what was happening, under the header. Its group may not be shown when
     /// it holds nothing more, so the line itself gives the way to its whole text.
     private func makeHeadline(_ headline: MomentDescription.Headline) -> NSView {
-        let text = Self.oneLineLabel(headline.text)
+        let text = Self.cutLabel(headline.text)
         text.isSelectable = true
-        var after: [NSView] = []
+        // How far from the moment it was comes first, whole and in the secondary colour: what
+        // the line shows may have happened after the moment.
+        var before: [NSView] = []
         if let note = headline.note {
             let label = NSTextField(labelWithString: note)
             label.font = Metrics.small
-            label.textColor = .tertiaryLabelColor
+            label.textColor = .secondaryLabelColor
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
-            after.append(label)
+            before.append(label)
         }
-        let line = makeOneLine(before: [], text: text, after: after, width: Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing, whole: headline.whole, isInPart: headline.isInPart)
+        let line = makeCutLine(before: before, text: text, width: Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing, whole: headline.whole, isInPart: headline.isInPart)
         let row = MomentRow(symbol: Self.symbolImage(headline.symbolName), content: line, baseline: text)
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth).isActive = true
         return row
@@ -240,9 +256,9 @@ final class MomentInfoViewController: NSViewController {
 
     /// Opens or closes a group, as a click on its row does, and remembers it for the next moment.
     func setGroup(_ kind: MomentDescription.Group.Kind, isOpen: Bool) {
-        guard let view = groupViews[kind], view.canOpen, let contents = view.contents else { return }
+        guard let view = groupViews[kind] else { return }
         view.isOpen = isOpen
-        reveal(contents, isOpen: isOpen)
+        reveal(view.contents, isOpen: isOpen, showing: isOpen ? view.firstRow : nil)
         var open = preferences.openMomentInfoGroups
         if isOpen { open.insert(kind.rawValue) } else { open.remove(kind.rawValue) }
         preferences.openMomentInfoGroups = open
@@ -283,11 +299,18 @@ final class MomentInfoViewController: NSViewController {
         case stateLine(MomentDescription.StateLine)
         case missing(MomentDescription.Missing)
         case detail(MomentDescription.Detail)
+        /// A quiet line that says something of every row under it.
+        case note(String)
+        /// A device, over what it reported.
+        case device(String)
+        /// One thing a device reported.
+        case reported(MomentDescription.DeviceReport.Item)
     }
 
     private func rows(of kind: MomentDescription.Group.Kind) -> [Row] {
         switch kind {
-        case .said: return details.quotes.map(Row.quote)
+        // Whether the sound of the moment was transcribed, when it was not, after what was.
+        case .said: return details.quotes.map(Row.quote) + (details.speechNote.map { [Row.note($0)] } ?? [])
         case .done:
             // What was done, as a short timeline with the moment marked where it falls.
             var rows: [Row] = []
@@ -308,7 +331,9 @@ final class MomentInfoViewController: NSViewController {
         case .windows: return details.otherWindows.map(Row.window)
         case .states: return details.stateLines.map(Row.stateLine)
         case .notRecorded: return details.missing.map(Row.missing)
-        case .reported: return details.reported.map(Row.detail)
+        case .reported:
+            // That macOS reported it is said once, over the devices, each with what it reported.
+            return [.note(MomentDescription.reportedSource)] + details.reported.flatMap { [Row.device($0.device)] + $0.items.map(Row.reported) }
         case .details: return details.details.map(Row.detail)
         }
     }
@@ -324,6 +349,9 @@ final class MomentInfoViewController: NSViewController {
         case .stateLine(let line): makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
         case .detail(let detail): makeDetail(detail)
+        case .note(let text): Self.quietLabel(text, width: Metrics.groupWidth)
+        case .device(let name): makeDevice(name)
+        case .reported(let item): makeReported(item)
         }
     }
 
@@ -344,7 +372,7 @@ final class MomentInfoViewController: NSViewController {
             quote.symbolName, LocalizedText.facts([quote.source, quote.time]), color: .secondaryLabelColor
         ))
         var lines: [NSView] = [text, source]
-        if let fullText = quote.fullText { lines.append(makeShowAll(fullText)) }
+        if quote.isInPart { lines.append(makeShowAll(quote.whole)) }
         let column = NSStackView(views: lines)
         column.orientation = .vertical
         column.alignment = .leading
@@ -395,7 +423,8 @@ final class MomentInfoViewController: NSViewController {
     /// Their rows are made when the run is first opened: most runs never are, and a run can
     /// hold more rows than the rest of the info.
     private func makeRun(_ run: MomentDescription.Run) -> NSView {
-        let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false)
+        // The run's text leaves room for the chevron at the row's trailing end.
+        let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false, reserving: RunRow.chevronRoom)
         let whole = NSStackView()
         whole.orientation = .vertical
         whole.alignment = .leading
@@ -423,7 +452,7 @@ final class MomentInfoViewController: NSViewController {
         let width = Metrics.actionTextWidth - (isInRun ? MomentRow.levelIndent : 0)
         var lines: [NSView] = []
         if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: width)) }
-        if let fullText = action.fullText { lines.append(makeShowAll(fullText)) }
+        if action.isInPart { lines.append(makeShowAll(action.whole)) }
         return makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines, isInRun: isInRun)
     }
 
@@ -432,12 +461,12 @@ final class MomentInfoViewController: NSViewController {
     /// level in, so that its symbol stands under the run's text, with its symbol at the small
     /// scale and its text in the secondary colour, on the same baselines as every row.
     private func makeActionRow(
-        time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true, isInRun: Bool = false
+        time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true, isInRun: Bool = false, reserving: CGFloat = 0
     ) -> NSView {
         let text = NSTextField(wrappingLabelWithString: string)
         text.font = Metrics.body
         text.isSelectable = isSelectable
-        text.preferredMaxLayoutWidth = Metrics.actionTextWidth - (isInRun ? MomentRow.levelIndent : 0)
+        text.preferredMaxLayoutWidth = Metrics.actionTextWidth - (isInRun ? MomentRow.levelIndent : 0) - reserving
         if isInRun { text.textColor = .secondaryLabelColor }
         let column = NSStackView(views: [text] + lines)
         column.orientation = .vertical
@@ -451,9 +480,9 @@ final class MomentInfoViewController: NSViewController {
     private func makeText(_ item: MomentDescription.Text) -> NSView {
         let title = NSTextField(labelWithString: item.title)
         title.font = Metrics.body
-        let value = Self.oneLineLabel(item.value)
+        let value = Self.cutLabel(item.value)
         value.textColor = .secondaryLabelColor
-        let first = makeOneLine(before: [title], text: value, after: [], width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: item.whole, isInPart: item.isInPart)
+        let first = makeCutLine(before: [title], text: value, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: item.whole, isInPart: item.isInPart)
         var lines: [NSView] = [first]
         if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
         let column = NSStackView(views: lines)
@@ -475,10 +504,12 @@ final class MomentInfoViewController: NSViewController {
         ])
         let name = NSTextField(labelWithString: window.applicationName)
         name.font = Metrics.body
-        let title = Self.oneLineLabel(window.title)
+        // A long title goes on in a second line before it is cut.
+        let title = Self.cutLabel(window.title, lines: 2)
         title.textColor = .secondaryLabelColor
-        let line = makeOneLine(before: [name], text: title, after: [], width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: window.whole, isInPart: false)
+        let line = makeCutLine(before: [name], text: title, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: window.whole, isInPart: false)
         let row = NSStackView(views: [icon, line])
+        row.alignment = .top
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth).isActive = true
@@ -508,7 +539,12 @@ final class MomentInfoViewController: NSViewController {
         // An address or a path has no spaces to break at; words break between words.
         value.lineBreakMode = detail.isIdentifier ? .byCharWrapping : .byWordWrapping
         var lines: [NSView] = [value]
-        if let note = detail.detail, !note.isEmpty { lines.append(Self.quietLabel(note, width: valueWidth)) }
+        if let note = detail.detail, !note.isEmpty {
+            // An identifier under a value, such as an app's, can be copied as the value can.
+            let label = Self.quietLabel(note, width: valueWidth)
+            label.isSelectable = true
+            lines.append(label)
+        }
         let column = NSStackView(views: lines)
         column.orientation = .vertical
         column.alignment = .leading
@@ -530,36 +566,98 @@ final class MomentInfoViewController: NSViewController {
         return row
     }
 
+    /// A device in Your Devices, as a heading over what it reported.
+    private func makeDevice(_ name: String) -> NSView {
+        let label = NSTextField(labelWithString: name)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = name
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth).isActive = true
+        return label
+    }
+
+    /// One thing a device reported, with when under it.
+    private func makeReported(_ item: MomentDescription.DeviceReport.Item) -> NSView {
+        let value = NSTextField(wrappingLabelWithString: item.text)
+        value.font = Metrics.small
+        value.isSelectable = true
+        value.preferredMaxLayoutWidth = Metrics.groupWidth
+        let column = NSStackView(views: [value, Self.quietLabel(item.time, width: Metrics.groupWidth)])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return column
+    }
+
     // MARK: Pieces
 
-    /// A text the info shows on one line, cut at its end where the line is too short for it.
-    private static func oneLineLabel(_ string: String) -> NSTextField {
-        let label = NSTextField(labelWithString: string)
+    /// A text the info shows in at most `lines` lines, cut at its end where they are too short
+    /// for it; its help tag holds all of it.
+    private static func cutLabel(_ string: String, lines: Int = 1) -> NSTextField {
+        let label = lines == 1 ? NSTextField(labelWithString: string) : NSTextField(wrappingLabelWithString: string)
         label.font = Metrics.body
-        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = lines
+        // One line is cut at its end; more lines wrap between words and cut the last.
+        label.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+        label.cell?.truncatesLastVisibleLine = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.toolTip = string
         return label
     }
 
-    /// A line of the info that holds a text on one line, between what stands before and after
-    /// it. Every such line follows one rule: when it shows its text only in part, because the
-    /// text is an excerpt (`isInPart`) or because it does not fit the line's `width`, Show All
-    /// after it opens `whole`.
-    private func makeOneLine(
-        before: [NSView], text: NSTextField, after: [NSView], width: CGFloat, whole: MomentDescription.FullText, isInPart: Bool
-    ) -> NSView {
+    /// A line of the info whose text may be cut (`cutLabel`), after what stands before it. Every
+    /// such line follows one rule: when it shows its text only in part, because the text is an
+    /// excerpt (`isInPart`) or because it does not fit its lines in `width`, Show All after it
+    /// opens `whole`. What stands before it, such as an app's name, takes at most half of the
+    /// line and is cut at its end beyond that, with all of it in its help tag, so that the text
+    /// and Show All always have room; what must never be cut (its compression resistance is
+    /// required), such as how far from the moment the first line was, keeps its width.
+    private func makeCutLine(before: [NSView], text: NSTextField, width: CGFloat, whole: MomentDescription.FullText, isInPart: Bool) -> NSView {
         let spacing: CGFloat = 6
-        var views = before + [text] + after
-        let others = (before + after).reduce(0) { $0 + $1.fittingSize.width + spacing }
-        if isInPart || text.intrinsicContentSize.width > width - others {
+        var views = before + [text]
+        let share = (width / 2 - spacing * CGFloat(before.count)) / CGFloat(max(before.count, 1))
+        var room = width
+        for view in before {
+            let fitting = view.fittingSize.width
+            guard view.contentCompressionResistancePriority(for: .horizontal) < .required else {
+                room -= fitting + spacing
+                continue
+            }
+            if fitting > share {
+                if let label = view as? NSTextField {
+                    label.lineBreakMode = .byTruncatingTail
+                    label.toolTip = label.stringValue
+                }
+                view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                view.widthAnchor.constraint(lessThanOrEqualToConstant: share).isActive = true
+            }
+            room -= min(fitting, share) + spacing
+        }
+        if isInPart || Self.isCut(text, room: room) {
             let button = makeShowAllButton(whole)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
             views.append(button)
+            room -= button.fittingSize.width + spacing
         }
+        if text.maximumNumberOfLines != 1 { text.preferredMaxLayoutWidth = room }
         let line = BaselineLine(views, spacing: spacing)
         line.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
         return line
+    }
+
+    /// Whether a label's text needs more than its lines at `room` points wide.
+    private static func isCut(_ label: NSTextField, room: CGFloat) -> Bool {
+        guard label.maximumNumberOfLines != 1 else { return label.intrinsicContentSize.width > room }
+        // Measured as AppKit lays the label out: the height the text needs at its width,
+        // against that of its lines, each as high as one line of the same font.
+        func height(_ string: String) -> CGFloat {
+            let probe = NSTextField(wrappingLabelWithString: string)
+            probe.font = label.font
+            return probe.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: room, height: .greatestFiniteMagnitude)).height
+        }
+        return height(label.stringValue) > height("X") * CGFloat(label.maximumNumberOfLines) + 0.5
     }
 
     /// An action drawn as text in the run of the text, as System Settings shows "Show All": in
@@ -685,18 +783,27 @@ final class MomentInfoViewController: NSViewController {
         view.window?.makeFirstResponder(page.textView)
     }
 
+    /// Where Back puts the keyboard focus, as the info is now (see `showInfo`).
+    var backFocusTarget: NSView? {
+        func showAll(in view: NSView) -> NSView? {
+            view is ShowTextButton ? view : view.subviews.lazy.compactMap(showAll(in:)).first
+        }
+        let button = showAllButton.flatMap { $0.isDescendant(of: infoScrollView) ? $0 : nil }
+        let place = showAllGroup.map { groupViews[$0]?.focusTarget } ?? headline.flatMap { showAll(in: $0.view) }
+        return button ?? place ?? details.groups.first.flatMap { groupViews[$0.kind]?.focusTarget }
+    }
+
     /// Goes back from a text in full to the info, as the user left it, with the keyboard focus
-    /// on the Show All that opened the text, or on its group's row when the info changed under
-    /// the page and the button is gone: the text view that had the focus has left the window.
+    /// on the Show All that opened the text. When the info changed under the page and the
+    /// button is gone, the focus goes to the place it stood: its group's row, or for the first
+    /// line that line's Show All, else the first group's row. The text view that had the focus
+    /// has left the window, so the focus always goes somewhere in the info.
     @objc private func showInfo() {
         guard textPage != nil else { return }
         textPage = nil
         preferredContentSize.height = infoHeight
         show(page: infoScrollView)
-        let button = showAllButton.flatMap { $0.isDescendant(of: infoScrollView) ? $0 : nil }
-        if let target = button ?? showAllGroup.flatMap({ groupViews[$0]?.focusTarget }) {
-            view.window?.makeFirstResponder(target)
-        }
+        if let target = backFocusTarget { view.window?.makeFirstResponder(target) }
         showAllButton = nil
         showAllGroup = nil
     }
@@ -706,6 +813,10 @@ final class MomentInfoViewController: NSViewController {
     /// The title of the text shown in full, for tests.
     var fullTextTitle: String? { textPage?.title }
     var fullTextBackButton: NSButton? { textPage?.backButton }
+    var fullTextFindButton: NSButton? { textPage?.findButton }
+    var infoScrollViewForTests: NSScrollView { infoScrollView }
+    func firstRowForTests(of kind: MomentDescription.Group.Kind) -> NSView? { groupViews[kind]?.firstRow }
+    var fullTextSubtitle: String? { textPage?.subtitle }
     func showInfoPage() { showInfo() }
 
     /// Opens a text in full, for tests and previews.
@@ -775,7 +886,10 @@ private final class HeaderView: NSStackView {
         let title = NSTextField(wrappingLabelWithString: header.title)
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         title.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingTail
+        title.lineBreakMode = .byWordWrapping
+        title.cell?.truncatesLastVisibleLine = true
+        // All of a title cut in its two lines; Details does not repeat it.
+        title.toolTip = header.title
         title.preferredMaxLayoutWidth = textWidth
         title.isSelectable = true
         var lines: [NSView] = [title]
@@ -870,7 +984,8 @@ private final class RowList: NSStackView {
     }
 }
 
-/// A text in full: a back button and the text's title over the text, which scrolls.
+/// A text in full: a back button, the text's title with who or what it is of and when, and a
+/// Find button over the text, which scrolls.
 private final class TextPage: NSView {
     /// A toolbar item's side on macOS 27, and the toolbar's inset around it: its items are
     /// 36-point controls in a bar 52 points high.
@@ -882,7 +997,10 @@ private final class TextPage: NSView {
 
     let textView: NSTextView
     private(set) var backButton: NSButton!
-    let title: String
+    private(set) var findButton: NSButton!
+    private let titleLabel = NSTextField(labelWithString: "")
+    var title: String { titleLabel.stringValue }
+    private let subtitleLabel = NSTextField(labelWithString: "")
     /// What the text is of, by which the same text of another moment is found.
     let source: MomentDescription.FullText.Source
 
@@ -891,7 +1009,6 @@ private final class TextPage: NSView {
         // wrap at the scroll view's width.
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
-        title = fullText.title
         source = fullText.source
         super.init(frame: .zero)
         // The way back is drawn as a window's toolbar draws its back item on macOS 27: the
@@ -908,10 +1025,36 @@ private final class TextPage: NSView {
         backButton.keyEquivalentModifierMask = .command
         backButton.toolTip = String(localized: "Back", comment: "A button or command that goes back to the view shown before: the back button of a page or of the Settings window, or the View menu’s command for Settings.")
         self.backButton = backButton
-        let title = NSTextField(labelWithString: fullText.title)
+        // Find as a window's toolbar has it: the magnifying glass in the same glass circle at
+        // the trailing edge, with ⌘F; it shows the text view's own find bar.
+        let findSymbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: Self.findTitle)!
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular, scale: .medium))!
+        let findButton = NSButton(image: findSymbol.opticallyCentred(), target: textView, action: #selector(NSTextView.performTextFinderAction(_:)))
+        findButton.tag = NSTextFinder.Action.showFindInterface.rawValue
+        findButton.bezelStyle = .glass
+        findButton.borderShape = .circle
+        findButton.imagePosition = .imageOnly
+        findButton.keyEquivalent = "f"
+        findButton.keyEquivalentModifierMask = .command
+        findButton.toolTip = Self.findTitle
+        self.findButton = findButton
+        let title = titleLabel
+        title.stringValue = fullText.title
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.font = Metrics.small
+        subtitleLabel.textColor = .secondaryLabelColor
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let titles = NSStackView(views: [title, subtitleLabel])
+        titles.orientation = .vertical
+        titles.alignment = .leading
+        titles.spacing = 1
+        titles.detachesHiddenViews = true
+        showSubtitle(fullText.subtitle)
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
@@ -925,7 +1068,7 @@ private final class TextPage: NSView {
         scroll.autohidesScrollers = true
         let separator = NSBox()
         separator.boxType = .separator
-        for subview in [backButton, title, separator, scroll] {
+        for subview in [backButton, titles, findButton, separator, scroll] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             addSubview(subview)
         }
@@ -936,9 +1079,13 @@ private final class TextPage: NSView {
             backButton.heightAnchor.constraint(equalToConstant: Self.itemSide),
             backButton.topAnchor.constraint(equalTo: topAnchor, constant: Self.itemInset),
             backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.itemInset),
-            title.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: Self.titleSpacing),
-            title.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.padding),
+            titles.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: Self.titleSpacing),
+            titles.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
+            titles.trailingAnchor.constraint(lessThanOrEqualTo: findButton.leadingAnchor, constant: -Self.titleSpacing),
+            findButton.widthAnchor.constraint(equalToConstant: Self.itemSide),
+            findButton.heightAnchor.constraint(equalToConstant: Self.itemSide),
+            findButton.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
+            findButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.itemInset),
             separator.topAnchor.constraint(equalTo: topAnchor, constant: Self.headerHeight),
             // The separator is one line high, and the text takes the rest of the page. A
             // separator box's own height is not known at its first layout: left to it, the box
@@ -967,10 +1114,26 @@ private final class TextPage: NSView {
     }
 
     /// Shows the same kind of text of another moment, from its start.
-    func show(_ text: String) {
-        guard text != textView.string else { return }
-        textView.string = text
+    func show(_ fullText: MomentDescription.FullText) {
+        // The same record's text may be of another window or app at the next moment.
+        titleLabel.stringValue = fullText.title
+        showSubtitle(fullText.subtitle)
+        guard fullText.text != textView.string else { return }
+        textView.string = fullText.text
         textView.scrollToBeginningOfDocument(nil)
+    }
+
+    private func showSubtitle(_ subtitle: String?) {
+        subtitleLabel.stringValue = subtitle ?? ""
+        subtitleLabel.toolTip = subtitle
+        subtitleLabel.isHidden = subtitle?.isEmpty ?? true
+    }
+
+    /// Who or what the text is of and when, as its page shows it, for tests.
+    var subtitle: String? { subtitleLabel.isHidden ? nil : subtitleLabel.stringValue }
+
+    private static var findTitle: String {
+        String(localized: "textPage.find", defaultValue: "Find", comment: "The help tag and VoiceOver label of the button on the page of a text shown in full that finds words in it (⌘F).")
     }
 }
 
@@ -1157,11 +1320,19 @@ final class MomentLine: NSView {
 }
 
 /// A run of actions folded into one row, which opens to them on a click, with the system's
-/// highlight for a row under the pointer, as rows of a sidebar have; no symbol of its own says
-/// that it opens. With the keyboard it is in the key view loop and opens with Space; to
+/// highlight for a row under the pointer, as rows of a sidebar have, and the system's
+/// disclosure chevron at its trailing end. With the keyboard it is in the key view loop and opens with Space; to
 /// VoiceOver it is a disclosure triangle, open or closed, named with its text and count.
 private final class RunRow: NSView {
     private let onToggle: (Bool) -> Void
+    /// The system's disclosure chevron at the row's trailing end, pointing right while the run
+    /// is closed and down while it is open. It only shows the state: the row takes the click,
+    /// and VoiceOver reads the row itself as the disclosure triangle.
+    private let chevron = NSButton()
+    /// The room the chevron and the space before it take at the row's trailing end.
+    static let chevronRoom: CGFloat = 22
+    /// Names the chevron among the info's disclosure buttons.
+    static let chevronIdentifier = NSUserInterfaceItemIdentifier("runChevron")
     private let highlight = CALayer()
     private var trackingArea: NSTrackingArea?
     /// How far the highlight reaches beyond the row's content.
@@ -1172,6 +1343,7 @@ private final class RunRow: NSView {
             guard isOpen != oldValue else { return }
             setAccessibilityExpanded(isOpen)
             setAccessibilityValue(isOpen ? 1 : 0)
+            chevron.state = isOpen ? .on : .off
             onToggle(isOpen)
         }
     }
@@ -1190,9 +1362,23 @@ private final class RunRow: NSView {
         layer?.addSublayer(highlight)
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        chevron.setButtonType(.pushOnPushOff)
+        chevron.bezelStyle = .disclosure
+        chevron.title = ""
+        chevron.refusesFirstResponder = true
+        // Neither the button nor its cell is an element of its own: the row is the triangle.
+        chevron.setAccessibilityElement(false)
+        chevron.cell?.setAccessibilityElement(false)
+        chevron.identifier = Self.chevronIdentifier
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chevron)
+        // On the centre of the first line, where the row's symbol stands.
+        let line = (content as? MomentRow)?.symbol ?? content
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
-            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chevron.centerYAnchor.constraint(equalTo: line.centerYAnchor),
             // As wide as the list, as a sidebar's row is, whatever the length of its text.
             widthAnchor.constraint(equalToConstant: Metrics.groupWidth),
         ])
@@ -1266,25 +1452,22 @@ private final class RunRow: NSView {
     }
 }
 
-/// A group of the moment's info: a row with a disclosure triangle, the group's title and a
-/// summary of what is in it at the trailing edge, as Finder's Get Info heads its sections; and
-/// under it, when open, the group's contents. A click anywhere on the row opens or closes it.
-/// A group whose summary says all there is has no triangle and does not open.
+/// A group of the moment's info: a row with a disclosure triangle and the group's title, as
+/// Finder's Get Info heads its sections; and under it, when open, the group's contents. A
+/// click anywhere on the row opens or closes it.
 /// The row asks to open or close (`onToggle`); whoever shows the info sets `isOpen`.
 private final class GroupView: NSStackView {
     var onToggle: ((Bool) -> Void)?
-    let canOpen: Bool
     private let disclosure = NSButton()
-    private let summary = NSTextField(wrappingLabelWithString: "")
-    /// The space between the title and the summary.
-    private static let titleSpacing: CGFloat = 12
-    /// The group's contents, indented under the row; `nil` when the group does not open.
-    private(set) var contents: RevealView?
+    /// The group's contents, indented under the row.
+    let contents: RevealView
     /// The rows of the contents.
-    private var list: RowList?
+    private let list: RowList
 
     /// What takes the keyboard focus for the group: its disclosure triangle.
     var focusTarget: NSView { disclosure }
+    /// The first row of the contents, which opening the group brings into view.
+    var firstRow: NSView? { list.arrangedSubviews.first }
 
     /// Whether the triangle shows the group open; its contents follow through `contents`.
     var isOpen: Bool {
@@ -1292,8 +1475,13 @@ private final class GroupView: NSStackView {
         set { disclosure.state = newValue ? .on : .off }
     }
 
-    init(kind: MomentDescription.Group.Kind, canOpen: Bool, width: CGFloat, column: CGFloat, indent: CGFloat) {
-        self.canOpen = canOpen
+    init(kind: MomentDescription.Group.Kind, width: CGFloat, column: CGFloat, indent: CGFloat) {
+        list = RowList(spacing: kind == .said ? 10 : kind == .windows || kind == .reported || kind == .details ? 6 : Metrics.rowSpacing)
+        // The space above and below the contents is part of what opens, so that closed the
+        // group takes the row's height alone.
+        let indented = NSStackView(views: [list])
+        indented.edgeInsets = NSEdgeInsets(top: 8, left: indent, bottom: 6, right: 0)
+        contents = RevealView(indented)
         super.init(frame: .zero)
         disclosure.setButtonType(.pushOnPushOff)
         disclosure.bezelStyle = .disclosure
@@ -1301,27 +1489,14 @@ private final class GroupView: NSStackView {
         disclosure.target = self
         disclosure.action = #selector(disclosureClicked)
         disclosure.setAccessibilityLabel(kind.title)
-        disclosure.isHidden = !canOpen
         let title = NSTextField(labelWithString: kind.title)
         title.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         title.textColor = .secondaryLabelColor
-        title.setContentCompressionResistancePriority(.required, for: .horizontal)
-        summary.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        summary.textColor = .tertiaryLabelColor
-        summary.alignment = .trailing
-        // A summary longer than the room beside the title, as in languages with longer words,
-        // goes on in more lines in its column instead of being cut short.
-        summary.isSelectable = false
-        summary.preferredMaxLayoutWidth = width - indent - title.intrinsicContentSize.width - Self.titleSpacing
-        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        // The triangle stands in the indent, outside the arranged views, so that the row's
-        // views align by the title's and the summary's first baselines alone.
-        let row = NSStackView(views: [title, summary])
-        row.spacing = Self.titleSpacing
+        // The triangle stands in the indent, outside the arranged views. The row is as wide
+        // as the info, so that a click anywhere on it opens the group.
+        let row = NSStackView(views: [title])
         row.edgeInsets = NSEdgeInsets(top: 0, left: indent, bottom: 0, right: 0)
         row.alignment = .firstBaseline
-        row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
         disclosure.translatesAutoresizingMaskIntoConstraints = false
@@ -1330,31 +1505,17 @@ private final class GroupView: NSStackView {
             disclosure.centerXAnchor.constraint(equalTo: row.leadingAnchor, constant: column / 2),
             disclosure.centerYAnchor.constraint(equalTo: title.centerYAnchor),
         ])
-        if canOpen { row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(rowClicked))) }
+        row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(rowClicked)))
         orientation = .vertical
         alignment = .leading
         spacing = 0
         addArrangedSubview(row)
-        if canOpen {
-            let list = RowList(spacing: kind == .said ? 10 : kind == .windows || kind == .reported || kind == .details ? 6 : Metrics.rowSpacing)
-            // The space above and below the contents is part of what opens, so that closed the
-            // group takes the row's height alone.
-            let indented = NSStackView(views: [list])
-            indented.edgeInsets = NSEdgeInsets(top: 8, left: indent, bottom: 6, right: 0)
-            let contents = RevealView(indented)
-            addArrangedSubview(contents)
-            self.contents = contents
-            self.list = list
-        }
+        addArrangedSubview(contents)
     }
 
-    /// Shows what is in the group: its summary, and its rows when it opens.
-    func show(summary text: String, rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
-        if summary.stringValue != text {
-            summary.stringValue = text
-            summary.toolTip = text
-        }
-        list?.show(rows, make: make)
+    /// Shows the group's rows.
+    func show(rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
+        list.show(rows, make: make)
     }
 
     @available(*, unavailable)

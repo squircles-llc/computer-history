@@ -78,7 +78,8 @@ import Testing
         let moment = try await library.moment(at: Date(timeIntervalSince1970: 5))
         #expect(moment.windows.count == 3 && moment.windows.allSatisfy { $0.value.applicationName == $0.value.bundleID })
         let details = MomentDescription(moment)
-        #expect(details.details.contains { $0.label == "App" && $0.value == $0.detail })
+        // The header names the app by its identifier, so Details gives the identifier once.
+        #expect(details.details.contains { $0.label == "App" && $0.isIdentifier && $0.value.hasPrefix("com.example.") && $0.detail == nil })
         let tools = AgentTools(
             library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }),
             semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),

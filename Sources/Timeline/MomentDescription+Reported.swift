@@ -1,32 +1,53 @@
 import Foundation
 
-/// What macOS reported of the user's devices at a moment, as rows of the moment's info:
-/// each says the device and that macOS reported it, so that nothing reported reads as
-/// recorded by the app.
+/// What macOS reported of the user's devices at a moment, as the moment's info shows it:
+/// under one line that says macOS reported it, so that nothing reported reads as recorded by
+/// the app, each device with what it reported.
 extension MomentDescription {
-    /// The words after the time of every reported row.
-    static var reportedSource: String {
-        String(localized: "Reported by macOS", comment: "Under a row of a moment's Your Devices, after its time: what the row says was not recorded by the app, but reported by macOS.")
+    /// What one device reported at a moment.
+    struct DeviceReport: Equatable {
+        /// One thing reported, and when.
+        struct Item: Equatable {
+            let text: String
+            let time: String
+        }
+
+        let device: String
+        let items: [Item]
     }
 
-    /// The states that held at the moment, then what happened within the reach, in order.
+    /// The line over what macOS reported.
+    static var reportedSource: String {
+        String(localized: "Reported by macOS", comment: "Over the rows of a moment's Your Devices: what they say was not recorded by the app, but reported by macOS.")
+    }
+
+    /// For each device in the order it first reported, the states that held at the moment,
+    /// then what happened within the reach, in order.
     /// - Parameter appName: The name of an app by its bundle identifier.
     static func reported(
         in moment: MomentRecord, time: (Date) -> String, since: (SpanRecord) -> String, appName: (String) -> String
-    ) -> [Detail] {
-        var rows: [Detail] = []
+    ) -> [DeviceReport] {
+        // By the device's identity, not its name: two devices may have the same name.
+        var states: [(deviceID: Int64, item: DeviceReport.Item)] = []
+        // A call is a span and a message an event; both happened at a time, and go in its order.
+        var happenings: [(date: Date, deviceID: Int64, item: DeviceReport.Item)] = []
         for span in moment.spans where span.isImported {
             guard let text = text(ofSpan: span, appName: appName) else { continue }
-            let when = span.kind == SpanRecord.interactionKind ? time(span.startDate) : since(span)
-            rows.append(Detail(label: deviceName(moment.devices[span.deviceID]), value: text, detail: LocalizedText.facts([when, reportedSource])))
+            if span.kind == SpanRecord.interactionKind {
+                happenings.append((span.startDate, span.deviceID, .init(text: text, time: time(span.startDate))))
+            } else {
+                states.append((span.deviceID, .init(text: text, time: since(span))))
+            }
         }
         for event in moment.events where event.isImported {
             guard let text = text(ofEvent: event, appName: appName) else { continue }
-            rows.append(Detail(
-                label: deviceName(moment.devices[event.deviceID]), value: text, detail: LocalizedText.facts([time(event.date), reportedSource])
-            ))
+            happenings.append((event.date, event.deviceID, .init(text: text, time: time(event.date))))
         }
-        return rows
+        // Sorting keeps the order of things at the same time.
+        let items = states + happenings.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map { ($0.element.deviceID, $0.element.item) }
+        return unique(items.map(\.deviceID)).map { id in
+            DeviceReport(device: deviceName(moment.devices[id]), items: items.filter { $0.deviceID == id }.map(\.item))
+        }
     }
 
     /// The device as the user knows it: the name they gave it, this Mac, or what the system
