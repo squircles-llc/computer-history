@@ -3,8 +3,6 @@
 # { "licenses": [ cargo-about's shape ], "notices": { source: text } }. Two kinds of component
 # have their licence texts in the repository:
 #
-# - Swift packages the project takes by version. The texts of their licences are in
-#   Scripts/Acknowledgments/PackageLicenses/, as the packages are not kept in the repository.
 # - Source files copied from other projects. They keep their own licence and are in a folder of
 #   their own, with the licence's text in a file named LICENSE, LICENCE, COPYING or NOTICE.
 #   evidence.occurrences[].location names the folder.
@@ -14,7 +12,6 @@
 # For each such component:
 #
 #   pedigree.ancestors[0]                    the project, and as its version the commit or revision used
-#                                            (a package's own version where it is used as it is)
 #   externalReferences of the type license   each licence file that was read, with its SHA-256
 #   licenses[].license                       the licence's SPDX identifier, and as its url the file with its text
 #
@@ -56,8 +53,8 @@ result='{"licenses":[],"notices":{}}'
 while IFS= read -r source; do
     [ -n "$source" ] || continue
     name=$(printf '%s' "$source" | jq -r '.pedigree.ancestors[0].name // .name')
-    version=$(printf '%s' "$source" | jq -r '.pedigree.ancestors[0].version // .version // "" | .[0:7]')
-    [ -n "$version" ] || fail "bom.json does not say which commit or version of $name is used."
+    version=$(printf '%s' "$source" | jq -r '.pedigree.ancestors[0].version // "" | .[0:7]')
+    [ -n "$version" ] || fail "bom.json does not say which commit of $name was copied."
 
     # Every licence file of the component's folders must have been read.
     while IFS= read -r location; do

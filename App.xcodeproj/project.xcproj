@@ -7,12 +7,10 @@
   "localizations": {
     "development": "en"
   },
-  "packages": [
-    { "kind": "remote", "repository": "https://github.com/sindresorhus/KeyboardShortcuts", "version": { "up-to-next-major-version": "3.1.0" } }
-  ],
   "files": [
     { "kind": "folder", "path": "Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/FluidAudioCohere/Sources", "target-membership": [ "App" ] },
+    { "kind": "folder", "path": "Packages/KeyboardShortcuts/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/VectorScan/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/NowPlayingHelper/Sources", "target-membership": [ "NowPlayingHelper" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
@@ -55,7 +53,6 @@
         { "name": "Release", "file": "Configuration/App.xcconfig" }
       ],
       "dependencies": [ "NowPlayingHelper" ],
-      "package-product-members": [ { "package": "KeyboardShortcuts", "product-name": "KeyboardShortcuts", "build-phase": { "build-phase": "frameworks" } } ],
       "build-phases": [
         {
           "kind": "script",
@@ -91,7 +88,7 @@
             "$(SRCROOT)/Packages/FluidAudioCohere/LICENSE",
             "$(SRCROOT)/Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
             "$(SRCROOT)/Scripts/Acknowledgments/ModelLicenses/DTLN-aec.txt",
-            "$(SRCROOT)/Scripts/Acknowledgments/PackageLicenses/KeyboardShortcuts.txt",
+            "$(SRCROOT)/Packages/KeyboardShortcuts/LICENSE",
             "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
             "$(SRCROOT)/Packages/WordIndex/Cargo.lock"
           ],

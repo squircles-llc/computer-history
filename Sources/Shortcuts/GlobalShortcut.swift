@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
 
 /// A shortcut that works in every app: KeyboardShortcuts records, stores and registers it,
 /// and warns when a menu item or the system already uses the keys.

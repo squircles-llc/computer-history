@@ -373,7 +373,7 @@ final class TimelineViewController: NSViewController {
         if isSearchExpanded { searchPanel.showAtRest() } else { searchPanel.isHidden = true }
         searchPill.isHidden = isSearchExpanded
         // The keyboard goes to the search field when it is showing, to the timeline otherwise.
-        if isSearchExpanded { searchPanel.focus() } else { view.window?.makeFirstResponder(self) }
+        if isSearchExpanded { searchPanel.focusQuery() } else { view.window?.makeFirstResponder(self) }
         frameView.resumeAnalysis()
         if let resumedDate {
             setPlayheadOffset(layout.offset(for: resumedDate), showing: currentFrame)
@@ -418,7 +418,7 @@ final class TimelineViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        searchPanel.focus()
+        searchPanel.focusQuery()
     }
 
     private func reloadLayout() async {
@@ -1014,11 +1014,11 @@ final class TimelineViewController: NSViewController {
     }
 
     @objc private func expandSearch() {
-        guard !isSearchExpanded else { return searchPanel.focus() }
+        guard !isSearchExpanded else { return searchPanel.focusQuery() }
         isSearchExpanded = true
         searchPill.isHidden = true
         searchPanel.expand(from: searchPillFrame)
-        searchPanel.focus()
+        searchPanel.focusQuery()
     }
 
     /// Escape in the search field closes the overlay, as Escape does everywhere else on it.

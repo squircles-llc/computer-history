@@ -66311,6 +66311,269 @@
         }
       }
     },
+    "Keyboard Shortcut in Use" : {
+      "comment" : "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اختصار لوحة المفاتيح قيد الاستخدام"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Drecera de teclat en ús"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klávesová zkratka je používána"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tastaturgenvej i brug"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tastaturkurzbefehl in Verwendung"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Η συντόμευση πληκτρολογίου χρησιμοποιείται"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keyboard Shortcut in Use"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keyboard Shortcut in Use"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keyboard Shortcut in Use"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keyboard Shortcut in Use"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keyboard Shortcut in Use"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atajo de teclado en uso"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atajo de teclado en uso"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Shortcut de teclado en uso"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Näppäinoikotie käytössä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Raccourci clavier déjà utilisé"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Raccourci clavier déjà utilisé"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "קיצור מקלדת שכבר נמצא בשימוש"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कीबोर्ड शॉर्टकट उपयोग में है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prečac tipkovnice se koristi"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gyorsbillentyű használatban"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan Papan Ketik sedang Digunakan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Scorciatoie da tastiera in uso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "キーボードショートカットは使用中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "키보드 단축키 사용 중"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan Papan Kekunci sedang Digunakan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tastatursnarvei i bruk"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Toetscombinatie in gebruik"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Skrót klawiszowy używany"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atalho de Teclado em Uso"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atalho de teclado em utilização"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Scurtătură de la tastatură în curs de utilizare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Сочетание клавиш уже используется"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klávesová skratka sa používa"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uporabljene bližnjice na tipkovnici"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kortkommandot används"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ปุ่มลัดแป้นพิมพ์ใช้งานอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klavye Kestirmesi Kullanımda"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Клавіатурне скорочення вже використовується"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Phím tắt đang được sử dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "快捷键已被使用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "鍵盤快速鍵正使用中"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "鍵盤快捷鍵正使用中"
+          }
+        }
+      }
+    },
     "Light appearance" : {
       "comment" : "In a moment's details, under Computer: the Mac's appearance was light.",
       "localizations" : {
@@ -85247,6 +85510,269 @@
         }
       }
     },
+    "Option modifier must be combined with Command or Control." : {
+      "comment" : "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يجب دمج مفتاح option مع Command أو تحكم."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla Opció s’ha de combinar amb Ordre o Control."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klávesa Option musí být kombinována s klávesou Command nebo Control."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alternativ skal kombineres med Kommando eller Kontroller."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Die Option-Taste muss mit der Befehlstaste oder der Control-Taste kombiniert werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το πλήκτρο Option πρέπει να συνδυάζεται με το Command ή το Control."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option modifier must be combined with Command or Control."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option modifier must be combined with Command or Control."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option modifier must be combined with Command or Control."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option modifier must be combined with Command or Control."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option modifier must be combined with Command or Control."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla Opción debe combinarse con Comando o Control."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla Opción debe combinarse con Comando o Control."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla Opción debe combinarse con Comando o Control."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optio-näppäintä on käytettävä yhdessä Komento- tai Ctrl-näppäimen kanssa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La touche Option doit être combinée avec Commande ou Contrôle."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La touche Option doit être combinée avec Commande ou Contrôle."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "יש לשלב את מקש Option עם Command או Control."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "विकल्प कुंजी को कमांड या कंट्रोल के साथ मिलाना होगा।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tipka Option mora se kombinirati s tipkom Command ili Kontrola."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Az Option billentyűt a Command vagy a Ctrl billentyűvel együtt kell használni."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option harus dikombinasikan dengan Command atau Control."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Il tasto Opzione deve essere combinato con Comando o Controllo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optionキーは、CommandキーまたはControlキーと組み合わせる必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option 키는 Command 또는 Control 키와 함께 사용해야 합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option mesti digabungkan dengan Command atau Control."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tilvalg-tasten må kombineres med Kommando eller Kontroll."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "De Option-toets moet worden gecombineerd met Command of Control."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klawisz Option musi być użyty razem z klawiszem Command lub Control."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A tecla Opção deve ser combinada com Comando ou Controle."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A tecla Opção tem de ser combinada com Comando ou Controlo."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tasta Opțiune trebuie combinată cu Comandă sau Control."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Клавиша Option должна использоваться вместе с Command или Control."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kláves Option musí byť kombinovaný s klávesom Command alebo Control."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tipko Option je treba kombinirati s tipko Ukaz ali Control."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alternativ måste kombineras med Kommando eller Kontroll."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ต้องใช้ปุ่ม Option ร่วมกับ Command หรือ Control"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option tuşu Komut veya Kontrol ile birlikte kullanılmalıdır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Клавішу Option потрібно поєднувати з Command або Керування."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Phím Option phải được kết hợp với Command hoặc Control."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option 键必须与 Command 键或 Control 键组合使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option 鍵必須與 Command 鍵或 Control 鍵組合使用。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option 鍵必須與 Command 鍵或 Control 鍵組合使用。"
+          }
+        }
+      }
+    },
     "Other Activity" : {
       "comment" : "A kind of activity macOS reports that could not be read for a stretch: everything else.",
       "localizations" : {
@@ -94458,6 +94984,269 @@
         }
       }
     },
+    "Press keys now" : {
+      "comment" : "In Settings, Shortcuts: the placeholder of the field that records a keyboard shortcut, while it waits for the keys to be pressed.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اضغط على المفاتيح الآن"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prem les tecles ara"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stiskněte klávesy"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tryk på taster nu"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tasten jetzt drücken"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Πάτημα πλήκτρων τώρα"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Press keys now"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Press keys now"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Press keys now"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Press keys now"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Press keys now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pulsa las teclas ahora"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Presiona las teclas ahora"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Presiona las teclas ahora"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Paina näppäimiä nyt"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Appuyez sur les touches"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Appuyez sur des touches."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "יש ללחוץ על המקשים כעת"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "अब कीज़ दबाएँ"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sada pritisnite tipke"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nyomja le most a billentyűket"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tekan tombol sekarang"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Premi tasti adesso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "今すぐキーを押してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "지금 키 입력"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tekan kekunci sekarang"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trykk på tastene nå"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Druk nu op toetsen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Naciśnij klawisze teraz"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pressione as teclas agora"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Premir teclas agora"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Apăsați tastele acum"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Нажмите клавиши"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stlačte klávesy"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zdaj pritisnite tipke"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tryck ned tangenter nu"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "กดปุ่มตอนนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Şimdi tuşlara basın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Натисніть клавіші зараз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nhấn các phím bây giờ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "现在按下按键"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "現在按下按鍵"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "現在按下按鍵"
+          }
+        }
+      }
+    },
     "Pressed %@" : {
       "comment" : "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”.",
       "localizations" : {
@@ -97610,6 +98399,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "要使用「%@」錄音嗎？"
+          }
+        }
+      }
+    },
+    "Record Shortcut" : {
+      "comment" : "In Settings, Shortcuts: the placeholder of the field that records a keyboard shortcut, while no shortcut is set.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تسجيل اختصار"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grava una drecera"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaznamenat zkratku"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optag genvej"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kurzbefehl aufnehmen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Εγγραφή συντόμευσης"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record Shortcut"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record Shortcut"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record Shortcut"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record Shortcut"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record Shortcut"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar atajo"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar atajo"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar shortcut"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aseta oikotie"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrer un raccourci"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrer le raccourci"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הקלטת קיצור"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "शॉर्टकट रिकॉर्ड करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snimi prečac"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Billentyűparancs rögzítése"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rekam Pintasan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra scorciatoia"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ショートカットを記録"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "단축키 기록"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rakam Pintasan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ta opp snarvei"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Neem toetscombinatie op"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nagraj skrót"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gravar Atalho"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gravar atalho"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Înregistrați scurtătura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записать сочетание клавиш"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahrať skratku"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Posnemi bližnjico"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spela in kortkommando"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "บันทึกปุ่มลัด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kestirme Kaydet"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записати скорочення"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ghi phím tắt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "录制快捷键"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "錄製快速鍵"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "錄製快捷鍵"
           }
         }
       }
@@ -129450,6 +130502,532 @@
         }
       }
     },
+    "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts." : {
+      "comment" : "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. Keyboard settings are in System Settings.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اختصار لوحة المفاتيح هذا مستخدَم بالفعل من قِبل النظام أو تطبيق آخر. يرجى اختيار اختصار آخر أو استخدام إعدادات لوحة المفاتيح لتخصيص اختصارات النظام الأخرى."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "El sistema o una altra app ja fan servir aquesta drecera de teclat. Selecciona una altra combinació o ves a la configuració del teclat i personalitza les dreceres del sistema."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tuto klávesovou zkratku už používá systém nebo jiná aplikace. Vyberte jinou zkratku nebo upravte ostatní systémové zkratky v nastavení Klávesnice."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Denne tastaturgenvej bruges af systemet eller en anden app. Vælg en anden genvej, eller brug tastaturindstillingerne til at tilpasse andre systemgenveje."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dieser Tastaturkurzbefehl wird bereits vom System oder einem anderen Programm verwendet. Wähle einen anderen Kurzbefehl aus oder verwende die Tastatureinstellungen, um andere Systemkurzbefehle festzulegen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Αυτή η συντόμευση πληκτρολογίου χρησιμοποιείται ήδη από το σύστημα ή κάποια άλλη εφαρμογή. Επιλέξτε άλλη συντόμευση ή χρησιμοποιήστε τις ρυυθμίσεις Πληκτρολογίου για να εξατομικεύσετε άλλες συντομεύσεις συστήματος."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customise other system shortcuts."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customise other system shortcuts."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customise other system shortcuts."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "El sistema u otra aplicación ya usan este atajo de teclado. Selecciona una combinación de teclas distinta o personaliza los atajos del sistema en los ajustes de teclado."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atajo de teclado ya está en uso en el sistema o en alguna otra aplicación. Elige otro atajo o utiliza la configuración del teclado para personalizar otro atajos del sistema."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este shortcut de teclado ya está en uso en el sistema o en alguna otra aplicación. Elige otro shortcut o utiliza la configuración del teclado para personalizar otro shortcuts del sistema."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Järjestelmä tai toinen appi käyttää jo tätä näppäinoikotietä. Valitse toinen oikotie tai muokkaa järjestelmän muita oikoteitä Näppäimistöasetusten avulla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce raccourci clavier est déjà utilisé par le système ou par une autre application. Veuillez en choisir un autre ou utiliser les réglages Clavier pour personnaliser d’autres raccourcis clavier."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce raccourci clavier est déjà utilisé par le système ou par une autre application. Veuillez en choisir un autre ou utiliser les réglages Clavier pour personnaliser d’autres raccourcis clavier."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "קיצור מקלדת זה כבר נמצא בשימוש על ידי המערכת או יישום אחר. נא לבחור קיצור אחר או להשתמש בהגדרות ״מקלדת״ כדי לערוך קיצורים אחרים של המערכת."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कीबोर्ड शॉर्टकट सिस्टम या अन्य ऐप्लिकेशन द्वारा पहले से उपयोग किया जा रहा है। कृपया अन्य शॉर्टकट चुनें या अन्य सिस्टम शॉर्टकट कस्टमाइज़ करने के लिए कीबोर्ड सेटिंग का उपयोग करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sustav ili neka druga aplikacija već koriste ovaj prečac tipkovnice. Odaberite drugi prečac ili koristite postavke tipkovnice za podešavanje ostalih prečaca sustava."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ezt a gyorsbillentyűt már a rendszer vagy egy másik alkalmazás használja. Kérem, válasszon másik billentyűparancsot, illetve a Billentyűzet-beállítások használatával szabjon testre egyéb billentyűparancsokat."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan papan ketik ini sudah digunakan oleh sistem atau aplikasi lain. Pilih pintasan lain atau gunakan pengaturan Papan Ketik untuk menyesuaikan pintasan sistem lainnya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Questa scorciatoia da tastiera è già utilizzata dal sistema o da un’altra applicazione. Scegli un’altra scorciatoia o utilizza le impostazioni Tastiera per configurare scorciatoie di sistema diverse."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "このキーボードショートカットは、システムまたはほかのアプリケーションによってすでに使用されています。別のショートカットを選択するか、“キーボード”設定を使用してほかのシステムショートカットをカスタマイズしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "이 키보드 단축키가 시스템이나 다른 응용 프로그램에 의해 이미 사용 중입니다. 다른 단축키를 선택하거나, 키보드 설정을 사용하여 다른 시스템 단축키를 사용자화하십시오."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan papan kekunci ini telah digunakan oleh sistem atau aplikasi lain. Sila pilih pintasan lain atau gunakan seting Papan Kekunci untuk sesuaikan pintasan sistem lain."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Denne tastatursnarveien brukes allerede av systemet eller en annen app. Velg en annen snarvei, eller tilpass andre systemsnarveier ved hjelp av Tastatur-innstillingene."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Deze toetscombinatie wordt al gebruikt door het systeem of een andere app. Kies een andere toetscombinatie of pas de toetscombinaties van het systeem aan in het systeeminstellingenpaneel 'Toetsenbord'."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ten skrót klawiszowy już jest używany przez system lub inną aplikację. Wybierz inny skrót lub dostosuj pozostałe skróty systemowe, używając ustawień klawiatury."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atalho de teclado já está sendo usado pelo sistema ou por outro aplicativo. Escolha outro atalho ou use os ajustes de Teclado para personalizar outros atalhos do sistema."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atalho de teclado já está a ser usado pelo sistema ou outra aplicação. Selecione outro atalho ou use as definições de Teclado para personalizar outros atalhos do sistema."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Această scurtătură din tastatură este utilizată deja de sistem sau de o altă aplicație. Selectați o altă scurtătură sau utilizați configurările Tastatură pentru a personaliza alte scurtături de sistem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Это сочетание клавиш уже используется системой или другим приложением. Выберите другой вариант или измените системные сочетания клавиш в панели настроек «Клавиатура»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Túto klávesovú skratku už používa systém alebo iná aplikácia. Vyberte si inú skratku alebo použite nastavenia Klávesnice pre úpravu systémových skratiek."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ta bližnjica za tipkovnico se že uporablja v sistemu ali drugi aplikaciji. Izberite drugo bližnjico ali v Nastavitvah tipkovnice prilagodite druge sistemske bližnjice."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kortkommandot används redan av systemet eller en annan app. Välj ett annat kortkommando eller anpassa andra systemkommandon i inställningarna Tangentbord."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ระบบหรือแอปพลิเคชันอื่นใช้งานปุ่มลัดแป้นพิมพ์นี้อยู่แล้ว โปรดเลือกปุ่มลัดอื่นหรือใช้การตั้งค่าแป้นพิมพ์เพื่อกำหนดปุ่มลัดอื่นของระบบ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bu klavye kestirmesi, sistem ya da başka bir uygulama tarafından zaten kullanılmakta. Lütfen başka bir kestirme seçin ya da diğer sistem kestirmelerini özelleştirmek için Klavye ayarlarını kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Це клавіатурне скорочення вже використовується системою або іншою програмою. Оберіть інше клавіатурне скорочення або налаштуйте додаткові скорочення в параметрах клавіатури."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Phím tắt này đã được sử dụng bởi hệ thống hoặc ứng dụng khác. Vui lòng chọn phím tắt khác hoặc sử dụng cài đặt Bàn phím để tùy chỉnh các phím tắt hệ thống khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此快捷键已经被系统或另一个应用程序使用。请选取另一个快捷键或使用“键盘”设置自定义其他系统快捷键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此鍵盤快速鍵正由系統或其他應用程式使用中。請選擇其他快速鍵或使用「鍵盤」設定來自訂另外的系統快速鍵。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此鍵盤快捷鍵正由系統或其他應用程式使用中。請選擇其他快捷鍵或使用「鍵盤」設定來自訂另外的系統快捷鍵。"
+          }
+        }
+      }
+    },
+    "This keyboard shortcut is already in use by the “%@” menu item." : {
+      "comment" : "The message of the alert shown when the keys pressed to record a keyboard shortcut are already the shortcut of a command in the app's menus. The placeholder is the command's name.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اختصار لوحة المفاتيح هذا مستخدَم بالفعل من قِبل عنصر القائمة \"%@\"."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’element de menú “%@” ja fa servir aquesta drecera de teclat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tuto klávesovou zkratku už používá položka nabídky „%@“."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Denne tastaturgenvej bruges af menupunktet “%@”."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dieser Tastaturkurzbefehl wird bereits vom Menüobjekt „%@“ verwendet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Αυτή η συντόμευση πληκτρολογίου χρησιμοποιείται ήδη από το στοιχείο μενού «%@»."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the “%@” menu item."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the “%@” menu item."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the “%@” menu item."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the “%@” menu item."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "This keyboard shortcut is already in use by the “%@” menu item."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "El elemento de menú “%@” ya usa este atajo de teclado."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atajo de teclado ya está en uso en el elemento de menú “%@”."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este shortcut de teclado ya está en uso en el elemento de menú “%@”."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Valikkokohde ”%@” käyttää jo tätä näppäinoikotietä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce raccourci clavier est déjà utilisé par l’élément de menu « %@ »."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce raccourci clavier est déjà utilisé par l’élément de menu « %@ »."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "קיצור מקלדת זה כבר נמצא בשימוש על ידי פריט התפריט ״⁨%@⁩״."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "यह कीबोर्ड शॉर्टकट पहले से “%@” मेनू आइटम द्वारा उपयोग किया जा रहा है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stavka izbornika „%@“ već koristi ovaj prečac tipkovnice."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ezt a billentyűparancsot már a(z) „%@” menüelem használja."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan papan ketik ini sudah digunakan oleh item menu “%@”."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Questa scorciatoia da tastiera è già utilizzata dalla voce di menu “%@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "このキーボードショートカットは、メニュー項目“%@”によってすでに使用されています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "이 키보드 단축키는 ‘%@’ 메뉴 항목에서 이미 사용 중입니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pintasan papan kekunci ini telah digunakan oleh item menu “%@”."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Denne tastatursnarveien brukes allerede av menyobjektet «%@»."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Deze toetscombinatie wordt al gebruikt door het menu-onderdeel '%@'."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ten skrót klawiszowy jest już używany przez polecenie menu „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atalho de teclado já está sendo usado pelo item de menu “%@”."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Este atalho de teclado já está a ser usado pelo elemento de menu “%@”."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Această scurtătură din tastatură este utilizată deja de articolul de meniu „%@”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Это сочетание клавиш уже используется пунктом меню «%@»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Túto klávesovú skratku už používa položka menu „%@“."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "To bližnjico na tipkovnici že uporablja menijski ukaz »%@«."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kortkommandot används redan av menyalternativet “%@”."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "รายการเมนู “%@” ใช้งานปุ่มลัดแป้นพิมพ์นี้อยู่แล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bu klavye kestirmesi “%@” menü öğesi tarafından zaten kullanılmakta."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Це клавіатурне скорочення вже використовується пунктом меню «%@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Phím tắt này đã được sử dụng bởi mục menu “%@”."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此快捷键已经被菜单项“%@”使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此鍵盤快速鍵正由選單項目「%@」使用中。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此鍵盤快捷鍵正由選單項目「%@」使用中。"
+          }
+        }
+      }
+    },
     "This Mac" : {
       "comment" : "The Mac the app records on, where a device is named.",
       "localizations" : {
@@ -134969,6 +136547,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "已是最新"
+          }
+        }
+      }
+    },
+    "Use Anyway" : {
+      "comment" : "The button of the alert about a keyboard shortcut already in use that records the shortcut all the same.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "استخدام على أي حال"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Utilitza igualment"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Přesto použít"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Brug alligevel"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trotzdem verwenden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Χρήση ούτως ή άλλως"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Use Anyway"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Use Anyway"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Use Anyway"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Use Anyway"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Use Anyway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usar de todos modos"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usar de todos modos"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usar de todos modos"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Käytä silti"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Utiliser quand même"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Utiliser quand même"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "שימוש בכל זאת"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "फिर भी उपयोग करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Koristi svejedno"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Használat mindenképp"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tetap Gunakan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usa comunque"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "そのまま使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "그래도 사용"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Guna Juga"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bruk likevel"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gebruik toch"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Użyj mimo to"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usar Mesmo Assim"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Usar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Utilizați oricum"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Все равно использовать"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Použiť aj tak"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vseeno uporabi"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Använd ändå"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ยืนยันจะใช้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Yine de Kullan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Усе одно використати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vẫn sử dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "仍然使用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "繼續使用"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "繼續使用"
           }
         }
       }

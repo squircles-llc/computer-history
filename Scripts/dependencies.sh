@@ -61,17 +61,23 @@ done < "$report.manifests"
 
 # The commits of a GitHub repository after one of them, newest first, as lines of commit, date
 # and subject. With paths, only the commits to those paths: commits_after <repository> <commit> <paths>
+# A commit counts when the one taken is among its ancestors, as GitHub's comparison says; the
+# commit taken need not have changed a path itself (a release's commit often changes only the
+# version). The newest 100 commits to a path are read, newest first, until one is not after it.
 commits_after() {
     : > "$report.commits"
     for watched in ${3:-.}; do
         gh api "repos/$1/commits?per_page=100$([ "$watched" = . ] || echo "&path=$watched")" \
             --jq '.[] | [.sha, .commit.committer.date[0:10], (.commit.message | split("\n")[0])] | @tsv' > "$report.all"
-        # The commit taken must be among them: it changed the path or was read there.
-        grep -q "^$2" "$report.all" ||
-            fail "$2 is not among the last 100 commits of $1$([ "$watched" = . ] || echo " to $watched"). Bring what was taken up to date, or name a commit that is there."
-        sed "/^$2/,\$d" "$report.all" >> "$report.commits"
+        found=no
+        while IFS="$tab" read -r sha date subject; do
+            [ "$(gh api "repos/$1/compare/$2...$sha" --jq '.status')" = ahead ] || { found=yes; break; }
+            printf '%s\t%s\t%s\n' "$sha" "$date" "$subject" >> "$report.commits"
+        done < "$report.all"
+        [ "$found" = yes ] ||
+            fail "none of the last 100 commits of $1$([ "$watched" = . ] || echo " to $watched") is the commit taken or older. Bring what was taken up to date."
     done
-    sort -t "$tab" -k 2,2r -o "$report.commits" "$report.commits"
+    sort -u -t "$tab" -k 2,2r -k 1,1 -o "$report.commits" "$report.commits"
 }
 
 # Every component, and under it every ancestor at any depth, that has a package URL.

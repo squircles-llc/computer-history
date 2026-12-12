@@ -511,7 +511,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     // MARK: Query
 
-    func focus() {
+    func focusQuery() {
         window?.makeFirstResponder(field)
         Task { await loadCatalog() }
         // The models for queries are loaded before a query is typed, so that the first search

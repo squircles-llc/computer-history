@@ -1,5 +1,4 @@
 import AppKit
-import KeyboardShortcuts
 
 /// One row of a group in Settings: a title with a note under it in one column, and at the
 /// trailing edge, on the title's line, the control the row's declaration names, or what the

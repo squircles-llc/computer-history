@@ -1,5 +1,4 @@
 import AppKit
-import KeyboardShortcuts
 
 /// A place in Settings: a pane, or a row of a pane.
 nonisolated struct SettingsDestination: Hashable, Sendable {

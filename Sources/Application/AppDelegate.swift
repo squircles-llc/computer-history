@@ -1,5 +1,4 @@
 import AppKit
-import KeyboardShortcuts
 import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

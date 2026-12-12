@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import KeyboardShortcuts
 import Testing
 @testable import App
 

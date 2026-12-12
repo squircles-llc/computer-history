@@ -62,12 +62,12 @@ For translators: `xcodebuild -exportLocalizations -project App.xcodeproj -locali
 - Schema changes are new entries appended to `Library.migrations`; never edit an existing entry.
 - Comments explain why, not what. Doc comments on types and non-obvious members.
 - A change that adds a dependency adds its component to `bom.json`, the CycloneDX bill of materials, in the same change, and one that removes a dependency removes its component: a manifest of packages (and its entry in `.github/dependabot.yml`), source files copied from another project (in a folder of their own, with their licence), a model the app runs (its upstream and the revision the files were made from), or a tool that a script downloads (its release and checksums, read from the file by the script). `Documentation/Dependencies.md` says how each kind is recorded and watched. Write only what the CycloneDX specification defines; what it has no field for is a property named `computer-history:…`.
-- The files in `Packages/FluidAudioCohere/` are another project's, under its licence. Change them as little as the task needs, do not restyle them, and say at the top of a file what was changed in it.
+- The files in `Packages/FluidAudioCohere/` and `Packages/KeyboardShortcuts/` are other projects', under their licences. Change them as little as the task needs, do not restyle them, say at the top of a file what was changed in it, and list the change in the folder's `README.md`. They are compiled into the app's module: `Documentation/Lessons.md`, "Copied sources share the app's module".
 
 ## Project format
 
 - `[owner]` Use "the latest Xcode project structure, the JSON project file".
-- `App.xcodeproj/project.xcproj` is Xcode's JSON project. `Sources/`, `Resources/`, `Tests/`, `UITests/` and the `Sources` folders of `Packages/FluidAudioCohere`, `Packages/NowPlayingHelper` and `Packages/VectorScan` are synchronized folders: a file added there joins its target automatically.
+- `App.xcodeproj/project.xcproj` is Xcode's JSON project. `Sources/`, `Resources/`, `Tests/`, `UITests/` and the `Sources` folders of `Packages/FluidAudioCohere`, `Packages/KeyboardShortcuts`, `Packages/NowPlayingHelper` and `Packages/VectorScan` are synchronized folders: a file added there joins its target automatically.
 - Build settings live in `Configuration/*.xcconfig`, not in the project file.
 - `[owner]` Marketing versions are whole numbers from the first proper release: "1, 2, 3, and so on". Pre-releases before it are `0.N`: 0.1, 0.2, and so on. N is a counter, not a decimal, so 0.10 follows 0.9. The version is `MARKETING_VERSION` in `Configuration/App.xcconfig`.
 - The build number is `CURRENT_PROJECT_VERSION` in the same file: a whole number that rises by one with every released build and never starts over.

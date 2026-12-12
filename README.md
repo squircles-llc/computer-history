@@ -52,7 +52,7 @@ The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` i
 
 ## License
 
-[PolyForm Strict License 1.0.0](LICENSE), except the files in `Packages/FluidAudioCohere/`, which come from [FluidAudio](https://github.com/FluidInference/FluidAudio) and are under the [Apache License 2.0](Packages/FluidAudioCohere/LICENSE).
+[PolyForm Strict License 1.0.0](LICENSE), except the files in `Packages/FluidAudioCohere/`, which come from [FluidAudio](https://github.com/FluidInference/FluidAudio) and are under the [Apache License 2.0](Packages/FluidAudioCohere/LICENSE), and the files in `Packages/KeyboardShortcuts/`, which come from [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) and are under the [MIT License](Packages/KeyboardShortcuts/LICENSE).
 
 ## Documentation
 

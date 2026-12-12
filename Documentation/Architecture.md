@@ -49,6 +49,7 @@ One process. Capture and encoding run on background actors at utility priority; 
 | `Sources/Permissions` | The permissions the app asks for, the names System Settings gives them, the monitor that notices a change, and the log's source for the missing ones. |
 | `Sources/Notices` | The app's notifications and the alerts their clicks open: `Notices`, the reminder that recording has stayed paused, and the offer to record audio. |
 | `Sources/Shortcuts` | Global shortcuts and the scroll gesture. |
+| `Packages/KeyboardShortcuts` | The recorder, store and registration of global shortcuts, copied from KeyboardShortcuts: its words are in the app's string catalog. Under the MIT License, not under the repository's licence; its `README.md` says what was changed. |
 | `Sources/Interface` | Shared interface pieces (bringing a window in front, glass buttons, app names, icons and colors, from this Mac, the user's other devices and the App Store, light or dark from the backdrop, confirmations, trackpad taps, date formatting). |
 | `Packages/NowPlayingHelper` | The library that the system's `perl` loads to read what plays on this Mac from the system's media service, which answers only processes that Apple signed (`NowPlayingSource`). The app embeds it in its `Frameworks` folder. |
 | `Packages/VectorScan` | The C loops that search the vectors, and the module that gives them to Swift. |

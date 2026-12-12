@@ -938,33 +938,19 @@
       "bom-ref": "keyboard-shortcuts",
       "type": "library",
       "name": "KeyboardShortcuts",
-      "version": "3.1.0",
-      "description": "Records, stores and registers the global shortcuts, and warns when a menu item or the system uses the keys. A Swift package that the project file takes by version; its pin is in App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved.",
-      "purl": "pkg:github/sindresorhus/keyboardshortcuts@3.1.0",
+      "description": "Records, stores and registers the global shortcuts, and warns when a menu item or the system uses the keys: source files copied from KeyboardShortcuts.",
       "licenses": [
         {
           "license": {
             "id": "MIT",
-            "url": "Scripts/Acknowledgments/PackageLicenses/KeyboardShortcuts.txt"
+            "url": "Packages/KeyboardShortcuts/LICENSE"
           }
         }
       ],
       "externalReferences": [
         {
-          "type": "vcs",
-          "url": "https://github.com/sindresorhus/KeyboardShortcuts"
-        },
-        {
-          "type": "build-meta",
-          "url": "App.xcodeproj/project.xcproj"
-        },
-        {
-          "type": "build-meta",
-          "url": "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-        },
-        {
           "type": "license",
-          "url": "Scripts/Acknowledgments/PackageLicenses/KeyboardShortcuts.txt",
+          "url": "Packages/KeyboardShortcuts/LICENSE",
           "hashes": [
             {
               "alg": "SHA-256",
@@ -972,7 +958,42 @@
             }
           ]
         }
-      ]
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "Packages/KeyboardShortcuts"
+          }
+        ]
+      },
+      "pedigree": {
+        "ancestors": [
+          {
+            "type": "library",
+            "name": "KeyboardShortcuts",
+            "version": "772133d9dbe800fdac0473226822994c5c162c58",
+            "description": "The commit of the release 3.1.0.",
+            "purl": "pkg:github/sindresorhus/keyboardshortcuts@772133d9dbe800fdac0473226822994c5c162c58",
+            "externalReferences": [
+              {
+                "type": "vcs",
+                "url": "https://github.com/sindresorhus/KeyboardShortcuts"
+              }
+            ],
+            "properties": [
+              {
+                "name": "computer-history:watch:path",
+                "value": "Sources/KeyboardShortcuts"
+              },
+              {
+                "name": "computer-history:watch:path",
+                "value": "Package.swift"
+              }
+            ]
+          }
+        ],
+        "notes": "The files were changed after they were copied. Each file says at its top what was changed in it, and Packages/KeyboardShortcuts/README.md lists the changes."
+      }
     }
   ],
   "dependencies": [
