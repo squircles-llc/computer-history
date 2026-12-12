@@ -401,10 +401,12 @@ import Testing
         #expect(output.waitingSampleCount == Self.rate)
         #expect(output.heardSampleCount(at: 0) == 0)
 
-        // Half of it is heard: half of it still waits.
+        // Half of it is heard: half of it still waits. The first render plays it, less the
+        // mixer's conversion, which takes a few samples ahead.
         var rendered = try output.render(frameCount: 24_000)
-        #expect(abs(output.waitingSampleCount - Self.rate / 2) <= 800)
-        #expect(abs(output.heardSampleCount(at: 0) - Double(Self.rate / 2)) <= 800)
+        #expect(try #require(rendered.firstIndex { abs($0) > 0.1 }) < 100)
+        #expect(abs(output.waitingSampleCount - Self.rate / 2) <= 100)
+        #expect(abs(output.heardSampleCount(at: 0) - Double(Self.rate / 2)) <= 100)
         rendered += try output.render(frameCount: 30_000)
         #expect(output.waitingSampleCount == 0)
         // No more is heard than was given, however long the engine goes on.
@@ -429,10 +431,13 @@ import Testing
         output.enqueue(Array(tone[..<8_000]))
         #expect(output.waitingSampleCount == 8_000)
         #expect(output.heardSampleCount(at: 0) == 0)
+        // Sound given while none waits is played by the next render.
         let after = try output.render(frameCount: 30_000)
         #expect(output.waitingSampleCount == 0)
         #expect(output.heardSampleCount(at: 0) == 8_000)
-        #expect(after[4_800..<19_200].contains { abs($0) > 0.3 })
+        #expect(try #require(after.firstIndex { abs($0) > 0.1 }) < 100)
+        #expect(after[100..<24_000].contains { abs($0) > 0.3 })
+        #expect(after[24_200...].allSatisfy { abs($0) < 1e-4 })
         output.stop()
         #expect(output.waitingSampleCount == .max)
     }
