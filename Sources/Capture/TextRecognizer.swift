@@ -233,6 +233,14 @@ nonisolated struct TextRecognizer: TextReader {
         return observations.compactMap { reading(of: $0, in: part) }
     }
 
+    /// The lines Vision reads in the part `part` of `buffer`, with the API for `order`.
+    private static func perform(_ languages: [Locale.Language], in part: CGRect, whole: Bool, of buffer: UnsafeBuffer, order: Order) async throws -> [RecognitionTiles.Reading] {
+        switch order {
+        case .oneAfterAnother: try await perform(languages, in: part, whole: whole, with: VNImageRequestHandler(cvPixelBuffer: buffer.value))
+        case .atOnce: try await perform(languages, in: part, whole: whole, of: buffer)
+        }
+    }
+
     /// The thread the request-handler API's requests wait on (`perform`). One is enough:
     /// Vision does that API's requests one at a time (six tiles asked for at once on six
     /// threads took as long as one after another).
@@ -254,19 +262,47 @@ nonisolated struct TextRecognizer: TextReader {
     /// one line: the widest gap inside one line in the readings of 28 recorded 5K frames
     /// (87,347 gaps) was 2.25 heights.
     static let joinGap = 2.5
-    /// What a request costs, in milliseconds of processor at background priority, measured on
-    /// recorded 5K frames: a fixed part, a part for each million pixels and a part for each
-    /// line read. Parts are read as one when that costs less, and the frame is read whole
-    /// when that costs no more than its parts.
-    static let requestCost = 12.0, megapixelCost = 8.0, lineCost = 7.0
 
-    /// A part of the frame to read: `region` is read, and of what is read there only the
-    /// lines that lie mostly in one of `cores` are taken; they stand for every earlier line in
-    /// it. The cores are what changed, grown to whole lines; a region can hold several, when
-    /// one request for them costs less, and what it reads between them is context only.
-    private struct Part {
-        let cores: [CGRect]
+    /// How many times a request runs Vision's text detector on the Neural Engine, for a picture
+    /// of `width` by `height` pixels read whole at the accurate level with no smallest text
+    /// height, counted on macOS 27: once up to about 256 by 128, three times up to about 768 by
+    /// 384, seven times up to about 1024 by 512, and ten times up to the largest tile. The
+    /// detector's runs are most of what reading costs, so a frame is read in as few pictures as
+    /// its changes fit in, and whole when that runs Vision no more often.
+    static func detectorInferences(width: Double, height: Double) -> Double {
+        let area = width * height
+        return area <= 33_000 ? 1 : area <= 300_000 ? 3 : area <= 530_000 ? 7 : 10
+    }
+
+    /// How many lines Vision's recognizer reads in one run, counted on macOS 27.
+    static let linesPerInference = 4.0
+
+    /// A part of the frame to read: `region` is read, in `tiles`, and of what is read there only
+    /// the lines that lie mostly in `core` are taken; they stand for every earlier line in it.
+    /// The core is what changed, grown to whole lines; what is read around it is context. Both
+    /// are in pixels with a top-left origin; the region is on even pixels (`RegionAtlas`).
+    struct Part {
+        let core: CGRect
+        let region: CGRect
         let tiles: RecognitionTiles
+        /// For each tile, whether its pixels are all of one color (`PixelUniformity`): Vision
+        /// finds no line there, so it is not read.
+        let blank: [Bool]
+
+        init(core: CGRect, region: CGRect, of buffer: CVPixelBuffer) {
+            self.core = core
+            self.region = region
+            tiles = RecognitionTiles(pixelWidth: CVPixelBufferGetWidth(buffer), pixelHeight: CVPixelBufferGetHeight(buffer), region: region)
+            blank = PixelUniformity.isUniform(tiles.tiles.map(\.rect), of: buffer)
+        }
+    }
+
+    /// What to read of a frame: its parts, and the earlier lines kept, where they now stand.
+    struct Plan {
+        let parts: [Part]
+        let kept: [FrameContent.Line]
+        /// Whether the frame is read whole: its one part is the frame.
+        let isWhole: Bool
     }
 
     /// The lines of a picture, read with `passes`, in tiles where it is larger than Vision
@@ -276,7 +312,9 @@ nonisolated struct TextRecognizer: TextReader {
     /// (`FrameDamage`, within `noise`): a line whose pixels are the same, where it was or moved
     /// by a scroll, keeps what was read of it, and the rest is read in parts, each grown to the
     /// whole lines it touches and read with a margin around it (`parts(of:after:noise:)`).
-    /// Otherwise, and when the parts cost as much as the frame, the frame is read whole.
+    /// Parts that fit in one tile are copied side by side into as few pictures as hold them
+    /// (`RegionAtlas`) and read together. Otherwise, and when the parts would run Vision as
+    /// often as the frame, the frame is read whole.
     ///
     /// The tiles of every part are read in `order`, or, when it is `nil`, in the order for the
     /// priority of the task that asks, which is looked at again before each tile: a frame
@@ -291,65 +329,179 @@ nonisolated struct TextRecognizer: TextReader {
         try Task.checkCancellation()
         let buffer = pixelBuffer.withUnsafeBuffer { UnsafeBuffer(value: $0) }
         let width = CVPixelBufferGetWidth(buffer.value), height = CVPixelBufferGetHeight(buffer.value)
-        let whole = RecognitionTiles(pixelWidth: width, pixelHeight: height)
-        let (parts, kept) = earlier.flatMap { parts(of: buffer.value, after: $0, noise: noise) }
-            ?? ([Part(cores: [CGRect(x: 0, y: 0, width: width, height: height)], tiles: whole)], [])
-        let isWholeImage = whole.tiles.count == 1 && parts.count == 1 && parts[0].tiles.bounds == CGRect(x: 0, y: 0, width: 1, height: 1)
-        // Every tile of every part, as one list.
-        let tiles = parts.indices.flatMap { part in parts[part].tiles.tiles.map { (part: part, rect: $0.rect) } }
-        var readings = [[RecognitionTiles.Reading]?](repeating: nil, count: tiles.count)
-        for (index, isUniform) in zip(tiles.indices, PixelUniformity.isUniform(tiles.map(\.rect), of: buffer.value)) where isUniform {
-            readings[index] = []
+        let plan = plan(of: buffer.value, after: earlier, noise: noise)
+        let parts = plan.parts
+        let isWholeImage = plan.isWhole && parts[0].tiles.tiles.count == 1
+        // Every tile of every part that is not blank, as one list.
+        let tiles = parts.indices.flatMap { part in
+            parts[part].tiles.tiles.indices.filter { !parts[part].blank[$0] }.map { (part: part, rect: parts[part].tiles.tiles[$0].rect, tile: $0) }
         }
-        while let next = readings.firstIndex(where: { $0 == nil }) {
-            switch order ?? Order(Task.currentPriority) {
-            case .oneAfterAnother:
-                readings[next] = try await read(tiles[next].rect, with: passes) { languages, rect in
-                    try await limit.run { try await perform(languages, in: rect, whole: isWholeImage, with: VNImageRequestHandler(cvPixelBuffer: buffer.value)) }
-                }
-            case .atOnce:
-                let pending = readings.indices.filter { readings[$0] == nil }
-                try await withThrowingTaskGroup(of: (Int, [RecognitionTiles.Reading]).self) { group in
-                    for index in pending {
-                        group.addTask {
-                            (index, try await read(tiles[index].rect, with: passes) { languages, rect in
-                                try await limit.run { try await perform(languages, in: rect, whole: isWholeImage, of: buffer) }
-                            })
-                        }
-                    }
-                    for try await (index, tileReadings) in group { readings[index] = tileReadings }
-                }
+        // The parts in one tile are read together, the tiles of the others one by one, both at once.
+        let together = plan.isWhole ? [] : tiles.indices.filter { parts[tiles[$0].part].tiles.tiles.count == 1 }
+        let alone = tiles.indices.filter { !together.contains($0) }
+        async let togetherReadings = read(together.map { parts[tiles[$0].part].region }, of: buffer, with: passes, order: order, limit: limit)
+        async let aloneReadings = inOrder(alone.count, order: order) { item, order in
+            try await read(tiles[alone[item]].rect, with: passes) { languages, rect in
+                try await limit.run { try await perform(languages, in: rect, whole: isWholeImage, of: buffer, order: order) }
             }
+        }
+        var readings = parts.map { [[RecognitionTiles.Reading]](repeating: [], count: $0.tiles.tiles.count) }
+        for (index, tileReadings) in zip(together + alone, try await togetherReadings + aloneReadings) {
+            readings[tiles[index].part][tiles[index].tile] = tileReadings
         }
         try Task.checkCancellation()
-        // The lines each part read in its cores take the place of the earlier lines there.
         let size = CGSize(width: width, height: height)
-        var lines = kept
-        for (index, part) in parts.enumerated() {
-            let partReadings = tiles.indices.filter { tiles[$0].part == index }.map { readings[$0] ?? [] }
-            // The cores of a part do not meet, so a line's share in them is the sum of its shares.
-            let cores = part.cores.map { $0.scaled(by: size, inverse: true) }
-            func isInCore(_ box: CGRect) -> Bool { cores.reduce(0) { $0 + share(of: box, in: $1) } > 0.5 }
-            lines.removeAll { isInCore($0.box) }
-            let staying = lines
-            for line in part.tiles.lines(from: partReadings) where isInCore(line.box) {
-                // What a part read of a kept line at its edge is that line again.
-                guard !staying.contains(where: { share(of: line.box, in: $0.box.insetBy(dx: 2 / Double(width), dy: 2 / Double(height))) > 0.5 }) else { continue }
-                lines.append(line)
-            }
-        }
+        var lines = Self.lines(
+            kept: plan.kept, cores: parts.map { $0.core.scaled(by: size, inverse: true) },
+            read: parts.indices.map { parts[$0].tiles.lines(from: readings[$0]) }, size: size
+        )
         lines.sort { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }
         return FrameText(content: FrameContent(lines: lines), record: Record(pixels: buffer.value, lines: lines))
     }
 
-    /// The parts of `buffer` to read after `earlier`, and the earlier lines that are kept,
-    /// moved where they now stand; `nil` when the frame is to be read whole: it cannot be
-    /// compared with the earlier one, or its parts cost as much as the whole.
-    private static func parts(of buffer: CVPixelBuffer, after earlier: Record, noise: UInt8) -> (parts: [Part], kept: [FrameContent.Line])? {
+    /// The lines of a frame: the earlier lines `kept`, and of the lines each part read (`read`,
+    /// in the order of `cores`, unit rectangles), those that the cores hold most of.
+    ///
+    /// A kept line that lies mostly in the cores is replaced. A line read that lies mostly in a
+    /// kept line is that line read again, at a part's edge, and is left out. A line read whose
+    /// box lies mostly in the cores, together with the kept lines it takes in (more than half
+    /// of each is inside it), is taken, and replaces those lines: new text Vision read as one
+    /// line with a line beside it. The cores do not meet, so a line's share in them is the sum
+    /// of its shares, and a line across two cores is held by both together. A line two parts
+    /// read is taken once, from the part whose core holds most of it.
+    static func lines(kept: [FrameContent.Line], cores: [CGRect], read: [[FrameContent.Line]], size: CGSize) -> [FrameContent.Line] {
+        func inCores(_ box: CGRect) -> Double { cores.reduce(0) { $0 + share(of: box, in: $1) } }
+        var staying = kept.filter { inCores($0.box) <= 0.5 }
+        // Two pixels of slack: the same line read again can stand a pixel off.
+        let slack = CGSize(width: 2 / size.width, height: 2 / size.height)
+        var taken: [(line: FrameContent.Line, part: Int, held: Double, replaces: [Int])] = []
+        for (part, partLines) in read.enumerated() {
+            for line in partLines {
+                guard !staying.contains(where: { share(of: line.box, in: $0.box.insetBy(dx: -slack.width, dy: -slack.height)) > 0.5 }) else { continue }
+                let replaces = staying.indices.filter { share(of: staying[$0].box, in: line.box) > 0.5 }
+                let held = inCores(line.box) + replaces.reduce(0) { $0 + share(of: line.box, in: staying[$1].box) }
+                guard held > 0.5 else { continue }
+                taken.append((line, part, share(of: line.box, in: cores[part]), replaces))
+            }
+        }
+        func isSameLine(_ a: CGRect, _ b: CGRect) -> Bool {
+            let shared = a.intersection(b)
+            return !shared.isNull && shared.width * shared.height > min(a.width * a.height, b.width * b.height) / 2
+        }
+        let chosen = taken.indices.filter { index in
+            !taken.indices.contains { other in
+                other != index && taken[other].part != taken[index].part && isSameLine(taken[other].line.box, taken[index].line.box)
+                    && (taken[other].held, -taken[other].part) > (taken[index].held, -taken[index].part)
+            }
+        }
+        let replaced = Set(chosen.flatMap { taken[$0].replaces })
+        staying = staying.indices.filter { !replaced.contains($0) }.map { staying[$0] }
+        return staying + chosen.map { taken[$0].line }
+    }
+
+    /// A picture of regions of a frame could not be made.
+    struct PictureFailed: LocalizedError {
+        var errorDescription: String? { "A picture of the regions of a frame to read could not be made" }
+    }
+
+    /// The lines of each of `regions` of `buffer` (in pixels, each within one tile), read with
+    /// `passes` in atlases (`RegionAtlas`): first all together, then again together those whose
+    /// first reading could have misread. The atlases are read in `order`, or in the order for
+    /// the task's priority.
+    private static func read(
+        _ regions: [CGRect], of buffer: UnsafeBuffer, with passes: Passes, order: Order?, limit: TimeLimit.Bound
+    ) async throws -> [[RecognitionTiles.Reading]] {
+        let first = try await read(regions, of: buffer, languages: passes.first, order: order, limit: limit)
+        guard let languages = passes.second else { return first }
+        let doubtful = regions.indices.filter { needsSecondReading(first[$0]) }
+        var readings = first
+        for (index, second) in zip(doubtful, try await read(doubtful.map { regions[$0] }, of: buffer, languages: languages, order: order, limit: limit)) {
+            readings[index] = chosen(first: first[index], second: second)
+        }
+        return readings
+    }
+
+    /// The lines of each of `regions` of `buffer`, read once with `languages` in atlases. A line
+    /// read across a gutter, which joined the text of two regions, is not taken: each region
+    /// it touched is read again alone.
+    private static func read(
+        _ regions: [CGRect], of buffer: UnsafeBuffer, languages: [Locale.Language], order: Order?, limit: TimeLimit.Bound
+    ) async throws -> [[RecognitionTiles.Reading]] {
+        let width = CVPixelBufferGetWidth(buffer.value), height = CVPixelBufferGetHeight(buffer.value)
+        let atlases = RegionAtlas.atlases(of: regions)
+        let pictures = try atlases.map { atlas in
+            guard let picture = atlas.picture(of: buffer.value) else { throw PictureFailed() }
+            return UnsafeBuffer(value: picture)
+        }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let atlasReadings = try await inOrder(atlases.count, order: order) { index, order in
+            try await limit.run { try await perform(languages, in: unit, whole: true, of: pictures[index], order: order) }
+        }
+        // Each line read goes back to the region it was read in, where that stands in the frame.
+        var readings = [[RecognitionTiles.Reading]](repeating: [], count: regions.count)
+        var apart = Set<Int>()
+        for (atlas, atlasLines) in zip(atlases, atlasReadings) {
+            for line in atlasLines {
+                let placements = atlas.placements(of: line.box)
+                guard placements.count == 1, let placement = placements.first else {
+                    apart.formUnion(placements.map(\.index))
+                    continue
+                }
+                @Sendable func moved(_ box: CGRect) -> CGRect { atlas.frameBox(of: box, in: placement, frameWidth: width, frameHeight: height) }
+                let pieces = line.pieces
+                readings[placement.index].append(RecognitionTiles.Reading(text: line.text, box: moved(line.box)) {
+                    pieces().map { RecognitionTiles.Piece(text: $0.text, box: moved($0.box), followsSpace: $0.followsSpace) }
+                })
+            }
+        }
+        let again = apart.sorted()
+        for (index, regionReadings) in zip(again, try await inOrder(again.count, order: order) { item, order in
+            try await read([regions[again[item]]], of: buffer, languages: languages, order: order, limit: limit)[0]
+        }) {
+            readings[index] = regionReadings
+        }
+        return readings
+    }
+
+    /// The results of `count` requests made by `request`, in `order`, or, when it is `nil`, in
+    /// the order for the priority of the task that asks, looked at again before each request:
+    /// work raised while it is done has the requests still to be made made at once.
+    private static func inOrder<Value: Sendable>(
+        _ count: Int, order: Order?, _ request: @escaping @Sendable (Int, Order) async throws -> Value
+    ) async throws -> [Value] {
+        var results = [Value?](repeating: nil, count: count)
+        while let next = results.firstIndex(where: { $0 == nil }) {
+            switch order ?? Order(Task.currentPriority) {
+            case .oneAfterAnother:
+                results[next] = try await request(next, .oneAfterAnother)
+            case .atOnce:
+                let pending = results.indices.filter { results[$0] == nil }
+                try await withThrowingTaskGroup(of: (Int, Value).self) { group in
+                    for index in pending {
+                        group.addTask { (index, try await request(index, .atOnce)) }
+                    }
+                    for try await (index, value) in group { results[index] = value }
+                }
+            }
+        }
+        return results.map { $0! }
+    }
+
+    /// What to read of `buffer` after `earlier`: the parts that changed and the earlier lines
+    /// that are kept, moved where they now stand; or the whole frame, when there is no earlier
+    /// one, it cannot be compared with it, or its parts would run Vision as often as the whole.
+    ///
+    /// A part's core is a change, to the pixel, grown to whole lines: to the kept lines new
+    /// text beside it could belong to, then to every kept line it cuts. Parts whose regions,
+    /// with their margins, meet are one only where one region reads no more pixels than the
+    /// two: a change in one column of a page does not read the next column again.
+    static func plan(of buffer: CVPixelBuffer, after earlier: Record?, noise: UInt8) -> Plan {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         let size = CGSize(width: width, height: height), frame = CGRect(origin: .zero, size: size)
+        let whole = Plan(parts: [Part(core: frame, region: frame, of: buffer)], kept: [], isWhole: true)
+        guard let earlier else { return whole }
         let earlierBoxes = earlier.lines.map { $0.box.scaled(by: size) }
-        guard let damage = FrameDamage(from: earlier.pixels, to: buffer, lines: earlierBoxes, tolerance: noise) else { return nil }
+        guard let damage = FrameDamage(from: earlier.pixels, to: buffer, lines: earlierBoxes, tolerance: noise) else { return whole }
         // In pixels from here on.
         var kept: [CGRect] = [], keptLines: [FrameContent.Line] = []
         var cores = damage.changes
@@ -372,23 +524,23 @@ nonisolated struct TextRecognizer: TextReader {
                 }
             }
         }
-        guard !cores.isEmpty else { return ([], keptLines) }
-        // A core holds whole lines: it grows to every kept line it touches, and to every kept
-        // line that new text beside it could belong to. A line is touched in the middle half of
-        // its height, since the boxes of two lines of a paragraph overlap by a pixel or two.
-        func touches(_ core: CGRect, _ line: CGRect) -> Bool {
-            core.intersects(line.insetBy(dx: -joinGap * line.height, dy: line.height / 4))
+        guard !cores.isEmpty else { return Plan(parts: [], kept: keptLines, isWhole: false) }
+        // New text beside a kept line can be read as part of it, so a change takes in the kept
+        // lines on its rows within the widest gap inside a line; once, so that a row of icons
+        // does not take in a whole toolbar.
+        cores = cores.map { core in
+            kept.filter { core.intersects($0.insetBy(dx: -joinGap * $0.height, dy: $0.height / 4)) }.reduce(core) { $0.union($1) }
         }
-        func cost(_ core: CGRect) -> Double {
-            let region = core.insetBy(dx: -margin, dy: -margin)
-            return requestCost + megapixelCost * region.width * region.height / 1e6 + lineCost * Double(kept.count { region.intersects($0) })
-        }
+        // A core holds whole lines: it grows to every kept line it cuts, through the middle half
+        // of its height, since the boxes of two lines of a paragraph overlap by a pixel or two.
+        func region(_ core: CGRect) -> CGRect { core.insetBy(dx: -margin, dy: -margin).evenPixels.intersection(frame) }
+        func area(_ rect: CGRect) -> Double { rect.isNull ? 0 : rect.width * rect.height }
         var settled = false
         while !settled {
             settled = true
-            cores = merged(cores)
+            cores = joined(cores, within: 0) { _, _ in true }
             for index in cores.indices {
-                for line in kept where touches(cores[index], line) && !cores[index].contains(line) {
+                for line in kept where cores[index].intersects(line.insetBy(dx: 0, dy: line.height / 4)) && !cores[index].contains(line) {
                     // Whole pixels, so that a core that took in a line holds it.
                     let grown = cores[index].union(line).integral
                     if grown != cores[index] {
@@ -397,61 +549,63 @@ nonisolated struct TextRecognizer: TextReader {
                     }
                 }
             }
-        }
-        cores = cores.map { $0.intersection(frame) }
-        // Cores read together when one request costs less: each group takes in the one whose
-        // joining saves most, while that saves anything. A kept line between them stays kept.
-        let limit = Double(RecognitionTiles.sideLimit) - 2 * margin
-        var groups = cores.map { (box: $0, cores: [$0]) }
-        var joined = true
-        while joined {
-            joined = false
-            var gone = [Bool](repeating: false, count: groups.count)
-            var costs = groups.map { cost($0.box) }
-            for first in groups.indices where !gone[first] {
-                var best: (saved: Double, other: Int, union: CGRect, cost: Double)?
-                for other in groups.indices where other > first && !gone[other] {
-                    let union = groups[first].box.union(groups[other].box)
-                    guard union.width <= limit, union.height <= limit else { continue }
-                    let unionCost = cost(union), saved = costs[first] + costs[other] - unionCost
-                    if saved > (best?.saved ?? 0) { best = (saved, other, union, unionCost) }
-                }
-                if let best {
-                    groups[first] = (best.union, groups[first].cores + groups[best.other].cores)
-                    costs[first] = best.cost
-                    gone[best.other] = true
-                    joined = true
-                }
+            guard settled else { continue }
+            // Two cores whose regions meet are one where that reads no more pixels.
+            let count = cores.count
+            cores = joined(cores, within: margin) { first, other in
+                let a = region(first), b = region(other)
+                // Read apart, the pixels the two regions share are read twice.
+                return area(a.union(b)) <= area(a) + area(b)
             }
-            groups = groups.indices.filter { !gone[$0] }.map { groups[$0] }
+            settled = cores.count == count
         }
-        let wholeCost = RecognitionTiles(pixelWidth: width, pixelHeight: height).tiles.reduce(0.0) {
-            $0 + requestCost + megapixelCost * $1.rect.width * $1.rect.height * Double(width * height) / 1e6
-        } + lineCost * Double(kept.count)
-        guard groups.reduce(0.0, { $0 + cost($1.box) }) < wholeCost else { return nil }
-        let parts = groups.map { group in
-            let region = group.box.insetBy(dx: -margin, dy: -margin).intersection(frame).integral
-            return Part(cores: group.cores, tiles: RecognitionTiles(pixelWidth: width, pixelHeight: height, region: region))
+        cores = cores.map { $0.intersection(frame).integral }.filter { !$0.isEmpty }
+        let parts = cores.map { Part(core: $0, region: region($0), of: buffer) }
+        // What the parts would run Vision, request by request: the detector by the size of each
+        // atlas and each tile of a larger part, and the recognizer for the earlier lines in it;
+        // a blank tile is not read.
+        func inferences(_ size: CGSize, holding regions: [CGRect]) -> Double {
+            let lines = regions.reduce(0) { sum, region in sum + earlierBoxes.count { region.intersects($0) } }
+            return detectorInferences(width: size.width, height: size.height) + (Double(lines) / linesPerInference).rounded(.up)
         }
-        return (parts, keptLines)
+        func inferences(_ part: Part) -> Double {
+            part.tiles.tiles.indices.filter { !part.blank[$0] }.reduce(0) { sum, tile in
+                let rect = part.tiles.tiles[tile].rect.scaled(by: size)
+                return sum + inferences(rect.size, holding: [rect])
+            }
+        }
+        let partInferences = RegionAtlas.atlases(of: parts.filter { $0.tiles.tiles.count == 1 && !$0.blank[0] }.map(\.region)).reduce(0) { sum, atlas in
+            sum + inferences(CGSize(width: atlas.pixelWidth, height: atlas.pixelHeight), holding: atlas.placements.map(\.region))
+        } + parts.filter { $0.tiles.tiles.count > 1 }.reduce(0) { $0 + inferences($1) }
+        return partInferences < inferences(whole.parts[0]) ? Plan(parts: parts, kept: keptLines, isWhole: false) : whole
     }
 
-    /// Rectangles that meet, as one, until none meets another.
-    private static func merged(_ rects: [CGRect]) -> [CGRect] {
-        var out = rects, again = true
+    /// Rectangles that, grown by `reach` on every side, meet and that `joins` takes as one, as
+    /// one, until no two are. A sweep along x: the rectangles in order of their left edges,
+    /// each compared only with those that start before it ends, so that the thousands of
+    /// boxes of a large change are joined in about the time it takes to sort them. A join
+    /// takes in the second rectangle at once, and the union is compared with the rest.
+    private static func joined(_ rects: [CGRect], within reach: Double, when joins: (CGRect, CGRect) -> Bool) -> [CGRect] {
+        var rects = rects.sorted { $0.minX < $1.minX }
+        var again = true
         while again {
             again = false
-            var gone = [Bool](repeating: false, count: out.count)
-            for first in out.indices where !gone[first] {
-                for other in out.indices where other > first && !gone[other] && out[first].intersects(out[other]) {
-                    out[first] = out[first].union(out[other])
-                    gone[other] = true
-                    again = true
+            var gone = [Bool](repeating: false, count: rects.count)
+            for first in rects.indices where !gone[first] {
+                var other = first + 1
+                // The union's left edge stays the first's, as the others start no further left.
+                while other < rects.count, rects[other].minX - reach < rects[first].maxX + reach {
+                    if !gone[other], rects[first].insetBy(dx: -reach, dy: -reach).intersects(rects[other].insetBy(dx: -reach, dy: -reach)), joins(rects[first], rects[other]) {
+                        rects[first] = rects[first].union(rects[other])
+                        gone[other] = true
+                        again = true
+                    }
+                    other += 1
                 }
             }
-            out = out.indices.filter { !gone[$0] }.map { out[$0] }
+            rects = rects.indices.filter { !gone[$0] }.map { rects[$0] }
         }
-        return out
+        return rects
     }
 
     /// The share of `a` that lies in `b`.
@@ -465,10 +619,14 @@ nonisolated struct TextRecognizer: TextReader {
         _ rect: CGRect, with passes: Passes, perform: @Sendable ([Locale.Language], CGRect) async throws -> [RecognitionTiles.Reading]
     ) async throws -> [RecognitionTiles.Reading] {
         let first = try await perform(passes.first, rect)
-        guard let second = passes.second, first.isEmpty || first.contains(where: { $0.text.unicodeScalars.contains(where: Script.isLetterOutsideLatin) }) else {
-            return first
-        }
+        guard let second = passes.second, needsSecondReading(first) else { return first }
         return chosen(first: first, second: try await perform(second, rect))
+    }
+
+    /// Whether a first reading could have misread (`Passes`): it found no line, or a letter
+    /// outside the Latin script.
+    private static func needsSecondReading(_ first: [RecognitionTiles.Reading]) -> Bool {
+        first.isEmpty || first.contains { $0.text.unicodeScalars.contains(where: Script.isLetterOutsideLatin) }
     }
 
     /// Of two readings of a tile, each line once. Of a line both read, the first's where it

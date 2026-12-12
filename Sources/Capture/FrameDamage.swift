@@ -44,11 +44,10 @@ nonisolated struct FrameDamage {
     /// How far the content of the moved area went up, in rows: what the new frame shows at
     /// row `y` the earlier frame showed at `y + shift`. 0 when nothing moved.
     let shift: Int
-    /// The rectangles of changed pixels that the move does not explain, in pixels with a
-    /// top-left origin: each the box of a connected group of cells.
+    /// Where pixels changed that the move does not explain, in pixels with a top-left origin: for
+    /// each changed cell, the box of its pixels that changed. A change is known to the pixel, so
+    /// that what is read again around it holds no more of what stayed the same than it must.
     let changes: [CGRect]
-    /// The share of the frame's cells that changed and did not move.
-    let changedShare: Double
     /// What became of each line given, in the order given.
     let fates: [Fate]
 
@@ -119,8 +118,7 @@ nonisolated struct FrameDamage {
         pixelWidth = width
         pixelHeight = height
         self.shift = shift
-        changes = grid.groups(of: damaged).map { grid.box(of: $0) }
-        changedShare = Double(damaged.lazy.filter { $0 }.count) / Double(max(1, damaged.count))
+        changes = damaged.indices.filter { damaged[$0] }.compactMap { planes.changedBox(in: grid.rect(of: $0)) }
     }
 
     /// The cells of a frame.
@@ -180,10 +178,10 @@ nonisolated struct FrameDamage {
 
         /// The samples of a plane that a rectangle of pixels touches: columns as bytes, and rows.
         private func samples(of rect: CGRect, in plane: PixelPlane) -> (start: Int, count: Int, rows: Range<Int>) {
-            let left = max(0, Int((rect.minX * Double(plane.width) / Double(width)).rounded(.down)))
-            let right = min(plane.width, Int((rect.maxX * Double(plane.width) / Double(width)).rounded(.up)))
-            let top = max(0, Int((rect.minY * Double(plane.height) / Double(height)).rounded(.down)))
-            let bottom = min(plane.height, Int((rect.maxY * Double(plane.height) / Double(height)).rounded(.up)))
+            let left = max(0, Int((rect.minX / Double(plane.across)).rounded(.down)))
+            let right = min(plane.width, Int((rect.maxX / Double(plane.across)).rounded(.up)))
+            let top = max(0, Int((rect.minY / Double(plane.down)).rounded(.down)))
+            let bottom = min(plane.height, Int((rect.maxY / Double(plane.down)).rounded(.up)))
             return (left * plane.bytesPerSample, max(0, right - left) * plane.bytesPerSample, top..<max(top, bottom))
         }
 
@@ -199,7 +197,7 @@ nonisolated struct FrameDamage {
                     guard memcmp(a, b, rowBytes) != 0 else { continue }
                     // A row of samples stands for `rows` rows of pixels (two for color in 4:2:0), the
                     // last clipped to the frame.
-                    let rows = (height + newPlane.height - 1) / newPlane.height
+                    let rows = newPlane.down
                     let first = row * rows / FrameDamage.cell * grid.columns
                     let last = (min(height, (row + 1) * rows) - 1) / FrameDamage.cell * grid.columns
                     for (column, bytes) in columns.enumerated()
@@ -214,14 +212,36 @@ nonisolated struct FrameDamage {
             return changed
         }
 
+        /// The box of the pixels of `rect` that differ by more than the tolerance in any plane, on
+        /// whole samples of each plane; `nil` when none does.
+        func changedBox(in rect: CGRect) -> CGRect? {
+            var box: CGRect?
+            for (oldPlane, newPlane) in zip(old, new) {
+                let bytes = samples(of: rect, in: newPlane)
+                let across = Double(newPlane.across), down = Double(newPlane.down)
+                for row in bytes.rows {
+                    let a = oldPlane.row(row, from: bytes.start), b = newPlane.row(row, from: bytes.start)
+                    guard !same(a, b, count: bytes.count) else { continue }
+                    let oldBytes = a.assumingMemoryBound(to: UInt8.self), newBytes = b.assumingMemoryBound(to: UInt8.self)
+                    let differs = { (index: Int) in abs(Int(oldBytes[index]) - Int(newBytes[index])) > Int(tolerance) }
+                    guard let first = (0..<bytes.count).first(where: differs), let last = (0..<bytes.count).last(where: differs) else { continue }
+                    let left = Double(bytes.start / newPlane.bytesPerSample + first / newPlane.bytesPerSample) * across
+                    let right = Double(bytes.start / newPlane.bytesPerSample + last / newPlane.bytesPerSample + 1) * across
+                    let changed = CGRect(x: left, y: Double(row) * down, width: right - left, height: down)
+                    box = box.map { $0.union(changed) } ?? changed
+                }
+            }
+            return box?.intersection(rect)
+        }
+
         /// Whether the pixels of `rect` in the new frame are those `shift` rows lower in the
         /// old one, in every plane. A shift that is not a whole number of a plane's rows is
         /// not the same.
         func isSame(_ rect: CGRect, shiftedBy shift: Int) -> Bool {
             guard !rect.isEmpty else { return true }
             for (oldPlane, newPlane) in zip(old, new) {
-                guard shift * newPlane.height % height == 0 else { return false }
-                let planeShift = shift * newPlane.height / height
+                guard shift % newPlane.down == 0 else { return false }
+                let planeShift = shift / newPlane.down
                 let bytes = samples(of: rect, in: newPlane)
                 guard bytes.rows.lowerBound + planeShift >= 0, bytes.rows.upperBound + planeShift <= oldPlane.height else { return false }
                 for row in bytes.rows where !same(oldPlane.row(row + planeShift, from: bytes.start), newPlane.row(row, from: bytes.start), count: bytes.count) {
@@ -256,7 +276,7 @@ nonisolated struct FrameDamage {
             }
             let a = profile(oldPlane), b = profile(newPlane)
             // A move must be whole rows of every plane: two for 4:2:0.
-            let step = old.map { height / $0.height }.max() ?? 1
+            let step = old.map(\.down).max() ?? 1
             let minimumOverlap = max(48, rows / 8)
             var scores: [(score: Double, shift: Int)] = []
             for shift in stride(from: -(rows - minimumOverlap) / step * step, through: rows - minimumOverlap, by: step) where shift != 0 {

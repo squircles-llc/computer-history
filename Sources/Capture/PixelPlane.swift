@@ -10,6 +10,10 @@ nonisolated struct PixelPlane {
     let width: Int
     let height: Int
     let bytesPerSample: Int
+    /// How many pixels a sample stands for across and down: 1 for BGRA and luma, 2 for the
+    /// color of 4:2:0, whose last sample of a frame of odd size stands for the one pixel left.
+    let across: Int
+    let down: Int
 
     /// The planes of a buffer whose base address is locked: the one of 32-bit BGRA, the two
     /// of bi-planar 4:2:0. `nil` for another format, or when the buffer gives no address.
@@ -19,7 +23,7 @@ nonisolated struct PixelPlane {
             guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
             return [PixelPlane(
                 base: base, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer), bytesPerSample: 4
+                width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer), bytesPerSample: 4, across: 1, down: 1
             )]
         case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
             guard CVPixelBufferGetPlaneCount(buffer) == 2 else { return nil }
@@ -27,10 +31,12 @@ nonisolated struct PixelPlane {
             // A sample of the second plane is the two chroma bytes of four pixels.
             for (index, bytesPerSample) in [1, 2].enumerated() {
                 guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, index) else { return nil }
+                let width = CVPixelBufferGetWidthOfPlane(buffer, index), height = CVPixelBufferGetHeightOfPlane(buffer, index)
+                guard width > 0, height > 0 else { return nil }
                 planes.append(PixelPlane(
-                    base: base, bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(buffer, index),
-                    width: CVPixelBufferGetWidthOfPlane(buffer, index), height: CVPixelBufferGetHeightOfPlane(buffer, index),
-                    bytesPerSample: bytesPerSample
+                    base: base, bytesPerRow: CVPixelBufferGetBytesPerRowOfPlane(buffer, index), width: width, height: height,
+                    bytesPerSample: bytesPerSample,
+                    across: (CVPixelBufferGetWidth(buffer) + width - 1) / width, down: (CVPixelBufferGetHeight(buffer) + height - 1) / height
                 ))
             }
             return planes

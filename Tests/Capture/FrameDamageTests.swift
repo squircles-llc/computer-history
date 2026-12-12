@@ -3,7 +3,7 @@ import CoreVideo
 import Testing
 @testable import App
 
-/// What changed between two frames, in cells, and what became of the lines of the earlier one.
+/// What changed between two frames, to the pixel, and what became of the lines of the earlier one.
 struct FrameDamageTests {
     /// The pixel formats frames come in: as decoded from a chunk, and as captured.
     private static let formats = [kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
@@ -46,15 +46,15 @@ struct FrameDamageTests {
         #expect(damage.changes.isEmpty)
         #expect(damage.shift == 0)
         #expect(damage.fates == [.inPlace])
-        #expect(damage.changedShare == 0)
     }
 
-    /// A change is known to within the cells that hold it, and only the line on it is lost.
-    @Test(arguments: formats) func aChangeIsTheCellsThatHoldIt(format: OSType) throws {
+    /// A change is known to the pixel, a box in each cell it touches, and only the line on it is lost.
+    @Test(arguments: formats) func aChangeIsKnownToThePixel(format: OSType) throws {
         let square = CGRect(x: 100, y: 200, width: 40, height: 30)
         let onIt = CGRect(x: 90, y: 205, width: 200, height: 20), elsewhere = CGRect(x: 400, y: 500, width: 200, height: 20)
         let damage = try #require(FrameDamage(from: page(format: format), to: page(format: format, square: square), lines: [onIt, elsewhere], tolerance: 0))
-        #expect(damage.changes == [CGRect(x: 96, y: 192, width: 64, height: 64)])
+        #expect(damage.changes.count == 4)
+        #expect(damage.changes.reduce(CGRect.null) { $0.union($1) } == square)
         #expect(damage.fates == [.lost, .inPlace])
     }
 
@@ -64,8 +64,9 @@ struct FrameDamageTests {
         let faint = frame(format: format) { x, y in x < 50 && y < 50 ? 216 : 200 }
         let strong = frame(format: format) { x, y in x < 50 && y < 50 ? 217 : 200 }
         #expect(try #require(FrameDamage(from: old, to: faint, lines: [], tolerance: 16)).changes.isEmpty)
-        #expect(try #require(FrameDamage(from: old, to: faint, lines: [], tolerance: 0)).changes.count == 1)
-        #expect(try #require(FrameDamage(from: old, to: strong, lines: [], tolerance: 16)).changes.count == 1)
+        let square = CGRect(x: 0, y: 0, width: 50, height: 50)
+        #expect(try #require(FrameDamage(from: old, to: faint, lines: [], tolerance: 0)).changes.reduce(CGRect.null) { $0.union($1) } == square)
+        #expect(try #require(FrameDamage(from: old, to: strong, lines: [], tolerance: 16)).changes.reduce(CGRect.null) { $0.union($1) } == square)
     }
 
     /// A page scrolled up by 64 rows is a move: its lines that are still on screen moved, and
@@ -76,7 +77,7 @@ struct FrameDamageTests {
         #expect(damage.shift == 64)
         #expect(damage.fates == [.moved, .lost])
         #expect(!damage.changes.isEmpty)
-        #expect(damage.changes.allSatisfy { $0.minY >= Double(768 - 64 - FrameDamage.cell) })
+        #expect(damage.changes.allSatisfy { $0.minY >= Double(768 - 64) })
     }
 
     /// Of two lines that look alike, a scroll by their distance leaves the second where the
@@ -102,7 +103,7 @@ struct FrameDamageTests {
             bytes[100 * TestPixels.layout(of: new, plane: 1).bytesPerRow + 300 * 2] = 30
         }
         let damage = try #require(FrameDamage(from: old, to: new, lines: [], tolerance: 0))
-        #expect(damage.changes == [CGRect(x: 576, y: 192, width: 32, height: 32)])
+        #expect(damage.changes == [CGRect(x: 600, y: 200, width: 2, height: 2)])
     }
 
     @Test func framesOfAnotherSizeOrFormatAreNotCompared() {
