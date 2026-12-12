@@ -95,6 +95,9 @@ final class TimelineStripView: NSView {
     /// has let go of the timeline after a drag or a click.
     var onRest: (() -> Void)?
 
+    /// Called when VoiceOver moves the timeline one step, forward in time (`true`) or back.
+    var onAccessibilityStep: ((Bool) -> Void)?
+
     /// Whether the movement under way is one whose end `onRest` tells. A wheel that turns
     /// in steps, and input that comes without the phases of a gesture, have no end that
     /// the system announces.
@@ -104,7 +107,9 @@ final class TimelineStripView: NSView {
     let scrollView = NSScrollView()
     private let clipView = TimelineClipView()
     private let extent = ExtentView()
-    private let track = TimelineTrackView()
+    private let track: TimelineTrackView
+    /// Whether a jump glides, or with Reduce Motion is drawn at once.
+    private let motion: Motion
     private var isScrollingProgrammatically = false
     /// How the track is to take the scroll position that `place(at:as:)` sets.
     private var placement: TimelineTrackView.Move = .continuous
@@ -125,7 +130,10 @@ final class TimelineStripView: NSView {
     /// Where the scroll under way, or the latest one, began.
     private var liveScrollOrigin: TimeInterval?
 
-    override init(frame frameRect: NSRect) {
+    /// - Parameter motion: Whether jumps glide and ticks settle, or with Reduce Motion are drawn at once.
+    init(frame frameRect: NSRect = .zero, motion: Motion) {
+        self.motion = motion
+        track = TimelineTrackView(motion: motion)
         super.init(frame: frameRect)
         // Time runs left to right in every language, as in the system's media controls: the
         // strip, its scrolling and the bars on it are not mirrored for a language written
@@ -193,6 +201,20 @@ final class TimelineStripView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // To VoiceOver the timeline is one control that is adjusted, as a slider: its value is
+    // what its owner says of the moment shown (`setAccessibilityValue`), and a step moves it
+    // as an arrow key does. The buttons across pauses stay its own.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .slider }
+    override func accessibilityPerformIncrement() -> Bool {
+        onAccessibilityStep?(true)
+        return onAccessibilityStep != nil
+    }
+    override func accessibilityPerformDecrement() -> Bool {
+        onAccessibilityStep?(false)
+        return onAccessibilityStep != nil
+    }
 
     // Geometry follows the view's size. (`layout` names the timeline layout here, so the
     // size is tracked where it is set instead of in the layout pass.)
@@ -263,9 +285,9 @@ final class TimelineStripView: NSView {
     /// are the ones arrived at from the first moment. Only the drawing of the timeline
     /// travels the distance, with the tall tick in it, as one piece.
     func skip(to offset: TimeInterval) {
-        // Without a window on screen there is no display to pace a glide; the drawing is
-        // there at once.
-        let glides = window?.isVisible == true
+        // Without a window on screen there is no display to pace a glide, and with Reduce
+        // Motion there is no glide: the drawing is there at once.
+        let glides = window?.isVisible == true && !motion.reducesMotion()
         place(at: min(max(offset, 0), layout.duration), as: glides ? .jumpLeavingDrawing : .jump)
         if glides { startGlide() }
         onScroll?(playheadOffset, .jump)

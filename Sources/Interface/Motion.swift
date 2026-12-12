@@ -17,6 +17,11 @@ struct Motion {
     /// Runs `changes` as `change` says, then `completion` once the change has ended.
     var run: @MainActor (_ change: Change, _ changes: () -> Void, _ completion: @escaping @MainActor () -> Void) -> Void
 
+    /// Whether the user asks for less motion (Reduce Motion): what a view moves by itself,
+    /// outside `run` (a glide paced by a display link, a picture that drifts with the
+    /// playhead), it then puts in place at once.
+    var reducesMotion: @MainActor () -> Bool = { false }
+
     /// Moves or resizes views over `duration`, then calls `completion`.
     @MainActor func animate(_ duration: TimeInterval?, _ changes: () -> Void, _ completion: @escaping @MainActor () -> Void = {}) {
         run(Change(duration: duration, moves: true), changes, completion)
@@ -29,8 +34,8 @@ struct Motion {
 
     /// AppKit's implicit animation of the views' frames and opacity; with Reduce Motion, a
     /// change that moves views is made at once.
-    static func system(reducesMotion: @escaping () -> Bool) -> Motion {
-        Motion { change, changes, completion in
+    static func system(reducesMotion: @escaping @MainActor () -> Bool) -> Motion {
+        Motion(run: { change, changes, completion in
             NSAnimationContext.runAnimationGroup { context in
                 if change.moves, reducesMotion() {
                     context.duration = 0
@@ -46,7 +51,7 @@ struct Motion {
             } completionHandler: {
                 MainActor.assumeIsolated { completion() }
             }
-        }
+        }, reducesMotion: reducesMotion)
     }
 
     /// The system's motion, with the user's Reduce Motion setting.

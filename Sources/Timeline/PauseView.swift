@@ -9,14 +9,17 @@ import CoreImage
 ///
 /// The picture changes with every movement of the playhead, so that crossing a pause is
 /// seen as travel: the frame before fades into the frame after, each drifts in size, and
-/// the dimming is deepest in the middle. A longer pause is dimmed more.
+/// the dimming is deepest in the middle. A longer pause is dimmed more. With Reduce Motion
+/// the pictures keep their size: only their blend and the dimming change.
 final class PauseView: NSView {
     private let beforeLayer = CALayer()
     private let afterLayer = CALayer()
     private let dimmingLayer = CALayer()
     /// Holds the layers, under the caption.
     private let pictureView = NSView()
-    private let titleLabel = NSTextField(labelWithString: String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded."))
+    private let titleLabel = NSTextField(labelWithString: PauseView.noRecordingTitle)
+    /// What is said of a stretch of the timeline where nothing was recorded.
+    static var noRecordingTitle: String { String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded.") }
     private let durationLabel = NSTextField(labelWithString: "")
 
     /// The dimming in the middle of the pause, from its length.
@@ -27,7 +30,12 @@ final class PauseView: NSView {
     /// How far the playhead is across the pause, from 0 at its start to 1 at its end.
     var progress: Double = 0 { didSet { update() } }
 
-    override init(frame frameRect: NSRect) {
+    /// Whether the pictures drift in size, or with Reduce Motion stay still.
+    private let motion: Motion
+
+    /// - Parameter motion: Whether the pictures drift in size, or with Reduce Motion stay still.
+    init(frame frameRect: NSRect = .zero, motion: Motion) {
+        self.motion = motion
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -113,7 +121,8 @@ final class PauseView: NSView {
         let eased = progress * progress * (3 - 2 * progress)
         afterLayer.opacity = Float(eased)
         // Each picture is its own size at its own end of the pause.
-        let beforeScale = 1 + Self.drift * progress, afterScale = 1 + Self.drift * (1 - progress)
+        let drift = motion.reducesMotion() ? 0 : Self.drift
+        let beforeScale = 1 + drift * progress, afterScale = 1 + drift * (1 - progress)
         beforeLayer.transform = CATransform3DMakeScale(beforeScale, beforeScale, 1)
         afterLayer.transform = CATransform3DMakeScale(afterScale, afterScale, 1)
         dimmingLayer.opacity = Float(deepestDimming * (0.7 + 0.3 * sin(.pi * progress)))

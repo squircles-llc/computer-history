@@ -1,0 +1,257 @@
+import AppKit
+import Testing
+@testable import App
+
+/// What the overlay shows for the moment under the playhead: the picture, its outlines, the
+/// time and what VoiceOver hears are of one moment, a place asked for later is never
+/// overtaken by one asked for earlier, a pause shows no frame, and the controls of the row
+/// keep apart.
+@MainActor @Suite(.temporaryFolder) struct TimelineMomentTests {
+    @MainActor private struct Overlay {
+        let controller: TimelineViewController
+        let window: NSWindow
+        let library: Library
+        let pipeline: CapturePipeline
+        /// The time the frames are counted back from.
+        let recordedAt: Date
+
+        private func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        var views: [NSView] { descendants(of: controller.view) }
+        var frameView: FrameView { views.compactMap { $0 as? FrameView }[0] }
+        var strip: TimelineStripView { views.compactMap { $0 as? TimelineStripView }[0] }
+        var zoomControl: TimelineZoomControl { views.compactMap { $0 as? TimelineZoomControl }[0] }
+        var glassButtons: [NSButton] { views.compactMap { $0 as? NSButton }.filter { $0.bezelStyle == .glass } }
+        /// The time button, the one glass button with its symbol after its title.
+        var timeButton: NSButton { glassButtons.first { $0.imagePosition == .imageTrailing }! }
+        var searchButton: NSButton { glassButtons.first { $0.action == NSSelectorFromString("expandSearch") }! }
+        func button(_ label: String) -> NSButton? { glassButtons.first { $0.accessibilityLabel() == label } }
+
+        func date(secondsAgo: TimeInterval) -> Date { recordedAt.addingTimeInterval(-secondsAgo) }
+
+        func close() {
+            controller.willClose(animated: true)
+            window.contentView = NSView()
+            window.close()
+        }
+    }
+
+    /// One frame of a window recorded at a time.
+    private struct Recorded {
+        var secondsAgo: TimeInterval
+        /// Frames of one window follow each other without a pause; another window starts after one.
+        var window: Int64 = 1
+        var picture: CVReadOnlyPixelBuffer?
+    }
+
+    /// The overlay's contents over frames recorded at the times given, in a window that is
+    /// never shown. Each window is on record from its first frame to its last.
+    private func makeOverlay(_ frames: [Recorded], width: CGFloat = 1920) async throws -> Overlay {
+        let directory = TemporaryFolder.current.appending(path: "TimelineMomentTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineMomentTests-\(UUID().uuidString)")))
+        let services = AppServices(
+            preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: TestClock())
+        )
+        let now = Date()
+        for window in Set(frames.map(\.window)) {
+            let times = frames.filter { $0.window == window }.map(\.secondsAgo)
+            try await library.insert(frontWindow(
+                id: window, bundleID: "com.example.app\(window)", appName: "App \(window)", windowTitle: "Window \(window)", url: nil,
+                displayID: 1, startDate: now.addingTimeInterval(-times.max()!), endDate: now.addingTimeInterval(-times.min()! + 1)
+            ))
+        }
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let windowAt = Dictionary(uniqueKeysWithValues: frames.map { (now.addingTimeInterval(-$0.secondsAgo), $0.window) })
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            FrontWindow(spanID: windowAt[date] ?? 1, frame: nil)
+        }
+        for frame in frames.sorted(by: { $0.secondsAgo > $1.secondsAgo }) {
+            pipeline.submit(CaptureSample(
+                pixelBuffer: frame.picture ?? TestImages.pixelBuffer(lines: ["\(Int(frame.secondsAgo)) seconds ago"]),
+                displayID: 1, date: now.addingTimeInterval(-frame.secondsAgo), scale: 1
+            ))
+        }
+        await pipeline.seal()
+        await indexer.drain()
+
+        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: width, height: 1080))
+        controller.view.layoutSubtreeIfNeeded()
+        return Overlay(controller: controller, window: window, library: library, pipeline: pipeline, recordedAt: now)
+    }
+
+    private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date) }
+
+    /// A search result's moment is shown whole: the time button says the result's own time,
+    /// not its frame's, and the outlines are drawn only once the frame they belong to is
+    /// shown. At no step does the overlay say the new moment's time, or draw its outlines,
+    /// over the picture of the moment before.
+    @Test(.timeLimit(.minutes(1))) func aResultsMomentIsShownWholeWithItsPicture() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 400), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 590)))
+        let before = try #require(overlay.frameView.image)
+        let beforeTitle = overlay.timeButton.title
+
+        let frame = try #require(try await overlay.library.frame(at: overlay.date(secondsAgo: 399)))
+        // A moment recorded 70 seconds after its frame, as a marker or an event is.
+        let result = SearchResult(frame: frame, date: overlay.date(secondsAgo: 330), matches: [CGRect(x: 10, y: 10, width: 100, height: 20)])
+        overlay.controller.show(result)
+        var states: [(isNewPicture: Bool, title: String, highlights: [CGRect])] = []
+        while overlay.frameView.image === before {
+            states.append((false, overlay.timeButton.title, overlay.frameView.highlights))
+            await Task.yield()
+        }
+        await overlay.controller.settle()
+        for state in states {
+            #expect(state.title == beforeTitle)
+            #expect(state.highlights.isEmpty)
+        }
+        #expect(overlay.controller.currentFrame?.id == frame.id)
+        #expect(overlay.timeButton.title == title(of: result.date))
+        #expect(overlay.frameView.highlights == result.matches)
+    }
+
+    /// Two places asked for one after the other, the second further back than the loaded
+    /// stretch while the first is being loaded: the overlay ends at the second.
+    @Test(.timeLimit(.minutes(1))) func aLaterDestinationIsNeverOvertakenByAnEarlierOne() async throws {
+        let day: TimeInterval = 86_400
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 40 * day, window: 1), Recorded(secondsAgo: 20 * day, window: 2), Recorded(secondsAgo: 5, window: 3),
+        ])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        overlay.controller.show(overlay.date(secondsAgo: 20 * day - 1))
+        overlay.controller.show(overlay.date(secondsAgo: 40 * day - 1))
+        await overlay.controller.settle()
+        let frame = try #require(overlay.controller.currentFrame)
+        #expect(abs(frame.date.timeIntervalSince(overlay.date(secondsAgo: 40 * day))) < 1)
+        #expect(overlay.timeButton.title == title(of: overlay.date(secondsAgo: 40 * day - 1)))
+    }
+
+    /// In the middle of a pause the frame at its edge lies behind the pause's picture; it is
+    /// not the picture shown, so Copy Image and Save Image… have nothing to take.
+    @Test(.timeLimit(.minutes(1))) func aPauseHasNoPictureToCopy() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 1000, window: 1), Recorded(secondsAgo: 200, window: 2), Recorded(secondsAgo: 5, window: 2)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 199)))
+        #expect(overlay.controller.shownPicture?.frame.id == overlay.controller.currentFrame?.id)
+        // The middle of the pause, 1000 to 200 seconds ago (scrolling would jump across it).
+        overlay.controller.show(overlay.date(secondsAgo: 600))
+        await overlay.controller.settle()
+        #expect(overlay.controller.currentFrame != nil)
+        #expect(overlay.controller.shownPicture == nil)
+    }
+
+    /// The pause's picture covers the frame fully in the middle of any pause, at any zoom: at
+    /// the least zoom the shortest pause is 15 points wide.
+    @Test func thePausesPictureCoversTheMiddleOfAnyPause() {
+        #expect(TimelineViewController.pausePresence(atDistance: 7.5, inPauseOfWidth: 15) == 1)
+        #expect(TimelineViewController.pausePresence(atDistance: 3.75, inPauseOfWidth: 15) == 1)
+        #expect(TimelineViewController.pausePresence(atDistance: 0, inPauseOfWidth: 15) == 0)
+        // A wide pause comes in over 80 points.
+        #expect(TimelineViewController.pausePresence(atDistance: 40, inPauseOfWidth: 2000) == 0.5)
+        #expect(TimelineViewController.pausePresence(atDistance: 80, inPauseOfWidth: 2000) == 1)
+    }
+
+    /// Return to Now goes to the present as it is, not as it was when the overlay opened:
+    /// what was recorded since can be reached.
+    @Test(.timeLimit(.minutes(1))) func returnToNowReachesWhatWasRecordedSinceTheOverlayOpened() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 400), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 500)))
+        let later = Date()
+        overlay.pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Later"]), displayID: 1, date: later, scale: 1))
+        await overlay.pipeline.seal()
+        try #require(overlay.button("Return to Now")).performClick(nil)
+        await overlay.controller.settle()
+        #expect(overlay.timeButton.title == "Now")
+        let layout = overlay.strip.layout
+        #expect(layout.date(at: layout.duration) > later)
+    }
+
+    /// Put away with only the Marked filter on, the search says so on its button: a search
+    /// is still in force.
+    @Test(.timeLimit(.minutes(1))) func theSearchButtonSaysTheSearchWithoutWords() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let marked = try #require(overlay.views.compactMap { $0 as? NSButton }.first { $0.title == "Marked" })
+        marked.performClick(nil)
+        overlay.controller.show(overlay.date(secondsAgo: 590))
+        #expect(overlay.searchButton.accessibilityTitle() == "Marked")
+    }
+
+    /// To VoiceOver the timeline is one slider whose value is the moment shown with its app,
+    /// a marker there, or the pause it is in; and the zoom slider's value is the stretch of
+    /// time the timeline shows across the screen.
+    @Test(.timeLimit(.minutes(1))) func voiceOverHearsTheMomentAndTheStretchShown() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 1000, window: 1), Recorded(secondsAgo: 200, window: 2), Recorded(secondsAgo: 5, window: 2)])
+        defer { overlay.close() }
+        try await overlay.library.addMarker(at: overlay.date(secondsAgo: 100))
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 150)))
+        let strip = overlay.strip
+        #expect(strip.isAccessibilityElement())
+        #expect(strip.accessibilityRole() == .slider)
+        let app = AppCatalog.shared.name(for: "com.example.app2")
+        #expect(strip.accessibilityValue() as? String == "\(title(of: overlay.date(secondsAgo: 150))), \(app)")
+
+        overlay.controller.show(overlay.date(secondsAgo: 100))
+        await overlay.controller.settle()
+        #expect(strip.accessibilityValue() as? String == "\(title(of: overlay.date(secondsAgo: 100))), marker, \(app)")
+
+        // The middle of the pause (scrolling would jump across it).
+        overlay.controller.show(overlay.date(secondsAgo: 600))
+        await overlay.controller.settle()
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Recording") == true)
+
+        // 1920 points at 8 points a second.
+        let slider = try #require(overlay.views.compactMap { $0 as? NSSlider }.first)
+        #expect(slider.accessibilityValueDescription() == Duration.seconds(240).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2)))
+    }
+
+    /// The open zoom platter takes the side of the picture behind the whole platter, not of
+    /// what was behind the closed button: over a picture black only where the button stands,
+    /// the platter is light.
+    @Test(.timeLimit(.minutes(1))) func theOpenZoomPlatterTakesTheSideOfWhatIsBehindIt() async throws {
+        let measured = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)])
+        let control = measured.zoomControl
+        let button = control.convert(control.bounds, to: measured.controller.view)
+        measured.close()
+
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 600, picture: TestImages.pixelBuffer { context in
+                context.setFillColor(.white)
+                context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+                context.setFillColor(.black)
+                context.fill(button.insetBy(dx: -4, dy: -4))
+            }),
+            Recorded(secondsAgo: 5),
+        ])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 590)))
+        #expect(overlay.zoomControl.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        overlay.zoomControl.setExpanded(true, animated: true)
+        #expect(overlay.zoomControl.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+    }
+
+    /// On a narrow screen, with a long search on the search button and the zoom platter open,
+    /// the three groups of the row do not overlap, and the time stays in the middle.
+    @Test(.timeLimit(.minutes(1))) func theRowsGroupsKeepApartOnANarrowScreen() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)], width: 1024)
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 590)))
+        overlay.searchButton.title = String(repeating: "A long search that does not fit ", count: 8)
+        overlay.zoomControl.setExpanded(true, animated: false)
+        overlay.controller.view.layoutSubtreeIfNeeded()
+        func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: overlay.controller.view) }
+        let play = try #require(overlay.button("Play")), now = try #require(overlay.button("Return to Now"))
+        #expect(frame(overlay.searchButton).maxX <= frame(play).minX)
+        #expect(frame(now).maxX <= frame(overlay.zoomControl).minX)
+        #expect(abs(frame(overlay.timeButton).midX - 512) <= 0.5)
+    }
+
+}

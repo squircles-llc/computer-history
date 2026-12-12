@@ -554,6 +554,18 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isLimitedToMarked: markedButton.state == .on)
     }
 
+    /// The search in one line, as the search button says it while the panel is put away: the
+    /// tokens' words and the words typed, in the order the field shows them, and Marked while
+    /// the results are kept to marked moments. Empty while nothing is searched for.
+    var queryTitle: String {
+        let formatter = MomentFormatter()
+        var parts = tokens.map { $0.title(formatter: formatter, appName: appName) }
+        let text = TextFieldTokens.text(in: field).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { parts.append(text) }
+        if markedButton.state == .on { parts.append(markedButton.title) }
+        return LocalizedText.names(parts)
+    }
+
     /// Puts these tokens in the field, and the text after them when given, with the insertion
     /// point at the end, and searches.
     private func setTokens(_ newTokens: [SearchToken], text: String? = nil) {

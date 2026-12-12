@@ -32,6 +32,10 @@ import Foundation
         while let worker { await worker.value }
     }
 
+    /// Whether a request waits for the work that runs: the work for an older request can
+    /// leave undone what the newer one will do over.
+    var hasWaiting: Bool { waiting != nil }
+
     /// Drops the request that waits, if any; work that was started is finished.
     func dropWaiting() {
         waiting = nil

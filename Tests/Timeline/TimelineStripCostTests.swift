@@ -31,7 +31,7 @@ struct TimelineStripCostTests {
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2560, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2560, height: 44))
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2560, height: 44), motion: .test)
         window.contentView?.addSubview(strip)
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(pause.upperBound + 64_800))
         strip.pointsPerSecond = 0.047

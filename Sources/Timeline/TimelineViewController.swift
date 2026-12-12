@@ -28,10 +28,10 @@ final class TimelineViewController: NSViewController {
     /// Confirms what an action did, on the screen the user is at.
     private let toasts: ToastPresenter
     private let frameView: FrameView
-    private let pauseView = PauseView()
+    private lazy var pauseView = PauseView(motion: services.motion)
     /// Stands in for the frame when it cannot be read, and for the timeline when it
     /// cannot be loaded.
-    private let noticeView = PauseView()
+    private lazy var noticeView = PauseView(motion: services.motion)
     /// The frame that was found unreadable, so that it is not tried again at every movement.
     private var unreadableFrame: FrameReference?
     /// Whether the last attempt to load the timeline failed.
@@ -41,7 +41,7 @@ final class TimelineViewController: NSViewController {
     /// The loading of the pictures for `shownPause`.
     private var pausePictures: Task<Void, Never>?
     private var isAdaptedToPause = false
-    private let stripView = TimelineStripView()
+    private lazy var stripView = TimelineStripView(motion: services.motion)
     /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
     private let edgeEffect = TimelineEdgeEffectView()
     /// Whether the edge and controls were last matched to the present rather than to a
@@ -108,32 +108,49 @@ final class TimelineViewController: NSViewController {
     )
 
     private var layout = TimelineLayout()
-    /// The end of the timeline: the moment the overlay was opened.
-    private var now = Date() {
-        // The time button names a moment by how long before this one it was.
-        didSet { titledSecond = nil }
-    }
-    /// The second of the moment the time button names; `nil` while it says "Now". The
-    /// button names a moment to the second at most, so its title is written when the
-    /// moment shown is in another second, not at every step of the timeline.
-    private var titledSecond: TimeInterval?
+    /// The end of the timeline: the present when the overlay opened, or when the timeline was
+    /// last brought up to the present (`extendToPresent`).
+    private var now = Date()
     /// Start of the range whose recordings are loaded. Earlier ones load as the playhead nears them.
     private var loadedStart = Date()
     /// The times of the markers within the loaded range.
     private var markerDates: [Date] = []
     private var hasLoadedEverything = false
-    private var isLoadingEarlier = false
+    /// The loading of an earlier stretch that runs, which a destination before the loaded
+    /// range waits for before it loads further.
+    private var earlierLoad: Task<Void, Never>?
     private var playheadOffset: TimeInterval = 0
+    /// The frame whose picture the frame view holds.
     private(set) var currentFrame: FrameReference?
-    /// The moment whose picture is wanted next, and the exact frame when it is known.
-    /// Only the newest is kept: a position scrolled past before its turn is never decoded.
-    /// The pictures of the moments the playhead was moved to: decoding a frame takes several
-    /// times longer than the interval between scroll events, so the picture follows a scroll
-    /// at the rate frames can be decoded.
-    private lazy var frameRequests = LatestRequests<(date: Date, frame: FrameReference?)> { [weak self] in
-        await self?.showMoment(at: $0.date, frame: $0.frame)
+
+    /// What the overlay is to show for a position of the playhead.
+    private struct MomentRequest {
+        /// The moment: the time under the playhead.
+        var date: Date
+        /// Where the picture is looked for: the moment, or in a pause the frame at its nearer edge.
+        var pictureDate: Date
+        /// The frame to show, when it is known, as a search result's.
+        var frame: FrameReference?
+        /// The outlines to draw on that frame; `nil` keeps those of a frame that stays.
+        var highlights: [CGRect]?
+        /// Whether the timeline came there by itself, following the recording as it plays.
+        var isStepOfPlayback = false
+    }
+
+    /// The moments the playhead was moved to. Each is shown whole, in one step, once its
+    /// picture is read: the picture, its outlines, the time button, the label and the info,
+    /// so that nothing says one moment while the picture is of another. Only the newest
+    /// waits: decoding a frame takes several times longer than the interval between scroll
+    /// events, so what is shown follows a scroll at the rate frames can be decoded, and a
+    /// position scrolled past before its turn is never decoded.
+    private lazy var momentRequests = LatestRequests<MomentRequest> { [weak self] in
+        await self?.show($0)
         await self?.findNextFrame(after: $0.date)
     }
+    /// The places the overlay is sent to by a search result, a link, the date chooser or
+    /// Return to Now, one after the other: each waits for the stretch it needs to be loaded,
+    /// and one that a newer place has replaced while it waited is not gone to.
+    private lazy var destinations = LatestRequests<Destination> { [weak self] in await self?.go(to: $0) }
     /// The moment the timeline shows, which its info is about; `nil` at "Now".
     private var momentDate: Date?
     /// The info of the moments the playhead was moved to while the info is shown.
@@ -215,6 +232,8 @@ final class TimelineViewController: NSViewController {
             }
         }
         stripView.onHold = { [weak self] in self?.timelineIsMoving(restIsAnnounced: true) }
+        stripView.setAccessibilityLabel(String(localized: "Timeline", comment: "What VoiceOver calls the timeline at the bottom of the screen, whose value is the moment shown."))
+        stripView.onAccessibilityStep = { [weak self] in self?.nudgeTimeline(forward: $0) }
         stripView.onRest = { [weak self] in self?.timelineDidRest() }
         // A display link does not fire while the displays sleep; the sound plays on, and
         // the timeline is with it again when they wake.
@@ -237,6 +256,14 @@ final class TimelineViewController: NSViewController {
         zoomControl.onChange = { [weak self] _ in
             self?.zoomDidChange()
             self?.timelineIsMoving(restIsAnnounced: false)
+        }
+        zoomControl.onExpansionChange = { [weak self] in self?.adaptToBackdropShown() }
+        // VoiceOver says the zoom as the stretch of time the timeline shows across the screen.
+        zoomControl.valueDescription = { [weak self] value in
+            // The strip's width, not the view's: this is first asked for while the view loads.
+            let width = Double(self?.stripView.bounds.width ?? 0)
+            return Duration.seconds((width / pow(2, value)).rounded())
+                .formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2))
         }
         timePill.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(scale: .small))
@@ -265,6 +292,12 @@ final class TimelineViewController: NSViewController {
         // for: above the row of controls, under the search panel.
         notRecordedLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(notRecordedLabel)
+        // Play, the time and the way back to the present, which stand together in the middle.
+        let transport = NSLayoutGuide()
+        controls.addLayoutGuide(transport)
+        let centeredTime = timePill.centerXAnchor.constraint(equalTo: controls.centerXAnchor)
+        centeredTime.priority = .required - 1
+        searchPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             stripView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             stripView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -279,7 +312,7 @@ final class TimelineViewController: NSViewController {
             controlsContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             controlsContainer.bottomAnchor.constraint(equalTo: stripView.topAnchor),
             controlsContainer.heightAnchor.constraint(equalToConstant: Self.controlsHeight - Self.stripHeight),
-            timePill.centerXAnchor.constraint(equalTo: controls.centerXAnchor),
+            centeredTime,
             timePill.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -Self.controlSpacing),
             searchPill.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: Self.margin),
             searchPill.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
@@ -301,6 +334,12 @@ final class TimelineViewController: NSViewController {
             playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             nowButton.leftAnchor.constraint(equalTo: timePill.rightAnchor, constant: Self.controlSpacing),
             nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            // The three groups of the row never overlap: the search button gives way first, its
+            // title cut short, then the open zoom platter, and only then the time leaves the middle.
+            transport.leftAnchor.constraint(equalTo: playButton.leftAnchor),
+            transport.rightAnchor.constraint(equalTo: nowButton.rightAnchor),
+            searchPill.trailingAnchor.constraint(lessThanOrEqualTo: transport.leadingAnchor, constant: -Self.controlSpacing),
+            zoomControl.leadingAnchor.constraint(greaterThanOrEqualTo: transport.trailingAnchor, constant: Self.controlSpacing),
             notRecordedLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
             notRecordedLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
         ])
@@ -347,6 +386,8 @@ final class TimelineViewController: NSViewController {
         // The controls' tone is measured where they and the search panel stand.
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
         zoomControl.setExpanded(false, animated: false)
+        // The stretch the timeline shows across depends on the width of the screen it opens on.
+        zoomControl.updateValueDescription()
         await services.capture.sealForViewing()
         isAdaptedToPresent = false
         let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
@@ -394,8 +435,9 @@ final class TimelineViewController: NSViewController {
     /// Waits until what the timeline shows is the moment it is at: the frame decoded and
     /// shown, the picture of a pause it is in, and at "Now" the controls matched to the
     /// screen.
-    private func settle() async {
-        await frameRequests.finished()
+    func settle() async {
+        await destinations.finished()
+        await momentRequests.finished()
         if layout.gap(containing: playheadOffset) != nil { await pausePictures?.value }
         if isAtNow { await presentAdaptation?.value }
     }
@@ -448,8 +490,11 @@ final class TimelineViewController: NSViewController {
 
     /// The stretch of time in which a marker counts as the one under the playhead: the
     /// moments that share the playhead tick, which is the tick a marker there would color.
-    private var markerRange: ClosedRange<Date> {
-        let date = layout.date(at: playheadOffset)
+    private var markerRange: ClosedRange<Date> { markerRange(at: layout.date(at: playheadOffset)) }
+
+    /// The stretch of time in which a marker counts as the one at a moment: the moments that
+    /// share its tick.
+    private func markerRange(at date: Date) -> ClosedRange<Date> {
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
         guard let step = scale.momentTickStep, let tick = scale.momentTick(for: date) else { return date...date }
         return tick.addingTimeInterval(-step / 2)...tick.addingTimeInterval(step / 2)
@@ -459,11 +504,48 @@ final class TimelineViewController: NSViewController {
         !isAtNow && markerDates.contains { markerRange.contains($0) }
     }
 
+    /// Has the timeline say to VoiceOver what it shows: the moment as the time button says
+    /// it, with a marker there, and the app in front then or that nothing was recorded.
+    private func updateStripAccessibility() {
+        var value = Self.nowTitle
+        if let momentDate, !isAtNow {
+            let range = markerRange(at: momentDate)
+            let time = timePill.title
+            var facts = [markerDates.contains { range.contains($0) }
+                ? String(localized: "\(time), marker", comment: "What VoiceOver says of a moment's time when the user added a marker at it.")
+                : time]
+            let offset = layout.offset(for: momentDate)
+            if layout.gap(containing: offset) != nil {
+                facts.append(PauseView.noRecordingTitle)
+            } else if let span = layout.spans.last(where: { $0.offset <= offset }), offset <= span.offset + span.duration {
+                facts.append(AppCatalog.shared.name(for: span.bundleID))
+            }
+            value = LocalizedText.names(facts)
+        }
+        guard stripView.accessibilityValue() as? String != value else { return }
+        stripView.setAccessibilityValue(value)
+        NSAccessibility.post(element: stripView, notification: .valueChanged)
+    }
+
     /// Loads an earlier stretch of the timeline, keeping the playhead on the same moment.
+    /// - Parameter date: A moment the stretch must reach: a load that runs is waited for,
+    ///   and the next one goes back to it. Without one, the stretch before the loaded one is
+    ///   loaded, unless a load runs already.
     private func loadEarlier(until date: Date? = nil) async {
-        guard !hasLoadedEverything, !isLoadingEarlier else { return }
-        isLoadingEarlier = true
-        defer { isLoadingEarlier = false }
+        while let running = earlierLoad {
+            guard date != nil else { return }
+            await running.value
+        }
+        guard !hasLoadedEverything, date.map({ $0 < loadedStart }) ?? true else { return }
+        let load = Task {
+            await loadStretch(before: date)
+            earlierLoad = nil
+        }
+        earlierLoad = load
+        await load.value
+    }
+
+    private func loadStretch(before date: Date?) async {
         let playheadDate = layout.spans.isEmpty ? nil : layout.date(at: playheadOffset)
         let spanCount = layout.spans.count
         loadedStart = min(date ?? loadedStart, loadedStart).addingTimeInterval(-Self.loadingInterval)
@@ -482,10 +564,22 @@ final class TimelineViewController: NSViewController {
     private var pointsPerSecond: CGFloat { CGFloat(pow(2, zoomControl.value)) }
     private var isAtNow: Bool { playheadOffset >= layout.duration - 0.5 }
 
+    /// The picture the overlay shows, which Copy Image and Save Image… take: none at "Now",
+    /// where the desktop shows, in a pause, where the pause's picture stands in for the
+    /// frame at its edge, and where the frame could not be read.
+    var shownPicture: (frame: FrameReference, image: CGImage)? {
+        guard !isAtNow, layout.gap(containing: playheadOffset) == nil, unreadableFrame == nil,
+              let currentFrame, let image = frameView.image else { return nil }
+        return (currentFrame, image)
+    }
+
     /// Moves the timeline to an offset and shows what was recorded there.
-    private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil) {
+    /// - Parameters:
+    ///   - exactFrame: The frame to show there, when it is known.
+    ///   - highlights: The outlines to draw on that frame.
+    private func setPlayheadOffset(_ offset: TimeInterval, showing exactFrame: FrameReference? = nil, highlights: [CGRect]? = nil) {
         stripView.playheadOffset = min(max(offset, 0), layout.duration)
-        playheadDidMove(to: offset, showing: exactFrame)
+        playheadDidMove(to: offset, showing: exactFrame, highlights: highlights)
         playheadDidJumpWhilePlaying()
     }
 
@@ -493,7 +587,9 @@ final class TimelineViewController: NSViewController {
     /// by `setPlayheadOffset`, by the user scrolling, or by the recording as it plays.
     /// - Parameter isStepOfPlayback: Whether the timeline came there by itself, following
     ///   the sound.
-    private func playheadDidMove(to offset: TimeInterval, showing exactFrame: FrameReference? = nil, isStepOfPlayback: Bool = false) {
+    private func playheadDidMove(
+        to offset: TimeInterval, showing exactFrame: FrameReference? = nil, highlights: [CGRect]? = nil, isStepOfPlayback: Bool = false
+    ) {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         nowButton.isHidden = isAtNow
@@ -504,7 +600,7 @@ final class TimelineViewController: NSViewController {
             textButton.isEnabled = false
             infoPopover.close()
             momentDate = nil
-            frameRequests.dropWaiting()
+            momentRequests.dropWaiting()
             infoRequests.dropWaiting()
             if !isAdaptedToPresent { adaptToPresent() }
             currentFrame = nil
@@ -514,53 +610,67 @@ final class TimelineViewController: NSViewController {
             setFrameVisible(false)
             pauseView.alphaValue = 0
             notRecordedLabel.show(nil, note: nil)
-            timePill.title = Self.nowTitle
-            titledSecond = nil
+            setTimeTitle(Self.nowTitle)
+            updateStripAccessibility()
             return
         }
-        var date = layout.date(at: playheadOffset)
-        let moment = exactFrame?.date ?? date
-        let second = moment.timeIntervalSinceReferenceDate.rounded(.down)
-        if second != titledSecond {
-            titledSecond = second
-            timePill.title = MomentFormatter(now: now).string(for: moment)
-        }
-        momentDate = moment
-        updateNotRecordedLabel()
-        followWithInfo(isStepOfPlayback: isStepOfPlayback)
+        let date = layout.date(at: playheadOffset)
+        var pictureDate = date
         let pause = layout.gap(containing: playheadOffset)
         showPause(pause)
         if let pause, exactFrame == nil {
             // Behind the pause's picture lies the frame at the nearer edge, which the
             // picture gives way to there.
             let isNearerEnd = playheadOffset - pause.lowerBound > pause.upperBound - playheadOffset
-            date = layout.date(at: isNearerEnd ? pause.upperBound : pause.lowerBound)
+            pictureDate = layout.date(at: isNearerEnd ? pause.upperBound : pause.lowerBound)
         }
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
-        frameRequests.request((date, exactFrame))
+        momentRequests.request(MomentRequest(
+            date: date, pictureDate: pictureDate, frame: exactFrame, highlights: highlights, isStepOfPlayback: isStepOfPlayback
+        ))
     }
 
-    /// Shows the picture of a moment, the given frame or the one the library has there.
-    private func showMoment(at date: Date, frame: FrameReference?) async {
-        var frame = frame
-        if frame == nil { frame = try? await services.library.frame(at: date) }
-        guard let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id else { return }
-        guard let image = try? await services.imageProvider.image(for: frame) else {
-            if !isAtNow { await showUnreadable(frame) }
-            return
+    /// Reads the picture of a moment, the given frame or the one the library has there, and
+    /// then shows the moment whole: the picture with its outlines, the time, the label and
+    /// the info.
+    private func show(_ request: MomentRequest) async {
+        var frame = request.frame
+        if frame == nil { frame = try? await services.library.frame(at: request.pictureDate) }
+        var image: CGImage?
+        if let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id {
+            image = try? await services.imageProvider.image(for: frame)
         }
         // The playhead may have reached "Now" meanwhile, where no frame is shown.
         guard !isAtNow else { return }
-        unreadableFrame = nil
-        updateNotice()
-        currentFrame = frame
+        let isAnotherFrame = frame?.id != currentFrame?.id
+        if let frame, let image {
+            unreadableFrame = nil
+            updateNotice()
+            currentFrame = frame
+            frameView.show(image, scale: frame.scale)
+            if !isAdaptedToPause { adaptToFrame() }
+            isAdaptedToPresent = false
+            setFrameVisible(true)
+        } else if let frame, isAnotherFrame, frame.id != unreadableFrame?.id {
+            showUnreadable(frame)
+        }
+        if let highlights = request.highlights {
+            frameView.highlights = highlights
+        } else if isAnotherFrame {
+            frameView.highlights = []
+        }
+        momentDate = request.date
+        setTimeTitle(MomentFormatter(now: Date()).string(for: request.date))
         updateNotRecordedLabel()
-        frameView.show(image, scale: frame.scale)
-        if !isAdaptedToPause { adaptToFrame() }
-        isAdaptedToPresent = false
-        setFrameVisible(true)
+        followWithInfo(isStepOfPlayback: request.isStepOfPlayback)
+        updateStripAccessibility()
+    }
+
+    /// Writes the time button's title when it says something else.
+    private func setTimeTitle(_ title: String) {
+        if timePill.title != title { timePill.title = title }
     }
 
     /// While sound moves the timeline, finds when the frame after a moment shown was
@@ -576,7 +686,7 @@ final class TimelineViewController: NSViewController {
 
     /// Says that a frame cannot be shown, over the blurred frames from before and after
     /// it. The frame view is emptied: the picture it held is of another moment.
-    private func showUnreadable(_ frame: FrameReference) async {
+    private func showUnreadable(_ frame: FrameReference) {
         unreadableFrame = frame
         currentFrame = nil
         frameView.show(nil)
@@ -584,18 +694,19 @@ final class TimelineViewController: NSViewController {
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
         noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
         updateNotice()
-        updateNotRecordedLabel()
-        let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
-        func picture(of candidates: [FrameReference]) async -> CGImage? {
-            for candidate in candidates {
-                guard let image = try? await services.imageProvider.image(for: candidate) else { continue }
-                return await Task.detached { PauseView.blurred(image) }.value
+        Task {
+            let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
+            func picture(of candidates: [FrameReference]) async -> CGImage? {
+                for candidate in candidates {
+                    guard let image = try? await services.imageProvider.image(for: candidate) else { continue }
+                    return await Task.detached { PauseView.blurred(image) }.value
+                }
+                return nil
             }
-            return nil
+            let pictures = await (picture(of: neighbors.before), picture(of: neighbors.after))
+            guard unreadableFrame?.id == frame.id else { return }
+            noticeView.show(title: Self.unableToLoadRecording, before: pictures.0, after: pictures.1)
         }
-        let pictures = await (picture(of: neighbors.before), picture(of: neighbors.after))
-        guard unreadableFrame?.id == frame.id else { return }
-        noticeView.show(title: Self.unableToLoadRecording, before: pictures.0, after: pictures.1)
     }
 
     /// Shows the notice while there is something to say, and turns the controls dark over it.
@@ -623,8 +734,23 @@ final class TimelineViewController: NSViewController {
     }
 
     /// How far into a pause, in points on the timeline, its picture has fully replaced
-    /// the frame at the edge.
+    /// the frame at the edge, in a pause wide enough on screen.
     private static let pauseFadeDistance: CGFloat = 80
+    /// The share of a pause's width on screen over which its picture comes in at each edge,
+    /// in a pause too narrow for `pauseFadeDistance`: the middle of any pause, at any zoom,
+    /// shows no frame.
+    private static let pauseFadeShare: CGFloat = 0.25
+
+    /// How fully the picture of a pause covers the frame at a point of the pause, from 0 at
+    /// its edges to 1, with even pace at both ends.
+    /// - Parameters:
+    ///   - distance: How far the point is from the nearer edge, in points on screen.
+    ///   - width: How wide the pause is on screen.
+    static func pausePresence(atDistance distance: CGFloat, inPauseOfWidth width: CGFloat) -> CGFloat {
+        let fade = min(pauseFadeDistance, width * pauseFadeShare)
+        let presence = fade > 0 ? min(max(distance / fade, 0), 1) : 1
+        return presence * presence * (3 - 2 * presence)
+    }
 
     /// Shows the picture of a pause over the frame while the playhead is in one, and
     /// prepares the picture of a pause the playhead is close to.
@@ -646,8 +772,8 @@ final class TimelineViewController: NSViewController {
         // At an edge of the pause the frame recorded there shows; the pause's picture
         // comes over it within a short distance.
         let distance = CGFloat(min(playheadOffset - pause.lowerBound, pause.upperBound - playheadOffset)) * pointsPerSecond
-        let presence = min(distance / Self.pauseFadeDistance, 1)
-        pauseView.alphaValue = presence * presence * (3 - 2 * presence)
+        let presence = Self.pausePresence(atDistance: distance, inPauseOfWidth: CGFloat(pause.upperBound - pause.lowerBound) * pointsPerSecond)
+        pauseView.alphaValue = presence
         // There is no text to select in a pause.
         textButton.isEnabled = false
         frameView.highlights = []
@@ -676,6 +802,19 @@ final class TimelineViewController: NSViewController {
         }
     }
 
+    /// Measures again what is behind everything that floats over the picture, where one of
+    /// them has moved or changed its size: the present, the dark picture of a pause or a
+    /// notice, or the frame.
+    private func adaptToBackdropShown() {
+        if isAdaptedToPresent {
+            adaptToPresent()
+        } else if isAdaptedToPause || noticeView.alphaValue > 0 {
+            adaptToDarkBackdrop()
+        } else {
+            adaptToFrame()
+        }
+    }
+
     /// Turns everything that floats over the picture dark, for the dimmed picture of a pause.
     private func adaptToDarkBackdrop() {
         adaptToBackdrop(brightness: floatingFrames.map { _ in 0.1 })
@@ -692,7 +831,10 @@ final class TimelineViewController: NSViewController {
     /// each glass control, the search panel.
     private var floatingFrames: [CGRect] {
         view.layoutSubtreeIfNeeded()
-        func frame(of subview: NSView) -> CGRect { subview.convert(subview.bounds, to: frameView) }
+        // The zoom control is measured where its platter is going to, also while it grows.
+        func frame(of subview: NSView) -> CGRect {
+            subview.convert(subview === zoomControl ? zoomControl.restingBounds : subview.bounds, to: frameView)
+        }
         // The search panel is measured where it rests when open, also while it is closed
         // or growing out of its button, so it opens on the right side.
         return [frame(of: edgeEffect)] + adaptiveControls.map(frame(of:)) + [view.convert(searchPanel.restingFrame, to: frameView)]
@@ -756,30 +898,53 @@ final class TimelineViewController: NSViewController {
         services.motion.fade(0.15) { frameView.animator().alphaValue = alpha }
     }
 
+    /// A place the overlay is sent to (`destinations`).
+    private enum Destination {
+        /// A moment, with the frame and the outlines of a search result.
+        case moment(Date, frame: FrameReference? = nil, highlights: [CGRect]? = nil)
+        /// The first moment recorded from a time on, as the date chooser names it.
+        case firstRecording(from: Date)
+        /// The present.
+        case present
+    }
+
+    /// Goes to a place, once the stretch of the timeline that holds it is loaded, unless a
+    /// newer place was asked for meanwhile.
+    private func go(to destination: Destination) async {
+        switch destination {
+        case .present:
+            await extendToPresent()
+            guard !destinations.hasWaiting else { return }
+            stripView.skip(to: layout.duration)
+        case .firstRecording(let date):
+            // A chosen time may fall in a pause; show the first thing recorded from then on.
+            let target = (try? await services.library.firstFrameDate(onOrAfter: date)) ?? date
+            await go(to: .moment(target))
+        case .moment(let date, let frame, let highlights):
+            // The timeline reaches the moment: back to it, or on to the present.
+            if date > now { await extendToPresent() }
+            if date < loadedStart { await loadEarlier(until: date) }
+            guard !destinations.hasWaiting else { return }
+            setPlayheadOffset(layout.offset(for: min(date, now)), showing: frame, highlights: highlights)
+        }
+    }
+
     /// Shows a moment a link named, while the overlay is open.
     func show(_ date: Date) {
-        Task {
-            if date < loadedStart { await loadEarlier(until: date) }
-            collapseSearch()
-            frameView.highlights = []
-            setPlayheadOffset(layout.offset(for: min(date, now)))
-        }
+        collapseSearch()
+        frameView.highlights = []
+        destinations.request(.moment(date))
     }
 
     private func jump(to date: Date) {
-        Task {
-            // A chosen time may fall in a pause; show the first thing recorded from then on.
-            let target = min((try? await services.library.firstFrameDate(onOrAfter: date)) ?? date, now)
-            if target < loadedStart { await loadEarlier(until: target) }
-            frameView.highlights = []
-            setPlayheadOffset(layout.offset(for: target))
-        }
+        frameView.highlights = []
+        destinations.request(.firstRecording(from: date))
     }
 
-    /// Returns to the present. The timeline is there at once and its drawing glides over,
-    /// as when crossing a pause.
+    /// Returns to the present, which has moved on since the overlay opened. The timeline is
+    /// there at once and its drawing glides over, as when crossing a pause.
     @objc private func returnToNow() {
-        stripView.skip(to: layout.duration)
+        destinations.request(.present)
     }
 
     /// Scrubs the timeline with a scroll event, or zooms it with a pinch, from anywhere on
@@ -1004,9 +1169,12 @@ final class TimelineViewController: NSViewController {
     /// the way a menu shows a key equivalent beside its item.
     private func updateSearchPillTitle(_ title: String) {
         let font = searchPill.font ?? .systemFont(ofSize: NSFont.systemFontSize(for: searchPill.controlSize))
-        let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        // A long search is cut short at its end where the row has no room for it.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
         text.append(NSAttributedString(
-            string: "  " + Shortcut.find.displayString, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+            string: "  " + KeyCommand.find.displayString, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph]
         ))
         searchPill.attributedTitle = text
         // Read out as the title alone; the shortcut is a hint for the eye.
@@ -1030,8 +1198,8 @@ final class TimelineViewController: NSViewController {
     private func collapseSearch() {
         guard isSearchExpanded else { return }
         isSearchExpanded = false
-        let text = searchPanel.query.text
-        updateSearchPillTitle(text.isEmpty ? Self.searchTitle : text)
+        let title = searchPanel.queryTitle
+        updateSearchPillTitle(title.isEmpty ? Self.searchTitle : title)
         view.window?.makeFirstResponder(self)
         searchPanel.collapse(to: searchPillFrame) { [self] in
             // A quick re-expand may have happened while the panel was shrinking.
@@ -1045,13 +1213,11 @@ final class TimelineViewController: NSViewController {
         collapseSearch()
     }
 
-    private func show(_ result: SearchResult) {
-        Task {
-            if result.date < loadedStart { await loadEarlier(until: result.date) }
-            collapseSearch()
-            setPlayheadOffset(layout.offset(for: result.date), showing: result.frame)
-            frameView.highlights = result.matches
-        }
+    /// Goes to a result's moment, and shows its frame with what matched outlined.
+    func show(_ result: SearchResult) {
+        collapseSearch()
+        frameView.highlights = []
+        destinations.request(.moment(result.date, frame: result.frame, highlights: result.matches))
     }
 
     // MARK: Keyboard
@@ -1084,17 +1250,23 @@ final class TimelineViewController: NSViewController {
     /// Performs the overlay's Command shortcuts. The window offers them here first, so
     /// they work whatever has keyboard focus, including the search field.
     func performShortcut(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        switch (UInt32(event.keyCode), modifiers) {
-        case (Shortcut.find.keyCode, Shortcut.find.modifiers): expandSearch()
-        case (24, [.command]), (24, [.command, .shift]): zoom(byMagnification: 0.5) // ⌘+
-        case (27, [.command]): zoom(byMagnification: -1.0 / 3) // ⌘−, the inverse step
-        case (Shortcut.copyImage.keyCode, Shortcut.copyImage.modifiers): copyImage()
-        case (Shortcut.getInfo.keyCode, Shortcut.getInfo.modifiers): showMomentInfo()
-        // The overlay has no menu bar with Edit's commands, so it takes their keys itself.
-        case (Shortcut.undo.keyCode, Shortcut.undo.modifiers): undoOrBeep(redo: false)
-        case (Shortcut.redo.keyCode, Shortcut.redo.modifiers): undoOrBeep(redo: true)
-        default: return false
+        if KeyCommand.find.matches(event) {
+            expandSearch()
+        } else if KeyCommand.zoomIn.matches(event) || KeyCommand.zoomInWithoutShift.matches(event) {
+            zoom(byMagnification: 0.5)
+        } else if KeyCommand.zoomOut.matches(event) {
+            zoom(byMagnification: -1.0 / 3) // The inverse step.
+        } else if KeyCommand.copyImage.matches(event) {
+            copyImage()
+        } else if KeyCommand.getInfo.matches(event) {
+            showMomentInfo()
+        } else if KeyCommand.undo.matches(event) {
+            // The overlay has no menu bar with Edit's commands, so it takes their keys itself.
+            undoOrBeep(redo: false)
+        } else if KeyCommand.redo.matches(event) {
+            undoOrBeep(redo: true)
+        } else {
+            return false
         }
         return true
     }
@@ -1111,30 +1283,30 @@ final class TimelineViewController: NSViewController {
     @objc private func showMoreMenu() {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, shortcut: Shortcut? = nil, isEnabled: Bool = true, image: NSImage? = nil) {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: shortcut?.menuKeyEquivalent ?? "")
+        func add(_ title: String, _ action: Selector, key: KeyCommand? = nil, isEnabled: Bool = true, image: NSImage? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key?.character ?? "")
             item.image = image
             // AppKit hides an item's image unless the item asks for it.
             if image != nil { item.preferredImageVisibility = .visible }
             item.target = self
             item.isEnabled = isEnabled
-            item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
+            item.keyEquivalentModifierMask = key?.modifiers ?? []
             menu.addItem(item)
         }
-        let hasFrame = currentFrame != nil
+        let hasFrame = shownPicture != nil
         // As Final Cut Pro names its items.
         add(hasMarker ? Self.deleteMarkerTitle : Self.addMarkerTitle, #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
-            shortcut: GlobalShortcut.marker.shortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
+            key: GlobalShortcut.marker.shortcut.map(KeyCommand.init), image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
         add(String(localized: "Save Image…", comment: "A command that saves the picture of the screen shown as a file."), #selector(saveImage), isEnabled: hasFrame)
-        add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
-        add(Self.getInfoTitle, #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
+        add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), key: .copyImage, isEnabled: hasFrame)
+        add(Self.getInfoTitle, #selector(showMomentInfo), key: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
         add(services.preferences.isRecordingEnabled ? String(localized: "Pause Recording", comment: "A command that stops recording until the user resumes it.") : String(localized: "Resume Recording", comment: "A command that starts recording again after a pause."), #selector(toggleRecording))
         add(SystemString.settings.text, #selector(openSettings))
         menu.addItem(.separator())
         // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
-        add(String(localized: "Close Timeline", comment: "A command that closes the timeline."), #selector(closeOverlay), shortcut: .closeOverlay)
+        add(String(localized: "Close Timeline", comment: "A command that closes the timeline."), #selector(closeOverlay), key: .closeOverlay)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
     }
 
@@ -1242,8 +1414,7 @@ final class TimelineViewController: NSViewController {
     }
 
     @objc private func copyImage() {
-        // At "Now" the live desktop shows, not a frame; the frame view still holds an older one.
-        guard !isAtNow, let image = frameView.image else {
+        guard let image = shownPicture?.image else {
             NSSound.beep()
             return
         }
@@ -1257,7 +1428,7 @@ final class TimelineViewController: NSViewController {
     }
 
     @objc private func saveImage() {
-        guard let image = frameView.image, let frame = currentFrame else { return }
+        guard let (frame, image) = shownPicture else { return NSSound.beep() }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = String(localized: "picture.fileName", defaultValue: "\(LocalizedText.appName) \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted)))", comment: "The name of a picture of the screen saved as a file, without its extension: the first placeholder is the app’s name as translated for the Finder, the second when the picture was taken, as numbers.") + ".png"
@@ -1330,9 +1501,13 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Shows the info of the moment the timeline was moved to, in the info that is open.
+    /// When the library cannot be read for it, the info closes, as it does not open for a
+    /// moment that cannot be read: what it holds is about the moment before.
     private func updateMomentInfo(at date: Date) async {
-        guard infoPopover.isShown, let controller = infoPopover.contentViewController as? MomentInfoViewController,
-              let record = try? await services.library.moment(at: date), infoPopover.isShown else { return }
+        guard infoPopover.isShown, let controller = infoPopover.contentViewController as? MomentInfoViewController else { return }
+        let record = try? await services.library.moment(at: date)
+        guard infoPopover.isShown, infoPopover.contentViewController === controller else { return }
+        guard let record else { return infoPopover.close() }
         let details = describe(record)
         // A site is asked for its icon when the info comes to show it, not while it stays.
         let isAnotherSite = details.header.host != controller.details.header.host
@@ -1361,7 +1536,9 @@ final class TimelineViewController: NSViewController {
 
     @objc private func showDatePicker() {
         let controller = DateJumpViewController(
-            library: services.library, date: layout.date(at: playheadOffset), now: now, calendar: .current
+            // The chooser reaches the present, which has moved on since the timeline was loaded;
+            // a time after the timeline's end extends it (`go(to:)`).
+            library: services.library, date: layout.date(at: playheadOffset), now: Date(), calendar: .current
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
         datePopover.show(controller, relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)

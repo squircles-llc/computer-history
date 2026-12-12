@@ -23,7 +23,7 @@ import Testing
 
     /// The pictures cover the whole view wherever the playhead is when the view is laid out.
     @Test func thePicturesCoverTheViewAtAnyProgress() throws {
-        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 400, height: 250))
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 400, height: 250), motion: .test)
         for progress in [0.9, 0.1, 0.5] {
             view.progress = progress
             view.setFrameSize(NSSize(width: 800, height: 500))
@@ -41,7 +41,7 @@ import Testing
     /// Writes pictures of the view at three points of a pause when a folder is given.
     @Test func preview() throws {
         guard let folder = ProcessInfo.processInfo.environment["PAUSE_PREVIEW"] else { return }
-        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), motion: .test)
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView?.addSubview(view)
         view.show(before: PauseView.blurred(picture(.systemBlue)), after: PauseView.blurred(picture(.systemOrange)), duration: 22_440)

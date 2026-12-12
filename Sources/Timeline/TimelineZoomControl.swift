@@ -16,11 +16,24 @@ final class TimelineZoomControl: NSView {
     /// The zoom level, between the bounds of the range given at creation.
     var value: Double {
         get { slider.doubleValue }
-        set { slider.doubleValue = newValue }
+        set {
+            slider.doubleValue = newValue
+            updateValueDescription()
+        }
     }
 
     /// Called when the user moves the slider.
     var onChange: ((Double) -> Void)?
+
+    /// Called when the control begins to open or close: its glass then stands over another
+    /// part of the picture (`restingBounds`).
+    var onExpansionChange: (() -> Void)?
+
+    /// What a zoom level means to the user, which VoiceOver says as the slider's value in
+    /// place of the number: how long a stretch of time the timeline shows.
+    var valueDescription: ((Double) -> String)? {
+        didSet { updateValueDescription() }
+    }
 
     private(set) var isExpanded = false
 
@@ -82,13 +95,18 @@ final class TimelineZoomControl: NSView {
         addSubview(platter)
         addSubview(button)
 
-        // Collapsed, the control is exactly its button.
+        // Collapsed, the control is exactly its button. Open, the platter is as wide as the
+        // slider asks where the row has room, and gives way where it has not: on a narrow
+        // screen, or beside long words.
         widthConstraint = widthAnchor.constraint(equalTo: button.widthAnchor)
-        // The slider's trailing edge gives way while the platter is narrower than the slider.
+        widthConstraint.priority = .defaultHigh - 1
+        // The slider's trailing edge gives way while the platter is narrower than the slider,
+        // so it is below the control's width.
         let sliderTrailing = slider.trailingAnchor.constraint(equalTo: platterSymbolButton.leadingAnchor)
-        sliderTrailing.priority = .defaultHigh
+        sliderTrailing.priority = widthConstraint.priority - 1
         NSLayoutConstraint.activate([
             widthConstraint,
+            widthAnchor.constraint(greaterThanOrEqualTo: button.widthAnchor),
             button.trailingAnchor.constraint(equalTo: trailingAnchor),
             button.topAnchor.constraint(equalTo: topAnchor),
             button.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -130,11 +148,30 @@ final class TimelineZoomControl: NSView {
         setExpanded(!isExpanded, animated: true)
     }
 
+    /// Where the control stands once it has opened or closed, in its own coordinates: while
+    /// the platter grows or shrinks, the place it is going to.
+    var restingBounds: NSRect {
+        let width = button.frame.width + extraWidth(isExpanded: isExpanded)
+        // The trailing edge stays where it is.
+        let minX = userInterfaceLayoutDirection == .rightToLeft ? bounds.minX : bounds.maxX - width
+        return NSRect(x: minX, y: bounds.minY, width: width, height: bounds.height)
+    }
+
+    private func extraWidth(isExpanded: Bool) -> CGFloat {
+        isExpanded ? Self.sliderLeadingInset + Self.sliderWidth : 0
+    }
+
+    /// Writes what VoiceOver says of the slider's value.
+    func updateValueDescription() {
+        slider.setAccessibilityValueDescription(valueDescription?(slider.doubleValue))
+    }
+
     func setExpanded(_ isExpanded: Bool, animated: Bool) {
         guard isExpanded != self.isExpanded else { return }
         self.isExpanded = isExpanded
+        defer { onExpansionChange?() }
         // Expanded, the control adds room for the slider to the left of the symbol.
-        let extraWidth = isExpanded ? Self.sliderLeadingInset + Self.sliderWidth : 0
+        let extraWidth = extraWidth(isExpanded: isExpanded)
         // The platter is on screen whenever the control is wider than its button. While it
         // is exactly the button's circle, either view can stand for the other.
         if isExpanded { showPlatter(true) }
@@ -162,6 +199,7 @@ final class TimelineZoomControl: NSView {
     }
 
     @objc private func sliderDidChange() {
+        updateValueDescription()
         onChange?(slider.doubleValue)
     }
 }

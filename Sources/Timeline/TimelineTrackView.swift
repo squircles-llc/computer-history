@@ -156,8 +156,12 @@ final class TimelineTrackView: NSView {
     /// The icons in use, by the offset of the session each stands for.
     private var iconViews: [TimeInterval: NSImageView] = [:]
     private var spareIconViews: [NSImageView] = []
+    /// Whether the ticks the playhead passes settle behind it or are put down at once.
+    private let motion: Motion
 
-    override init(frame frameRect: NSRect) {
+    /// - Parameter motion: Whether the ticks passed settle, or with Reduce Motion are put down at once.
+    init(frame frameRect: NSRect = .zero, motion: Motion) {
+        self.motion = motion
         super.init(frame: frameRect)
         barGlass.cornerRadius = Self.barHeight / 2
         barView.sizingOptions = []
@@ -490,7 +494,7 @@ final class TimelineTrackView: NSView {
     private func followMiddle() {
         let time = CACurrentMediaTime()
         let middle = middle
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { wake.reset() } else { wake.move(to: middle, at: time) }
+        if motion.reducesMotion() { wake.reset() } else { wake.move(to: middle, at: time) }
         guard scale.momentTick(for: middle) != shownPlayheadTick else { return }
         // After a jump nothing settles: the wake holds only the moment arrived at.
         if wake.isActive(at: time) {

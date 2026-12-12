@@ -43,7 +43,13 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private let panel: OverlayPanel
     private let viewController: TimelineViewController
     private let toasts: ToastPresenter
-    private var isOpening = false
+    /// The opening under way: from the request to the overlay on screen, or to its end
+    /// without being shown.
+    private(set) var opening: Task<Void, Never>?
+    private var isOpening: Bool { opening != nil }
+    /// Whether the overlay that is being opened is not to come on screen: the shortcut was
+    /// pressed again while it was prepared, which asks for it to be closed.
+    private var isOpeningCancelled = false
     /// Scrolling of the open gesture that came after the overlay began to open.
     private var scrubPointsWhileOpening: CGFloat = 0
     /// When the overlay was last closed.
@@ -91,7 +97,14 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     var isVisible: Bool { panel.isVisible }
 
     func toggle() {
-        if isVisible { close() } else { show() }
+        if isVisible {
+            close()
+        } else if isOpening {
+            // Each press asks for the other state: an opening pressed again does not show.
+            isOpeningCancelled.toggle()
+        } else {
+            show()
+        }
     }
 
     /// Opens the overlay on the screen under the pointer.
@@ -126,7 +139,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     }
 
     private func open(_ place: TimelineViewController.Opening) {
-        isOpening = true
+        isOpeningCancelled = false
         scrubPointsWhileOpening = 0
         let screen = foreground.pointerScreen
         let frame = screen?.frame ?? .zero
@@ -135,10 +148,19 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         panel.maxSize = frame.size
         panel.setFrame(frame, display: false)
         let interval = signposter.beginInterval("Open", id: signposter.makeSignpostID(), "\(place == .resumed ? "resuming" : "starting over")")
-        Task {
+        opening = Task {
             // The overlay is ordered in only once it shows the moment it opens on: its
             // fade-in is the one change the user sees.
             await viewController.prepare(on: screen?.displayID, opening: place)
+            guard !isOpeningCancelled else {
+                // Prepared but never shown: closed as it is, so the next opening within the
+                // reset delay finds it as this one left it.
+                opening = nil
+                closeInstant = .now
+                viewController.willClose(animated: false)
+                signposter.endInterval("Open", interval)
+                return
+            }
             panel.alphaValue = 0
             // The app stays the frontmost one while the overlay is up: the system delivers
             // trackpad gestures such as the pinch only to the frontmost app (scrolling goes
@@ -146,7 +168,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             foreground.showOverlay(panel)
             signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
-            isOpening = false
+            opening = nil
             await withCheckedContinuation { (shown: CheckedContinuation<Void, Never>) in
                 services.motion.fade(0.15, { panel.animator().alphaValue = 1 }, { shown.resume() })
             }

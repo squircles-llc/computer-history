@@ -17,7 +17,7 @@ import Testing
         )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: .test)
         window.contentView?.addSubview(strip)
         strip.layout = TimelineLayout(windows: [segment], now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = pointsPerSecond
@@ -150,7 +150,7 @@ import Testing
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: .test)
         window.contentView?.addSubview(strip)
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = 0.2
@@ -290,7 +290,7 @@ import Testing
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2045, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2045, height: 44))
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2045, height: 44), motion: .test)
         window.contentView?.addSubview(strip)
         func recording(_ id: Int64, from: TimeInterval, to: TimeInterval) -> FrontWindowRecord {
             frontWindow(

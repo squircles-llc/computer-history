@@ -21,7 +21,7 @@ import Testing
             // A pause in recording after the fifth session.
             time += duration + (index == 4 ? 300 : 0)
         }
-        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44))
+        let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: .test)
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(time))
         strip.pointsPerSecond = 2
         strip.markerOffsets = [70, 430]
