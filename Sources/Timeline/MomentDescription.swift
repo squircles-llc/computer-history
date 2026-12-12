@@ -843,7 +843,7 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: String(localized: "Microphone", comment: "A source of recording that was not available at a moment: the microphone.")
         case Permission.systemAudio.identifier: String(localized: "System Audio", comment: "A source of recording that was not available at a moment: the sound the Mac played.")
         case ActivityRecorder.logIdentifier: String(localized: "momentInfo.source.recording", defaultValue: "Recording", comment: "A source of recording that was not available at a moment: all of the app's recording.")
-        case NowPlayingSource.identifier: String(localized: "Now Playing", comment: "A kind of activity that could not be recorded or read for a stretch: what was playing, by the name macOS gives it in Control Center.")
+        case NowPlayingSource.identifier: String(localized: "Now Playing", comment: "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, or a warning in Settings that it can’t be read.")
         case let identifier?: reportedSourceName(identifier) ?? identifier
         case nil: String(localized: "Unknown", comment: "In a moment's info: a value or a source that is not known.")
         }

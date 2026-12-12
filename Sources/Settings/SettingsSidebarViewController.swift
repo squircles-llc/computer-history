@@ -44,7 +44,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     /// The list scrolls under it and fades there, by the system's soft edge effect.
     func makeSearchAccessory() -> NSSplitViewItemAccessoryViewController {
         searchField.controlSize = .large
-        searchField.placeholderString = strings("Search")
+        searchField.placeholderString = strings(.search)
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         // The field is the accessory's view: the system gives an accessory the sidebar's
@@ -64,7 +64,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
-        tableView.setAccessibilityLabel(strings("Settings"))
+        tableView.setAccessibilityLabel(strings(.init("Settings", comment: "The VoiceOver label of the list of panes in the sidebar of the Settings window.")))
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -164,9 +164,9 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
 
     /// The row that says the words found nothing, in the system's words for it.
     private func noResultsCell(for query: String) -> NSView {
-        let title = NSTextField(wrappingLabelWithString: strings("No Results for “\(query)”"))
+        let title = NSTextField(wrappingLabelWithString: strings(.init("No Results for “\(query)”", comment: "In the sidebar of the Settings window, when a search finds nothing. The placeholder is the words searched for; use the quotation marks of your language.")))
         title.font = .preferredFont(forTextStyle: .headline)
-        let hint = NSTextField(wrappingLabelWithString: strings("Check the spelling or try a new search."))
+        let hint = NSTextField(wrappingLabelWithString: strings(.init("Check the spelling or try a new search.", comment: "In the sidebar of the Settings window, under the title that says a search found nothing.")))
         hint.font = .preferredFont(forTextStyle: .subheadline)
         hint.textColor = .secondaryLabelColor
         for label in [title, hint] {

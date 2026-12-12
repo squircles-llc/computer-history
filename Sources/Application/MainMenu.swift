@@ -38,8 +38,8 @@ enum MainMenu {
 
         // Settings answers these while it is the key window.
         let viewMenu = NSMenu(title: SystemString.view.text)
-        viewMenu.addItem(withTitle: String(localized: "Back", comment: "A command of the View menu: goes back to the Settings pane shown before."), action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
-        viewMenu.addItem(withTitle: String(localized: "Forward", comment: "A command of the View menu: goes forward to the Settings pane shown after."), action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
+        viewMenu.addItem(withTitle: String(localized: "Back", comment: "A button or command that goes back to the view shown before: the back button of a page or of the Settings window, or the View menu’s command for Settings."), action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
+        viewMenu.addItem(withTitle: String(localized: "Forward", comment: "A button or command that goes forward to the Settings pane shown after: the forward button of the Settings window, or the View menu’s command."), action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: SystemString.search.text, action: #selector(SettingsWindowController.focusSearch(_:)), keyEquivalent: "f")
 

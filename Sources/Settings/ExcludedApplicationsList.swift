@@ -48,7 +48,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         self.list = list
         self.page = page
         index = SettingsSearchIndex(entries: [], locale: list.strings.locale)
-        noResults = NSTextField(labelWithString: list.strings("No Results"))
+        noResults = NSTextField(labelWithString: list.strings(.init("No Results", comment: "In Settings, Screen: what the list of apps to exclude shows when its search finds nothing.")))
         height = tableView.heightAnchor.constraint(equalToConstant: SettingsRowView.minimumHeight)
         super.init()
         let column = NSTableColumn(identifier: ExcludedApplicationCellView.identifier)
@@ -67,10 +67,10 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         tableView.delegate = self
         height.isActive = true
 
-        searchField.placeholderString = list.strings("Search")
+        searchField.placeholderString = list.strings(.search)
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
-        searchField.setAccessibilityLabel(list.strings("Search Apps"))
+        searchField.setAccessibilityLabel(list.strings(.init("Search Apps", comment: "In Settings, Screen: the VoiceOver label of the search field above the list of apps to exclude.")))
         let separator = SettingsGroupView.makeSeparator()
         for view in [searchField, separator] {
             view.translatesAutoresizingMaskIntoConstraints = false

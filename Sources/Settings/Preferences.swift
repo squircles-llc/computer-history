@@ -8,15 +8,22 @@ extension Notification.Name {
 enum RetentionPeriod: String, CaseIterable {
     case oneWeek, oneMonth, threeMonths, sixMonths, oneYear, forever
 
+    /// The period as Settings names it: a length of time written by the system's formatter
+    /// in the user's language, such as "3 months".
     var title: String {
+        var length = DateComponents()
         switch self {
-        case .oneWeek: "1 week"
-        case .oneMonth: "1 month"
-        case .threeMonths: "3 months"
-        case .sixMonths: "6 months"
-        case .oneYear: "1 year"
-        case .forever: "Forever"
+        case .oneWeek: length.weekOfMonth = 1
+        case .oneMonth: length.month = 1
+        case .threeMonths: length.month = 3
+        case .sixMonths: length.month = 6
+        case .oneYear: length.year = 1
+        case .forever: return String(localized: "Forever", comment: "In Settings, Storage: the retention period that keeps recordings forever.")
         }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = [.weekOfMonth, .month, .year]
+        return formatter.string(from: length) ?? ""
     }
 
     /// The date before which recordings should be deleted, or `nil` to keep everything.

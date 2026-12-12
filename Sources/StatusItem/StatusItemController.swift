@@ -154,7 +154,7 @@ final class StatusItemController: NSObject {
         for permission in missing {
             let item = add(
                 permission.settingsName.map { String(localized: "Allow \($0)…", comment: "An item of the app's menu that asks for a permission. The placeholder is the permission's name in System Settings, such as Microphone.") }
-                    ?? String(localized: "Open \(permission.settingsPlace)…", comment: "An item of the app's menu that opens where a permission is given. The placeholder is the name of that place in System Settings."), #selector(allowPermission(_:))
+                    ?? String(localized: "Open \(permission.settingsPlace)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings."), #selector(allowPermission(_:))
             )
             item.subtitle = permission.consequence
             item.representedObject = permission.rawValue

@@ -13,18 +13,22 @@ import AppKit
 extension SettingsStrings {
     /// The app's words with every letter accented and every vowel doubled: what a language
     /// with longer words and other letters does to the panes and to search.
-    static let accented = SettingsStrings(locale: Locale(identifier: "en")) { resource in
+    static let accented = SettingsStrings(locale: Locale(identifier: "en"), system: { accent($0.text) }) { accent(String(localized: $0)) }
+
+    private static func accent(_ text: String) -> String {
         let accents: [Character: String] = [
             "a": "áá", "e": "éé", "i": "íí", "o": "öö", "u": "üü", "c": "ç", "n": "ñ", "s": "š", "y": "ý", "z": "ž", "A": "Åå", "E": "Éé", "O": "Øø", "S": "Š",
         ]
-        return String(String(localized: resource).flatMap { accents[$0] ?? String($0) })
+        return String(text.flatMap { accents[$0] ?? String($0) })
     }
 
     /// The app's words with every Latin letter replaced by a Hebrew one: a language written
     /// from right to left.
-    static let rightToLeft = SettingsStrings(locale: Locale(identifier: "he")) { resource in
+    static let rightToLeft = SettingsStrings(locale: Locale(identifier: "he"), system: { hebrew($0.text) }) { hebrew(String(localized: $0)) }
+
+    private static func hebrew(_ text: String) -> String {
         let letters = Array("אבגדהוזחטיכלמנסעפצקרשתךםןף")
-        return String(String(localized: resource).map { character in
+        return String(text.map { character in
             guard character.isASCII, character.isLetter, let value = character.lowercased().first?.asciiValue else { return character }
             return letters[Int(value - 97)]
         })

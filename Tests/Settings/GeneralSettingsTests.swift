@@ -43,7 +43,7 @@ import Testing
         // Turned off: dimmed, keeping its value, with the note and the button.
         set(.refused)
         #expect(!toggle.isEnabled && toggle.state == .on)
-        #expect(row.noteText == "Notifications are turned off for Computer History.")
+        #expect(row.noteText == "Notifications are turned off for \(LocalizedText.appName).")
         #expect(button.title == SettingsCatalog.reminderButtonTitle() && !button.isHidden)
         #expect(height() > heightWithoutNote)
         button.sendAction(button.action, to: button.target)

@@ -104,14 +104,15 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         case .button(let title, let isDestructive, _):
             let button = NSButton(title: title, target: self, action: #selector(buttonPressed))
             button.hasDestructiveAction = isDestructive
-            button.setAccessibilityLabel(row.isCode ? title : "\(row.title), \(title)")
+            button.setAccessibilityLabel(row.isCode ? title : Self.label(of: title, in: row))
             self.button = button
             trailing.append(button)
         case .shortcut(let get, let set, _):
             let recorder = ShortcutRecorderButton(shortcut: get(), onChange: set)
             recorder.setAccessibilityLabel(row.title)
-            let restore = NSButton(title: "Restore Default", target: self, action: #selector(restoreDefault))
-            restore.setAccessibilityLabel("\(row.title), Restore Default")
+            let restoreTitle = String(localized: "Restore Default", comment: "In Settings, Shortcuts: a button that sets a keyboard shortcut back to the one the app comes with.")
+            let restore = NSButton(title: restoreTitle, target: self, action: #selector(restoreDefault))
+            restore.setAccessibilityLabel(Self.label(of: restoreTitle, in: row))
             self.recorder = recorder
             button = restore
             trailing += [recorder, restore]
@@ -119,7 +120,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             let field = NSTextField(string: value)
             field.placeholderString = placeholder
             field.delegate = self
-            field.setAccessibilityLabel("Name, \(row.title)")
+            field.setAccessibilityLabel(String(localized: "Name, \(row.title)", comment: "In Settings, Devices: the VoiceOver label of the field for the name the user gives a device. The placeholder is what the device is, such as iPhone."))
             field.widthAnchor.constraint(equalToConstant: 170).isActive = true
             self.field = field
             trailing.append(field)
@@ -182,6 +183,15 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     isolated deinit { valueTask?.cancel() }
 
+    /// What VoiceOver says for a button of a row: the row, then the button, as the row's
+    /// label is not read with the button.
+    private static func label(of button: String, in row: SettingsPage.Row) -> String {
+        String(
+            localized: "settings.rowButton", defaultValue: "\(row.title), \(button)",
+            comment: "In Settings, the VoiceOver label of a button in a row: the first placeholder is the row's label, the second the button's title, such as “Disk Space Used, Delete…”."
+        )
+    }
+
     /// Tells the row that its pane is about to be shown, or is no longer.
     func paneWillAppear() { (content as? any SettingsRowContent)?.paneWillAppear() }
     func paneDidDisappear() { (content as? any SettingsRowContent)?.paneDidDisappear() }
@@ -228,7 +238,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             symbol.image = NSImage(systemSymbolName: status.isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil)
             symbol.contentTintColor = status.isGood ? .systemGreen : .systemOrange
             button?.title = status.buttonTitle
-            button?.setAccessibilityLabel("\(row.title), \(status.buttonTitle)")
+            button?.setAccessibilityLabel(Self.label(of: status.buttonTitle, in: row))
         case .none, .button, .textField, .view:
             break
         }

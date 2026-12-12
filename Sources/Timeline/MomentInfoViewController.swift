@@ -857,7 +857,7 @@ private final class TextPage: NSView {
         // backward chevron at 20 points, regular, in a glass circle of the toolbar item's
         // 36 points. The chevron is centred by its optical centre, not by its image, whose
         // glyph stands to the left. ⌘[ is its shortcut.
-        let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: String(localized: "Back", comment: "A button that goes back to the view before."))!
+        let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: String(localized: "Back", comment: "A button or command that goes back to the view shown before: the back button of a page or of the Settings window, or the View menu’s command for Settings."))!
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 20, weight: .regular, scale: .medium))!
         let backButton = NSButton(image: symbol.opticallyCentred(), target: target, action: back)
         backButton.bezelStyle = .glass
@@ -865,7 +865,7 @@ private final class TextPage: NSView {
         backButton.imagePosition = .imageOnly
         backButton.keyEquivalent = "["
         backButton.keyEquivalentModifierMask = .command
-        backButton.toolTip = String(localized: "Back", comment: "A button that goes back to the view before.")
+        backButton.toolTip = String(localized: "Back", comment: "A button or command that goes back to the view shown before: the back button of a page or of the Settings window, or the View menu’s command for Settings.")
         self.backButton = backButton
         let title = NSTextField(labelWithString: fullText.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)

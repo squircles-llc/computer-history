@@ -21,8 +21,8 @@ final class SettingsRemovableList: NSObject, NSTableViewDataSource, NSTableViewD
 
     init(list: SettingsPage.RemovableList, title: String?) {
         self.list = list
-        removeButton = NSButton(title: list.strings("Remove"), target: nil, action: nil)
-        removeAllButton = NSButton(title: list.strings("Remove All"), target: nil, action: nil)
+        removeButton = NSButton(title: list.strings(.init("Remove", comment: "In Settings, a button under a list that removes the selected items from it.")), target: nil, action: nil)
+        removeAllButton = NSButton(title: list.strings(.init("Remove All", comment: "In Settings, a button under a list that removes every item from it.")), target: nil, action: nil)
         emptyLabel = NSTextField(labelWithString: list.empty)
         height = tableView.heightAnchor.constraint(equalToConstant: SettingsRowView.minimumHeight)
         super.init()

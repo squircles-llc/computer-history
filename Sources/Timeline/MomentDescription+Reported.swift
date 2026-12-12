@@ -106,7 +106,7 @@ extension MomentDescription {
     static func reportedSourceName(_ identifier: String) -> String? {
         switch identifier {
         case BiomeStream.appInFocus.source: String(localized: "Apps on Other Devices", comment: "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices.")
-        case BiomeStream.nowPlaying.source: String(localized: "Now Playing", comment: "A kind of activity that could not be recorded or read for a stretch: what was playing, by the name macOS gives it in Control Center.")
+        case BiomeStream.nowPlaying.source: String(localized: "Now Playing", comment: "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, or a warning in Settings that it can’t be read.")
         case BiomeStream.focusMode.source: String(localized: "Focus", comment: "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it.")
         case BiomeStream.notificationUsage.source: String(localized: "Notifications", comment: "A kind of activity macOS reports that could not be read for a stretch: notifications.")
         case BiomeStream.messageHistory.source: String(localized: "Messages", comment: "A kind of activity macOS reports that could not be read for a stretch: messages sent and received.")

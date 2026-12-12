@@ -20,7 +20,9 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     private func updateTitle() {
-        title = isRecording ? "Type Shortcut…" : shortcut?.displayString ?? "Record Shortcut"
+        title = isRecording
+            ? String(localized: "Type Shortcut…", comment: "In Settings, Shortcuts: the title of the button that records a keyboard shortcut, while it waits for the keys.")
+            : shortcut?.displayString ?? String(localized: "Record Shortcut", comment: "In Settings, Shortcuts: the title of the button that records a keyboard shortcut, while no shortcut is set.")
     }
 
     override var acceptsFirstResponder: Bool { true }

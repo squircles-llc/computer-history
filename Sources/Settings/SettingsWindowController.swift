@@ -42,7 +42,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         navigation.action = #selector(navigate(_:))
         for (segment, image) in images.enumerated() { navigation.setImage(image, forSegment: segment) }
         navigation.segmentStyle = .separated
-        for (segment, label) in [strings("Back"), strings("Forward")].enumerated() {
+        for (segment, label) in [strings(.init("Back", comment: "A button or command that goes back to the view shown before: the back button of a page or of the Settings window, or the View menu’s command for Settings.")), strings(.init("Forward", comment: "A button or command that goes forward to the Settings pane shown after: the forward button of the Settings window, or the View menu’s command."))].enumerated() {
             navigation.setToolTip(label, forSegment: segment)
             navigation.setShowsMenuIndicator(false, forSegment: segment)
             (navigation.cell as? NSSegmentedCell)?.setTag(segment, forSegment: segment)
@@ -219,7 +219,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         guard itemIdentifier == Self.navigationItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.view = navigation
-        item.label = catalog.strings("Back/Forward")
+        item.label = catalog.strings(.init("Back/Forward", comment: "The name of the Settings window’s toolbar item that goes back and forward between panes, as the toolbar’s customization shows it."))
         item.isNavigational = true
         return item
     }

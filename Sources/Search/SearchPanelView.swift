@@ -8,7 +8,7 @@ import QuartzCore
 /// be dragged; `anchor` is the point at the middle of its top edge, in the superview.
 final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
     nonisolated private static var searchModelTitle: String {
-        String(localized: "Search Model", comment: "A button of the search panel that offers the search model, which finds text by meaning.")
+        String(localized: "Search Model", comment: "The name of the search model, which finds text by meaning: a button of the search panel that offers it, and its row in Settings.")
     }
     nonisolated private static var appsTitle: String {
         String(localized: "Apps", comment: "A button of the search panel that keeps the search to chosen apps, and a heading of the suggestions under the search field.")
