@@ -290,6 +290,40 @@ struct LibrarySchemaTests {
             ["systemsoundserverd", "-", "systemsoundserverd"],
         ])
     }
+
+    /// A stretch the log was not written that began at a checkpoint begins at the last thing
+    /// the run before wrote within the checkpoint's resolution, and the spans the run left open
+    /// end there. A frame later in the stretch is the next run's, which began before it. A
+    /// pause the run left open is kept as it was.
+    @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingRanUntilTheLastThingItWrote() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let notRunning = #"{"reason":"notRunning"}"#, paused = #"{"reason":"paused"}"#
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, from: 0, to: 44, device: .current)
+            try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
+            let rows: [(id: Int64, kind: String, identifier: String, start: Double, end: Double, resolution: Double, value: String)] = [
+                (1, "window", "1", 0, 100, 60, "{}"), (2, "unavailable", "activity", 100, 1000, 60, notRunning),
+                (3, "unavailable", "activity", 2000, 2010, 0, notRunning),
+                (4, "unavailable", "activity", 3000, 3100, 60, paused), (5, "unavailable", "activity", 3100, 4000, 60, notRunning),
+            ]
+            for (id, kind, identifier, start, end, resolution, value) in rows {
+                try database.run(
+                    "INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid) VALUES (?, ?, 9, ?, ?, ?, ?, ?, 'ActivityRecorder', ?)",
+                    id, kind, start, end, resolution, identifier, value, UUID().uuidString
+                )
+            }
+            try database.run("INSERT INTO chunk (id, relativePath, displayID, width, height, startDate) VALUES (1, '1.mov', 1, 10, 10, 0)")
+            for (index, date) in [130.0, 990, 2005, 3050].enumerated() {
+                try database.run("INSERT INTO frame (date, chunkID, chunkIndex) VALUES (?, 1, ?)", date, Int64(index))
+            }
+            try Library.migrate(database, at: location, from: 44, to: 45, device: .current)
+        }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let spans = try database.query("SELECT startDate, endDate, resolution FROM span ORDER BY id") { [$0.double(0), $0.double(1), $0.double(2)] }
+        #expect(spans == [[0, 130, 30], [130, 990, 30], [2000, 2005, 0], [3000, 3100, 60], [3100, 4000, 60]])
+    }
 }
 
 /// The CRC-32 of `data` after `value`, as zlib computes it.

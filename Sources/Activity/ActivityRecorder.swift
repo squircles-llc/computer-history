@@ -26,6 +26,7 @@ actor ActivityRecorder {
     nonisolated static let notRunningReason = "notRunning"
 
     private enum Command: Sendable {
+        /// Begin the log of a run that began at the date given.
         case start(Date)
         /// Read the sources now. States of `announcedKinds` changed at this very moment
         /// according to the system; the others are found by asking.
@@ -119,7 +120,9 @@ actor ActivityRecorder {
     }
 
     /// Begins writing the log. Until `stop`, the sources are read every few seconds and
-    /// whenever `refresh` is called.
+    /// whenever `refresh` is called. The run begins at `date`, taken when it is asked for, not
+    /// when the command comes to be done: what is recorded in between (a frame captured)
+    /// belongs to it.
     nonisolated func start(at date: Date = Date()) {
         send(.start(date))
     }

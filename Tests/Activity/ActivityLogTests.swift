@@ -28,6 +28,15 @@ import Testing
         }
     }
 
+    /// A source that holds the recorder's command that applies the excluded apps until the
+    /// test releases it.
+    private final class HeldSource: StateSource, @unchecked Sendable {
+        let kinds: Set<String> = ["test"]
+        let release = DispatchSemaphore(value: 0)
+        func setExcludedBundleIDs(_ bundleIDs: Set<String>) { release.wait() }
+        func read() async -> [StateReading] { [] }
+    }
+
     /// Whether the displays sleep, as the test sets it.
     private final class Displays: @unchecked Sendable {
         var areAsleep = false
@@ -124,6 +133,59 @@ import Testing
         #expect(gap.startDate == start.addingTimeInterval(120))
         #expect(gap.endDate == start.addingTimeInterval(900))
         #expect(gap.value == #"{"reason":"notRunning"}"#)
+    }
+
+    /// A run that wrote after its last checkpoint ran until the last thing it wrote: the
+    /// stretch it did not run begins there, not at the checkpoint, and does not cover a frame
+    /// it captured. The end is as exact as what is left of the checkpoint's resolution.
+    @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingRanUntilTheLastThingItWrote() async throws {
+        let (library, _) = try makeLibrary()
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        _ = try await library.insert(SpanRecord(
+            kind: "test", deviceID: deviceID, startDate: start, endDate: nil, resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
+        try await library.insert(EventRecord(
+            kind: "test", deviceID: deviceID, date: start.addingTimeInterval(130), identifier: nil, value: "{}", source: "test"
+        ))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: start.addingTimeInterval(150), chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        // Captured by the next run before its log began: not the run before's.
+        try await library.insert(FrameRecord(id: 2, date: start.addingTimeInterval(905), chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test")
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        let left = try #require(spans.first { $0.kind == "test" })
+        #expect(left.endDate == start.addingTimeInterval(150))
+        #expect(left.resolution == 30)
+        let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
+        #expect(gap.startDate == start.addingTimeInterval(150))
+        #expect(gap.endDate == start.addingTimeInterval(900))
+        #expect(gap.resolution == 30)
+    }
+
+    /// The run begins when the log is asked to start, not when the command is done: a frame
+    /// captured in between is not in the stretch the app did not run.
+    @Test(.timeLimit(.minutes(1))) func aRunBeginsWhenItsLogIsAskedToStart() async throws {
+        let (library, _) = try makeLibrary()
+        let first = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
+        first.start()
+        await first.stop()
+        let held = HeldSource()
+        let second = ActivityRecorder(library: library, sources: [held], device: device, clock: TestClock()) { false }
+        // The start waits behind a command that is held, as it waits behind other work at a launch.
+        second.configure(isPaused: false, excludedBundleIDs: [])
+        second.start()
+        let started = Date()
+        held.release.signal()
+        await second.drain()
+        await second.stop()
+
+        let gap = try #require(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.unavailableKind])
+            .first { $0.identifier == ActivityRecorder.logIdentifier })
+        #expect(try #require(gap.endDate) <= started)
     }
 
     /// The time the app did not run is a pause when recording was paused at the quit and is
