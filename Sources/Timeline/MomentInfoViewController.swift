@@ -185,8 +185,8 @@ final class MomentInfoViewController: NSViewController {
 
     /// Every text of a moment that can be read in full.
     private static func fullTexts(of details: MomentDescription) -> [MomentDescription.FullText] {
-        [details.headline?.fullText].compactMap { $0 } + details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText)
-            + details.texts.compactMap(\.fullText)
+        [details.headline?.whole].compactMap { $0 } + details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText)
+            + details.texts.map(\.whole) + details.otherWindows.map(\.whole)
     }
 
     /// The popover opens as tall as the info, up to a limit beyond which the info scrolls, and
@@ -211,32 +211,20 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: First level
 
-    /// The one line of what was happening, under the header. When what was said or done does
-    /// not fit the line, Show All after it opens the whole of it: its group may not be shown,
-    /// when it holds nothing more.
+    /// The one line of what was happening, under the header. Its group may not be shown when
+    /// it holds nothing more, so the line itself gives the way to its whole text.
     private func makeHeadline(_ headline: MomentDescription.Headline) -> NSView {
-        let text = NSTextField(labelWithString: headline.text)
-        text.font = Metrics.body
-        text.lineBreakMode = .byTruncatingTail
+        let text = Self.oneLineLabel(headline.text)
         text.isSelectable = true
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        text.toolTip = headline.text
-        var views: [NSView] = [text]
-        var room = Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing
+        var after: [NSView] = []
         if let note = headline.note {
             let label = NSTextField(labelWithString: note)
             label.font = Metrics.small
             label.textColor = .tertiaryLabelColor
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
-            views.append(label)
-            room -= label.intrinsicContentSize.width + 6
+            after.append(label)
         }
-        if let fullText = headline.fullText, text.intrinsicContentSize.width > room {
-            let button = makeShowAllButton(fullText)
-            button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            views.append(button)
-        }
-        let line = BaselineLine(views, spacing: 6)
+        let line = makeOneLine(before: [], text: text, after: after, width: Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing, whole: headline.whole, isInPart: headline.isInPart)
         let row = MomentRow(symbol: Self.symbolImage(headline.symbolName), content: line, baseline: text)
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth).isActive = true
         return row
@@ -463,15 +451,9 @@ final class MomentInfoViewController: NSViewController {
     private func makeText(_ item: MomentDescription.Text) -> NSView {
         let title = NSTextField(labelWithString: item.title)
         title.font = Metrics.body
-        let value = NSTextField(labelWithString: item.value)
-        value.font = Metrics.body
+        let value = Self.oneLineLabel(item.value)
         value.textColor = .secondaryLabelColor
-        value.lineBreakMode = .byTruncatingTail
-        value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        var line: [NSView] = [title, value]
-        if let fullText = item.fullText { line.append(makeShowAllButton(fullText)) }
-        let first = BaselineLine(line, spacing: 6)
-        first.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth - Metrics.symbolWidth - 6).isActive = true
+        let first = makeOneLine(before: [title], text: value, after: [], width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: item.whole, isInPart: item.isInPart)
         var lines: [NSView] = [first]
         if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
         let column = NSStackView(views: lines)
@@ -493,12 +475,10 @@ final class MomentInfoViewController: NSViewController {
         ])
         let name = NSTextField(labelWithString: window.applicationName)
         name.font = Metrics.body
-        let title = NSTextField(labelWithString: window.title)
-        title.font = Metrics.body
+        let title = Self.oneLineLabel(window.title)
         title.textColor = .secondaryLabelColor
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row = NSStackView(views: [icon, name, title])
+        let line = makeOneLine(before: [name], text: title, after: [], width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: window.whole, isInPart: false)
+        let row = NSStackView(views: [icon, line])
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.groupWidth).isActive = true
@@ -551,6 +531,36 @@ final class MomentInfoViewController: NSViewController {
     }
 
     // MARK: Pieces
+
+    /// A text the info shows on one line, cut at its end where the line is too short for it.
+    private static func oneLineLabel(_ string: String) -> NSTextField {
+        let label = NSTextField(labelWithString: string)
+        label.font = Metrics.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.toolTip = string
+        return label
+    }
+
+    /// A line of the info that holds a text on one line, between what stands before and after
+    /// it. Every such line follows one rule: when it shows its text only in part, because the
+    /// text is an excerpt (`isInPart`) or because it does not fit the line's `width`, Show All
+    /// after it opens `whole`.
+    private func makeOneLine(
+        before: [NSView], text: NSTextField, after: [NSView], width: CGFloat, whole: MomentDescription.FullText, isInPart: Bool
+    ) -> NSView {
+        let spacing: CGFloat = 6
+        var views = before + [text] + after
+        let others = (before + after).reduce(0) { $0 + $1.fittingSize.width + spacing }
+        if isInPart || text.intrinsicContentSize.width > width - others {
+            let button = makeShowAllButton(whole)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            views.append(button)
+        }
+        let line = BaselineLine(views, spacing: spacing)
+        line.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
+        return line
+    }
 
     /// An action drawn as text in the run of the text, as System Settings shows "Show All": in
     /// the accent colour, as a borderless button is. The link colour is for a link to a web page.

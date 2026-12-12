@@ -27,6 +27,8 @@ struct MomentDescription: Equatable {
 
     /// A state of the Mac that changes what the moment was.
     struct StateLine: Equatable {
+        /// The span the state was read from.
+        let spanID: Int64
         let symbolName: String
         let text: String
         /// Whether the state says by itself what was happening: no one was at the screen.
@@ -44,9 +46,11 @@ struct MomentDescription: Equatable {
         let note: String?
         /// The group it is taken from, which then counts only the rest.
         var group: Group.Kind? = nil
-        /// The whole of what was said or done that it shows, which its one line may show only
-        /// in part; `nil` for a state.
-        var fullText: FullText? = nil
+        /// The whole text the line shows: what was said or done, or the state.
+        let whole: FullText
+        /// Whether the line is an excerpt of `whole`, which it then shows only in part even
+        /// where it fits.
+        var isInPart = false
         /// Whether it says that nothing at all was recorded then: recording paused, the app not
         /// running, the Mac asleep. A locked screen is recorded, and the displays asleep stop
         /// the screen alone.
@@ -141,14 +145,22 @@ struct MomentDescription: Equatable {
         let name: String?
         let value: String
         var detail: String? = nil
-        var fullText: FullText? = nil
+        /// The whole text the value stands for: the text itself, or the value.
+        let whole: FullText
+        /// Whether the value shows `whole` only in part, as an excerpt or a count of its lines.
+        var isInPart = false
     }
 
     /// Another window on screen.
     struct Window: Equatable {
+        /// The span of the window.
+        let spanID: Int64
         let bundleID: String
         let applicationName: String
         let title: String
+
+        /// The window's title, in full under its app's name.
+        var whole: FullText { FullText(source: .span(spanID), title: applicationName, text: title) }
     }
 
     /// A row of the details: a label and a value, with a quieter line under it.
@@ -370,30 +382,33 @@ struct MomentDescription: Equatable {
                 name: name ?? String(localized: "momentInfo.text.app", defaultValue: "App", comment: "In the summary of a moment's Text, a list: the text of the window in front, when the app's name is not known."),
                 value: Self.lineCount(text),
                 detail: windowText.isTruncated ? String(localized: "Read up to a limit, not to the end", comment: "Under a text of a moment's info: the app had more text than was read.") : nil,
-                fullText: FullText(
+                whole: FullText(
                     source: .windowText,
                     title: name.map { String(localized: "Text from \($0)", comment: "The title of a window that shows the whole text read from an app. The placeholder is the app's name.") }
                         ?? String(localized: "Text from the App", comment: "The title of a window that shows the whole text read from the app in front, when its name is not known."),
                     text: text
-                )
+                ),
+                isInPart: true
             ))
         }
         if let frame = moment.frame {
             let title = String(localized: "In the Picture", comment: "A row of a moment's Text: the text read in the picture of the screen.")
+            let pictureText = { (text: String) in FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text) }
             // A frame that waits to be read again keeps the text it was read with before.
             let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
             if !text.isEmpty {
                 texts.append(Text(
-                    symbolName: "text.viewfinder", title: title, name: Self.pictureLabel, value: Self.lineCount(text),
-                    fullText: FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text)
+                    symbolName: "text.viewfinder", title: title, name: Self.pictureLabel, value: Self.lineCount(text), whole: pictureText(text), isInPart: true
                 ))
             } else {
                 switch frame.textState {
                 case .notRead, .unfinished:
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: String(localized: "Not read yet", comment: "Beside In the Picture in a moment's info: the picture's text is not yet read.")))
+                    let value = String(localized: "Not read yet", comment: "Beside In the Picture in a moment's info: the picture's text is not yet read.")
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: value, whole: pictureText(value)))
                     textNote = String(localized: "Picture not read yet", comment: "The summary of a moment's Text when its only text is that of the picture, which is not yet read.")
                 case .unreadable:
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: String(localized: "Could not be read", comment: "Beside In the Picture in a moment's info: the picture's text could not be read.")))
+                    let value = String(localized: "Could not be read", comment: "Beside In the Picture in a moment's info: the picture's text could not be read.")
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: value, whole: pictureText(value)))
                     textNote = String(localized: "Picture could not be read", comment: "The summary of a moment's Text when its only text is that of the picture, which could not be read.")
                 case .read:
                     break
@@ -406,14 +421,15 @@ struct MomentDescription: Equatable {
                 symbolName: "selection.pin.in.out", title: String(localized: "Selected", comment: "A row of a moment's Text: the text the user had selected."),
                 name: String(localized: "Selection", comment: "In the summary of a moment's Text, a list: the text the user had selected."),
                 value: LocalizedText.quoted(Self.excerpt(text)), detail: since(span),
-                fullText: Self.fullText(FullText(source: .span(span.id), title: String(localized: "Selected Text", comment: "The title of a window that shows the whole of the text the user had selected."), text: text))
+                whole: FullText(source: .span(span.id), title: String(localized: "Selected Text", comment: "The title of a window that shows the whole of the text the user had selected."), text: text),
+                isInPart: Self.excerpt(text) != text
             ))
         }
         self.texts = texts
         self.textNote = texts.contains { $0.name != nil } ? nil : textNote
 
         otherWindows = windows.filter { !$0.value.isFront }.map {
-            Window(bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? Self.noTitle)
+            Window(spanID: $0.span.id, bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? Self.noTitle)
         }
 
         self.details = details
@@ -436,18 +452,22 @@ struct MomentDescription: Equatable {
         actions = done.map(\.action)
         if let nothing = moment.unavailableSources.first(where: { $0.identifier == ActivityRecorder.logIdentifier }),
            let line = Self.notRecordedLine(for: [nothing]) {
-            headline = Headline(symbolName: line.symbolName, text: line.text, note: since(nothing), group: .notRecorded, saysNothingWasRecorded: true)
+            headline = Headline(
+                symbolName: line.symbolName, text: line.text, note: since(nothing), group: .notRecorded,
+                whole: FullText(source: .span(nothing.id), title: Group.Kind.notRecorded.title, text: line.text), saysNothingWasRecorded: true
+            )
         } else if let state {
             headline = Headline(
-                symbolName: state.symbolName, text: state.text, note: nil, group: .states, saysNothingWasRecorded: state.meansNothingRecorded
+                symbolName: state.symbolName, text: state.text, note: nil, group: .states,
+                whole: FullText(source: .span(state.spanID), title: Group.Kind.states.title, text: state.text), saysNothingWasRecorded: state.meansNothingRecorded
             )
         } else {
             let nearestSaid = said.min { abs($0.offset) < abs($1.offset) }
             let nearestDone = done.min { abs($0.offset) < abs($1.offset) }
             if let (offset, whole, quote) = nearestSaid, nearestDone.map({ abs(offset) <= abs($0.offset) }) ?? true {
-                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(offset), group: .said, fullText: whole)
+                headline = Headline(symbolName: quote.symbolName, text: quote.text, note: Self.distance(offset), group: .said, whole: whole, isInPart: quote.fullText != nil)
             } else if let (offset, whole, action) = nearestDone {
-                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(offset), group: .done, fullText: whole)
+                headline = Headline(symbolName: action.symbolName, text: action.text, note: Self.distance(offset), group: .done, whole: whole, isInPart: action.fullText != nil)
             } else {
                 headline = nil
             }
@@ -749,34 +769,34 @@ struct MomentDescription: Equatable {
     /// A state worth seeing at a glance: one that changes what the moment was.
     private static func stateLine(for span: SpanRecord, since: String, appName: (String) -> String) -> StateLine? {
         if span.kind == SpanRecord.nowPlayingKind {
-            return decode(NowPlayingValue.self, span.value).map { StateLine(symbolName: "music.note", text: $0.summary(appName: appName)) }
+            return decode(NowPlayingValue.self, span.value).map { StateLine(spanID: span.id, symbolName: "music.note", text: $0.summary(appName: appName)) }
         }
         let value = object(span.value) ?? [:]
         // Sound in use is named by the app the process worked for, and by the process where it worked for none.
         let name = (value["bundleID"] as? String).map(appName) ?? value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
         case SessionStateSource.screenLockedKind:
-            return StateLine(symbolName: "lock", text: String(localized: "Screen locked", comment: "A state of the Mac in a moment's info."), isHeadline: true)
+            return StateLine(spanID: span.id, symbolName: "lock", text: String(localized: "Screen locked", comment: "A state of the Mac in a moment's info."), isHeadline: true)
         case SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind:
             return notRecordedLine(for: [span]).map {
-                StateLine(symbolName: $0.symbolName, text: $0.text, isHeadline: true, meansNothingRecorded: span.kind == SessionStateSource.asleepKind)
+                StateLine(spanID: span.id, symbolName: $0.symbolName, text: $0.text, isHeadline: true, meansNothingRecorded: span.kind == SessionStateSource.asleepKind)
             }
         case InputIdleSource.kind:
-            return StateLine(symbolName: "hourglass", text: LocalizedText.facts([String(localized: "No input", comment: "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."), since]))
+            return StateLine(spanID: span.id, symbolName: "hourglass", text: LocalizedText.facts([String(localized: "No input", comment: "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."), since]))
         case AudioStateSource.inputUseKind:
             let text = (name ?? span.identifier).map { String(localized: "Microphone in use by \($0)", comment: "A state of the Mac in a moment's info: the app or process that used a microphone.") }
                 ?? String(localized: "Microphone in use by an app", comment: "A state of the Mac in a moment's info: an app not known by name used a microphone.")
-            return StateLine(symbolName: "mic", text: text)
+            return StateLine(spanID: span.id, symbolName: "mic", text: text)
         case AudioStateSource.outputUseKind:
             let text = (name ?? span.identifier).map { String(localized: "Sound playing from \($0)", comment: "A state of the Mac in a moment's info: the app or process that played sound.") }
                 ?? String(localized: "Sound playing from an app", comment: "A state of the Mac in a moment's info: an app not known by name played sound.")
-            return StateLine(symbolName: "speaker.wave.2", text: text)
+            return StateLine(spanID: span.id, symbolName: "speaker.wave.2", text: text)
         case CameraStateSource.kind:
             let text = name.map { String(localized: "Camera in use by \($0)", comment: "A state of the Mac in a moment's info: the app that used a camera.") }
                 ?? String(localized: "Camera in use", comment: "A state of the Mac in a moment's info: a camera was in use.")
-            return StateLine(symbolName: "web.camera", text: text)
+            return StateLine(spanID: span.id, symbolName: "web.camera", text: text)
         case SystemStateSource.powerKind where value["isLowPowerModeEnabled"] as? Bool == true:
-            return StateLine(symbolName: "bolt.badge.automatic", text: String(localized: "Low Power Mode", comment: "A state of the Mac in a moment's info, by the name System Settings gives the setting."))
+            return StateLine(spanID: span.id, symbolName: "bolt.badge.automatic", text: String(localized: "Low Power Mode", comment: "A state of the Mac in a moment's info, by the name System Settings gives the setting."))
         default: return nil
         }
     }
