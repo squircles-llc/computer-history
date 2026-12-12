@@ -9,6 +9,10 @@ nonisolated struct SpanRecord: Sendable, Equatable, Identifiable {
     /// nothing happened.
     static let unavailableKind = "unavailable"
 
+    /// A recording rule, identified by a normalized app identifier. It applies to
+    /// reports delivered later and is never itself an observation of the app.
+    static let exclusionKind = "appExclusion"
+
     /// The kind of span that says a window was on screen. Its value is a `WindowValue`.
     static let windowKind = "window"
 

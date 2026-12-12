@@ -81,6 +81,36 @@ struct LibrarySchemaTests {
         #expect(try database.query("PRAGMA user_version") { Int($0.integer(0)) } == [Library.schemaVersion])
     }
 
+    @Test func exclusionRulesAreAvailableToImportsOnly() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "importedOfEveryDeviceLeftOutWhilePaused", device: .current)
+        }
+        let library = try Library(location: location)
+        let id = try await library.deviceID(identifier: "TEST", model: "Test1,1")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let rule = SpanRecord(
+            kind: SpanRecord.exclusionKind, deviceID: id, startDate: date, endDate: nil, resolution: 0,
+            identifier: "com.example.private", value: "{}", source: "ActivityRecorder"
+        )
+        try await library.insert(rule)
+        let database = try SQLiteDatabase.beside(library)
+        let sql = try database.query("SELECT sql FROM sqlite_master WHERE name = 'span_importBoundaries'") { $0.text(0) }
+        #expect(sql == ["""
+            CREATE INDEX span_importBoundaries ON span(deviceID, startDate) WHERE kind = 'appExclusion' OR (
+                kind = 'unavailable' AND identifier IN ('reportedActivity', 'nowPlaying') AND json_extract(value, '$.reason') = 'turnedOff'
+            )
+            """])
+        let boundaries = try await library.importBoundaries(deviceID: id, through: date)
+        #expect(boundaries.exclusions(of: .named("com.example.Private")).first?.start == date)
+        #expect(try await library.spans(from: date, to: date, kinds: [rule.kind]).isEmpty)
+        #expect(try await library.moment(at: date).spans.isEmpty)
+        #expect(try await library.span(uuid: rule.uuid) == nil)
+        #expect(try await library.date(of: .span(rule.uuid)) == nil)
+    }
+
     /// A library at this build's own version opens as it is.
     @Test func aLibraryOfThisBuildOpens() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))

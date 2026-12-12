@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import OSLog
+import Synchronization
 import zlib
 
 /// The on-disk record of everything captured: chunks of video, the frames inside them,
@@ -56,6 +57,16 @@ actor Library {
     private var commitTask: Task<Void, Never>?
     /// Why the last gathered changes could not be committed, until a change reports it.
     private var commitFailure: (any Error)?
+    /// The log keeps the original changes until this transaction has an outcome, even
+    /// when a different writer is the one that committed it or made SQLite roll it back.
+    nonisolated final class ActivityCommit: Sendable {
+        enum Outcome { case gathering, committed, rolledBack }
+        private let state = Mutex(Outcome.gathering)
+        var outcome: Outcome { state.withLock { $0 } }
+        fileprivate func finish(_ outcome: Outcome) { state.withLock { $0 = outcome } }
+    }
+
+    private var activityCommit: ActivityCommit?
     /// The vectors of the pictures, once `preparePictures` said which files and code make them.
     private var pictureVectors: VectorStore?
     /// Replacements are written before any row names them. A deferred sweep
@@ -1108,6 +1119,13 @@ actor Library {
         """),
         // The pauses of recording leave out what the system reported of the other devices too.
         Migration("importedOfEveryDeviceLeftOutWhilePaused", sql: "", then: { database, _ in try cutImportedWhilePaused(database) }),
+        // Older readers would show an exclusion as activity of the excluded app. Each import
+        // needs the recording rules in time order, without a walk over the activity itself.
+        Migration("appExclusionIntervals", sql: """
+        CREATE INDEX span_importBoundaries ON span(deviceID, startDate) WHERE kind = 'appExclusion' OR (
+            kind = 'unavailable' AND identifier IN ('reportedActivity', 'nowPlaying') AND json_extract(value, '$.reason') = 'turnedOff'
+        );
+        """),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -1770,20 +1788,31 @@ actor Library {
         return result
     }
 
-    private func endGathering() {
+    private func endGathering(keepingChanges: Bool = false) {
         commitTask?.cancel()
         commitTask = nil
+        if !keepingChanges { finishActivityCommit(.rolledBack) }
+    }
+
+    private func finishActivityCommit(_ outcome: ActivityCommit.Outcome) {
+        activityCommit?.finish(outcome)
+        activityCommit = nil
     }
 
     /// Commits the changes gathered so far. After it, nothing the library was given is lost
     /// when the app stops without notice.
     func commit(checkpointIfDue: Bool = true) throws {
-        endGathering()
-        guard !database.isAutocommit else { return }
+        endGathering(keepingChanges: true)
+        guard !database.isAutocommit else {
+            finishActivityCommit(.rolledBack)
+            return
+        }
         do {
             try keepUp()
             try database.run("COMMIT")
+            finishActivityCommit(.committed)
         } catch {
+            finishActivityCommit(.rolledBack)
             forgetStoredRows()
             if !database.isAutocommit { try database.run("ROLLBACK") }
             // The pictures of the changes that are gone have their vectors in the files still.
@@ -2097,7 +2126,7 @@ actor Library {
         (SELECT json_extract(inFront.value, '$.reading') FROM span AS inFront
          WHERE inFront.kind = 'window' AND json_extract(inFront.value, '$.bundleID') = \(bundleID)
             AND json_extract(inFront.value, '$.isFront') = 1 AND inFront.startDate <= \(date)
-            AND (inFront.endDate IS NULL OR inFront.endDate >= \(date))
+            AND (inFront.endDate IS NULL OR inFront.endDate > \(date))
          ORDER BY inFront.startDate DESC, inFront.id DESC LIMIT 1)
         """
     }
@@ -2398,7 +2427,7 @@ actor Library {
             SELECT id, json_extract(value, '$.bundleID'), json_extract(value, '$.applicationName'),
                 json_extract(value, '$.title'), json_extract(value, '$.url'), json_extract(value, '$.displayID'),
                 startDate, endDate, source
-            FROM span WHERE \(Self.isFrontWindow) AND startDate <= ? AND (endDate IS NULL OR endDate >= ?)
+            FROM span WHERE \(Self.isFrontWindow) AND startDate <= ? AND (endDate IS NULL OR endDate > ?)
             ORDER BY startDate, id
             """,
             [end, start]
@@ -2770,7 +2799,7 @@ actor Library {
             JOIN span AS window ON window.id = (
                 SELECT id FROM span WHERE \(Self.isFrontWindow) AND startDate <= event.date ORDER BY startDate DESC LIMIT 1
             )
-            WHERE \(Self.lists("event")) AND COALESCE(window.endDate, ?5) >= event.date AND json_extract(window.value, '$.title') IS NOT NULL
+            WHERE \(Self.lists("event")) AND (window.endDate IS NULL OR window.endDate > event.date) AND json_extract(window.value, '$.title') IS NOT NULL
                 AND lower(json_extract(window.value, '$.bundleID')) = lower(json_extract(event.value, '$.bundleID'))
             """,
             bindings + [Date()]
@@ -3049,10 +3078,16 @@ actor Library {
         }
         let about = try stretches(ofInteractionsWith: query.handles, windows: query.windows, period: query.period, own: own)
         let titled = try windows(titled: names.map(\.name), inApplicationsOf: query.handles)
-        // The stretches the moments found must fall in: the period, and those about the people.
+        // Search periods include both limits. A frame at a call's or a window's
+        // end already belongs to what followed it.
         let periods: [DateInterval]? = query.handles.isEmpty
             ? query.period.map { [$0] }
-            : Self.merged(about + titled.map(\.stretch)).compactMap { stretch in query.period.map { stretch.intersection(with: $0) } ?? stretch }
+            : Self.merged(about + titled.map(\.stretch)).compactMap { stretch in
+                guard stretch.start < stretch.end else { return nil }
+                let period = DateInterval(start: stretch.start, end: Self.lastMoment(before: stretch.end))
+                if let requested = query.period { return period.intersection(with: requested) }
+                return period
+            }
         var moments: [SearchMoment]
         var votes: [Double] = []
         var uncertain: [SearchMoment] = []
@@ -3063,7 +3098,9 @@ actor Library {
         } else if terms.isEmpty, !query.handles.isEmpty {
             // The windows titled with a name stand among the interactions by their time. One
             // that a stretch about an interaction covers is shown by that interaction.
-            let apart = titled.filter { window in !about.contains { $0.intersects(window.stretch) } }
+            let apart = titled.filter { window in
+                !about.contains { $0.start < window.stretch.end && window.stretch.start < $0.end }
+            }
             moments = apart.isEmpty ? [] : try latestFrameOfEachWindow(
                 windows: query.windows, periods: query.period.map { [$0] }, limit: limit, among: apart.map(\.spanID)
             ).map { SearchMoment(frame: $0.frame, date: $0.date) }
@@ -3166,7 +3203,8 @@ actor Library {
             var result = result(moment)
             // Within a stretch about an interaction the moment is tied to the people by a
             // record; within a window titled with a name, by the name.
-            if !query.handles.isEmpty, !about.contains(where: { $0.contains(moment.date) }), let window = titled.first(where: { $0.stretch.contains(moment.date) }),
+            if !query.handles.isEmpty, !about.contains(where: { $0.start <= moment.date && moment.date < $0.end }),
+               let window = titled.first(where: { $0.stretch.start <= moment.date && moment.date < $0.stretch.end }),
                let name = names.first(where: { $0.name == window.name }) {
                 result.nameMatch = NameMatch(place: .windowTitle, name: name)
             }
@@ -3187,11 +3225,11 @@ actor Library {
             for mention in mentions {
                 // Within a stretch about an interaction, a record ties the moment to the people,
                 // and the name adds nothing; without words, the interaction itself shows the stretch.
-                let isAbout = about.contains { $0.contains(mention.moment.date) }
+                let isAbout = about.contains { $0.start <= mention.moment.date && mention.moment.date < $0.end }
                 guard !(isAbout && terms.isEmpty), seen.insert(mention.moment.frame.id).inserted else { continue }
                 var result = result(mention.moment)
                 if !isAbout {
-                    let window = titled.first { $0.stretch.contains(mention.moment.date) }
+                    let window = titled.first { $0.stretch.start <= mention.moment.date && mention.moment.date < $0.stretch.end }
                     let titleName = window.flatMap { window in names.first { $0.name == window.name } }
                     result.nameMatch = titleName.map { NameMatch(place: .windowTitle, name: $0) } ?? NameMatch(place: .text, name: mention.name)
                 }
@@ -3506,17 +3544,17 @@ actor Library {
             _ = try database.query(
                 """
                 SELECT json_extract(span.value, '$.reading'), span.startDate, COALESCE(span.endDate, ?3) FROM span INDEXED BY span_reading
-                WHERE json_extract(span.value, '$.reading') IS NOT NULL AND span.startDate <= ?2 AND COALESCE(span.endDate, ?3) >= ?1
+                WHERE json_extract(span.value, '$.reading') IS NOT NULL AND span.startDate <= ?2 AND (span.endDate IS NULL OR span.endDate > ?1)
                 """,
                 [periods?.first?.start ?? .distantPast, periods?.last?.end ?? .distantFuture, now]
             ) { row in
                 guard let periods else { return readings.insert(row.integer(0)) }
-                // The last stretch that begins by the span's end is the only one it can meet.
+                // The last stretch that begins before the span's end is the only one it can meet.
                 let end = row.date(2)
                 var low = 0, high = starts.count
                 while low < high {
                     let middle = (low + high) / 2
-                    if starts[middle] <= end { low = middle + 1 } else { high = middle }
+                    if starts[middle] < end { low = middle + 1 } else { high = middle }
                 }
                 if low > 0, periods[low - 1].end >= row.date(1) { readings.insert(row.integer(0)) }
             }
@@ -3676,7 +3714,7 @@ actor Library {
         let held = windows.sql(span: "held", firstParameter: 4)
         let spans = try database.query(
             """
-            SELECT found.value, span.id, (
+            SELECT found.value, span.id, span.endDate, (
                 SELECT MAX(MIN(COALESCE(span.endDate, ?3), json_extract(during.value, '$[1]'))) FROM json_each(?2) AS during
                 WHERE \(Self.overlaps("span.startDate", "COALESCE(span.endDate, ?3)", "during"))
             )
@@ -3691,10 +3729,15 @@ actor Library {
             )
             """,
             [identifiers, during, now] + held.bindings
-        ) { ($0.integer(0), $0.integer(1), $0.date(2)) }
+        ) { row in
+            let limit = row.date(3)
+            let date = !row.isNull(2) && row.date(2) == limit ? Self.lastMoment(before: limit) : limit
+            return (row.integer(0), row.integer(1), date)
+        }
         let inside = { (date: Date) in periods?.contains { $0.contains(date) } ?? true }
         for (readingID, spanID, endDate) in spans where moments[readingID] == nil {
-            // A window in front has frames of its own; any other was on screen at its end.
+            // A window in front has frames of its own. For another window the frame
+            // at the end itself can already show its replacement.
             let ownFrame = try database.query(
                 """
                 SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
@@ -3702,7 +3745,7 @@ actor Library {
                 """,
                 [spanID, during], map: Self.frameReference
             ).first
-            guard let frame = try ownFrame ?? frame(at: endDate), inside(frame.date) else { continue }
+            guard let frame = try ownFrame ?? frame(at: endDate), ownFrame != nil || frame.date <= endDate, inside(frame.date) else { continue }
             moments[readingID] = (frame, frame.date)
         }
         return moments
@@ -3740,7 +3783,7 @@ actor Library {
             """
             SELECT \(Self.frameColumns), marker.date, frame.readingID, json_extract(window.value, '$.reading'), (
                 SELECT json_extract(value, '$.reading') FROM span
-                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= marker.date AND (endDate IS NULL OR endDate >= marker.date)
+                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= marker.date AND (endDate IS NULL OR endDate > marker.date)
                 ORDER BY startDate DESC LIMIT 1
             )
             FROM marker JOIN frame ON frame.id = (
@@ -3802,7 +3845,7 @@ actor Library {
 
     /// The SQL that holds when the stretch from `start` to `end` meets the stretch `period`.
     private static func overlaps(_ start: String, _ end: String, _ period: String) -> String {
-        "\(start) <= json_extract(\(period).value, '$[1]') AND \(end) >= json_extract(\(period).value, '$[0]')"
+        "\(start) <= json_extract(\(period).value, '$[1]') AND \(end) > json_extract(\(period).value, '$[0]')"
     }
 
     /// The SQL that holds when `column` falls in one of the stretches bound at `parameter`
@@ -4307,6 +4350,35 @@ actor Library {
         return try database.query("SELECT id FROM device WHERE identifier = ?", [identifier]) { $0.integer(0) }.first ?? 0
     }
 
+    /// Ordinary observations share the recorder's transaction. A recording rule and
+    /// its cuts to imported states commit together before a pass may use them.
+    func recordActivity(
+        _ transition: ActivityRecorder.Transition, deviceID: Int64, open: [StateReading: Int64], after previous: ActivityCommit?
+    ) throws -> (ids: [StateReading: Int64], commit: ActivityCommit?) {
+        // Another writer could lose the transaction between preparing this change and
+        // reaching the library. The next attempt starts with the lost changes.
+        guard previous?.outcome != .rolledBack else { throw ActivityWriteLost() }
+        let immediate = transition.reconcileImports || transition.checkpoint != nil
+        let ids = try change(commit: immediate ? .atOnce : .gathered) {
+            var ids = open
+            for (reading, date, resolution) in transition.ends {
+                if let id = ids.removeValue(forKey: reading) {
+                    try endSpan(id: id, at: date, resolution: resolution)
+                }
+            }
+            for (reading, span) in transition.starts {
+                ids[reading] = try insert(span, text: reading.text, artwork: reading.artwork)
+            }
+            if transition.reconcileImports { try applyImportBoundary(deviceID: deviceID) }
+            if let checkpoint = transition.checkpoint { try setActivityCheckpoint(checkpoint) }
+            return ids
+        }
+        if !immediate, activityCommit == nil { activityCommit = ActivityCommit() }
+        return (ids, activityCommit)
+    }
+
+    struct ActivityWriteLost: Error {}
+
     /// Stores a span and returns its identifier. A span that still holds has no end date.
     /// - Parameter text: The text the span holds, for a span of the text of a window. It is
     ///   stored as a reading in the document of the window of the span's app that was in
@@ -4403,10 +4475,12 @@ actor Library {
     ///   plays is read, which name the spans of what played).
     func resumeActivity(
         at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String, otherSources: [String] = [],
-        application: ApplicationIdentity
+        excludedApps: ExcludedApps = .none, application: ApplicationIdentity
     ) throws {
-        try change {
+        try change(commit: .atOnce) {
             let checkpoint = try activityCheckpoint()
+            // The first source read can suspend or fail after this run has opened spans.
+            try setActivityCheckpoint(ActivityCheckpoint(date: date, resolution: ActivityRecorder.checkpointInterval))
             // A switch still off at launch also covers reports dated while the app did not
             // run. A quit closed its span at the checkpoint it wrote then, of no resolution;
             // a span ended at a checkpoint of the run's ended with the switch.
@@ -4421,16 +4495,22 @@ actor Library {
                     checkpoint?.resolution
                 )
             }
-            let sources = [source] + otherSources
-            guard let checkpoint else {
+            if !excludedApps.identifiers.isEmpty {
                 try database.run(
-                    "UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ? AND source IN (SELECT value FROM json_each(?))",
-                    deviceID, StateReading.encoded(sources)
+                    """
+                    UPDATE span SET endDate = MAX(startDate, ?)
+                    WHERE deviceID = ? AND source = ? AND kind = ? AND identifier IN (SELECT value FROM json_each(?))
+                        AND (endDate IS NULL OR (endDate = ? AND ? = 0))
+                    """,
+                    date, deviceID, source, SpanRecord.exclusionKind, StateReading.encoded(excludedApps.identifiers),
+                    checkpoint?.date, checkpoint?.resolution
                 )
-                return
             }
-            let end = try lastWritten(after: checkpoint.date, before: date, deviceID: deviceID, sources: sources)
-            let resolution = max(checkpoint.date.addingTimeInterval(checkpoint.resolution).timeIntervalSince(end), 0)
+            let sources = [source] + otherSources
+            // Earlier runs could commit spans before the first checkpoint. The last
+            // observed moment still closes all those spans, even without a checkpoint.
+            let end = try lastWritten(after: checkpoint?.date ?? .distantPast, before: date, deviceID: deviceID, sources: sources)
+            let resolution = checkpoint.map { max($0.date.addingTimeInterval($0.resolution).timeIntervalSince(end), 0) } ?? 0
             // A pause held at the end when its span was still open or ended there.
             let wasPaused = try !database.query(
                 """
@@ -4447,7 +4527,7 @@ actor Library {
                 """,
                 end, resolution, deviceID, StateReading.encoded(sources)
             )
-            guard date > end else { return }
+            guard checkpoint != nil, date > end else { return }
             let value = wasPaused && isPaused
                 ? StateReading.encoded(["reason": ActivityRecorder.pausedReason])
                 : StateReading.encoded(ActivityRecorder.NotRunningValue(application: application))
@@ -4517,7 +4597,8 @@ actor Library {
             """
             SELECT \(Self.spanColumns(of: "span")) FROM spanTime CROSS JOIN span ON span.id = spanTime.id
             WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?2
-                AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate >= ?2)
+                AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate > ?2)
+                AND span.kind != '\(SpanRecord.exclusionKind)'
                 AND (?3 IS NULL OR span.kind IN (SELECT value FROM json_each(?3)))
             ORDER BY span.startDate, span.id
             """,
@@ -4527,7 +4608,9 @@ actor Library {
 
     /// The span a UUID names; `nil` when it is not in the library (any more).
     func span(uuid: UUID) throws -> SpanRecord? {
-        try database.query("SELECT \(Self.spanColumns) FROM span WHERE uuid = ?", [uuid], map: Self.spanRecord).first
+        try database.query(
+            "SELECT \(Self.spanColumns) FROM span WHERE uuid = ? AND kind != ?", [uuid, SpanRecord.exclusionKind], map: Self.spanRecord
+        ).first
     }
 
     // MARK: Import
@@ -4696,23 +4779,37 @@ actor Library {
         )
     }
 
+    private static let importBoundary = """
+        kind = '\(SpanRecord.exclusionKind)' OR (
+            kind = '\(SpanRecord.unavailableKind)' AND identifier IN ('\(RecordingSwitch.reportedActivity.logIdentifier)', '\(NowPlayingSource.identifier)')
+            AND json_extract(value, '$.reason') = '\(RecordingSwitch.turnedOffReason)'
+        )
+        """
+
     /// The system can append an older record to another file long after the source
-    /// is turned back on. Only the switches on the Mac that runs the import apply.
-    func importSwitches(deviceID: Int64, through now: Date) throws -> ImportSwitches {
+    /// is turned back on. Only recording rules on the Mac that runs the import apply.
+    func importBoundaries(deviceID: Int64, through now: Date) throws -> ImportBoundaries {
         let reports = RecordingSwitch.reportedActivity.logIdentifier
         let spans = try database.query(
             """
-            SELECT identifier, startDate, endDate FROM span
-            WHERE deviceID = ? AND kind = ? AND identifier IN (?, ?) AND json_extract(value, '$.reason') = ?
-            ORDER BY startDate
+            SELECT identifier, startDate, endDate, kind FROM span
+            WHERE deviceID = ? AND (\(Self.importBoundary)) ORDER BY startDate
             """,
-            [deviceID, SpanRecord.unavailableKind, reports, NowPlayingSource.identifier, RecordingSwitch.turnedOffReason]
-        ) { (identifier: $0.text(0), start: $0.date(1), end: $0.isNull(2) ? now : $0.date(2)) }
-        var switches = ImportSwitches(observedAt: now)
-        for span in spans where span.end >= span.start {
-            switches.append(DateInterval(start: span.start, end: span.end), forAllDevices: span.identifier == reports)
+            [deviceID]
+        ) { (identifier: $0.text(0), start: $0.date(1), end: $0.isNull(2) ? nil : $0.date(2) as Date?, kind: $0.text(3)) }
+        var boundaries = ImportBoundaries(observedAt: now)
+        for span in spans {
+            let exclusion = span.kind == SpanRecord.exclusionKind
+            let end = span.end ?? (exclusion ? .distantFuture : now)
+            guard end > span.start else { continue }
+            let interval = DateInterval(start: span.start, end: end)
+            if exclusion {
+                boundaries.append(interval, excluding: span.identifier)
+            } else {
+                boundaries.append(interval, forAllDevices: span.identifier == reports)
+            }
         }
-        return switches
+        return boundaries
     }
 
     /// Stores what a run of records of one file says, and that the file is read up to the
@@ -4744,9 +4841,10 @@ actor Library {
                 var spanID: Int64?
                 var eventID: Int64?
                 let date = record.fact.date
-                // A late record can shorten a state cut at the next switch, but
-                // a record from after the switch cannot extend it.
-                let boundary = batch.turnedOff.first { $0.start > date }?.start
+                // A late report can shorten a state cut by a recording rule.
+                // A report from after the cut cannot extend it.
+                let turnedOff = batch.turnedOff.first { $0.start > date }?.start
+                let boundary = [turnedOff, record.excludedAt].compactMap { $0 }.min()
                 var change = record.fact.change
                 if case .begin(let kind, _, let value, let endsOthersExactly) = change, kind == SpanRecord.nowPlayingKind,
                    try Self.isPlayRecorded(value, at: date, deviceID: batch.deviceID, in: database) {
@@ -4769,7 +4867,8 @@ actor Library {
                         WHERE \(states) AND endDate IS NULL AND startDate <= ?3
                         UNION ALL
                         SELECT id, identifier, value, startDate FROM span INDEXED BY span_\(kind)End
-                        WHERE \(states) AND endDate > ?3 AND startDate <= ?3 AND (resolution > 0 OR endDate = ?4)
+                        WHERE \(states) AND endDate > ?3 AND startDate <= ?3
+                            AND (resolution > 0 OR endDate = ?4 OR \(Self.endedByExclusion))
                         """,
                         [batch.deviceID, batch.source, date, boundary]
                     ) { (id: $0.integer(0), identifier: $0.optionalText(1), value: $0.text(2), start: $0.date(3)) }
@@ -4803,7 +4902,8 @@ actor Library {
                             UPDATE span SET endDate = ?3, resolution = 0 WHERE id = (
                                 SELECT id FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate <= ?3
                                 ORDER BY startDate DESC LIMIT 1
-                            ) AND (?4 IS NULL OR identifier = ?4) AND (endDate IS NULL OR resolution > 0 OR endDate = ?5)
+                            ) AND (?4 IS NULL OR identifier = ?4)
+                                AND (endDate IS NULL OR (endDate > ?3 AND (resolution > 0 OR endDate = ?5 OR \(Self.endedByExclusion))))
                                 AND (?6 IS NULL OR startDate >= ?6)
                             RETURNING id
                             """,
@@ -4815,7 +4915,8 @@ actor Library {
                             UPDATE span SET endDate = ?3, resolution = MAX(resolution, ?3 - startDate) WHERE id IN (
                                 SELECT id FROM span INDEXED BY span_open WHERE \(states) AND endDate IS NULL AND startDate <= ?3
                                 UNION ALL
-                                SELECT id FROM span INDEXED BY span_\(kind)End WHERE \(states) AND endDate = ?4 AND startDate <= ?3
+                                SELECT id FROM span INDEXED BY span_\(kind)End WHERE \(states) AND endDate > ?3 AND startDate <= ?3
+                                    AND (endDate = ?4 OR \(Self.endedByExclusion))
                             )
                             RETURNING id
                             """,
@@ -4918,6 +5019,13 @@ actor Library {
         }
     }
 
+    /// A late change can name a different app from the one whose state it ends.
+    /// Only the earlier state's app can say whether its exact end was an exclusion.
+    private static let endedByExclusion = """
+        EXISTS (SELECT 1 FROM span AS rule WHERE rule.kind = '\(SpanRecord.exclusionKind)'
+            AND rule.startDate = span.endDate AND rule.identifier = lower(json_extract(span.value, '$.bundleID')))
+        """
+
     /// The condition that picks the states of one kind that one source reported of one
     /// device, with the device and the source as the statement's first two parameters. The
     /// kind is written into the statement, since the index of each kind is chosen by it.
@@ -4996,12 +5104,12 @@ actor Library {
 
     /// The log owns these transitions even while the store cannot be read. Unlike
     /// a pass, an earlier transition cannot be superseded by a later one.
-    func applyImportBoundary(deviceID: Int64) throws {
+    private func applyImportBoundary(deviceID: Int64) throws {
         let pauses = try recordingPauses(deviceID: deviceID)
         // Only existing states are reconciled here. An open switch interval also
         // excludes a state dated exactly at the start of that interval.
-        let switches = try importSwitches(deviceID: deviceID, through: .distantFuture)
-        try prepareImportedStates(deviceID: deviceID, pauses: pauses, switches: switches, revision: nil)
+        let boundaries = try importBoundaries(deviceID: deviceID, through: .distantFuture)
+        try prepareImportedStates(deviceID: deviceID, pauses: pauses, boundaries: boundaries, revision: nil)
         if let since = pauses.ongoingSince { try cutImportedStates(at: since, revision: nil) }
     }
 
@@ -5033,10 +5141,10 @@ actor Library {
 
     /// A pause can resume an earlier state. Turning off its source ends it even
     /// if the system never sends another record for that device.
-    func prepareImportedStates(deviceID: Int64, pauses: RecordingPauses, switches: ImportSwitches, revision: Int?) throws {
+    func prepareImportedStates(deviceID: Int64, pauses: RecordingPauses, boundaries: ImportBoundaries, revision: Int?) throws {
         let cut = try cutStates()
         let resume = cut?.date == pauses.ongoingSince ? nil : cut
-        guard resume != nil || !switches.isEmpty || !pauses.ended.isEmpty else { return }
+        guard resume != nil || !boundaries.isEmpty || !pauses.ended.isEmpty else { return }
         try change(importing: revision) {
             var touched: [Int64] = []
             if let resume {
@@ -5049,18 +5157,22 @@ actor Library {
             }
             let open = try database.query(
                 """
-                SELECT id, deviceID, kind, startDate FROM span INDEXED BY span_open
+                SELECT id, deviceID, kind, startDate, json_extract(value, '$.bundleID') FROM span INDEXED BY span_open
                 WHERE endDate IS NULL AND \(Self.importedSource)
                 """
-            ) { (id: $0.integer(0), device: $0.integer(1), kind: $0.text(2), start: $0.date(3)) }
+            ) { (id: $0.integer(0), device: $0.integer(1), kind: $0.text(2), start: $0.date(3), app: $0.optionalText(4)) }
             for state in open {
                 let local = state.device == deviceID
                 // This Mac's pauses leave out what every device reported in them.
                 if let last = pauses.ended.last, state.start < last.end { touched.append(state.id) }
-                let intervals = switches.intervals(
+                let intervals = boundaries.intervals(
                     forLocalPlay: local && state.kind == SpanRecord.nowPlayingKind, pausedSince: pauses.ongoingSince
                 )
-                guard let boundary = intervals.first(where: { $0.end > state.start })?.start else { continue }
+                let turnedOff = intervals.first { $0.end > state.start }?.start
+                let excluded = state.app.flatMap { bundleID in
+                    boundaries.exclusions(of: .named(bundleID)).first { $0.end > state.start }?.start
+                }
+                guard let boundary = [turnedOff, excluded].compactMap({ $0 }).min() else { continue }
                 if boundary <= state.start {
                     try database.run("DELETE FROM span WHERE id = ?", state.id)
                 } else {
@@ -5113,6 +5225,7 @@ actor Library {
         of span: (start: Date, end: Date?, resolution: TimeInterval), outside pauses: [DateInterval]
     ) -> [(start: Date, end: Date?, resolution: TimeInterval)]? {
         if span.end == span.start {
+            // A begin and end moved to the instant of resumption leave no state there.
             return pauses.contains { $0.start <= span.start && span.start <= $0.end } ? [] : nil
         }
         var pieces: [(start: Date, end: Date?, resolution: TimeInterval)] = []
@@ -5165,7 +5278,7 @@ actor Library {
     // MARK: Links
 
     /// The moment a link stands for, as search gives a moment for what it finds: a moment's
-    /// own time; the last frame of a window span, or a span's end (the present while it
+    /// own time; the last frame of a window span, or the last instant it held (the present while it
     /// holds); the last moment a passage was there; the last moment a window of the app,
     /// site, page or file was in front. `nil` when the library holds nothing it names.
     func date(of link: LibraryLink) throws -> Date? {
@@ -5174,7 +5287,7 @@ actor Library {
             return date
         case .span(let uuid):
             guard let span = try span(uuid: uuid) else { return nil }
-            return try lastFrame(ofWindowSpan: span.id)?.date ?? span.endDate ?? Date()
+            return try lastFrame(ofWindowSpan: span.id)?.date ?? span.endDate.map(Self.lastMoment(before:)) ?? Date()
         case .passage(let hash):
             guard let passage = try passage(hash: hash) else { return nil }
             return passage.lastDate
@@ -5222,6 +5335,13 @@ actor Library {
         return PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last)
     }
 
+    /// A closed span ends just outside the moments it names. Use the preceding
+    /// representable timestamp in the database's clock, the same one the lookup binds.
+    private static func lastMoment(before end: Date) -> Date {
+        let previous = Date(timeIntervalSince1970: end.timeIntervalSince1970.nextDown)
+        return previous < end ? previous : Date(timeIntervalSinceReferenceDate: end.timeIntervalSinceReferenceDate.nextDown)
+    }
+
     /// The last frame of a window span, when it was in front and recorded.
     private func lastFrame(ofWindowSpan spanID: Int64) throws -> FrameReference? {
         try database.query(
@@ -5231,7 +5351,7 @@ actor Library {
     }
 
     /// The last moment a window in front matched, newest window first: its last frame, or
-    /// the frame shown at its end.
+    /// the frame shown just before it ended.
     /// - Parameters:
     ///   - condition: What the window spans must meet, in SQL, with one parameter.
     ///   - matches: What the window must also meet, for what SQL can only narrow.
@@ -5248,7 +5368,9 @@ actor Library {
                 guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
             }
             if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
-            return try frame(at: endDate ?? Date())?.date ?? endDate ?? Date()
+            let last = endDate.map(Self.lastMoment(before:)) ?? Date()
+            if let frame = try frame(at: last), frame.date <= last { return frame.date }
+            return last
         }
         return nil
     }
@@ -5309,7 +5431,7 @@ actor Library {
                 )
             }
         }
-        let spans = try spans(from: date, to: date).filter { $0.startDate <= date && ($0.endDate ?? .distantFuture) >= date }
+        let spans = try spans(from: date, to: date)
         var windowText: MomentRecord.WindowText?
         if let span = spans.last(where: { $0.kind == WindowContentSource.kind }),
            let value = try? JSONDecoder().decode(WindowContentValue.self, from: Data(span.value.utf8)),
@@ -5319,7 +5441,7 @@ actor Library {
         let surroundings = DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach))
         // A sound still being recorded has no end yet; it holds the moment if it began before.
         let sounds = try database.query(
-            "SELECT id, startDate, endDate, textState FROM sound WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?) ORDER BY startDate",
+            "SELECT id, startDate, endDate, textState FROM sound WHERE startDate <= ? AND (endDate IS NULL OR endDate > ?) ORDER BY startDate",
             [date, date]
         ) { row in
             (id: row.integer(0), start: row.date(1), end: row.isNull(2) ? nil : row.date(2) as Date?,
@@ -5412,7 +5534,7 @@ actor Library {
         do {
             try finishRemovingPictures()
         } catch {
-            problems.append(.cleanUpNotFinished(error: error))
+            problems.append(.pictureVectorsNotRemoved(error: error))
         }
         // secure_delete already zeroed the deleted content. An incremental vacuum needs
         // no second copy of the database on a disk that may be full.
@@ -5586,18 +5708,18 @@ actor Library {
             logger.error("Could not delete the activity records of excluded apps: \(String(describing: error))")
             problems.append(.recordsNotDeleted(error: error))
         }
-        do {
+        do throws(RecordingsDeletion.Problem) {
             try deleteOrphanedRowsIfNoted()
         } catch {
             logger.error("Could not finish deleting the recordings of excluded apps: \(String(describing: error))")
-            problems.append(.cleanUpNotFinished(error: error))
+            problems.append(error)
         }
         if !problems.contains(where: { $0.isFileRemoval }) { problems += removeUnnamedFiles() }
         var remaining: RecordingsDeletion.Counts?
         do {
             remaining = try countRecordings(ofApps: apps)
             let open = try database.query(
-                "SELECT COUNT(*) FROM span WHERE endDate IS NULL AND \(Self.isSpan(ofApps: "?1"))", [apps]
+                "SELECT COUNT(*) FROM span WHERE endDate IS NULL AND NOT \(Self.importedSource) AND \(Self.isSpan(ofApps: "?1"))", [apps]
             ) { Int($0.integer(0)) }.first ?? 0
             if open > 0 { problems.append(.statesStillHold(spanCount: open)) }
         } catch {
@@ -5843,7 +5965,8 @@ actor Library {
     /// Deletes the apps' activity records and what only they and deleted frames showed, and
     /// takes the frames of other displays off the apps' windows. Returns how many spans and
     /// events were deleted. A window that a frame still shows stays, and so does a state
-    /// that still holds: the activity log still knows it by its row, and ends it there.
+    /// that the local log still holds by row ID. An imported state has no live writer
+    /// and its device may never send an end. Its file's cursor stays past its start.
     private func deleteRecords(ofApps apps: String) throws -> RecordingsDeletion.Counts {
         importRevision.invalidate()
         return try change(commit: .atOnce) {
@@ -5881,7 +6004,10 @@ actor Library {
             try database.run("DELETE FROM marker WHERE \(Self.isInFront(ofApps: "?1", at: "marker.date"))", apps)
             let markers = database.changedRowCount
             var spans = try database.query(
-                "DELETE FROM span WHERE kind != '\(SpanRecord.windowKind)' AND endDate IS NOT NULL AND \(Self.isSpan(ofApps: "?1")) RETURNING id",
+                """
+                DELETE FROM span WHERE kind != '\(SpanRecord.windowKind)' AND (endDate IS NOT NULL OR \(Self.importedSource))
+                    AND \(Self.isSpan(ofApps: "?1")) RETURNING id
+                """,
                 [apps], map: { $0.integer(0) }
             ).count
             // A window that a frame still shows stays: a window behind the one in front, in a
@@ -5904,7 +6030,7 @@ actor Library {
     }
 
     /// Notes, in a change that deletes frames, that text and pictures may be left that nothing
-    /// shows any more, until they and their vectors are gone (`finishDeletingOrphanedRows()`):
+    /// shows any more, until they and their vectors are gone (`finishRemovingPictures()`):
     /// when the app stops before, or that fails, the next launch does it
     /// (`deleteOrphanedRowsIfNoted()`).
     private func noteOrphanedRows() throws {
@@ -5932,17 +6058,17 @@ actor Library {
 
     /// Deletes the text and pictures that nothing shows any more, when a deletion that was
     /// stopped left them (`noteOrphanedRows()`).
-    func deleteOrphanedRowsIfNoted() throws {
-        guard try !database.query("SELECT 1 FROM property WHERE name = ?", [Self.orphanedRowsProperty], map: { $0.integer(0) }).isEmpty else { return }
-        try change(commit: .atOnce) { _ = try deleteOrphanedRows() }
-        try finishDeletingOrphanedRows()
-    }
-
-    /// Removes the vectors of deleted pictures and gives the space of deleted rows back to the
-    /// disk, after `deleteOrphanedRows()`, and clears the note that they were left.
-    private func finishDeletingOrphanedRows() throws {
-        try finishRemovingPictures()
-        try giveBackFreePages()
+    func deleteOrphanedRowsIfNoted() throws(RecordingsDeletion.Problem) {
+        do {
+            guard try !database.query("SELECT 1 FROM property WHERE name = ?", [Self.orphanedRowsProperty], map: { $0.integer(0) }).isEmpty else { return }
+            try change(commit: .atOnce) { _ = try deleteOrphanedRows() }
+        } catch {
+            throw .recordsNotDeleted(error: error)
+        }
+        do { try finishRemovingPictures() }
+        catch { throw .pictureVectorsNotRemoved(error: error) }
+        do { try giveBackFreePages() }
+        catch { throw .spaceNotReclaimed(error: error) }
     }
 
     /// Leave the note until the files themselves agree with the committed rows.

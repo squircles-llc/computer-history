@@ -21,9 +21,9 @@ struct PictureStorageTests {
         return (library, directory)
     }
 
-    private func insertFrame(_ id: Int64, chunk: Int64, in library: Library) async throws {
+    private func insertFrame(_ id: Int64, chunk: Int64, window: Int64? = nil, in library: Library) async throws {
         let date = start.addingTimeInterval(Double(chunk - 1) * 3600 + Double(id))
-        try await library.insert(FrameRecord(id: id, date: date, chunkID: chunk, chunkIndex: Int(id), windowSpanID: nil))
+        try await library.insert(FrameRecord(id: id, date: date, chunkID: chunk, chunkIndex: Int(id), windowSpanID: window))
     }
 
     private func vector(_ values: [Float]) -> Data { VectorRanges.exact(dimension: 2).coded(values) }
@@ -38,12 +38,17 @@ struct PictureStorageTests {
         Provenance(identifier: "pictures", digest: digest, processingVersion: processingVersion)
     }
 
-    @Test func anUnfinishedPurgeIsRepairedOnLaunchWithoutThePictureModel() async throws {
+    @Test(arguments: [false, true])
+    func unfinishedPictureRemovalIsRepairedOnLaunchWithoutTheModel(deletingApp: Bool) async throws {
         let (library, directory) = try await makeLibrary()
         let provenance = files("a")
         try await library.preparePictures(for: provenance, ranges: .exact(dimension: 2))
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "notes", appName: "Notes", windowTitle: nil, url: nil, displayID: 1,
+            startDate: start, endDate: start.addingTimeInterval(60)
+        ))
         for id in [Int64(1), 2] {
-            try await insertFrame(id, chunk: id, in: library)
+            try await insertFrame(id, chunk: id, window: id == 1 ? 1 : nil, in: library)
             try await library.setPictures([FramePicture(hash: Data([UInt8(id)]), vector: vector([1, 0]), box: whole)], forFrame: id)
         }
         try await library.close()
@@ -53,13 +58,15 @@ struct PictureStorageTests {
         let saved = folder.appending(path: "saved")
         try FileManager.default.moveItem(at: state, to: saved)
         let deleting = try Library(location: location)
-        let result = await deleting.purge(before: start.addingTimeInterval(1800))
+        let result = deletingApp
+            ? await deleting.deleteRecordings(ofApps: ["notes"])
+            : await deleting.purge(before: start.addingTimeInterval(1800))
         #expect(result.commit == .complete && result.deleted.frames == 1)
-        #expect(result.problems.contains { if case .cleanUpNotFinished = $0 { true } else { false } })
+        #expect(result.awaitsPictureCleanup)
         try await deleting.close()
         try FileManager.default.moveItem(at: saved, to: state)
         let reopened = try Library(location: location)
-        try await reopened.deleteOrphanedRowsIfNoted()
+        await ChunkRecovery.sealInterruptedChunks(in: reopened)
         #expect(try Data(contentsOf: folder.appending(path: "identifiers")).count == 16)
         try await reopened.preparePictures(for: provenance, ranges: .exact(dimension: 2))
         #expect(try await pictures(in: reopened).count == 1)

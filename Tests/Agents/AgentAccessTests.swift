@@ -27,7 +27,7 @@ struct AgentAccessTests {
     ) async throws -> Date {
         let date = start.addingTimeInterval(minutes * 60)
         try await library.insert(frontWindow(
-            id: id, bundleID: app, appName: app.capitalized, windowTitle: title, url: url, displayID: 1, startDate: date, endDate: date
+            id: id, bundleID: app, appName: app.capitalized, windowTitle: title, url: url, displayID: 1, startDate: date, endDate: date.addingTimeInterval(1)
         ))
         try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: text)]), forFrame: id)
@@ -156,6 +156,14 @@ struct AgentAccessTests {
         let span = try #require(try await library.spans(from: second, to: second, kinds: [SpanRecord.windowKind]).first { $0.id == 2 })
         #expect(try await library.date(of: .span(span.uuid)) == second)
         #expect(try await library.date(of: .span(UUID())) == nil)
+        let other = SpanRecord(
+            kind: "test", deviceID: span.deviceID, startDate: second, endDate: third, resolution: 0,
+            identifier: nil, value: "{}", source: "test"
+        )
+        try await library.insert(other)
+        let date = try #require(try await library.date(of: .span(other.uuid)))
+        #expect(date < third)
+        #expect(try await library.moment(at: date).spans.contains { $0.uuid == other.uuid })
     }
 
     // MARK: Search by period
@@ -526,6 +534,16 @@ struct AgentAccessTests {
             "include": ["events"],
         ]))
         #expect(typed["items"]?.array?.count == 1)
+        let end = start.addingTimeInterval(601)
+        try await library.insert(EventRecord(
+            kind: InputEventRecorder.typedTextKind, deviceID: device, date: end, identifier: nil,
+            value: #"{"text":"after"}"#, source: "test"
+        ))
+        let ending = try answer(await tools.call("timeline", arguments: [
+            "from": .string(LibraryLink.format(start)), "to": .string(LibraryLink.format(end.addingTimeInterval(1))),
+            "include": ["events"],
+        ]))
+        #expect(ending["items"]?.array?.count == 2)
         let typedHidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
         #expect(typedHidden["events"] == [] && typedHidden["speech"] == [])
         // A helper that plays for an excluded app is the app's.

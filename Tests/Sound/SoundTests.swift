@@ -223,6 +223,25 @@ import Testing
         let count = Mutex(0)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [0.0, 2.0])
+    func aStopWithinASecondEndsAtTheLastSample(gap: TimeInterval) async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
+        recorder.start()
+        let next = try await Self.feed(recorder, seconds: 1.5, from: start) { _, time in Self.syllables(at: time) }
+        let resume = next + UInt64(gap / AVAudioTime.seconds(forHostTime: 1))
+        let last = try await Self.feed(recorder, seconds: 1, from: resume) { _, time in Self.syllables(at: time) }
+        recorder.submit([Float](repeating: 0.2, count: 8_000), from: .played, sampleRate: Double(SoundTrack.sampleRate), hostTime: last)
+        await recorder.stop()
+        let sound = try #require(try await library.soundsAwaitingText(limit: 1).first)
+        let end = try #require(sound.endDate)
+        let expected = 2.5 + gap
+        #expect(abs(end.timeIntervalSince(sound.startDate) - expected) < 0.001)
+        let duration = try await SoundFileReader.duration(of: library.location.soundURL(relativePath: sound.relativePath))
+        #expect(abs(duration - expected) < 0.05)
+    }
+
     @Test(.timeLimit(.minutes(1))) func theRecorderWritesWhatItHears() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -362,13 +381,12 @@ import Testing
         #expect(loudest(from: 3.05, to: 4) < 0.001)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() async {
-        let status = SoundCaptureStatusBox()
+    @Test func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() {
         let since = Date(timeIntervalSince1970: 1_000)
-        _ = status.set(SoundCaptureStatus(
+        let status = SoundCaptureStatus(
             isOn: true, microphonesLeftOutSince: since, microphonePermission: .allowed, systemSoundPermission: .allowed
-        ))
-        let readings = await SoundStateSource(status: status).read()
+        )
+        let readings = SoundStateSource.readings(for: status)
         #expect(readings.count == 1)
         #expect(readings.first?.kind == SpanRecord.unavailableKind)
         #expect(readings.first?.identifier == Permission.microphone.identifier)

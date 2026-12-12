@@ -8,12 +8,12 @@ import Testing
 @MainActor @Suite(.temporaryFolder) struct StatusMenuTests {
     private func services(
         granted: @escaping (Permission) -> Bool = { _ in true }, microphones: @escaping () -> MicrophoneChoice.Choice = { .record([]) }
-    ) throws -> (AppServices, Preferences) {
+    ) async throws -> (AppServices, Preferences) {
         let directory = TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)")
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)")))
         var system = SystemSources.test(isGranted: granted)
         system.sound.microphoneChoice = { _ in microphones() }
-        let services = AppServices(
+        let services = await AppServices(
             preferences: preferences,
             library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
             system: system
@@ -46,9 +46,9 @@ import Testing
         view.keyDown(with: event)
     }
 
-    @Test func theMenuIsReadyBeforeItOpensAndFollowsPermissions() throws {
+    @Test func theMenuIsReadyBeforeItOpensAndFollowsPermissions() async throws {
         var granted = Set(Permission.allCases)
-        let (services, preferences) = try services(granted: { granted.contains($0) })
+        let (services, preferences) = try await services(granted: { granted.contains($0) })
         let controller = StatusItemController(services: services, statusBar: nil)
         let titles = { controller.menu.items.map(\.title) }
         // The header and a separator, then the sources in the order of Settings' panes.
@@ -65,13 +65,13 @@ import Testing
         // An update that changes nothing leaves every item as it is, so that an open menu keeps
         // its selection.
         let before = controller.menu.items
-        services.permissions.check()
+        await services.permissions.check().value
         #expect(holds(controller.menu, before))
 
         // A missing permission is said by the sources that need it, which show the circle of a
         // source that is not recorded; no item of its own is put in the menu.
         granted.remove(.accessibility)
-        services.permissions.check()
+        await services.permissions.check().value
         #expect(holds(controller.menu, before))
         let windowText = try #require(controller.sourceRows[.recorded(.windowText)])
         #expect(windowText.subtitle == "Needs Permission" && !windowText.isRecording && windowText.isOn && windowText.isEnabled)
@@ -82,10 +82,12 @@ import Testing
         var opened: [SettingsDestination?] = []
         controller.onOpenSettings = { opened.append($0) }
         click(windowText)
+        await services.permissions.settle()
         #expect(opened == [SettingsDestination(.appsAndWindows, row: "appsAndWindows.permissions.\(Permission.accessibility.rawValue)")])
         #expect(preferences.records(.windowText))
         // The same permission for Typed Text points at its own page's row.
         click(try #require(controller.sourceRows[.recorded(.typedText)]))
+        await services.permissions.settle()
         #expect(opened.last == SettingsDestination(.keyboardAndClicks, row: "keyboardAndClicks.permissions.\(Permission.accessibility.rawValue)"))
         // Audio missing both of its permissions points at both rows.
         #expect(SettingsCatalog.destination(of: [.systemAudio, .microphone], on: .audio) == SettingsDestination(
@@ -93,8 +95,26 @@ import Testing
         ))
         // Sound is not on, so its permissions are not said.
         granted.remove(.microphone)
-        services.permissions.check()
+        await services.permissions.check().value
         #expect(controller.sourceRows[.audio]?.subtitle == "Off")
+    }
+
+    @Test func choosingASourceUsesThePermissionAtTheClick() async throws {
+        let states = TestPermissions()
+        let (services, preferences) = try await services(granted: { states[$0].isGranted })
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let row = try #require(controller.sourceRows[.recorded(.windowText)])
+        var opened: SettingsDestination?
+        controller.onOpenSettings = { opened = $0 }
+        states[.accessibility] = .refused
+        click(row)
+        await services.permissions.settle()
+        #expect(opened == SettingsDestination(.appsAndWindows, row: "appsAndWindows.permissions.accessibility"))
+        #expect(preferences.records(.windowText))
+        states[.accessibility] = .allowed
+        click(row)
+        await services.permissions.settle()
+        #expect(!preferences.records(.windowText))
     }
 
     /// A state of the recorders.
@@ -171,8 +191,8 @@ import Testing
 
     /// A source's row and its switch in Settings are one setting: turning either turns the
     /// other, and the row is dimmed with the rest of this Mac's sources while recording is off.
-    @Test func eachSourcesRowIsItsSettingsSwitch() throws {
-        let (services, preferences) = try services()
+    @Test func eachSourcesRowIsItsSettingsSwitch() async throws {
+        let (services, preferences) = try await services()
         let controller = StatusItemController(services: services, statusBar: nil)
         let catalog = SettingsCatalog(services: services)
         let items = controller.menu.items
@@ -191,6 +211,7 @@ import Testing
             #expect(row.accessibilityLabel() == source.name)
             // The row turns the setting, and Settings' switch reads it.
             click(row)
+            await services.permissions.settle()
             #expect(!preferences.records(source) && !row.isOn && !isOn())
             #expect(row.accessibilityHelp() == "Off")
             // Settings' switch turns it, and the row follows.
@@ -198,11 +219,14 @@ import Testing
             #expect(preferences.records(source) && row.isOn)
             // Return, Space and the item's own action turn it too.
             press("\r", on: row)
+            await services.permissions.settle()
             #expect(!preferences.records(source))
             press(" ", on: row)
+            await services.permissions.settle()
             #expect(preferences.records(source))
             let index = try #require(controller.menu.items.firstIndex { $0.view === row })
             controller.menu.performActionForItem(at: index)
+            await services.permissions.settle()
             #expect(!preferences.records(source) && !row.isOn)
             preferences.setRecords(source, true)
             #expect(row.isOn)
@@ -217,6 +241,7 @@ import Testing
         }
         let otherDevices = try #require(controller.sourceRows[.recorded(.reportedActivity)])
         click(otherDevices)
+        await services.permissions.settle()
         #expect(preferences.records(.reportedActivity))
         // Nothing was taken out of the menu or put in: the rows changed in place.
         #expect(holds(controller.menu, items))
@@ -275,7 +300,7 @@ import Testing
         @MainActor final class Microphones { var choice = MicrophoneChoice.Choice.record([]) }
         let microphones = Microphones()
         let device = MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")
-        let (services, preferences) = try services(granted: { $0 != .screenRecording }, microphones: { microphones.choice })
+        let (services, preferences) = try await services(granted: { $0 != .screenRecording }, microphones: { microphones.choice })
         let controller = StatusItemController(services: services, statusBar: nil)
         let asksBeforeQuitting = { QuitConfirmation.asks(about: nil, while: services.recording) }
         // Nothing has started; the switch is on, so quitting asks.
@@ -303,7 +328,7 @@ import Testing
         preferences.excludedBundleIDs = ["us.zoom.xos"]
         #expect(!services.recording.recordsMicrophone)
         // Left out on purpose, the microphones are not missing.
-        while services.audio.status.current.microphonesLeftOutSince == nil { await Task.yield() }
+        while services.audio.status.microphonesLeftOutSince == nil { await Task.yield() }
         #expect(controller.sourceRows[.audio]!.subtitle == "Mac")
 
         // The switch off: recording is paused, nothing records, nothing is asked.
@@ -319,7 +344,7 @@ import Testing
     /// The header's switch is the recording setting, and its status line follows capture. The
     /// switch, a click anywhere on the row, and Return or Space turn it, in place.
     @Test(.timeLimit(.minutes(1))) func theHeaderFollowsRecording() async throws {
-        let (services, preferences) = try services { $0 != .screenRecording }
+        let (services, preferences) = try await services { $0 != .screenRecording }
         let controller = StatusItemController(services: services, statusBar: nil)
         let header = controller.header
         let items = controller.menu.items
@@ -398,8 +423,8 @@ import Testing
     /// returned item view with wrong item" when items are put in or taken out under it. The
     /// header and the sources change in place; the rows under them follow before the menu next
     /// opens, never from its close, where AppKit asks that the menu not be changed.
-    @Test func anOpenMenuKeepsItsItems() throws {
-        let (services, preferences) = try services()
+    @Test func anOpenMenuKeepsItsItems() async throws {
+        let (services, preferences) = try await services()
         let controller = StatusItemController(services: services, statusBar: nil)
         let menu = controller.menu
         let openStorage = "Open \(SystemSettingsNames.storage ?? SystemSettingsNames.systemSettings)…"
@@ -410,6 +435,7 @@ import Testing
         services.capture.showOnStage(.couldNotSave(.diskFull))
         #expect(holds(menu, opened))
         controller.sourceRows[.audio]!.toggle()
+        await services.permissions.settle()
         #expect(preferences.audioRecording.isOn)
         #expect(controller.sourceRows[.audio]!.isOn)
         #expect(holds(menu, opened))
@@ -431,8 +457,8 @@ import Testing
 
     /// A menu's window never becomes key; while the header is in it, the window has the key
     /// appearance, so that its switch draws in the accent colour.
-    @Test func theHeadersWindowDrawsItsControlsAsActive() throws {
-        let (services, _) = try services()
+    @Test func theHeadersWindowDrawsItsControlsAsActive() async throws {
+        let (services, _) = try await services()
         let controller = StatusItemController(services: services, statusBar: nil)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 36), styleMask: .borderless, backing: .buffered, defer: true)
         let hasKeyAppearance = { window.value(forKey: "hasKeyAppearance") as? Bool }
@@ -447,8 +473,8 @@ import Testing
     /// Sound is recorded only while recording is on: while it is off, Audio is dimmed and keeps
     /// the user's choice. A click on Audio, or Return or Space, turns it on and off in place, and
     /// its circle shows which.
-    @Test func audioWaitsForRecordingAndToggles() throws {
-        let (services, preferences) = try services()
+    @Test func audioWaitsForRecordingAndToggles() async throws {
+        let (services, preferences) = try await services()
         let controller = StatusItemController(services: services, statusBar: nil)
         let row = controller.sourceRows[.audio]!
         let item = controller.menu.items[4]
@@ -472,9 +498,12 @@ import Testing
 
         // A dimmed row cannot be chosen, by any means.
         click(row)
+        await services.permissions.settle()
         press("\r", on: row)
+        await services.permissions.settle()
         #expect(!row.accessibilityPerformPress())
         controller.menu.performActionForItem(at: 3)
+        await services.permissions.settle()
         #expect(preferences.audioRecording.isOn)
 
         // Recording on: Audio turns on and off. The test's Mac has no sound.
@@ -482,16 +511,20 @@ import Testing
         preferences.isRecordingEnabled = true
         #expect(item.isEnabled)
         click(row)
+        await services.permissions.settle()
         #expect(preferences.audioRecording.isOn)
         #expect(row.isOn)
         #expect(row.accessibilityValue() as? NSNumber == true)
         // What is recorded is said, the Mac's sound, and that the test's Mac has no microphone.
         #expect(row.accessibilityHelp() == "Mac, No Microphone")
         press(" ", on: row)
+        await services.permissions.settle()
         #expect(!preferences.audioRecording.isOn)
         press("\r", on: row)
+        await services.permissions.settle()
         #expect(preferences.audioRecording.isOn)
         #expect(row.accessibilityPerformPress())
+        await services.permissions.settle()
         #expect(!preferences.audioRecording.isOn)
         #expect(row.accessibilityValue() as? NSNumber == false)
         // The header and the sources stayed in place; the rows under them follow what sound needs.

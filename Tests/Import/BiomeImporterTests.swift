@@ -17,7 +17,6 @@ import Testing
 
     private final class Settings: @unchecked Sendable {
         var isOn = true
-        var excluded = ExcludedApps.none
         var cutoff: Date?
     }
 
@@ -32,7 +31,7 @@ import Testing
         mutating func relaunch(as device: DeviceIdentity) {
             importer = BiomeImporter(
                 library: library, store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
-                excludedApps: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
+                cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
             )
         }
     }
@@ -44,7 +43,7 @@ import Testing
         let settings = Settings()
         let importer = BiomeImporter(
             library: library, store: fixture.store, device: mac, isOn: { settings.isOn },
-            excludedApps: { settings.excluded }, cutoff: { settings.cutoff }, now: { [now] in now }
+            cutoff: { settings.cutoff }, now: { [now] in now }
         )
         return Setup(library: library, fixture: fixture, importer: importer, settings: settings, now: now)
     }
@@ -149,7 +148,7 @@ import Testing
         func configure(_ turnedOff: Set<RecordingSwitch>, at date: Date) {
             setup.importer.configure(turnedOff: turnedOff) {
                 log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: turnedOff, at: date)
-                return log.submitted()
+                return log
             }
         }
         try setup.fixture.write([
@@ -177,11 +176,39 @@ import Testing
         await log.stop()
     }
 
+    @Test func quittingCancelsAndDrainsThePassAndPreventsAnotherStart() async throws {
+        let setup = try makeSetup()
+        let held = TestSuspension()
+        defer { held.release() }
+        let cancelled = Mutex(false)
+        let importer = BiomeImporter(
+            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
+            cutoff: {
+                await held.suspendOnce()
+                cancelled.withLock { $0 = Task.isCancelled }
+                return nil
+            }, now: { [now] in now }
+        )
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(1))], to: .notificationUsage, device: phone)
+        let pass = Task { await importer.read() }
+        try await held.waitForArrival(during: pass)
+        importer.beginTermination()
+        await importer.settle()
+        held.release()
+        await importer.finishTermination()
+        #expect(cancelled.withLock { $0 })
+        #expect(await pass.value.isEmpty)
+        await importer.start()
+        importer.readSoon()
+        #expect(await importer.read().isEmpty)
+        #expect(try await setup.library.importedRecordCounts(source: BiomeStream.notificationUsage.source).isEmpty)
+    }
+
     @Test func turningOffTheImportInvalidatesAPassBeforeItsFirstBatch() async throws {
         let setup = try makeSetup()
         let suspended = TestSuspension()
         let importer = BiomeImporter(
-            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true }, excludedApps: { .none },
+            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
             cutoff: { await suspended.suspendOnce(); return nil }, now: { [now] in now }
         )
         let count = BiomeImporter.batchSize + 1
@@ -204,11 +231,13 @@ import Testing
     @Test(arguments: [false, true], [0, 1])
     func aChangeInsideTheBatchRollsBackBothRowsAndCursor(excludeApp: Bool, committedBatches: Int) async throws {
         let setup = try makeSetup()
-        let settings = setup.settings
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        let exclusion = at(Double(committedBatches * BiomeImporter.batchSize))
         let batches = Mutex(0)
         let importer = BiomeImporter(
             library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
-            excludedApps: { settings.excluded }, cutoff: { nil }, now: { [now] in now },
+            cutoff: { nil }, now: { [now] in now },
             beforeBatchCommit: { importer in
                 // The library cannot yield its actor with a savepoint open. Interrupt
                 // the commit synchronously, after even the cursor has moved.
@@ -218,8 +247,10 @@ import Testing
                 }
                 guard batch == committedBatches else { return }
                 if excludeApp {
-                    settings.excluded = ExcludedApps(["com.example.Secret"], counterparts: { _ in [] })
-                    importer.configure(turnedOff: [])
+                    importer.configure(turnedOff: []) {
+                        log.configure(isPaused: false, excludedBundleIDs: ["com.example.Secret"], at: exclusion)
+                        return log
+                    }
                 } else {
                     importer.configure(turnedOff: [.reportedActivity])
                 }
@@ -298,7 +329,7 @@ import Testing
         let library = try Library(location: setup.library.location, device: mac)
         let later = BiomeImporter(
             library: library, store: setup.fixture.store, device: mac, isOn: { true },
-            excludedApps: { .none }, cutoff: { nil }, now: { [now] in now }
+            cutoff: { nil }, now: { [now] in now }
         )
         #expect(try await spans(library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
         _ = await later.read()
@@ -861,9 +892,156 @@ import Testing
 
     // MARK: What is left out
 
+    @Test func exclusionsCutOpenReportsAndApplyAtTheTimeOfLateRecordsAcrossLaunches() async throws {
+        var setup = try makeSetup()
+        let app = "com.example.Notes"
+        let first = startLog(setup.library, at: at(-1))
+        await first.drain()
+        try setup.fixture.write([Fixture.appInFocus(app, starting: true, at: at(5))], to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("Open", state: 1, bundleID: app, at: at(8))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        first.configure(isPaused: false, excludedBundleIDs: [app.lowercased()], at: at(20))
+        await first.drain()
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(20)])
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(20)])
+        #expect(try await setup.library.moment(at: at(20)).spans.isEmpty)
+        await first.stop(at: at(30))
+
+        let second = ActivityRecorder(library: setup.library, sources: [], device: mac, clock: TestClock()) { false }
+        second.configure(isPaused: false, excludedBundleIDs: [app], at: at(50))
+        second.start(at: at(50))
+        second.configure(isPaused: false, excludedBundleIDs: [], at: at(60))
+        await second.stop(at: at(80))
+        setup.relaunch(as: mac)
+        try setup.fixture.write([
+            Fixture.notification(from: app, identifier: "before", at: at(19)),
+            Fixture.notification(from: app, identifier: "start", at: at(20)),
+            Fixture.notification(from: app, identifier: "between runs", at: at(40)),
+            Fixture.notification(from: app, identifier: "during", at: at(59)),
+            Fixture.notification(from: app, identifier: "end", at: at(60)),
+        ], to: .notificationUsage, device: tablet)
+        try setup.fixture.write([
+            Fixture.nowPlaying("Before", state: 1, bundleID: app, storeIdentifier: "1", at: at(10)),
+            Fixture.nowPlaying("During", state: 1, bundleID: app, storeIdentifier: "2", at: at(25)),
+            Fixture.nowPlaying("After", state: 1, bundleID: app, storeIdentifier: "3", at: at(65)),
+        ], to: .nowPlaying, device: tablet)
+        try setup.fixture.write([
+            Fixture.interaction(type: "INStartCallIntent", contentHash: 22, duration: 90, app: app, at: at(12)),
+        ], to: .callHistory, device: phone)
+        _ = await setup.importer.read()
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["before", "end"])
+        let plays = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(plays.map(\.startDate) == [at(8), at(10), at(65)])
+        #expect(plays.map(\.endDate) == [at(20), at(20), nil])
+        #expect(try await spans(setup.library, SpanRecord.interactionKind).map(\.endDate) == [at(20)])
+    }
+
+    @Test func anActiveExclusionAlsoCoversReportsFromBeforeTheFirstRun() async throws {
+        let setup = try makeSetup()
+        let app = "com.example.Notes"
+        let log = ActivityRecorder(library: setup.library, sources: [], device: mac, clock: TestClock()) { false }
+        log.configure(isPaused: false, excludedBundleIDs: [app], at: at(20))
+        log.start(at: at(20))
+        await log.drain()
+        try setup.fixture.write([Fixture.notification(from: app, identifier: "earlier", at: at(10))], to: .notificationUsage, device: tablet)
+        let reports = await setup.importer.read()
+        #expect(reports[.notificationUsage]?.excludedCount == 1)
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(40))
+        await log.stop(at: at(50))
+        _ = await setup.importer.read()
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+    }
+
+    @Test func aLateChangeCanShortenAStateCutByItsOwnExclusion() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(0))
+        log.configure(isPaused: false, excludedBundleIDs: ["com.example.Notes"], at: at(30))
+        await log.stop(at: at(60))
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.notes", starting: true, at: at(10)),
+        ], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(30)])
+
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.mail", starting: true, at: at(20)),
+            Fixture.appInFocus("com.example.notes", starting: false, at: at(40)),
+        ], to: .appInFocus, device: phone, segment: "700000000000001")
+        _ = await setup.importer.read()
+        let focus = try await spans(setup.library, SpanRecord.appFocusKind)
+        #expect(focus.map(\.startDate) == [at(10), at(20)])
+        #expect(focus.map(\.endDate) == [at(20), nil])
+    }
+
+    @Test func reportsWaitForAnExclusionThatFailedToCommit() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(0))
+        await log.drain()
+        try await setup.library.commit()
+        let database = try SQLiteDatabase(url: setup.library.location.databaseURL)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON span WHEN NEW.kind = '\(SpanRecord.exclusionKind)'
+            BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
+            """)
+        setup.importer.configure(turnedOff: []) {
+            log.configure(isPaused: false, excludedBundleIDs: ["com.example.private"], at: at(10))
+            return log
+        }
+        try setup.fixture.write([Fixture.notification(from: "com.example.private", at: at(15))], to: .notificationUsage, device: phone)
+        #expect(await setup.importer.read().isEmpty)
+        #expect(try await setup.library.importedRecordCounts(source: BiomeStream.notificationUsage.source).isEmpty)
+        try database.execute("DROP TRIGGER refuse")
+        setup.importer.configure(turnedOff: []) {
+            log.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
+            return log
+        }
+        let report = await setup.importer.read()[.notificationUsage]
+        #expect(report?.excludedCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+        await log.stop(at: at(30))
+    }
+
+    @Test func anExclusionDuringAPauseCannotResumeAnEarlierPlay() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.nowPlaying("Early", state: 1, at: at(1))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(10))
+        log.configure(isPaused: true, excludedBundleIDs: ["com.apple.Music"], at: at(20))
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(30))
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(40))
+        await log.stop(at: at(50))
+        try setup.fixture.write([
+            Fixture.nowPlaying("Late", state: 1, storeIdentifier: "2", at: at(15)),
+            Fixture.nowPlaying("Private", state: 1, storeIdentifier: "3", at: at(25)),
+        ], to: .nowPlaying, segment: "700000000000001")
+        _ = await setup.importer.read()
+        let plays = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(plays.map(\.startDate) == [at(1)])
+        #expect(plays.map(\.endDate) == [at(10)])
+    }
+
+    @Test func deletingOpenReportsNeedsNoFurtherMessageFromTheirDevice() async throws {
+        let setup = try makeSetup()
+        let app = "com.example.music"
+        try setup.fixture.write([Fixture.appInFocus(app, starting: true, at: at(10))], to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("Open", state: 1, bundleID: app, at: at(15))], to: .nowPlaying, device: phone)
+        _ = await setup.importer.read()
+        let deletion = await setup.library.deleteRecordings(ofApps: [app])
+        try deletion.requireComplete()
+        #expect(deletion.deleted.spans == 2)
+        _ = await setup.importer.read()
+        #expect(try await setup.library.recordingsCount(ofApps: [app]) == .zero)
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).isEmpty)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).isEmpty)
+    }
+
     @Test func nothingIsStoredOfAnExcludedAppOrFromBeforeWhatIsKept() async throws {
         let setup = try makeSetup()
-        setup.settings.excluded = ExcludedApps(["com.example.private"], counterparts: { _ in [] })
+        let log = startLog(setup.library, at: at(-1))
+        log.configure(isPaused: false, excludedBundleIDs: ["com.example.private"], at: at(0))
+        await log.drain()
         setup.settings.cutoff = at(50)
         try setup.fixture.write([
             Fixture.nowPlaying("Kept", state: 1, bundleID: "com.example.music", storeIdentifier: "1", at: at(100)),
@@ -893,9 +1071,13 @@ import Testing
         let setup = try makeSetup()
         try setup.fixture.write([Fixture.interaction(message: "UNNAMED-BEFORE", app: nil, at: at(0))], to: .messageHistory, device: phone)
         _ = await setup.importer.read()
-        setup.settings.excluded = ExcludedApps(["com.example.Chat", "maccatalyst.com.example.notes"]) {
-            $0 == "com.example.Chat" ? ["com.example.chat-ios"] : []
-        }
+        let log = ActivityRecorder(
+            library: setup.library, sources: [], device: mac,
+            counterparts: { $0 == "com.example.Chat" ? ["com.example.chat-ios"] : [] }, clock: TestClock(), displaysAreAsleep: { false }
+        )
+        log.configure(isPaused: false, excludedBundleIDs: ["com.example.Chat", "maccatalyst.com.example.notes"], at: at(0))
+        log.start(at: at(0))
+        await log.drain()
         try setup.fixture.write([
             Fixture.interaction(message: "UNNAMED-BEFORE", app: nil, at: at(0)),
             Fixture.interaction(message: "COUNTERPART", app: "COM.EXAMPLE.CHAT-IOS", at: at(10)),
@@ -943,7 +1125,9 @@ import Testing
 
     @Test func anExcludedAppInFrontEndsTheAppBeforeItAtTheLatest() async throws {
         let setup = try makeSetup()
-        setup.settings.excluded = ExcludedApps(["com.example.private"], counterparts: { _ in [] })
+        let log = startLog(setup.library, at: at(-1))
+        log.configure(isPaused: false, excludedBundleIDs: ["com.example.private"], at: at(0))
+        await log.drain()
         try setup.fixture.write([
             Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
             Fixture.appInFocus("com.example.private", starting: true, at: at(40)),
@@ -1030,7 +1214,7 @@ import Testing
             let fixture = Fixture(directory: folder.appending(path: "Biome-\(index)"))
             // A folder that no row of the table names comes first: the old phone's.
             try fixture.write([Fixture.appInFocus("com.example.old", starting: true, at: at(-86_400))], to: .appInFocus, device: "PHONE-OLD")
-            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedApps: { .none }, cutoff: { nil }, now: { [now] in now })
+            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, cutoff: { nil }, now: { [now] in now })
             _ = await importer.read()
             try fixture.writePeers(peers)
             try fixture.write([Fixture.appInFocus("com.example.new", starting: true, at: at(0))], to: .appInFocus, device: "PHONE-NEW")

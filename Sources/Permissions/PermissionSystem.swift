@@ -5,7 +5,7 @@ import AppKit
 /// nothing it makes asks the system, shows a request or opens System Settings.
 struct PermissionSystem {
     /// Whether the user lets the app have a permission, as the system says now.
-    var state: (Permission) -> PermissionState
+    var state: @MainActor (Permission) async -> PermissionState
     /// Shows the system's request for a permission (`Permission.ask()`).
     var ask: (Permission) async -> Void
     /// Opens the list in System Settings where a permission is given.
@@ -13,10 +13,10 @@ struct PermissionSystem {
     /// Whether System Settings runs, where the user gives and takes away permissions.
     var isSettingsOpen: () -> Bool
 
-    static let real = PermissionSystem(
-        state: \.state,
+    static var real: PermissionSystem { PermissionSystem(
+        state: { permission in await permission.readState() },
         ask: { await $0.ask() },
         openSettings: { NSWorkspace.shared.open($0.settingsURL) },
         isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
-    )
+    ) }
 }

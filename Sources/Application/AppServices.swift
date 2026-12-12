@@ -60,11 +60,11 @@ final class AppServices {
 
     /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
     ///   None of them is reached any other way.
-    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) {
+    init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) async {
         self.preferences = preferences
         settingsSystem = system.settings
         openSystemSettings = system.openSystemSettings
-        let permissions = PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
+        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
         self.permissions = permissions
         self.library = library
         screen = system.screen
@@ -78,26 +78,25 @@ final class AppServices {
         let counterparts = activitySources.counterparts
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            turnedOff: preferences.turnedOffSources, excludedApps: { ExcludedApps(await preferences.excludedBundleIDs, counterparts: counterparts) },
+            turnedOff: preferences.turnedOffSources,
             cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
             onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
         )
         self.importer = importer
         people = PeopleDirectory(library: library, contacts: system.contacts, mayReadContacts: { permissionStates.isGranted(.contacts) })
-        let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
         let activity = ActivityController(
             library: library, preferences: preferences, permissions: permissions, sources: activitySources,
             displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements, clock: system.clock,
-            soundStatus: soundStatus, captureState: captureState, importer: importer
+            captureState: captureState, importer: importer
         )
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library, clock: system.clock)
         self.speechIndexer = speechIndexer
         let audio = AudioCaptureController(
             library: library, preferences: preferences, permissions: permissions, sources: system.sound, clock: system.clock,
-            counterparts: counterparts, status: soundStatus,
-            onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange() }
+            counterparts: counterparts,
+            onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange(to: $0) }
         )
         self.audio = audio
         let playbackCanceller = LoadedEchoCanceller(clock: system.clock)
@@ -227,7 +226,7 @@ final class AppServices {
     /// announced by `captureStateDidChange`, `soundStatusDidChange` and `activityLogDidChange`.
     var recording: RecordingState {
         let log = activity.logStatus
-        return RecordingState(isRecordingEnabled: preferences.isRecordingEnabled, screen: capture.state, sound: audio.status.current, isLogging: log.isLogging, displaysAreAsleep: log.displaysAreAsleep)
+        return RecordingState(isRecordingEnabled: preferences.isRecordingEnabled, screen: capture.state, sound: audio.status, isLogging: log.isLogging, displaysAreAsleep: log.displaysAreAsleep)
     }
 
     /// Shows the system's request for the user's contacts once the library holds someone the
@@ -356,7 +355,10 @@ final class AppServices {
         await audio.stop()
         await activity.shutDown()
         var result = await library.deleteAll()
-        if result.commit == .complete { await speechIndexer.discardDeletedSounds() }
+        if result.commit == .complete {
+            await activity.discardDeleted()
+            await speechIndexer.discardDeletedSounds()
+        }
         await finishEntryRemoval(&result)
         announce(result)
         return result
@@ -382,6 +384,7 @@ final class AppServices {
     /// before the library releases its lock.
     func beginTermination() {
         isQuitting = true
+        importer.beginTermination()
         requestedCutoff = nil
         suspendRecording()
     }

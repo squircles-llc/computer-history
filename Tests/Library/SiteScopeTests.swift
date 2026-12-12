@@ -72,6 +72,21 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "cable", hosts: ["www.example.org"])).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func textBetweenPagesBelongsToNeitherAndEndsBeforeTheNextFrame() async throws {
+        let library = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let value = WindowContentValue(bundleID: "com.example.browser", reading: nil, elementCount: 1, isTruncated: nil)
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(900), endDate: date(1000), resolution: 0,
+            identifier: nil, value: StateReading.encoded(value), source: "test"
+        ), text: TextReading(windowLines: ["StaticText: compass"]))
+        try await library.insert(FrameRecord(id: 5, date: date(1000), chunkID: 1, chunkIndex: 4, windowSpanID: 2))
+        #expect(try await library.search(SearchQuery(text: "compass")).compactMap(\.frame?.id) == [1])
+        for host in ["www.example.org", "news.example.net"] {
+            #expect(try await library.search(SearchQuery(text: "compass", hosts: [host])).isEmpty)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func sitesAreListedMostRecentlyInFrontFirst() async throws {
         let library = try await makeLibrary()
         try await library.save(SiteRecord(host: "news.example.net", icon: Data([1, 2, 3]), checkedDate: start))

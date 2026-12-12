@@ -41,7 +41,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
                             AND json_extract(latest.value, '$.isFront') = 1 AND latest.startDate <= \(span).startDate
                         ORDER BY latest.startDate DESC LIMIT 1
                     )
-                        AND COALESCE(siteWindow.endDate, \(span).startDate) >= \(span).startDate
+                        AND (siteWindow.endDate IS NULL OR siteWindow.endDate > \(span).startDate)
                         AND \(Self.hostFunction)(json_extract(siteWindow.value, '$.url')) IN (SELECT value FROM json_each(\(hosts)))
                 ) END
                 """

@@ -79,7 +79,7 @@ case ${STAGE_VISIBLE_TO_TOOLS:-0} in
 1) visibleToTools=YES ;;
 *) print -u2 "STAGE_VISIBLE_TO_TOOLS is 1 or 0."; exit 64 ;;
 esac
-xcodebuild build -project "$repository/App.xcodeproj" -scheme App -configuration Debug -derivedDataPath "$repository/build" -quiet VISIBLE_TO_TOOLS=$visibleToTools
+xcodebuild build -project "$repository/App.xcodeproj" -scheme App -destination "platform=macOS" -configuration Debug -derivedDataPath "$repository/build" -quiet VISIBLE_TO_TOOLS=$visibleToTools
 app=("$repository"/build/Build/Products/Debug/*.app(N))
 [[ ${#app} -ge 1 ]] || { print -u2 "No Debug app was built."; exit 1 }
 app=$app[1]

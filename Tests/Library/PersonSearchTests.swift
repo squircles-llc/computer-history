@@ -189,6 +189,13 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "harbor", period: early, people: [Self.person(Self.ana)])).compactMap(\.frame?.id) == [1])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aFrameAtTheEndOfACallIsOutsideTheCall() async throws {
+        let (library, device) = try await makeLibrary()
+        try await store(Self.call(with: Self.ana, name: "Ana"), at: 305, until: 310, in: library, device: device)
+        let results = try await library.search(SearchQuery(text: "budget", people: [Self.person(Self.ana)]))
+        #expect(!results.contains { $0.frame?.id == 2 })
+    }
+
     @Test func theInteractionsAreOneMoreOrderInTheMerge() {
         let frame = { (id: Int64) in
             FrameReference(id: id, date: start, chunkRelativePath: "1.mov", chunkIndex: Int(id), bundleID: "a", appName: "a", windowTitle: nil, url: nil)
@@ -232,6 +239,9 @@ import Testing
         // Ben writes while the window of the conversation with Ana is in front: the window
         // shows another conversation, and the message holds no stretch.
         try await store(Self.received(from: Self.ben, name: "Ben"), at: 100, in: library, device: device)
+        #expect(try await library.stretches(ofInteractionsWith: [Self.ben], own: [Self.me]).isEmpty)
+        // Even a matching title no longer holds at the moment the window closes.
+        try await store(Self.received(from: Self.ben, name: "Ben"), at: 2300, in: library, device: device)
         #expect(try await library.stretches(ofInteractionsWith: [Self.ben], own: [Self.me]).isEmpty)
         // Ana writes then too, and later to a group whose name the window has.
         try await store(Self.received(from: Self.ana, name: "Ana"), at: 110, in: library, device: device)

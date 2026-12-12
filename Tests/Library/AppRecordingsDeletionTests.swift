@@ -200,6 +200,24 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
+    @Test(.timeLimit(.minutes(1))) func aMomentBelongsOnlyToTheWindowAndSoundBeginningThere() async throws {
+        let library = try Library(location: makeLocation())
+        try await window(1, app: "Before", display: 1, minutes: 0, in: library)
+        try await window(2, app: "After", display: 1, minutes: 1, in: library)
+        let boundary = start.addingTimeInterval(60)
+        let previous = try await library.beginSound(at: start)
+        try await library.endSound(id: previous.id, at: boundary, byteCount: 1)
+        let next = try await library.beginSound(at: boundary)
+        let before = try await library.moment(at: boundary.addingTimeInterval(-1))
+        #expect(before.windows.map { $0.span.id } == [1])
+        #expect(before.sounds.map(\.id) == [previous.id])
+        let moment = try await library.moment(at: boundary)
+        #expect(moment.windows.map { $0.span.id } == [2])
+        #expect(moment.sounds.map(\.id) == [next.id])
+        #expect(try await library.frontWindows(from: boundary, to: boundary).map(\.id) == [2])
+        #expect(try await library.spans(from: boundary, to: boundary).map(\.id) == [2])
+    }
+
     /// Records are of an app however they name it, in any letter case: an input event or a
     /// state by the app it names, a click stored before clicks named their app by the element
     /// clicked, a launch by its identifier, input that names no app by when the app was in

@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import SQLite3
 import Synchronization
 
 /// Keeps the activity log: reads the sources of state, and writes what began and what
@@ -50,7 +51,9 @@ actor ActivityRecorder {
         case refresh(announcedKinds: Set<String>, date: Date)
         case event(kind: String, identifier: String?, value: String, date: Date)
         case configure(RecordingConfiguration, date: Date)
+        case sound(SoundCaptureStatus, date: Date)
         case stop(Date)
+        case discardDeleted
     }
 
     /// A state that holds, with the span that stands for it in the library.
@@ -97,7 +100,7 @@ actor ActivityRecorder {
     nonisolated var status: Status { published.withLock { $0 } }
 
     private func publish() {
-        let status = Status(isRunning: isRunning, displaysAreAsleep: isRunning && isScreenDark)
+        let status = Status(isRunning: isRunning && pending.isEmpty, displaysAreAsleep: isRunning && isScreenDark)
         let changed = published.withLock { published in
             defer { published = status }
             return published != status
@@ -105,6 +108,32 @@ actor ActivityRecorder {
         if changed { onStatusChange(status) }
     }
 
+    /// One observation can replace several spans. Pending changes refer to the readings
+    /// because the row IDs of earlier changes are known only after their commit.
+    nonisolated struct Transition: Sendable {
+        var ends: [(reading: StateReading, date: Date, resolution: TimeInterval)] = []
+        var starts: [(reading: StateReading, span: SpanRecord)] = []
+        var reconcileImports = false
+        var checkpoint: ActivityCheckpoint?
+    }
+
+    /// Keep the row IDs from before the gathered transaction and replay its changes
+    /// in order if a commit or an unrelated writer rolls the transaction back.
+    private struct Gathered {
+        let commit: Library.ActivityCommit
+        let previous: [StateReading: Int64]
+        var transitions: [Transition] = []
+    }
+
+    private var gathered: Gathered?
+    private var pending: [Transition] = []
+    private var startingAt: Date?
+    /// A launch that cannot yet save its checkpoint must still keep the changes
+    /// made between the first attempt and the first successful read.
+    private var startChanges: [(choices: RecordingConfiguration, date: Date)] = []
+    private static let pendingLimit = 64
+    private var loggedFailure = false
+    private var sound: [StateReading] = []
     private var tracker = SpanTracker()
     private var spanIDs: [StateReading: Int64] = [:]
     private var deviceID: Int64?
@@ -178,6 +207,10 @@ actor ActivityRecorder {
         send(.refresh(announcedKinds: kinds, date: Date()))
     }
 
+    nonisolated func soundChanged(to status: SoundCaptureStatus, at date: Date = Date()) {
+        send(.sound(status, date: date))
+    }
+
     /// Records something that happened at one moment.
     /// - Parameter bundleID: The app it is about, when it is about one; events of excluded
     ///   apps are not stored.
@@ -220,6 +253,11 @@ actor ActivityRecorder {
         await send(.stop(date)).value
     }
 
+    /// A successful deletion leaves neither a checkpoint nor any spans to close.
+    nonisolated func discardDeleted() async {
+        await send(.discardDeleted).value
+    }
+
     /// Returns once everything asked for so far has been written.
     nonisolated func drain() async {
         await submitted().value
@@ -229,6 +267,10 @@ actor ActivityRecorder {
     nonisolated func submitted() -> Task<Void, Never> {
         work.add {}
     }
+
+    /// A failed boundary must keep reports in their files until the log can
+    /// store the rule that decides whether to keep them.
+    var isReadyForImport: Bool { isRunning && !pending.contains(where: \.reconcileImports) }
 
     /// Enqueue the observation with the sample. Looking up a previously open
     /// window cannot establish which app was in front when the image was taken.
@@ -242,18 +284,21 @@ actor ActivityRecorder {
     private func windowForFrame(_ windows: any StateSource, at date: Date, revision: Int) async -> FrontWindow.Observation {
         guard revision == applied.revision, isRunning, isCurrent, !applied.isPaused, !applied.turnedOff.contains(.screen),
               date >= windowBoundary, date >= (lastWritten[.kind(SpanRecord.windowKind)] ?? .distantPast), !displaysAreAsleep() else { return .invalidated }
-        let readings = await windows.read()
-        guard isCurrent else { return .invalidated }
         do {
+            try await writePending()
+            guard isCurrent else { return .invalidated }
+            let readings = await windows.read()
+            guard isCurrent else { return .invalidated }
             try await record(readings, of: windows.kinds, announcedKinds: [], at: date)
             for reading in readings {
                 if let id = spanIDs[reading], let window = Self.frontWindow(value: reading.value, id: id) {
-                    return .observed(window)
+                    try await commitNewIDs(for: [reading])
+                    return isCurrent ? .observed(window) : .invalidated
                 }
             }
-            return .observed(nil)
+            return isCurrent ? .observed(nil) : .invalidated
         } catch {
-            logger.error("Activity log: \(error.localizedDescription)")
+            reportFailure(error)
             return .invalidated
         }
     }
@@ -273,13 +318,17 @@ actor ActivityRecorder {
     private func perform(read source: any StateSource, at date: Date) async -> [RecordedReading] {
         do {
             guard isRunning, isCurrent, isListening(source), !(source.readsScreen && displaysAreAsleep()) else { return [] }
+            try await writePending()
+            guard isCurrent else { return [] }
             let readings = await source.read()
             guard isCurrent else { return [] }
             try await record(readings, of: source.kinds, announcedKinds: [], at: date)
+            try await commitNewIDs(for: readings)
+            guard isCurrent else { return [] }
             return spanIDs.filter { source.kinds.contains($0.key.kind) }
                 .map { RecordedReading(reading: $0.key, spanID: $0.value) }
         } catch {
-            logger.error("Activity log: \(error.localizedDescription)")
+            reportFailure(error)
             return []
         }
     }
@@ -288,34 +337,24 @@ actor ActivityRecorder {
         do {
             switch command {
             case .start(let now):
-                guard !isRunning else { return }
-                let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
-                self.deviceID = deviceID
-                try await library.resumeActivity(
-                    at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName,
-                    otherSources: Self.otherSources, application: application
-                )
-                isRunning = true
-                updateListeners()
-                do {
-                    try await applyBoundary(at: now)
-                    try await library.applyImportBoundary(deviceID: deviceID)
-                    try await refresh(announcedKinds: [], at: now)
-                } catch {
-                    // Not started: what reads the state is told nothing changed, and a later
-                    // start tries again.
-                    isRunning = false
-                    updateListeners()
-                    throw error
-                }
-                publish()
+                guard !isRunning, startingAt == nil else { return }
+                startingAt = now
                 pollingTask = Task(priority: .utility) { [weak self, clock] in
                     while !Task.isCancelled {
                         try? await clock.sleep(for: .seconds(Self.pollingInterval), tolerance: .seconds(1))
                         if !Task.isCancelled { self?.refresh() }
                     }
                 }
+                try await begin(at: now, observingAt: now)
+            case .sound(let status, let date):
+                let previous = Set(sound)
+                sound = SoundStateSource.readings(for: status)
+                guard isRunning, !applied.isPaused else { return }
+                let kinds = SoundStateSource.announcedKinds
+                let others = tracker.open.filter { kinds.contains($0.kind) && !previous.contains($0) }
+                try await record(sound + others, of: kinds, announcedKinds: kinds, at: date)
             case .refresh(let announcedKinds, let date):
+                if let startingAt { return try await begin(at: startingAt, observingAt: date) }
                 guard isRunning else { return }
                 try await refresh(announcedKinds: announcedKinds, at: date)
             case .event(let kind, let identifier, let value, let date):
@@ -326,49 +365,116 @@ actor ActivityRecorder {
                 ))
                 lastWritten[.kind(kind)] = moment
             case .configure(let choices, let date):
-                let previous = Set(unavailable)
-                let changed = applied.turnedOff.symmetricDifference(choices.turnedOff)
-                let affectsReports = applied.isPaused != choices.isPaused || !changed.isDisjoint(with: RecordingSwitch.imported)
-                let switched = sources.filter { $0.recordingSwitch.map(changed.contains) ?? false }.flatMap(\.kinds)
-                if applied.excludedBundleIDs != choices.excludedBundleIDs {
-                    for app in applied.excludedApps.identifiers.subtracting(choices.excludedApps.identifiers) { includedSince[app] = date }
-                    for source in sources { source.setExcludedApps(choices.excludedApps) }
-                    windowBoundary = date
+                if let startingAt {
+                    startChanges.append((choices, date))
+                    try await begin(at: startingAt, observingAt: date)
+                } else {
+                    try await apply(choices, at: date, readingSources: true)
                 }
-                if applied.isPaused != choices.isPaused {
-                    windowBoundary = date
-                    if !choices.isPaused { resumed = date }
-                }
-                applied = choices
-                guard isRunning else { return }
-                updateListeners()
-                try await applyBoundary(at: date, replacing: previous)
-                if affectsReports, let deviceID {
-                    try await library.applyImportBoundary(deviceID: deviceID)
-                }
-                for kind in switched where kind != SpanRecord.unavailableKind {
-                    lastWritten[.kind(kind)] = max(date, lastWritten[.kind(kind)] ?? .distantPast)
-                }
-                try await refresh(announcedKinds: Set(switched).union([SpanRecord.unavailableKind]), at: date)
+            case .discardDeleted:
+                startChanges.removeAll()
+                pending.removeAll()
+                gathered = nil
+                tracker = SpanTracker()
+                spanIDs.removeAll()
+                lastWritten.removeAll()
+                loggedFailure = false
+                resumed = Date()
             case .stop(let date):
-                guard isRunning else { return }
                 pollingTask?.cancel()
                 pollingTask = nil
+                startingAt = nil
+                if let last = startChanges.last {
+                    startChanges.removeAll()
+                    try await apply(last.choices, at: last.date, readingSources: false)
+                }
+                guard isRunning else { return }
                 isRunning = false
                 publish()
                 updateListeners()
                 let now = max(date, lastWritten.values.max() ?? .distantPast)
-                for (reading, id) in spanIDs {
-                    try await library.endSpan(id: id, at: now, resolution: 0)
-                    lastWritten[.of(reading)] = now
-                }
-                spanIDs = [:]
-                tracker.reset()
-                try await library.setActivityCheckpoint(ActivityCheckpoint(date: now, resolution: 0))
+                let kinds = Set(tracker.open.map(\.kind))
+                try await record([], of: kinds, announcedKinds: kinds, at: now, checkpoint: ActivityCheckpoint(date: now, resolution: 0))
             }
         } catch {
-            logger.error("Activity log: \(error.localizedDescription)")
+            reportFailure(error)
         }
+    }
+
+    private func apply(_ choices: RecordingConfiguration, at date: Date, readingSources: Bool) async throws {
+        let previous = Set(rules)
+        let changed = applied.turnedOff.symmetricDifference(choices.turnedOff)
+        let affectsReports = applied.isPaused != choices.isPaused || applied.excludedBundleIDs != choices.excludedBundleIDs
+            || !changed.isDisjoint(with: RecordingSwitch.imported)
+        let switched = sources.filter { $0.recordingSwitch.map(changed.contains) ?? false }.flatMap(\.kinds)
+        if applied.excludedBundleIDs != choices.excludedBundleIDs {
+            for app in applied.excludedApps.identifiers.subtracting(choices.excludedApps.identifiers) { includedSince[app] = date }
+            for source in sources { source.setExcludedApps(choices.excludedApps) }
+            windowBoundary = date
+        }
+        if applied.isPaused != choices.isPaused {
+            windowBoundary = date
+            if !choices.isPaused { resumed = date }
+        }
+        applied = choices
+        guard isRunning else { return }
+        updateListeners()
+        try await applyBoundary(at: date, replacing: previous, reconcileImports: affectsReports)
+        for kind in switched where kind != SpanRecord.unavailableKind {
+            lastWritten[.kind(kind)] = max(date, lastWritten[.kind(kind)] ?? .distantPast)
+        }
+        if readingSources {
+            try await refresh(announcedKinds: Set(switched).union([SpanRecord.unavailableKind]), at: date)
+        }
+    }
+
+    /// Retry recovery at the original launch time. Starting the timer before recovery
+    /// also gives the first observation the same retry as every later one.
+    private func begin(at now: Date, observingAt date: Date) async throws {
+        try await writePending()
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        self.deviceID = deviceID
+        try await library.resumeActivity(
+            at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName,
+            otherSources: Self.otherSources, excludedApps: applied.excludedApps, application: application
+        )
+        startingAt = nil
+        lastCheckpoint = now
+        isRunning = true
+        updateListeners()
+        // Store every rule at the time it changed. The sources can only say what
+        // holds at the time of the successful read. A failed boundary stays queued.
+        let changes = startChanges
+        startChanges.removeAll()
+        do { try await applyBoundary(at: now, reconcileImports: true) }
+        catch { reportFailure(error) }
+        for change in changes {
+            do { try await apply(change.choices, at: change.date, readingSources: false) }
+            catch { reportFailure(error) }
+        }
+        guard isRunning, pending.isEmpty else { return }
+        try await refresh(announcedKinds: [], at: date)
+    }
+
+    /// A damaged or incompatible file needs reopening. Keep retries of a temporary
+    /// failure bounded too. Only explicit changes of rules or audio can add to the
+    /// queue while polling waits for a failed write.
+    private func reportFailure(_ error: any Error) {
+        let code = (error as? SQLiteError).map { $0.code & 0xff }
+        let cannotContinue = code == SQLITE_CORRUPT || code == SQLITE_NOTADB || code == SQLITE_SCHEMA
+            || pending.count + startChanges.count >= Self.pendingLimit
+        if cannotContinue {
+            pollingTask?.cancel()
+            pollingTask = nil
+            startingAt = nil
+            isRunning = false
+            updateListeners()
+            publish()
+            logger.fault("Activity log stopped until next launch: \(String(describing: error))")
+        } else if !loggedFailure {
+            logger.error("Activity log waiting to retry a write: \(String(describing: error))")
+        }
+        loggedFailure = true
     }
 
     private func isListening(_ source: any StateSource) -> Bool {
@@ -385,7 +491,7 @@ actor ActivityRecorder {
         }
     }
 
-    private var unavailable: [StateReading] {
+    private var rules: [StateReading] {
         let off = applied.isPaused ? applied.turnedOff.intersection(RecordingSwitch.imported) : applied.turnedOff
         var readings = off.sorted { $0.rawValue < $1.rawValue }.map { source in
             StateReading(kind: SpanRecord.unavailableKind, identifier: source.logIdentifier, value: TurnedOffValue())
@@ -393,30 +499,33 @@ actor ActivityRecorder {
         if applied.isPaused {
             readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: Self.pausedReason)))
         }
+        readings += applied.excludedApps.identifiers.map { StateReading(kind: SpanRecord.exclusionKind, identifier: $0) }
         return readings
     }
 
     /// Close states at the instant of the change even if a later change has already
     /// superseded it. No new observation belongs between two such queued changes.
-    private func applyBoundary(at date: Date, replacing previous: Set<StateReading> = []) async throws {
-        var readings = unavailable
+    private func applyBoundary(at date: Date, replacing previous: Set<StateReading> = [], reconcileImports: Bool) async throws {
+        var readings = rules
         if !applied.isPaused {
             let stopped = Set(sources.filter { !isListening($0) }.flatMap(\.kinds))
             readings += tracker.open.filter { reading in
+                if reading.kind == SpanRecord.exclusionKind { return false }
                 if reading.kind != SpanRecord.unavailableKind { return !stopped.contains(reading.kind) }
                 // Other sources also report unavailability, independently of the switches.
                 return !previous.contains(reading)
                     && !(reading.identifier == NowPlayingSource.identifier && applied.turnedOff.contains(.nowPlaying))
             }
         }
-        let kinds = Set(tracker.open.map(\.kind)).union([SpanRecord.unavailableKind])
-        try await record(readings, of: kinds, announcedKinds: kinds, at: date)
+        let kinds = Set(tracker.open.map(\.kind)).union([SpanRecord.unavailableKind, SpanRecord.exclusionKind])
+        try await record(readings, of: kinds, announcedKinds: kinds, at: date, reconcileImports: reconcileImports)
     }
 
     private func refresh(announcedKinds: Set<String>, at date: Date) async throws {
         guard deviceID != nil, isCurrent else { return }
-        var kinds: Set<String> = [SpanRecord.unavailableKind]
-        var readings = unavailable
+        try await writePending()
+        var kinds = SoundStateSource.announcedKinds
+        var readings = rules + (applied.isPaused ? [] : sound)
         var announcedKinds = announcedKinds
         // While every display sleeps the screen shows nothing, so nothing on it is read
         // and the states of what it showed end. When the system announces that the
@@ -444,18 +553,23 @@ actor ActivityRecorder {
         guard isCurrent else { return }
         try await record(readings, of: kinds, announcedKinds: announcedKinds, at: date)
         guard isCurrent else { return }
-        onRead(readings.filter { !isExcluded($0) })
+        onRead(readings.filter { $0.kind != SpanRecord.exclusionKind && !isExcluded($0) })
         if date.timeIntervalSince(lastCheckpoint) >= Self.checkpointInterval {
-            lastCheckpoint = date
             try await library.setActivityCheckpoint(ActivityCheckpoint(date: date, resolution: Self.checkpointInterval))
+            lastCheckpoint = date
         }
     }
 
     /// Writes the difference between what held for `kinds` and what holds now.
-    private func record(_ readings: [StateReading], of kinds: Set<String>, announcedKinds: Set<String>, at date: Date) async throws {
+    private func record(
+        _ readings: [StateReading], of kinds: Set<String>, announcedKinds: Set<String>, at date: Date,
+        reconcileImports: Bool = false, checkpoint: ActivityCheckpoint? = nil
+    ) async throws {
         guard let deviceID else { return }
         let readings = readings.filter { !isExcluded($0) }
         let changes = tracker.update(to: readings, kinds: kinds)
+        guard !changes.isEmpty || reconcileImports || checkpoint != nil else { return }
+        var transition = Transition(reconcileImports: reconcileImports, checkpoint: checkpoint)
         // A replacement can report an onset earlier than this observation.
         // Its predecessor ends at that onset, before either time is written.
         var starts: [(reading: StateReading, date: Date)] = []
@@ -468,21 +582,61 @@ actor ActivityRecorder {
             if reading.began != nil { replacements[key] = min(replacements[key] ?? start, start) }
         }
         for case .end(let reading) in changes {
-            guard let id = spanIDs.removeValue(forKey: reading) else { continue }
             let key = Timeline.of(reading)
             let end = replacements[key] ?? max(date, lastWritten[key] ?? .distantPast)
             let uncertainty = replacements[key] == nil ? resolution(of: reading.kind, announcedKinds) : 0
-            try await library.endSpan(id: id, at: end, resolution: uncertainty)
+            transition.ends.append((reading, end, uncertainty))
             lastWritten[key] = end
         }
         for (reading, start) in starts.sorted(by: { $0.date < $1.date }) {
-            spanIDs[reading] = try await library.insert(SpanRecord(
+            transition.starts.append((reading, SpanRecord(
                 kind: reading.kind, deviceID: deviceID, startDate: start, endDate: nil,
                 resolution: reading.began == nil ? resolution(of: reading.kind, announcedKinds) : 0,
                 identifier: reading.identifier, value: reading.value, source: reading.method ?? Self.sourceName
-            ), text: reading.text, artwork: reading.artwork)
+            )))
             lastWritten[.of(reading)] = start
         }
+        pending.append(transition)
+        try await writePending()
+    }
+
+    /// Keep the exact dates, including a switch changed twice between reads. Ordinary
+    /// polling waits for a successful retry before collecting another observation.
+    private func writePending() async throws {
+        guard let deviceID else { return }
+        if let gathered {
+            switch gathered.commit.outcome {
+            case .gathering: break
+            case .committed: self.gathered = nil
+            case .rolledBack:
+                pending.insert(contentsOf: gathered.transitions, at: 0)
+                spanIDs = gathered.previous
+                self.gathered = nil
+            }
+        }
+        guard !pending.isEmpty else { return }
+        defer { publish() }
+        while let transition = pending.first {
+            let result = try await library.recordActivity(transition, deviceID: deviceID, open: spanIDs, after: gathered?.commit)
+            if let commit = result.commit {
+                if gathered?.commit !== commit { gathered = Gathered(commit: commit, previous: spanIDs) }
+                gathered?.transitions.append(transition)
+            } else {
+                gathered = nil
+            }
+            spanIDs = result.ids
+            pending.removeFirst()
+        }
+        loggedFailure = false
+    }
+
+    /// A frame may outlive the transaction that made its window. Publish only durable
+    /// row IDs, without forcing a commit when the row was already known before it.
+    private func commitNewIDs(for readings: [StateReading]) async throws {
+        guard let gathered, readings.contains(where: { spanIDs[$0] != gathered.previous[$0] }) else { return }
+        if gathered.commit.outcome == .gathering { try await library.commit() }
+        guard gathered.commit.outcome == .committed else { throw Library.ActivityWriteLost() }
+        self.gathered = nil
     }
 
     private func isExcluded(_ reading: StateReading) -> Bool {

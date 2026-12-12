@@ -1,7 +1,7 @@
 /// Reports what sound capture records: each microphone being recorded, and what cannot be
 /// recorded and why, so that a stretch without speech does not read as one in which
 /// nothing was said.
-nonisolated struct SoundStateSource: StateSource {
+nonisolated enum SoundStateSource {
     /// A span of a microphone whose sound is being recorded. Its identifier is the device's.
     static let recordedMicrophoneKind = "recordedMicrophone"
     /// What the identifier of an `unavailable` span names.
@@ -22,11 +22,7 @@ nonisolated struct SoundStateSource: StateSource {
     /// The kinds that sound capture announces a change of.
     static let announcedKinds: Set<String> = [recordedMicrophoneKind, SpanRecord.unavailableKind]
 
-    let status: SoundCaptureStatusBox
-    let kinds: Set<String> = [recordedMicrophoneKind, SpanRecord.unavailableKind]
-
-    func read() async -> [StateReading] {
-        let status = status.current
+    static func readings(for status: SoundCaptureStatus) -> [StateReading] {
         guard status.isOn else {
             return [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.soundIdentifier, value: Unavailable(reason: "turnedOff"))]
         }

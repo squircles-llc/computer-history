@@ -51,6 +51,9 @@ final class PermissionMonitor {
     /// The permissions not given, as last asked.
     private(set) var missing: Set<Permission>
     private let system: PermissionSystem
+    private var checks: [Int: Task<Void, Never>] = [:]
+    private var nextCheck = 0
+    private var published: [Permission: Int] = [:]
     private var requests: [Permission: Task<PermissionState, Never>] = [:]
     private var timer: Timer?
     private var areSettingsOpen = false
@@ -63,9 +66,9 @@ final class PermissionMonitor {
     nonisolated static let settingsBundleID = "com.apple.systempreferences"
 
     /// - Parameter workspace: Where the workspace announces the apps that launch and quit.
-    init(system: PermissionSystem, workspace: NotificationCenter) {
+    init(system: PermissionSystem, workspace: NotificationCenter) async {
         self.system = system
-        let asked = Self.ask(system)
+        let asked = await Self.read(system)
         states = PermissionStates(asked)
         missing = Set(asked.filter { !$0.value.isGranted }.keys)
         schedule()
@@ -90,50 +93,85 @@ final class PermissionMonitor {
         states.isGranted(permission)
     }
 
-    /// Shows the system's request for a permission the user has not decided, as last
-    /// asked, and says what the user lets the app have then. The requests of the screen and
-    /// of Accessibility are shown without waiting, so for them this is what holds while the
-    /// request is up.
+    /// Recheck while the caller still wants the source. A source turned off during a
+    /// preflight cancels its task and should not leave a request on the user's screen.
     @discardableResult
     func ask(_ permission: Permission) async -> PermissionState {
         if let request = requests[permission] { return await request.value }
-        guard state(of: permission) == .notDecided else { return state(of: permission) }
+        await check(permission).value
+        return await promptIfNeeded(permission)
+    }
+
+    /// A simultaneous request for the same permission shares the prompt and its answer.
+    private func promptIfNeeded(_ permission: Permission) async -> PermissionState {
+        if let request = requests[permission] { return await request.value }
+        guard !Task.isCancelled, state(of: permission) == .notDecided else { return state(of: permission) }
         let request = Task {
+            defer { requests[permission] = nil }
             await system.ask(permission)
-            check()
-            requests[permission] = nil
+            await check(permission).value
             return state(of: permission)
         }
         requests[permission] = request
         return await request.value
     }
 
-    /// Allows a permission: the system's request while the system still shows one, and
-    /// otherwise the list in System Settings where it is given (`Permission.steps(in:)`).
-    /// For a permission given, the list is where it is taken away.
-    func allow(_ permission: Permission) {
-        // What was last asked can be a minute old; the user acts on what holds now.
-        check()
+    /// The system may have stopped offering a request since the row was drawn.
+    func allow(_ permission: Permission) async {
+        await check(permission).value
         for step in permission.steps(in: state(of: permission)) {
             switch step {
-            case .ask:
-                Task { await ask(permission) }
-            case .openSettings:
-                system.openSettings(permission)
+            case .ask: _ = await promptIfNeeded(permission)
+            case .openSettings: system.openSettings(permission)
             }
         }
     }
 
-    /// Asks about every permission again, and says so when any changed.
-    func check() {
-        let asked = Self.ask(system)
-        guard states.set(asked) else { return }
-        missing = Set(asked.filter { !$0.value.isGranted }.keys)
-        NotificationCenter.default.post(name: .permissionsDidChange, object: self)
+    /// A source's action waits only on the permissions it needs. A slower check that
+    /// started earlier cannot undo an answer the monitor already published.
+    @discardableResult
+    func check(_ permission: Permission? = nil) -> Task<Void, Never> {
+        check(permissions: permission.map { [$0] } ?? Permission.allCases, then: {})
     }
 
-    private static func ask(_ system: PermissionSystem) -> [Permission: PermissionState] {
-        Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, system.state($0)) })
+    @discardableResult
+    func check(permissions: [Permission], then action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        nextCheck += 1
+        let number = nextCheck
+        let task = Task {
+            let asked = await Self.read(system, permissions: permissions)
+            var updated = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, state(of: $0)) })
+            for (permission, answer) in asked where number > published[permission, default: 0] {
+                updated[permission] = answer
+                published[permission] = number
+            }
+            if states.set(updated) {
+                missing = Set(updated.filter { !$0.value.isGranted }.keys)
+                NotificationCenter.default.post(name: .permissionsDidChange, object: self)
+            }
+            checks[number] = nil
+            action()
+        }
+        checks[number] = task
+        return task
+    }
+
+    /// Wait for checks and requests already made, including the reading after a prompt.
+    func settle() async {
+        let pending = Array(requests.values)
+        for check in checks.values { await check.value }
+        for request in pending { _ = await request.value }
+    }
+
+    private static func read(_ system: PermissionSystem, permissions: [Permission] = Permission.allCases) async -> [Permission: PermissionState] {
+        var states: [Permission: PermissionState] = [:]
+        for permission in permissions { states[permission] = await system.state(permission) }
+        return states
+    }
+
+    /// A timer tick has no new information to add while a check is in progress.
+    func checkIfIdle() {
+        if checks.isEmpty { check() }
     }
 
     /// An app launched or quit. When it was System Settings, what the user changed just
@@ -151,7 +189,7 @@ final class PermissionMonitor {
         checkInterval = areSettingsOpen ? Self.intervalWhileSettingsAreOpen : Self.interval
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: checkInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
+            MainActor.assumeIsolated { self?.checkIfIdle() }
         }
         timer?.tolerance = checkInterval / 2
     }

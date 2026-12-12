@@ -76,7 +76,7 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
         let clock = TestClock()
-        let services = AppServices(
+        let services = await AppServices(
             preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
         )
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())

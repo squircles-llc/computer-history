@@ -57,7 +57,7 @@ import Testing
             sources.counterparts = { _ in ["com.example.Player"] }
             return sources
         }
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         services.activity.start()
         services.audio.synchronize()
         await services.capture.restart(after: .zero).value
@@ -97,20 +97,30 @@ import Testing
         let clock = TestClock()
         var system = SystemSources.test(clock: clock)
         system.sound.makeSystemSoundInput = { tap }
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = services.audio
         controller.synchronize()
+        services.activity.start()
+        await services.activity.settle()
         preferences.audioRecording = .off
         preferences.audioRecording = .on
         #expect(tap.stops == 1)
         #expect(tap.changes.count == 2)
-        #expect(controller.status.current.isOn)
+        #expect(controller.status.isOn)
+        await services.activity.settle()
+        let off = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.unavailableKind])
+            .filter { $0.identifier == SoundStateSource.soundIdentifier }
+        #expect(off.count == 1)
+        let change = try #require(off.first)
+        let end = try #require(change.endDate)
+        #expect(end >= change.startDate)
+        #expect(change.resolution == 0)
         preferences.isRecordingEnabled = false
         preferences.isRecordingEnabled = true
         tap.changes.first?()
         #expect(tap.stops == 2)
         #expect(tap.changes.count == 3)
-        #expect(controller.status.current.isOn)
+        #expect(controller.status.isOn)
 
         // A callback from the first run can reach the recorder after the new tap opens.
         let rate = SoundTrack.sampleRate
@@ -127,5 +137,6 @@ import Testing
         await controller.stop()
         #expect(try await library.soundsAwaitingText(limit: 1).count == 1)
         await services.capture.shutDown()
+        await services.activity.shutDown()
     }
 }

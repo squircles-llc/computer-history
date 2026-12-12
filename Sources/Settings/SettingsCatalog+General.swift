@@ -139,20 +139,23 @@ extension SettingsCatalog {
         while true {
             let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
             guard !deletion.isComplete else { return }
-            let deleted = deletion.deleted != .zero
-            let problem = deletionAlert(deleted: deleted, reasons: reasons(deletion.problems, someDeleted: deleted, strings: s), strings: s)
-            guard await ask(problem, window) == .alertSecondButtonReturn else { return }
+            let problem = deletionAlert(for: deletion, forApps: true, strings: s)
+            guard await ask(problem, window) == .alertSecondButtonReturn, !deletion.awaitsPictureCleanup else { return }
         }
     }
 
-    private static func deletionAlert(deleted: Bool, reasons: [String], strings s: SettingsStrings) -> NSAlert {
+    static func deletionAlert(for deletion: RecordingsDeletion, forApps: Bool, strings s: SettingsStrings) -> NSAlert {
         let problem = NSAlert()
         problem.alertStyle = .warning
-        problem.messageText = deleted
+        problem.addButton(withTitle: s(.ok))
+        if forApps && deletion.awaitsPictureCleanup {
+            problem.messageText = LocalizedText.sentences(reasons(deletion.problems, strings: s))
+            return problem
+        }
+        problem.messageText = deletion.deleted != .zero
             ? s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when deleting recordings succeeded only in part."))
             : s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when no recordings could be deleted."))
-        problem.informativeText = LocalizedText.sentences(reasons)
-        problem.addButton(withTitle: s(.ok))
+        problem.informativeText = LocalizedText.sentences(reasons(deletion.problems, forApps: forApps, someDeleted: deletion.deleted != .zero, strings: s))
         problem.addButton(withTitle: s(.init("settings.excludedApps.tryAgain", defaultValue: "Try Again", comment: "In Settings, General: the button that retries deleting recordings after a failure.")))
         return problem
     }
@@ -170,7 +173,7 @@ extension SettingsCatalog {
             case .chunksBeingWritten:
                 s(.init("Pictures that were still being saved are deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because pictures of the screen were still being saved."))
             case .statesStillHold:
-                s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing, activity reported by another device) has not ended yet."))
+                s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing) has not ended yet."))
             case .checkpointBlocked, .filesNotRemoved, .journalNotUpdated:
                 s(.init("Some recording files couldn’t be removed.", comment: "In Settings, General: the alert when files remain on disk after deleting recordings."))
             case .spaceNotReclaimed:
@@ -179,9 +182,9 @@ extension SettingsCatalog {
                 s(.init("The search index couldn’t be updated.", comment: "In Settings, General: the alert when removing deleted text from the search index failed."))
             case .recordsNotDeleted where !forApps:
                 s(.init("The recordings are still in the library.", comment: "In Settings, General: the alert when Delete All Recordings failed before removing any records."))
-            case .cleanUpNotFinished where !forApps:
+            case .pictureVectorsNotRemoved:
                 s(.init("Some picture data couldn’t be removed.", comment: "In Settings, General: the alert when the data used to search pictures remains after deleting recordings."))
-            case .chunksNotRewritten, .recordsNotDeleted, .cleanUpNotFinished, .remainderNotCounted:
+            case .chunksNotRewritten, .recordsNotDeleted, .remainderNotCounted:
                 s(Self.unexpectedError)
             }
             if !reasons.contains(reason) { reasons.append(reason) }
@@ -285,7 +288,7 @@ extension SettingsCatalog {
         guard await ask(alert, window) == .alertFirstButtonReturn else { return }
         var deletion = await services.deleteAllRecordings()
         while !deletion.isComplete {
-            let problem = deletionAlert(deleted: deletion.deleted != .zero, reasons: reasons(deletion.problems, forApps: false, strings: s), strings: s)
+            let problem = deletionAlert(for: deletion, forApps: false, strings: s)
             guard await ask(problem, window) == .alertSecondButtonReturn else { return }
             deletion = await services.deleteAllRecordings(retrying: deletion)
         }

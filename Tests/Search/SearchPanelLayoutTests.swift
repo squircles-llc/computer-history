@@ -35,7 +35,7 @@ import Testing
     }
 
     private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool, people: PeopleDirectory? = nil) async throws -> (SearchPanelView, NSWindow, AppServices) {
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
         )

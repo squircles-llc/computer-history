@@ -16,7 +16,7 @@ import Testing
             }]
         }
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         services.activity.start()
         await services.activity.settle()
         await services.capture.restart(after: .zero).value

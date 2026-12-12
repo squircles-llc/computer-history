@@ -24,9 +24,4 @@ nonisolated struct SpanTracker: Sendable {
         }
         return ordered(ended).map(Change.end) + ordered(begun).map(Change.begin)
     }
-
-    /// Forgets every state, as after the rows they stand for were closed or deleted.
-    mutating func reset() {
-        open = []
-    }
 }

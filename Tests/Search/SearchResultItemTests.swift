@@ -7,7 +7,7 @@ import Testing
     private func makeServices() async throws -> AppServices {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        return AppServices(
+        return await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchResultItemTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )

@@ -52,6 +52,8 @@ actor SoundRecorder {
     private struct OpenFile {
         let record: SoundRecord
         let writer: SoundFileWriter
+        /// A gap is part of the recording only if more samples follow.
+        var padding = 0
     }
 
     private let library: Library
@@ -274,8 +276,10 @@ actor SoundRecorder {
             }
             leftOut[track] = stretches.filter { $0.upperBound > end }
         }
-        // What this app played is kept beside the rest and is not taken for sound: alone, it
-        // was heard by nobody the recording is for.
+        // This app's playback is a reference for removing echo. It cannot begin a
+        // recording or extend its end beyond what the Mac or a microphone heard.
+        heard.removeValue(forKey: .played)
+        let count = heard.values.joined().map(\.upperBound).max() ?? 0
         switch gate.decide(tracks.filter { $0.key != .played }, heard: heard) {
         case .skip:
             secondsBefore.append(tracks)
@@ -285,11 +289,11 @@ actor SoundRecorder {
             await beginFile(at: origin!.date.addingTimeInterval(TimeInterval(nextSecond - secondsBefore.count)))
             for before in secondsBefore { await write(before) }
             secondsBefore = []
-            await write(tracks)
+            await write(tracks, count: count)
         case .keep:
-            await write(tracks)
+            await write(tracks, count: count)
         case .end:
-            await write(tracks)
+            await write(tracks, count: count)
             await finishFile()
         }
     }
@@ -317,11 +321,20 @@ actor SoundRecorder {
         }
     }
 
-    private func write(_ tracks: [SoundTrack: [Float]]) async {
+    private func write(_ tracks: [SoundTrack: [Float]], count: Int = SoundTrack.sampleRate) async {
         guard let file else { return }
+        guard count > 0 else {
+            self.file?.padding += SoundTrack.sampleRate
+            return
+        }
         do {
             let before = file.writer.sampleCount / SoundFileWriter.fragmentLength
-            try await file.writer.append(tracks)
+            if file.padding > 0 {
+                try await file.writer.append([.system: [Float](repeating: 0, count: file.padding)])
+            }
+            let samples = count == SoundTrack.sampleRate ? tracks : tracks.mapValues { Array($0.prefix(count)) }
+            try await file.writer.append(samples)
+            self.file?.padding = SoundTrack.sampleRate - count
             if file.writer.sampleCount / SoundFileWriter.fragmentLength > before { onSoundWritten(file.record.id) }
         } catch {
             logger.error("Could not write sound: \(error.localizedDescription)")

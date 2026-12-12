@@ -15,7 +15,7 @@ import Testing
         var system = SystemSources.test()
         system.applications.installedApplications = { applications }
         await apps.restore(from: library, sources: system.applications)
-        return AppServices(
+        return await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
         )
@@ -56,9 +56,9 @@ import Testing
     @Test func searchFollowsAdviceWhenNotificationAccessChanges() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Settings-\(UUID().uuidString)")))
         var system = SystemSources.test()
-        var notifications = PermissionState.allowed
-        system.permissions.state = { $0 == .notifications ? notifications : .allowed }
-        let services = AppServices(
+        let decisions = TestPermissions()
+        system.permissions.state = { decisions[$0] }
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
         )
@@ -69,12 +69,12 @@ import Testing
         }
         await controller.indexed()
         #expect(!findsAdvice())
-        notifications = .limited
-        services.permissions.check()
+        decisions[.notifications] = .limited
+        await services.permissions.check().value
         await controller.indexed()
         #expect(findsAdvice())
-        notifications = .allowed
-        services.permissions.check()
+        decisions[.notifications] = .allowed
+        await services.permissions.check().value
         await controller.indexed()
         #expect(!findsAdvice())
     }

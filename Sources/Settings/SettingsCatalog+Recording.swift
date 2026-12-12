@@ -82,7 +82,7 @@ extension SettingsCatalog {
                     // Notifications, where they are shown on the desktop.
                     return SettingsPage.State(
                         value: s(.init("Allowed", comment: "In Settings: beside a permission’s name, when the user has given it.")),
-                        actions: [SettingsPage.Action(title: s(.init("notifications.options", defaultValue: "Options…", comment: "In Settings: a button beside Notifications while they are allowed but not shown on the desktop; it opens the app’s page in the Notifications settings, as the Options menu of a notification does."))) { _ in monitor.allow(permission) }]
+                        actions: [SettingsPage.Action(title: s(.init("notifications.options", defaultValue: "Options…", comment: "In Settings: a button beside Notifications while they are allowed but not shown on the desktop; it opens the app’s page in the Notifications settings, as the Options menu of a notification does."))) { _ in Task { await monitor.allow(permission) } }]
                     )
                 case .refused:
                     return SettingsPage.State(
@@ -140,13 +140,16 @@ extension SettingsCatalog {
         SettingsPage.Action(title: s(.init("Allow…", comment: "In Settings: a button beside a permission that is not given, which asks for it or opens where it is given."))) { view in
             // The system has no request for Full Disk Access: the user adds the app to a list,
             // so the steps are said before the list opens.
-            guard permission == .fullDiskAccess, let window = view.window else { return monitor.allow(permission) }
+            guard permission == .fullDiskAccess, let window = view.window else {
+                Task { await monitor.allow(permission) }
+                return
+            }
             let alert = NSAlert()
             alert.messageText = s(.init("Allow Full Disk Access in System Settings", comment: "The title of the alert shown before System Settings opens where Full Disk Access is given."))
             alert.informativeText = Permission.fullDiskAccessSteps
             alert.addButton(withTitle: s(.init("Open System Settings", comment: "The button of an alert that opens System Settings where a permission is given.")))
             alert.addButton(withTitle: s(.cancel))
-            Task { if await ask(alert, window) == .alertFirstButtonReturn { monitor.allow(permission) } }
+            Task { if await ask(alert, window) == .alertFirstButtonReturn { await monitor.allow(permission) } }
         }
     }
 }

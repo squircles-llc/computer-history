@@ -12,7 +12,7 @@ import Testing
     private static func services() async throws -> AppServices {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "MainMenuTests-\(UUID().uuidString)")))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MainMenuTests-\(UUID().uuidString)")))
-        return AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        return await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
     }
 
     /// Each item as its title and its key equivalent with modifiers, separators as "-".

@@ -59,7 +59,7 @@ import Testing
             try await library.insert(FrameRecord(id: Int64(index + 1), date: date, chunkID: 1, chunkIndex: index, windowSpanID: nil))
         }
         try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "RecentIndexingTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )

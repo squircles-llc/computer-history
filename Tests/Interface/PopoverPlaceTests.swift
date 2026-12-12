@@ -52,7 +52,7 @@ import Testing
     /// The search panel's popovers are shown through places of their own; it keeps no popover.
     @Test func theSearchPanelKeepsNoPopover() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "PopoverPlaceTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )

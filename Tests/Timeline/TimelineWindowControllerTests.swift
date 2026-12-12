@@ -9,7 +9,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "TimelineWindowControllerTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineWindowControllerTests-\(UUID().uuidString)")))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: TestClock())
         )
         var orderedIn: [NSWindow] = []

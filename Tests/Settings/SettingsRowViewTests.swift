@@ -16,7 +16,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "SettingsRowViewTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsRowViewTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         // Each permission's row, on the page of what needs it.
         var rows: [SettingsRowView] = []
         var windows: [NSWindow] = []

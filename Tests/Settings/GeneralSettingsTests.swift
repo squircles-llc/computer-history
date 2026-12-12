@@ -10,15 +10,16 @@ import Testing
     @Test func theReminderAndAudioSuggestionAreDimmedWhileNotificationsAreOff() async throws {
         @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
-        var notifications = PermissionState.notDecided
+        let decisions = TestPermissions()
+        decisions[.notifications] = .notDecided
         var system = SystemSources.test()
-        system.permissions.state = { $0 == .notifications ? notifications : .allowed }
+        system.permissions.state = { decisions[$0] }
         system.permissions.ask = { record.asked.append($0) }
         system.permissions.openSettings = { record.opened.append($0) }
         let directory = TemporaryFolder.current.appending(path: "GeneralSettingsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let (pane, window) = settingsPane(.general, services: services)
         let (audio, audioWindow) = settingsPane(.audio, services: services)
         defer { window.close(); audioWindow.close() }
@@ -46,6 +47,7 @@ import Testing
         toggle.performClick(nil)
         // Asks made while one is in flight share it, so each switch is turned once the one before has been answered.
         while record.asked.count < 1 { await Task.yield() }
+        await services.permissions.settle()
         suggestion.performClick(nil)
         suggestion.performClick(nil)
         while record.asked.count < 2 { await Task.yield() }
@@ -53,8 +55,8 @@ import Testing
         record.asked = []
 
         // Turned off: dimmed, keeping its value; the button opens the app's page in Notifications.
-        notifications = .refused
-        services.permissions.check()
+        decisions[.notifications] = .refused
+        await services.permissions.check().value
         #expect(!toggle.isEnabled && toggle.state == .on && permission.valueText == "Not Allowed")
         // Its words are dimmed with it, as a switch that is on changes little when dimmed.
         #expect(row.titleColor == .disabledControlTextColor)
@@ -65,12 +67,13 @@ import Testing
         #expect(notificationsRow.noteText == permission.noteText && notificationsRow.valueText == "Not Allowed")
         let allow = try #require(notificationsRow.actionButtons.first)
         allow.sendAction(allow.action, to: allow.target)
+        while record.opened.count < 2 { await Task.yield() }
         #expect(record.opened == [.notifications, .notifications] && record.asked.isEmpty)
 
         // Allowed, shown or not on the desktop: the switch can be used.
         for state: PermissionState in [.limited, .allowed] {
-            notifications = state
-            services.permissions.check()
+            decisions[.notifications] = state
+            await services.permissions.check().value
             #expect(toggle.isEnabled && suggestion.isEnabled && list.addButton.isEnabled && permission.valueText == "Allowed")
             #expect(row.titleColor == .labelColor)
         }
@@ -84,7 +87,7 @@ import Testing
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsTests-\(UUID().uuidString)")))
         var system = SystemSources.test()
         system.permissions.state = { _ in .refused }
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         var checked: [String] = []
         for id in SettingsPage.ID.allCases {
             let (pane, window) = settingsPane(id, services: services, apps: AppCatalog())

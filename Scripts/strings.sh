@@ -10,7 +10,7 @@
 # catalog once; `LocalizationTests` says which.
 set -eu
 repository=${0:A:h:h}
-xcodebuild build -project "$repository/App.xcodeproj" -scheme App -configuration Debug -derivedDataPath "$repository/build" -quiet
+xcodebuild build -project "$repository/App.xcodeproj" -scheme App -destination "platform=macOS" -configuration Debug -derivedDataPath "$repository/build" -quiet
 objects=("$repository"/build/Build/Intermediates.noindex/App.build/Debug/App.build/Objects-normal/*/)
 [[ ${#objects} -ge 1 ]] || { print -u2 "No object files were built."; exit 1 }
 data=("${objects[1]}"*.stringsdata(N))

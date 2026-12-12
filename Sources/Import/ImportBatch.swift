@@ -9,6 +9,8 @@ nonisolated struct ImportBatch: Sendable {
         let offset: Int
         let length: Int
         let fact: ImportedFact
+        /// Even a state first reported years later cannot extend into an exclusion.
+        var excludedAt: Date?
     }
 
     struct Outcome: Sendable, Equatable {

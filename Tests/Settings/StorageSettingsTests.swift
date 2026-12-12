@@ -27,7 +27,7 @@ import Testing
             return await alerts.response(alert)
         }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StorageSettingsTests-\(UUID().uuidString)")))
-        return AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        return await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
     }
 
     private func observe(_ services: AppServices, alerts: Alerts) -> any NSObjectProtocol {
@@ -86,7 +86,7 @@ import Testing
                 if retries == 1 {
                     // The log says it writes once its start has finished.
                     await services.activity.settle()
-                    #expect(alerts.deletions == 0 && services.activity.logStatus.isLogging && services.audio.status.current.isOn)
+                    #expect(alerts.deletions == 0 && services.activity.logStatus.isLogging && services.audio.status.isOn)
                     await services.capture.restartTask?.value
                     #expect(services.capture.state == .capturing)
                     do {
@@ -105,7 +105,7 @@ import Testing
         #expect(alerts.shown.last?.informativeText == "The recordings are still in the library.")
         await services.capture.restartTask?.value
         await services.activity.settle()
-        #expect(alerts.deletions == 1 && services.activity.logStatus.isLogging && services.audio.status.current.isOn)
+        #expect(alerts.deletions == 1 && services.activity.logStatus.isLogging && services.audio.status.isOn)
         #expect(services.capture.state == .capturing)
         #expect(try database.query("SELECT id FROM event WHERE kind = 'test'") { $0.integer(0) }.isEmpty)
         await services.activity.shutDown()
@@ -315,7 +315,7 @@ import Testing
         system.announcements.application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         await services.capture.restart(after: .zero).value
         services.audio.synchronize()
-        #expect(!services.activity.logStatus.isLogging && !services.audio.status.current.isOn && services.capture.state == .paused)
+        #expect(!services.activity.logStatus.isLogging && !services.audio.status.isOn && services.capture.state == .paused)
         let started = AsyncStream<Void>.makeStream()
         let second = Task {
             started.continuation.yield()
@@ -330,7 +330,7 @@ import Testing
         #expect(a.isComplete && b.isComplete && passes.withLock { $0 } == 1)
         await services.finishDeletions()
         await services.capture.restartTask?.value
-        #expect(services.activity.logStatus.isLogging == !quitting && services.audio.status.current.isOn == !quitting)
+        #expect(services.activity.logStatus.isLogging == !quitting && services.audio.status.isOn == !quitting)
         #expect(services.capture.state == (quitting ? .paused : .capturing))
         await services.capture.shutDown()
         await services.audio.stop()

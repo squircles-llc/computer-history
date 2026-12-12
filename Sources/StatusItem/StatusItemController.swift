@@ -43,6 +43,16 @@ final class StatusItemController: NSObject {
             }
         }
 
+        var permissions: [Permission] {
+            switch self {
+            case .audio: [.systemAudio, .microphone]
+            case .recorded(.screen): [.screenRecording]
+            case .recorded(.windowText), .recorded(.typedText): [.accessibility]
+            case .recorded(.reportedActivity): [.fullDiskAccess]
+            case .recorded(.clipboard), .recorded(.nowPlaying): []
+            }
+        }
+
         /// The pane of Settings that holds the source's switch and the permissions it needs.
         var settingsPage: SettingsPage.ID {
             switch self {
@@ -228,7 +238,7 @@ final class StatusItemController: NSObject {
     /// The permissions whose absence keeps something from being recorded now: those for
     /// sound only while sound is wanted, and none of those the app records nothing with.
     private var missingPermissions: [Permission] {
-        let isSoundOn = services.audio.status.current.isOn
+        let isSoundOn = services.audio.status.isOn
         return Permission.allCases.filter {
             services.permissions.missing.contains($0) && (!$0.isForSound || isSoundOn) && $0.isForRecording
         }
@@ -380,10 +390,15 @@ final class StatusItemController: NSObject {
     @objc private func toggleSource(_ sender: Any?) {
         let view = (sender as? NSMenuItem)?.view ?? sender as? NSView
         guard let (source, _) = sourceRows.first(where: { $0.value === view }) else { return }
+        // What was last asked can be a minute old. A fresh answer updates the rows before
+        // the choice takes effect, even when the user makes another choice meanwhile.
+        guard !source.permissions.isEmpty else { return toggle(source) }
+        services.permissions.check(permissions: source.permissions) { [weak self] in self?.toggle(source) }
+    }
+
+    private func toggle(_ source: Source) {
+        guard services.preferences.isRecordingEnabled else { return }
         let permissions = services.permissions
-        // What was last asked can be a minute old; the user acts on what holds now, and a
-        // change updates the rows' states.
-        permissions.check()
         if let missing = sourceStatuses[source]?.missing, !missing.isEmpty {
             // What asks is a window in front of the menu.
             menu.cancelTracking()

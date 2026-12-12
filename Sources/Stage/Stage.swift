@@ -254,7 +254,10 @@ final class Stage {
     /// each is logged instead.
     var permissionSystem: PermissionSystem {
         var system = PermissionSystem.real
-        system.state = { [self] in permissionStates[$0] ?? $0.state }
+        system.state = { [self] in
+            if let state = permissionStates[$0] { return state }
+            return await $0.readState()
+        }
         system.ask = { [logger] permission in
             logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
         }
@@ -283,7 +286,7 @@ final class Stage {
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row …]]  open Settings, at a pane or at rows of it, by their identifiers, as the menu points at the permissions a source needs
     menu                  open the menu bar item's menu on the stage
-    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
+    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), pictureCleanup (a failed removal of picture data), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     source <name> <on|off>  turn a source's switch on or off: audio, screen, windowText, typedText, clipboard, nowPlaying or reportedActivity; nothing is recorded either way
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full

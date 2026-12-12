@@ -21166,7 +21166,7 @@
       }
     },
     "Activity that hasn’t ended yet is deleted when you try again after it ends." : {
-      "comment" : "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing, activity reported by another device) has not ended yet.",
+      "comment" : "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing) has not ended yet.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

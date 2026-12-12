@@ -61,11 +61,18 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         }
     }
 
+    /// Preflight can block waiting for the system permission service.
+    private static let executor = QueueTaskExecutor(label: "Permissions.Preflight")
+
     /// Whether the user lets the app have the permission, as the system says now. Where the
     /// public call says only whether it is given, the permission service tells a permission
     /// never asked about from one turned off; it is asked only when the permission is not
     /// given, since that is the only case where the two differ.
-    var state: PermissionState {
+    @concurrent func readState() async -> PermissionState {
+        await withTaskExecutorPreference(Self.executor) { await preflight() }
+    }
+
+    private func preflight() async -> PermissionState {
         switch self {
         case .screenRecording: CGPreflightScreenCaptureAccess() ? .allowed : PermissionService.preflight(self) == .notDecided ? .notDecided : .refused
         case .accessibility: AXIsProcessTrusted() ? .allowed : PermissionService.preflight(self) == .notDecided ? .notDecided : .refused
@@ -86,24 +93,13 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             case .notDetermined: .notDecided
             default: .refused
             }
-        case .notifications: Self.notificationState
+        case .notifications:
+            await withCheckedContinuation { answer in
+                UNUserNotificationCenter.current().getNotificationSettings { settings in
+                    answer.resume(returning: Self.notificationState(authorization: settings.authorizationStatus, alertStyle: settings.alertStyle))
+                }
+            }
         }
-    }
-
-    var isGranted: Bool { state.isGranted }
-
-    /// What the system's notification centre says of the app's notifications. The centre
-    /// answers only through a completion handler, on a queue of its own, so the answer is
-    /// waited for: like the other states it is a message to a service of the system.
-    private static var notificationState: PermissionState {
-        let answered = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var state = PermissionState.notDecided
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            state = notificationState(authorization: settings.authorizationStatus, alertStyle: settings.alertStyle)
-            answered.signal()
-        }
-        answered.wait()
-        return state
     }
 
     /// What the user lets the app have of notifications. Allowed without an alert style,

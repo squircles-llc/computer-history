@@ -9,7 +9,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "SettingsPopUpButtonTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsPopUpButtonTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
         let (pane, window) = settingsPane(.general, services: services)
         defer { window.close() }
         pane.view.layoutSubtreeIfNeeded()

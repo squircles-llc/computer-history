@@ -11,13 +11,14 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "SystemSourcesTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SystemSourcesTests-\(UUID().uuidString)")))
-        var isGranted = false
+        let decisions = TestPermissions()
+        decisions[.screenRecording] = .notDecided
         var requestCount = 0
         let listCount = Mutex(0)
         let areDisplaysAsleep = Mutex(false)
         let clock = TestClock()
-        var system = SystemSources.test(isGranted: { _ in isGranted }, clock: clock)
-        system.permissions.state = { _ in isGranted ? .allowed : .notDecided }
+        var system = SystemSources.test(clock: clock)
+        system.permissions.state = { decisions[$0] }
         system.permissions.ask = { _ in requestCount += 1 }
         system.screen = ScreenSource(
             displays: { _ in
@@ -26,7 +27,7 @@ import Testing
             },
             areDisplaysAsleep: { areDisplaysAsleep.withLock { $0 } }
         )
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         /// Makes a change and waits for the state it leads to; the test's time limit ends a wait for a state that never comes.
         func state(_ expected: CaptureController.State, after change: () -> Void) async throws {
             change()
@@ -39,7 +40,7 @@ import Testing
         #expect(listCount.withLock { $0 } == 0)
 
         // Allowed, as the given permissions announce: the displays come from the given screen.
-        isGranted = true
+        decisions[.screenRecording] = .allowed
         try await state(.capturing) { services.permissions.check() }
         #expect(listCount.withLock { $0 } == 1)
         #expect(requestCount == 1)

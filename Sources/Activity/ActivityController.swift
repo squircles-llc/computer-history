@@ -52,13 +52,12 @@ final class ActivityController {
     ///   - sources: What the log reads of the Mac.
     ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture also waits on.
     ///   - announcements: Where the system says what changed.
-    ///   - soundStatus: What sound capture records, for the log to keep.
     ///   - captureState: The state of screen capture, for the log to keep.
     ///   - importer: Waits for the log's pause and switch spans before reading.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
         displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements, clock: any Clock<Duration>,
-        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox, importer: BiomeImporter
+        captureState: CaptureStateBox, importer: BiomeImporter
     ) {
         self.importer = importer
         self.preferences = preferences
@@ -71,7 +70,7 @@ final class ActivityController {
         recorder = ActivityRecorder(
             library: library,
             sources: [session, windows, nowPlaying] + sources.others + [
-                PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
+                PermissionStateSource(isGranted: permissions.states.isGranted), CaptureStateSource(state: captureState),
             ],
             counterparts: sources.counterparts, clock: clock, displaysAreAsleep: displaysAreAsleep,
             onRead: { [readings] in readings.send($0) },
@@ -202,9 +201,9 @@ final class ActivityController {
         recorder.refresh(announcing: [SpanRecord.unavailableKind])
     }
 
-    /// Has the log read at once what sound capture records, which just changed.
-    func soundStatusDidChange() {
-        recorder.refresh(announcing: SoundStateSource.announcedKinds)
+    /// The next change can arrive before the recorder handles this one.
+    func soundStatusDidChange(to status: SoundCaptureStatus) {
+        recorder.soundChanged(to: status)
     }
 
     /// A handler can submit an event after awaiting its context. Finish the burst and
@@ -223,6 +222,11 @@ final class ActivityController {
         await importer.settle()
     }
 
+    /// Called only after the deletion itself has committed.
+    func discardDeleted() async {
+        await recorder.discardDeleted()
+    }
+
     /// A pass cannot commit between the timestamp of a change and its submission to the log.
     func applyPreferences(starting: Bool = false) {
         let isPaused = !preferences.isRecordingEnabled
@@ -235,7 +239,7 @@ final class ActivityController {
             let moment = recorder.configure(isPaused: isPaused, excludedBundleIDs: excluded, turnedOff: turnedOff)
             uptime = moment.uptime
             if starting { recorder.start(at: moment.date) }
-            return recorder.submitted()
+            return recorder
         }
         let choices = recorder.configuration
         input.configure(choices)

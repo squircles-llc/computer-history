@@ -94,6 +94,149 @@ import Testing
         await recorder.stop(at: at(120))
     }
 
+    @Test(.timeLimit(.minutes(1))) func theFirstObservationIsRetriedWithoutAnotherStart() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "ActivityTests-\(UUID().uuidString)"))
+        let library = try Library(location: location, commitInterval: .zero)
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON span WHEN NEW.kind = 'test'
+            BEGIN SELECT RAISE(ABORT, 'stopped'); END
+            """)
+        source.readings = [StateReading(kind: "test", identifier: "first")]
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        recorder.start(at: start)
+        await recorder.drain()
+        #expect(!recorder.status.isRunning)
+        #expect(try await library.activityCheckpoint()?.date == start)
+        try database.execute("DROP TRIGGER refuse")
+        recorder.refresh()
+        await recorder.drain()
+        #expect(recorder.status.isRunning)
+        let spans = try await library.spans(from: start, to: .distantFuture, kinds: ["test"])
+        #expect(spans.map(\.startDate) == [start])
+        await recorder.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedLaunchRetainsTheRulesInForceUntilItsRetry() async throws {
+        let (library, _) = try makeLibrary()
+        let recorder = ActivityRecorder(library: library, sources: [], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON property WHEN NEW.name = 'activityCheckpoint'
+            BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
+            """)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let excluded = start.addingTimeInterval(5)
+        let included = start.addingTimeInterval(10)
+        recorder.start(at: start)
+        recorder.configure(isPaused: true, excludedBundleIDs: ["com.example.app"], at: excluded)
+        recorder.configure(isPaused: false, excludedBundleIDs: [], at: included)
+        await recorder.drain()
+        #expect(!recorder.status.isRunning)
+        #expect(await !recorder.isReadyForImport)
+        try database.execute("DROP TRIGGER refuse")
+        recorder.refresh()
+        await recorder.drain()
+        #expect(recorder.status.isRunning)
+        #expect(await recorder.isReadyForImport)
+        let id = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let intervals = try await library.importBoundaries(deviceID: id, through: .distantFuture)
+        let closed = DateInterval(start: excluded, end: included)
+        #expect(intervals.exclusions(of: .named("com.example.app")) == [closed])
+        #expect(try await library.recordingPauses(deviceID: id).ended == [closed])
+        await recorder.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anUnrelatedRollbackReplaysEveryGatheredChangeInOrder() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, commitInterval: nil)
+        let recorderSource = Source()
+        let recorder = ActivityRecorder(library: library, sources: [recorderSource], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON event WHEN NEW.kind = 'unrelated'
+            BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
+            """)
+        let id = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        recorderSource.readings = [StateReading(kind: "test", identifier: "first")]
+        recorder.start(at: start)
+        await recorder.drain()
+        let pages = await library.writtenPageCount()
+        recorderSource.readings = [StateReading(kind: "test", identifier: "second")]
+        recorder.refresh()
+        await recorder.drain()
+        let gathered = try await library.spans(from: start, to: .distantFuture)
+        #expect(gathered.map(\.identifier) == ["first", "second"])
+        #expect(await library.writtenPageCount() == pages)
+        let unrelated = EventRecord(kind: "unrelated", deviceID: id, date: start, value: "{}", source: "test")
+        await #expect(throws: SQLiteError.self) { try await library.insert(unrelated) }
+        #expect(try await library.spans(from: start, to: .distantFuture).isEmpty)
+        recorder.refresh()
+        await recorder.drain()
+        try await library.commit()
+        let replayed = try await library.spans(from: start, to: .distantFuture)
+        #expect(replayed == gathered)
+        await recorder.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func deletingAfterAFailedStopDoesNotRecreateTheOldCheckpoint() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, commitInterval: .zero)
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE UPDATE OF endDate ON span WHEN OLD.kind = 'test'
+            BEGIN SELECT RAISE(ABORT, 'stopped'); END
+            """)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        source.readings = [StateReading(kind: "test", identifier: "first")]
+        recorder.start(at: start)
+        await recorder.stop(at: start.addingTimeInterval(1))
+        #expect(try await library.activityCheckpoint()?.date == start)
+        try database.execute("DROP TRIGGER refuse")
+        try #require(await library.deleteAll().commit == .complete)
+        await recorder.discardDeleted()
+        source.readings = []
+        recorder.start(at: start.addingTimeInterval(10))
+        await recorder.drain()
+        #expect(try await library.spans(from: start, to: .distantFuture).isEmpty)
+        await recorder.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["ABORT", "ROLLBACK"])
+    func aFailedReplacementIsRetriedAtItsOriginalTime(_ action: String) async throws {
+        let (library, location) = try makeLibrary()
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        source.readings = [StateReading(kind: "test", identifier: "first")]
+        recorder.start(at: start)
+        await recorder.drain()
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON span WHEN NEW.kind = 'test'
+            BEGIN SELECT RAISE(\(action), 'stopped'); END
+            """)
+        source.readings = [StateReading(kind: "test", identifier: "second")]
+        let replacement = start.addingTimeInterval(10)
+        #expect(await recorder.read(source, at: replacement).isEmpty)
+        let before = try await library.spans(from: start, to: replacement)
+        #expect(before.map(\.identifier) == ["first"] && before.first?.endDate == nil)
+        try database.execute("DROP TRIGGER refuse")
+        let retry = await recorder.read(source, at: start.addingTimeInterval(20))
+        let after = try await library.spans(from: start, to: .distantFuture)
+        #expect(after.map(\.identifier) == ["first", "second"])
+        #expect(after.map(\.startDate) == [start, replacement])
+        #expect(after.map(\.endDate) == [replacement, nil])
+        #expect(retry.first?.spanID == after.last?.id)
+        await recorder.stop(at: start.addingTimeInterval(30))
+    }
+
     @Test(.timeLimit(.minutes(1))) func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
@@ -167,28 +310,45 @@ import Testing
         #expect(gap.resolution == 30)
     }
 
-    /// A span of what played is the log's, under the way it was read: a run that ended
-    /// without closing it ran until it began, and it ends where the run ended.
-    @Test(.timeLimit(.minutes(1))) func aSpanOfWhatPlayedLeftOpenEndsWithItsRun() async throws {
+    /// A report of the same Mac can arrive long after a run. Only the log's
+    /// own observations tell how long that run lasted.
+    @Test(.timeLimit(.minutes(1)), arguments: NowPlayingSource.Method.allCases, [false, true])
+    func aSpanOfWhatPlayedLeftOpenEndsWithItsRun(method: NowPlayingSource.Method, hasCheckpoint: Bool) async throws {
         let (library, _) = try makeLibrary()
         let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
         let start = Date(timeIntervalSince1970: 1_000_000)
-        try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
-        let method = NowPlayingSource.Method.helper.rawValue
+        if hasCheckpoint {
+            try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
+        }
         _ = try await library.insert(SpanRecord(
             kind: "nowPlaying", deviceID: deviceID, startDate: start.addingTimeInterval(140), endDate: nil, resolution: 0, identifier: nil,
-            value: "{}", source: method
+            value: "{}", source: method.rawValue
+        ))
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: deviceID, startDate: start.addingTimeInterval(160), endDate: nil,
+            resolution: 0, identifier: nil, value: "{}", source: BiomeStream.nowPlaying.source
         ))
 
-        try await library.resumeActivity(
-            at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", otherSources: [method], application: .current
-        )
+        if !hasCheckpoint {
+            try await library.insert(EventRecord(
+                kind: "test", deviceID: deviceID, date: start.addingTimeInterval(150), identifier: nil, value: "{}", source: "ActivityRecorder"
+            ))
+        }
+        let recorder = ActivityRecorder(library: library, sources: [], device: device, clock: TestClock()) { false }
+        recorder.start(at: start.addingTimeInterval(900))
+        await recorder.drain()
 
         let spans = try await library.spans(from: .distantPast, to: .distantFuture)
-        let played = try #require(spans.first { $0.kind == "nowPlaying" })
-        #expect(played.endDate == start.addingTimeInterval(140))
-        let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
-        #expect(gap.startDate == start.addingTimeInterval(140))
+        let reported = try #require(spans.first { $0.isImported })
+        #expect(reported.endDate == nil)
+        let played = try #require(spans.first { $0.source == method.rawValue })
+        #expect(played.endDate == start.addingTimeInterval(hasCheckpoint ? 140 : 150))
+        if hasCheckpoint {
+            let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
+            #expect(gap.startDate == start.addingTimeInterval(140))
+        }
+        #expect(try await library.activityCheckpoint()?.date == start.addingTimeInterval(900))
+        await recorder.stop(at: start.addingTimeInterval(910))
     }
 
     /// The run begins when the log is asked to start, not when the command is done: a frame

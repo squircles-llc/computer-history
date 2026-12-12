@@ -5,11 +5,11 @@ import UserNotifications
 
 /// The reminder that recording is paused: when it is set and when it is taken back.
 @MainActor @Suite struct PauseReminderTests {
-    private func permissions(_ state: @escaping () -> PermissionState = { .allowed }, ask: @escaping (Permission) -> Void = { _ in }) -> PermissionMonitor {
+    private func permissions(_ state: @escaping () -> PermissionState = { .allowed }, ask: @escaping (Permission) -> Void = { _ in }) async -> PermissionMonitor {
         var system = PermissionSystem.test { _ in true }
         system.state = { $0 == .notifications ? state() : .allowed }
         system.ask = { ask($0) }
-        return PermissionMonitor(system: system, workspace: NotificationCenter())
+        return await PermissionMonitor(system: system, workspace: NotificationCenter())
     }
 
     @Test func aRefusalAtLaunchWithdrawsThePendingReminder() async throws {
@@ -17,7 +17,7 @@ import UserNotifications
         preferences.isRecordingEnabled = false
         let log = TestNotices()
         log.set[PauseReminder.identifier] = UNNotificationRequest(identifier: PauseReminder.identifier, content: UNMutableNotificationContent(), trigger: nil)
-        let reminder = PauseReminder(preferences: preferences, permissions: permissions({ .refused }), notices: log.notices, pausedSince: { nil })
+        let reminder = PauseReminder(preferences: preferences, permissions: await permissions({ .refused }), notices: log.notices, pausedSince: { nil })
         await reminder.settled()
         #expect(log.entries == ["remove pauseReminder"] && log.set.isEmpty)
     }
@@ -43,7 +43,7 @@ import UserNotifications
     @Test func aPauseSetsOneReminderAndResumingTakesItBack() async throws {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
         let log = TestNotices()
-        let reminder = PauseReminder(preferences: preferences, permissions: permissions(), notices: log.notices, pausedSince: { nil })
+        let reminder = PauseReminder(preferences: preferences, permissions: await permissions(), notices: log.notices, pausedSince: { nil })
         _ = reminder
         // Recording at launch: nothing is set.
         await reminder.settled()
@@ -72,7 +72,7 @@ import UserNotifications
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
         preferences.isRecordingEnabled = false
         let log = TestNotices()
-        let reminder = PauseReminder(preferences: preferences, permissions: permissions(), notices: log.notices, pausedSince: { nil })
+        let reminder = PauseReminder(preferences: preferences, permissions: await permissions(), notices: log.notices, pausedSince: { nil })
         _ = reminder
         while log.entries.isEmpty { await Task.yield() }
         #expect(log.entries == ["set pauseReminder 3600 keeping"])
@@ -86,7 +86,7 @@ import UserNotifications
         let log = Log()
         let notices = TestNotices()
         // Answering the request decides.
-        let monitor = permissions({ log.state }, ask: { log.asked.append($0); log.state = log.answer })
+        let monitor = await permissions({ log.state }, ask: { log.asked.append($0); log.state = log.answer })
         let reminder = PauseReminder(preferences: preferences, permissions: monitor, notices: notices.notices, pausedSince: { nil })
         _ = reminder
         // Nothing is asked before a pause.
@@ -107,8 +107,8 @@ import UserNotifications
 
         // Allowed in System Settings while paused: the reminder is set then, once.
         log.state = .allowed
-        monitor.check()
-        monitor.check()
+        await monitor.check().value
+        await monitor.check().value
         await reminder.settled()
         #expect(notices.entries.filter { $0.hasPrefix("set ") } == ["set pauseReminder 3600 replacing"])
         #expect(notices.set[PauseReminder.identifier] != nil)
@@ -118,13 +118,13 @@ import UserNotifications
         let before = notices.entries.count
         notices.pass(120)
         log.state = .refused
-        monitor.check()
+        await monitor.check().value
         await reminder.settled()
         #expect(Array(notices.entries.dropFirst(before)) == ["remove pauseReminder"])
         #expect(notices.set[PauseReminder.identifier] == nil)
         notices.pass(600)
         log.state = .allowed
-        monitor.check()
+        await monitor.check().value
         await reminder.settled()
         #expect(notices.entries.last == "set pauseReminder 3600 replacing")
         #expect(notices.deadlines[PauseReminder.identifier] == notices.clock.addingTimeInterval(3600))
@@ -132,7 +132,7 @@ import UserNotifications
         // Delivered without being shown is allowed too.
         preferences.isRecordingEnabled = true
         log.state = .limited
-        monitor.check()
+        await monitor.check().value
         notices.entries = []
         preferences.isRecordingEnabled = false
         await reminder.settled()
@@ -142,7 +142,7 @@ import UserNotifications
         preferences.isRecordingEnabled = true
         log.state = .notDecided
         log.answer = .allowed
-        monitor.check()
+        await monitor.check().value
         notices.entries = []
         preferences.isRecordingEnabled = false
         while notices.entries.isEmpty { await Task.yield() }
@@ -160,7 +160,7 @@ extension PauseReminderTests {
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 15, minute: 30)))
         let paused = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14, minute: 14)))
         let reminder = PauseReminder(
-            preferences: preferences, permissions: permissions(), notices: test.notices, pausedSince: { paused },
+            preferences: preferences, permissions: await permissions(), notices: test.notices, pausedSince: { paused },
             formatter: { MomentFormatter(now: now, calendar: calendar, locale: Locale(identifier: "en_US")) }
         )
         preferences.isRecordingEnabled = false
@@ -198,7 +198,7 @@ extension PauseReminderTests {
 
     /// The notification says since when recording has been paused, with the day whenever it is
     /// not the day the notification is delivered on: today, yesterday, earlier this week, older.
-    @Test func theReminderSaysSinceWhenWithTheDayOfDelivery() throws {
+    @Test func theReminderSaysSinceWhenWithTheDayOfDelivery() async throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
         func date(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 12, year: Int = 2026) throws -> Date {
@@ -206,7 +206,7 @@ extension PauseReminderTests {
         }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
         let reminder = PauseReminder(
-            preferences: preferences, permissions: permissions(), notices: TestNotices().notices, pausedSince: { nil },
+            preferences: preferences, permissions: await permissions(), notices: TestNotices().notices, pausedSince: { nil },
             formatter: { MomentFormatter(now: Date(), calendar: calendar, locale: Locale(identifier: "en_US")) }
         )
         let delivery = try date(11, 15, 30)
@@ -228,7 +228,7 @@ extension PauseReminderTests {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
         let test = TestNotices()
         let reminder = PauseReminder(
-            preferences: preferences, permissions: permissions(), notices: test.notices, pausedSince: { paused },
+            preferences: preferences, permissions: await permissions(), notices: test.notices, pausedSince: { paused },
             formatter: { MomentFormatter(now: paused, calendar: calendar, locale: Locale(identifier: "en_US")) }
         )
         preferences.isRecordingEnabled = false

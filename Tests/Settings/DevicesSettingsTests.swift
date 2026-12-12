@@ -19,11 +19,11 @@ import Testing
         ], to: .appInFocus, device: "PHONE")
         try fixture.write([BiomeFixture.appInFocus("com.example.films", starting: true, at: base.addingTimeInterval(30))], to: .appInFocus, device: "TV")
         let importer = BiomeImporter(
-            library: library, store: fixture.store, isOn: { true }, excludedApps: { .none }, cutoff: { nil }, now: { Date() }
+            library: library, store: fixture.store, isOn: { true }, cutoff: { nil }, now: { Date() }
         )
         _ = await importer.read()
 
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
@@ -95,10 +95,10 @@ import Testing
     @Test func aReadFailureCanBeRetriedAndOnlyARefusalExplainsAnEmptyListByAccess() async throws {
         let directory = TemporaryFolder.current.appending(path: "Devices-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory), commitInterval: .zero)
-        var access = PermissionState.allowed
+        let decisions = TestPermissions()
         var system = SystemSources.test()
-        system.permissions.state = { $0 == .fullDiskAccess ? access : .allowed }
-        let services = AppServices(
+        system.permissions.state = { decisions[$0] }
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
         )
@@ -115,12 +115,12 @@ import Testing
         retry.performClick(nil)
         await pane.loaded()
         #expect(pane.rowView("devices.list.empty")?.titleText == "No other device’s activity has been reported.")
-        access = .notDecided
-        services.permissions.check()
+        decisions[.fullDiskAccess] = .notDecided
+        await services.permissions.check().value
         await pane.loaded()
         #expect(pane.rowView("devices.list.empty")?.titleText == "No other device’s activity has been reported.")
-        access = .refused
-        services.permissions.check()
+        decisions[.fullDiskAccess] = .refused
+        await services.permissions.check().value
         await pane.loaded()
         #expect(pane.rowView("devices.list.empty")?.titleText.contains(Permission.fullDiskAccess.settingsPlace) == true)
     }

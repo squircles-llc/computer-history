@@ -21,7 +21,7 @@ import Testing
         }
         try await library.indexWords()
 
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchReadinessTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
@@ -67,7 +67,7 @@ import Testing
     @Test func rankingAloneKeepsTheStatusVisibleWithoutAProgressBar() async throws {
         let directory = TemporaryFolder.current.appending(path: "SearchReadinessTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchReadinessTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
@@ -91,7 +91,7 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func availabilityChangesBeforeASuspendedReadCanPublish() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: UUID().uuidString))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )

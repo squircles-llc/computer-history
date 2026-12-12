@@ -75,7 +75,7 @@ actor BiomeImporter {
     private let changes = OrderedTasks(priority: .utility)
     private let passes = OrderedTasks(priority: .background)
     private var readsReports: Bool
-    private let excludedApps: @Sendable () async -> ExcludedApps
+    private var recorder: ActivityRecorder?
     private let cutoff: @Sendable () async -> Date?
     private let now: @Sendable () -> Date
     private let beforeBatchCommit: @Sendable (BiomeImporter) -> Void
@@ -83,6 +83,8 @@ actor BiomeImporter {
     private let logger = Logger(subsystem: "Import", category: "BiomeImporter")
     private let signals: AsyncStream<Void>.Continuation
     private var ticker: Task<Void, Never>?
+    private var pass: Task<[BiomeStream: StreamReport], Never>?
+    private var isTerminating = false
     /// What the last pass found wrong with each stream, so that the log says it once.
     private var faults: [BiomeStream: String] = [:]
     /// Where each stream that this build could not read stopped, with the first bytes its
@@ -91,6 +93,7 @@ actor BiomeImporter {
     private var hasRead = false
     private var wasOn: Bool?
     private var wasTurnedOff: Bool?
+    private var wasWaitingForLog = false
 
     private struct Stop {
         let folder: BiomeStore.Folder
@@ -102,14 +105,13 @@ actor BiomeImporter {
     /// - Parameters:
     ///   - isOn: Whether the system lets the app read the store (Full Disk Access).
     ///   - turnedOff: The initial settings, before the activity log starts.
-    ///   - excludedApps: The apps the user has excluded, of which nothing is stored.
     ///   - cutoff: The moment before which the library keeps nothing, when there is one.
     ///   - now: The date now, which the newest records are held back from.
     ///   - beforeBatchCommit: Runs with the rows and cursor still inside the savepoint. It cannot await the library.
     ///   - onRowsWritten: Called after a pass that stored something.
     init(
         library: Library, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
-        turnedOff: Set<RecordingSwitch> = [], excludedApps: @escaping @Sendable () async -> ExcludedApps, cutoff: @escaping @Sendable () async -> Date?,
+        turnedOff: Set<RecordingSwitch> = [], cutoff: @escaping @Sendable () async -> Date?,
         now: @escaping @Sendable () -> Date, beforeBatchCommit: @escaping @Sendable (BiomeImporter) -> Void = { _ in },
         onRowsWritten: @escaping @Sendable () -> Void = {}
     ) {
@@ -119,7 +121,6 @@ actor BiomeImporter {
         self.device = device
         self.isOn = isOn
         readsReports = !turnedOff.contains(.reportedActivity)
-        self.excludedApps = excludedApps
         self.cutoff = cutoff
         self.beforeBatchCommit = beforeBatchCommit
         self.onRowsWritten = onRowsWritten
@@ -136,7 +137,7 @@ actor BiomeImporter {
 
     /// Reads the store now and then every `interval`.
     func start() {
-        guard ticker == nil else { return }
+        guard !isTerminating, ticker == nil else { return }
         ticker = Task(priority: .background) { [signals] in
             while !Task.isCancelled {
                 signals.yield()
@@ -145,25 +146,44 @@ actor BiomeImporter {
         }
     }
 
-    func stop() {
+    /// Invalidate a batch even if the library is still inside its savepoint. Later
+    /// passes wait for this change before they can ask the store for anything.
+    nonisolated func beginTermination() {
+        library.importRevision.invalidate {
+            signals.finish()
+            changes.add { await self.stop() }
+        }
+    }
+
+    private func stop() {
+        isTerminating = true
         ticker?.cancel()
         ticker = nil
+        pass?.cancel()
+    }
+
+    /// The library must stay open until even a read that ignored cancellation has returned.
+    nonisolated func finishTermination() async {
+        await settle()
+        await passes.add {}.value
     }
 
     /// The revision changes synchronously, even while the actor is decoding a file.
     /// A new pass needs the log's spans even when the user turned a source
     /// off and on again before the first change reached the library.
-    nonisolated func configure(turnedOff: Set<RecordingSwitch>, submitting: () -> Task<Void, Never>? = { nil }) {
+    nonisolated func configure(turnedOff: Set<RecordingSwitch>, submitting: () -> ActivityRecorder? = { nil }) {
         library.importRevision.invalidate {
-            let log = submitting()
+            let recorder = submitting()
+            let log = recorder?.submitted()
             changes.add {
                 await log?.value
-                await self.apply(turnedOff)
+                await self.apply(turnedOff, recorder: recorder)
             }
         }
     }
 
-    private func apply(_ turnedOff: Set<RecordingSwitch>) {
+    private func apply(_ turnedOff: Set<RecordingSwitch>, recorder: ActivityRecorder?) {
+        if let recorder { self.recorder = recorder }
         readsReports = !turnedOff.contains(.reportedActivity)
         if ticker != nil { signals.yield() }
     }
@@ -188,7 +208,15 @@ actor BiomeImporter {
 
     private func read(revision: Int) async -> [BiomeStream: StreamReport] {
         await settle()
-        guard revision == library.importRevision.current else { return [:] }
+        guard !isTerminating, revision == library.importRevision.current else { return [:] }
+        let task = Task { await run(revision: revision) }
+        pass = task
+        defer { pass = nil }
+        return await task.value
+    }
+
+    private func run(revision: Int) async -> [BiomeStream: StreamReport] {
+        guard !Task.isCancelled, revision == library.importRevision.current else { return [:] }
         let isOn = isOn()
         if isOn != wasOn {
             logger.notice("\(isOn ? "Reading the store" : "Not reading the store: the app may not read it", privacy: .public)")
@@ -201,6 +229,15 @@ actor BiomeImporter {
             wasTurnedOff = isTurnedOff
         }
         guard !isTurnedOff else { return [:] }
+        if let recorder {
+            let ready = await recorder.isReadyForImport
+            if ready == wasWaitingForLog {
+                logger.notice("\(ready ? "Activity log ready for import" : "Waiting for the activity log to save the recording rules", privacy: .public)")
+                wasWaitingForLog = !ready
+            }
+            guard ready else { return [:] }
+        }
+        guard revision == library.importRevision.current else { return [:] }
         let start = ContinuousClock.now
         var reports: [BiomeStream: StreamReport] = [:]
         do {
@@ -209,18 +246,18 @@ actor BiomeImporter {
             let peers = store.peers()
             try library.importRevision.check(revision)
             try await library.noteSyncPeers(peers, thisDeviceID: thisDeviceID, revision: revision)
-            let excluded = await excludedApps()
             let earliest = await cutoff()
+            try library.importRevision.check(revision)
             let deleted = try await library.deletedPeriods()
             let pauses = try await library.recordingPauses(deviceID: thisDeviceID)
-            let switches = try await library.importSwitches(deviceID: thisDeviceID, through: now())
+            let boundaries = try await library.importBoundaries(deviceID: thisDeviceID, through: now())
             try library.importRevision.check(revision)
-            try await library.prepareImportedStates(deviceID: thisDeviceID, pauses: pauses, switches: switches, revision: revision)
+            try await library.prepareImportedStates(deviceID: thisDeviceID, pauses: pauses, boundaries: boundaries, revision: revision)
             for stream in BiomeStream.allCases {
                 try library.importRevision.check(revision)
                 let report = try await read(
-                    stream, thisDeviceID: thisDeviceID, peers: peers, excluded: excluded, earliest: earliest, deleted: deleted, pauses: pauses,
-                    switches: switches, revision: revision
+                    stream, thisDeviceID: thisDeviceID, peers: peers, earliest: earliest, deleted: deleted, pauses: pauses,
+                    boundaries: boundaries, revision: revision
                 )
                 try library.importRevision.check(revision)
                 reports[stream] = report
@@ -284,8 +321,8 @@ actor BiomeImporter {
     }
 
     private func read(
-        _ stream: BiomeStream, thisDeviceID: Int64, peers: [BiomeStore.Peer], excluded: ExcludedApps, earliest: Date?,
-        deleted: [DateInterval], pauses: RecordingPauses, switches: ImportSwitches, revision: Int
+        _ stream: BiomeStream, thisDeviceID: Int64, peers: [BiomeStore.Peer], earliest: Date?,
+        deleted: [DateInterval], pauses: RecordingPauses, boundaries: ImportBoundaries, revision: Int
     ) async throws -> StreamReport {
         var report = StreamReport()
         if let stop = stops[stream] {
@@ -311,9 +348,9 @@ actor BiomeImporter {
             // A sync alias can identify this Mac even in a remote folder. This Mac's plays wait
             // until the log has written its own observations.
             let isThisMacPlaying = deviceID == thisDeviceID && stream == .nowPlaying
-            let turnedOff = switches.intervals(forLocalPlay: isThisMacPlaying, pausedSince: pauses.ongoingSince)
+            let turnedOff = boundaries.intervals(forLocalPlay: isThisMacPlaying, pausedSince: pauses.ongoingSince)
             let waitsFrom = isThisMacPlaying
-                ? min(pauses.ongoingSince ?? .distantFuture, switches.observedAt.addingTimeInterval(-Self.playSettlingTime))
+                ? min(pauses.ongoingSince ?? .distantFuture, boundaries.observedAt.addingTimeInterval(-Self.playSettlingTime))
                 : pauses.ongoingSince
             for name in names {
                 try library.importRevision.check(revision)
@@ -336,7 +373,7 @@ actor BiomeImporter {
                     }
                     guard let deviceID else { continue }
                     let isWaiting = try await read(
-                        segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, excluded: excluded, earliest: earliest,
+                        segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, boundaries: boundaries, earliest: earliest,
                         deleted: deleted, pauses: pauses, waitingFrom: waitsFrom, turnedOff: turnedOff,
                         revision: revision, into: &report
                     )
@@ -357,11 +394,11 @@ actor BiomeImporter {
     /// - Parameters:
     ///   - waitingFrom: The first date of the records that wait for a later pass: the start
     ///     of a pause that goes on, and of what played too recently.
-    ///   - turnedOff: Stretches when the switches barred records of this stream and device.
+    ///   - turnedOff: Stretches when the boundaries barred records of this stream and device.
     /// - Returns: Whether the file stopped at a record that waits.
     private func read(
         _ segment: BiomeSegment, named name: String, in folder: BiomeStore.Folder, of stream: BiomeStream, from readCount: Int, deviceID: Int64,
-        excluded: ExcludedApps, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, waitingFrom: Date?, turnedOff: [DateInterval],
+        boundaries: ImportBoundaries, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, waitingFrom: Date?, turnedOff: [DateInterval],
         revision: Int, into report: inout StreamReport
     ) async throws -> Bool {
         report.segmentCount += 1
@@ -399,6 +436,13 @@ actor BiomeImporter {
                 report.turnedOffCount += 1
                 continue
             }
+            // A pause can move a begin to the time of resumption. Its app is
+            // judged at the original time and cannot cross an exclusion to get there.
+            let exclusions = boundaries.exclusions(of: fact.app)
+            let exclusion = exclusions.first { $0.end > fact.date }
+            // An app excluded now contributes no new reports, including reports older
+            // than the log of exclusions. Later, its closed intervals still apply.
+            var isExcluded = exclusions.last?.end == .distantFuture || (exclusion.map { $0.start <= fact.date } ?? false)
             if let pause = pauses.ended(holding: fact.date) {
                 switch fact.change {
                 case .event, .shared(_, _, _, nil):
@@ -409,16 +453,12 @@ actor BiomeImporter {
                     report.pausedCount += 1
                     // A switch turned off during a pause ends the state for good.
                     if turnedOff.contains(where: { fact.date < $0.start && $0.start <= pause.end }) { continue }
+                    if let exclusion, exclusion.start <= pause.end { isExcluded = true }
                     fact.date = pause.end
                 case .shared:
                     // A span of its own: the library cuts it by the pause.
                     break
                 }
-            }
-            let isExcluded = switch fact.app {
-            case .none: false
-            case .unnamed: excluded.isExcluded(nil)
-            case .named(let bundleID): excluded.isExcluded(bundleID)
             }
             if isExcluded {
                 report.excludedCount += 1
@@ -440,7 +480,7 @@ actor BiomeImporter {
             } else if deleted.contains(where: { $0.contains(fact.date) }) {
                 report.deletedCount += 1
             } else {
-                records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: fact))
+                records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: fact, excludedAt: exclusion?.start))
             }
             if records.count >= Self.batchSize {
                 try await flush(&records, of: file, readTo: index, pauses: pauses.ended, turnedOff: turnedOff, revision: revision, into: &report)

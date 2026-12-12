@@ -142,9 +142,12 @@ import Testing
             let count = Count()
             var system = SystemSources.test()
             let granted = system.permissions.state
-            system.permissions.state = { $0 == .contacts ? state : granted($0) }
+            system.permissions.state = {
+                if $0 == .contacts { return state }
+                return await granted($0)
+            }
             system.permissions.ask = { if $0 == .contacts { count.value += 1 } }
-            let services = AppServices(
+            let services = await AppServices(
                 preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "PeopleDirectoryTests-\(UUID().uuidString)"))),
                 library: library, seeds: try await library.identifierSeeds(), system: system
             )

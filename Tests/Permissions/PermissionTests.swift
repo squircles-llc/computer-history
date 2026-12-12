@@ -19,7 +19,7 @@ import UserNotifications
             await held.suspendOnce()
             state = .allowed
         }
-        let monitor = PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
         let first = Task { await monitor.ask(.notifications) }
         try await held.waitForArrival(during: first)
         let joined = AsyncStream<Void>.makeStream()
@@ -33,6 +33,76 @@ import UserNotifications
         #expect(await first.value == .allowed)
         #expect(await second.value == .allowed)
         #expect(asked == [.notifications])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRequestWaitsForAFreshReadingWhileTheMainActorRemainsFree() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let decisions = TestPermissions()
+        decisions[.notifications] = .notDecided
+        var requests = 0
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            guard permission == .notifications else { return .allowed }
+            if decisions[permission] == .refused { await held.suspendOnce() }
+            return decisions[permission]
+        }
+        system.ask = { _ in requests += 1 }
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        decisions[.notifications] = .refused
+        let answer = Task { await monitor.ask(.notifications) }
+        try await held.waitForArrival(during: answer)
+        #expect(monitor.state(of: .notifications) == .notDecided && requests == 0)
+        held.release()
+        #expect(await answer.value == .refused)
+        #expect(requests == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSourceStoppedDuringAPreflightDoesNotAsk() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let decisions = TestPermissions()
+        var requests = 0
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            if decisions[permission] == .notDecided { await held.suspendOnce() }
+            return decisions[permission]
+        }
+        system.ask = { _ in requests += 1 }
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        decisions[.microphone] = .notDecided
+        let answer = Task { await monitor.ask(.microphone) }
+        try await held.waitForArrival(during: answer)
+        answer.cancel()
+        held.release()
+        #expect(await answer.value == .notDecided)
+        #expect(requests == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSlowCheckNeitherQueuesTicksNorOverwritesANewerChoice() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let decisions = TestPermissions()
+        var notificationsRead = 0
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            if permission == .notifications {
+                notificationsRead += 1
+                if notificationsRead == 2 { await held.suspendOnce() }
+            }
+            return decisions[permission]
+        }
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let slow = monitor.check()
+        try await held.waitForArrival(during: slow)
+        for _ in 0..<20 { monitor.checkIfIdle() }
+        decisions[.accessibility] = .refused
+        await monitor.check(.accessibility).value
+        #expect(!monitor.isGranted(.accessibility))
+        held.release()
+        await monitor.settle()
+        #expect(!monitor.isGranted(.accessibility))
+        #expect(notificationsRead == 2)
     }
 
     @Test func theNamesAreThoseSystemSettingsShows() {
@@ -68,7 +138,7 @@ import UserNotifications
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
         var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio, .fullDiskAccess, .contacts, .notifications]
-        let monitor = PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }
         let count = Count()
@@ -78,15 +148,15 @@ import UserNotifications
             MainActor.assumeIsolated { count.value += 1 }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
-        monitor.check()
+        await monitor.check().value
         #expect(announcements == 0)
         granted.insert(.accessibility)
-        monitor.check()
-        monitor.check()
+        await monitor.check().value
+        await monitor.check().value
         #expect(announcements == 1)
         #expect(monitor.missing.isEmpty)
         granted = []
-        monitor.check()
+        await monitor.check().value
         #expect(announcements == 2)
         #expect(monitor.missing == Set(Permission.allCases))
     }
@@ -101,11 +171,11 @@ import UserNotifications
         let state = system.state
         system.state = {
             askCount += 1
-            return state($0)
+            return await state($0)
         }
         system.isSettingsOpen = { areSettingsOpen }
         let workspace = NotificationCenter()
-        let monitor = PermissionMonitor(system: system, workspace: workspace)
+        let monitor = await PermissionMonitor(system: system, workspace: workspace)
         #expect(askCount == Permission.allCases.count)
         #expect(monitor.checkInterval == PermissionMonitor.interval)
 
@@ -121,6 +191,7 @@ import UserNotifications
         #expect(askCount == Permission.allCases.count)
         areSettingsOpen = true
         workspace.post(name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        await monitor.settle()
         #expect(askCount == 2 * Permission.allCases.count)
         #expect(monitor.checkInterval == PermissionMonitor.intervalWhileSettingsAreOpen)
         #expect(monitor.missing == [.accessibility] && states.isGranted(.accessibility) == false)
@@ -129,6 +200,7 @@ import UserNotifications
         granted.insert(.accessibility)
         areSettingsOpen = false
         workspace.post(name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        await monitor.settle()
         #expect(monitor.missing.isEmpty)
         #expect(monitor.checkInterval == PermissionMonitor.interval)
     }
@@ -195,15 +267,16 @@ import UserNotifications
     @Test(.timeLimit(.minutes(1))) func notificationsMissingOrNotShownAreSaidInSettingsOnly() async throws {
         @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
-        var notifications = PermissionState.notDecided
+        let decisions = TestPermissions()
+        decisions[.notifications] = .notDecided
         var system = SystemSources.test()
-        system.permissions.state = { $0 == .notifications ? notifications : .allowed }
+        system.permissions.state = { decisions[$0] }
         system.permissions.ask = { record.asked.append($0) }
         system.permissions.openSettings = { record.opened.append($0) }
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = StatusItemController(services: services, statusBar: nil)
         // The row is in General, under the reminder, which is what it is for.
         let place = SettingsCatalog.destination(of: .notifications)
@@ -224,33 +297,36 @@ import UserNotifications
         #expect(record.asked == [.notifications] && record.opened.isEmpty)
 
         // Allowed but not shown: given, and the row says what the user does not see.
-        notifications = .limited
-        services.permissions.check()
+        decisions[.notifications] = .limited
+        await services.permissions.check().value
         #expect(services.permissions.missing.isEmpty && services.permissions.isGranted(.notifications))
         // Its button opens the app's page in Notifications, where they are shown.
         #expect(row.valueText == "Allowed" && !button.isHidden && button.title == "Options…")
         #expect(row.noteText == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
 
         // Turned off: the button opens the app's page in Notifications.
-        notifications = .refused
-        services.permissions.check()
+        decisions[.notifications] = .refused
+        await services.permissions.check().value
         #expect(row.valueText == "Not Allowed" && !button.isHidden && row.noteText == Permission.notifications.purpose)
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
         button.sendAction(button.action, to: button.target)
+        while record.opened.isEmpty { await Task.yield() }
         #expect(record.opened == [.notifications] && record.asked == [.notifications])
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            notifications = .limited
-            services.permissions.check()
+            decisions[.notifications] = .limited
+            await services.permissions.check().value
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-notifications-not-shown-\(appearanceName)")
         }
     }
 
     /// The system's notification centre answers, off the main thread, without a request.
-    @Test(.liveSystem, .timeLimit(.minutes(1))) func theNotificationCentreAnswers() {
-        let clock = ContinuousClock()
-        var state = PermissionState.notDecided
-        let first = clock.measure { state = Permission.notifications.state }
-        let later = clock.measure { for _ in 0..<20 { _ = Permission.notifications.state } } / 20
+    @Test(.liveSystem, .timeLimit(.minutes(1))) func theNotificationCentreAnswers() async {
+        let start = ContinuousClock.now
+        let state = await Permission.notifications.readState()
+        let first = start.duration(to: .now)
+        let again = ContinuousClock.now
+        for _ in 0..<20 { _ = await Permission.notifications.readState() }
+        let later = again.duration(to: .now) / 20
         print("Notifications: \(state), first read \(first), later reads \(later) each")
     }
 
@@ -275,35 +351,34 @@ import UserNotifications
             states[permission] = .allowed
         }
         system.openSettings = { record.opened.append($0) }
-        let monitor = PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
 
         // The monitor last heard "allowed"; the microphone has since been reset to not decided.
         states[.microphone] = .notDecided
-        monitor.allow(.microphone)
-        while record.asked.isEmpty { await Task.yield() }
+        await monitor.allow(.microphone)
         #expect(record.asked == [.microphone] && record.opened.isEmpty)
-        while monitor.state(of: .microphone) != .allowed { await Task.yield() }
+        #expect(monitor.state(of: .microphone) == .allowed)
 
         // Turned off: the system asks no more, so the list is opened.
         states[.screenRecording] = .refused
-        monitor.allow(.screenRecording)
+        await monitor.allow(.screenRecording)
         #expect(record.opened == [.screenRecording] && record.asked == [.microphone])
 
         // Allowed: the list is where it is taken away.
-        monitor.allow(.contacts)
+        await monitor.allow(.contacts)
         #expect(record.opened == [.screenRecording, .contacts])
 
         // Full Disk Access is never asked for.
         states[.fullDiskAccess] = .notDecided
-        monitor.allow(.fullDiskAccess)
+        await monitor.allow(.fullDiskAccess)
         #expect(record.opened.last == .fullDiskAccess && !record.asked.contains(.fullDiskAccess))
 
         // What asks on its own asks only while the user has not decided.
         states[.contacts] = .refused
-        monitor.check()
+        await monitor.check().value
         #expect(await monitor.ask(.contacts) == .refused)
         states[.systemAudio] = .notDecided
-        monitor.check()
+        await monitor.check().value
         #expect(await monitor.ask(.systemAudio) == .allowed)
         #expect(record.asked == [.microphone, .systemAudio])
     }
@@ -329,7 +404,7 @@ import UserNotifications
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = StatusItemController(services: services, statusBar: nil)
         let missing = { controller.sourceStatuses[.audio]?.missing ?? [] }
 
@@ -337,7 +412,7 @@ import UserNotifications
         #expect(!preferences.audioRecording.isOn)
         services.audio.synchronize()
         // Turning sound off retires the inputs and publishes the status synchronously.
-        #expect(!services.audio.status.current.isOn)
+        #expect(!services.audio.status.isOn)
         #expect(record.asked.isEmpty)
         #expect(missing().isEmpty)
         #expect(!controller.icon.needsAttention)
@@ -352,6 +427,7 @@ import UserNotifications
         try #require(!microphone.isHidden)
         try #require(microphone.sendAction(microphone.action, to: microphone.target))
         #expect(await asked.next() == .microphone)
+        await services.permissions.settle()
         #expect(record.asked == [.microphone])
         #expect(missing().isEmpty && !controller.icon.needsAttention)
 
@@ -359,13 +435,14 @@ import UserNotifications
         record.asked = []
         preferences.audioRecording = .on
         #expect(await asked.next() == .microphone)
+        await services.permissions.settle()
         #expect(record.asked == [.microphone])
         #expect(missing() == [.systemAudio, .microphone])
         #expect(controller.icon.needsAttention)
 
         // Audio off again: nothing is said to be missing.
         preferences.audioRecording = .off
-        #expect(!services.audio.status.current.isOn)
+        #expect(!services.audio.status.isOn)
         #expect(missing().isEmpty && !controller.icon.needsAttention)
         await services.audio.stop()
     }
@@ -384,7 +461,7 @@ import UserNotifications
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
         let granted = Set<Permission>([.accessibility, .systemAudio, .fullDiskAccess, .contacts, .notifications])
-        let services = AppServices(
+        let services = await AppServices(
             preferences: preferences, library: library, seeds: try await library.identifierSeeds(),
             system: .test { granted.contains($0) }
         )

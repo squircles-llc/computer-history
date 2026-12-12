@@ -86,10 +86,10 @@ import Testing
         #expect(try levels(of: tinted(MarkerSymbol.marker)) > 1)
     }
 
-    @Test func theMarkerSymbolsKeepTheirLayersInMenusAndToasts() throws {
+    @Test func theMarkerSymbolsKeepTheirLayersInMenusAndToasts() async throws {
         // The menu bar menu's Add Marker; the overlay's "…" menu shows the same two images.
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "LayeredSymbolTests-\(UUID().uuidString)"))),
             library: library, seeds: IdentifierSeeds(chunk: 1, frame: 1), system: .test()
         )
@@ -131,7 +131,7 @@ import Testing
 
     @Test func theSearchPanelsMarkedFilterKeepsItsLayers() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "LayeredSymbolTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )

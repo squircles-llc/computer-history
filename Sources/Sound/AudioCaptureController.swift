@@ -21,13 +21,13 @@ final class AudioCaptureController {
     nonisolated static let microphoneCheckInterval: Duration = .seconds(2)
     nonisolated static let microphoneCheckTolerance: Duration = .milliseconds(500)
 
-    let status: SoundCaptureStatusBox
+    private(set) var status = SoundCaptureStatus()
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let sources: SoundSources
     private let clock: any Clock<Duration>
     private let recorder: SoundRecorder
-    private let onStatusChange: () -> Void
+    private let onStatusChange: (SoundCaptureStatus) -> Void
     private let tap: any SystemSoundInput
     private var microphones: [String: any MicrophoneRecording] = [:]
     /// The last look that found no excluded app listening. What the microphones heard
@@ -72,22 +72,22 @@ final class AudioCaptureController {
     ///   - sources: The Mac's sound and its microphones.
     ///   - clock: What the recording's periodic work waits on.
     ///   - onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
-    ///   - onStatusChange: Called when what is recorded, or what cannot be, changed.
+    ///   - onStatusChange: Receives the initial state and each change of what is recorded, or what cannot be.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, clock: any Clock<Duration>,
-        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, status: SoundCaptureStatusBox,
-        onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
+        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] },
+        onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping (SoundCaptureStatus) -> Void
     ) {
         self.preferences = preferences
         self.permissions = permissions
         self.sources = sources
         self.counterparts = counterparts
-        self.status = status
         self.onStatusChange = onStatusChange
         tap = sources.makeSystemSoundInput()
         self.clock = clock
         lastClearLook = (sources.hostTime(), Date())
         recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, onSoundWritten: onSoundWritten)
+        onStatusChange(status)
         let center = NotificationCenter.default
         // A permission given or taken away changes what can be recorded.
         observers.append(center.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { [weak self] _ in
@@ -292,11 +292,12 @@ final class AudioCaptureController {
             microphonesLeftOutSince: microphonesLeftOutSince,
             microphonePermission: permissions.state(of: .microphone), systemSoundPermission: permissions.state(of: .systemAudio)
         )
-        let before = status.current
-        guard status.set(current) else { return }
+        let before = status
+        guard current != before else { return }
+        status = current
+        onStatusChange(current)
         // A tap made before the permission was given hears nothing, so it is made again.
         if isRunning, before.isOn, before.systemSoundPermission != .allowed, current.systemSoundPermission == .allowed { startTap() }
-        onStatusChange()
         NotificationCenter.default.post(name: .soundStatusDidChange, object: self)
     }
 }

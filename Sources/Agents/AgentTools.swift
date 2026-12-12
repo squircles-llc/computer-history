@@ -701,17 +701,17 @@ nonisolated struct AgentTools: Sendable {
     private func showsExcludedApp(at date: Date, _ excluded: Set<String>) async throws -> Bool {
         guard !excluded.isEmpty else { return false }
         return try await library.spans(from: date, to: date, kinds: [SpanRecord.windowKind]).contains {
-            $0.startDate <= date && ($0.endDate ?? .distantFuture) >= date && Self.names(excluded, $0.identifier, $0.value)
+            Self.names(excluded, $0.identifier, $0.value)
         }
     }
 
     /// The stretches of a period in which a window of an excluded app was in front.
-    private func excludedStretches(from start: Date, to end: Date, _ excluded: Set<String>) async throws -> [DateInterval] {
+    private func excludedStretches(from start: Date, to end: Date, _ excluded: Set<String>) async throws -> [Range<Date>] {
         guard !excluded.isEmpty else { return [] }
         return try await library.spans(from: start, to: end, kinds: [SpanRecord.windowKind]).compactMap { span in
             guard Self.names(excluded, span.identifier, span.value),
                   (try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)))?.isFront == true else { return nil }
-            return DateInterval(start: span.startDate, end: max(span.startDate, span.endDate ?? end))
+            return span.startDate..<max(span.startDate, span.endDate ?? .distantFuture)
         }
     }
 

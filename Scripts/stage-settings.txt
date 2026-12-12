@@ -38,6 +38,11 @@ wait 1.5
 shot excluded-delete-offer
 press Keep
 wait 1
+alert pictureCleanup
+wait 1.5
+shot excluded-picture-cleanup
+press OK
+wait 1
 press general.excludedApps.add
 wait 2
 type zzzz

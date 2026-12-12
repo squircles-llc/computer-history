@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             system = system.recordingNothing()
             if let stage { system.permissions = stage.permissionSystem }
             #endif
-            services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+            services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             // The menu opens Settings and About, which need the services.
             NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
             do {
@@ -345,6 +345,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]
             guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
             _ = foreground.runModal(LibraryOpenAlert(error).make())
+        case "pictureCleanup":
+            guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
+            let deletion = RecordingsDeletion(
+                commit: .complete, deleted: .init(frames: 1), remaining: .zero,
+                problems: [.pictureVectorsNotRemoved(error: CocoaError(.fileWriteNoPermission))]
+            )
+            let alert = SettingsCatalog.deletionAlert(for: deletion, forApps: true, strings: .app)
+            Task { [services] in _ = await services!.settingsSystem.ask(alert, window) }
         case "excluded":
             // The offer to delete what was recorded of an app just excluded, on Settings' window,
             // whatever the stage's library holds of it.
@@ -352,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let services = services!
             Task { await SettingsCatalog.askToDeleteRecordings(of: [words[1]], services: services, apps: .shared, strings: .app, window: window) }
         default:
-            return "alert pause, alert offer <bundle identifier>, alert excluded <bundle identifier>, or alert library <cause>"
+            return "alert pause, alert offer <bundle identifier>, alert excluded <bundle identifier>, alert pictureCleanup, or alert library <cause>"
         }
         return "ok"
     }
@@ -405,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await services.audio.stop()
             await services.activity.shutDown()
             await services.capture.finishFrameInWork()
+            await services.importer.finishTermination()
             // What the library gathered is committed: closing it does not wait for the interval.
             try? await services.library.close()
             replyToTermination()

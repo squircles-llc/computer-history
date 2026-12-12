@@ -36,7 +36,7 @@ import Testing
             }
             return sources
         }
-        let services = AppServices(
+        let services = await AppServices(
             preferences: preferences,
             library: try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))),
             seeds: IdentifierSeeds(chunk: 1, frame: 1), system: system

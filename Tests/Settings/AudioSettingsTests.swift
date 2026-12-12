@@ -11,7 +11,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "AudioSettingsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioSettingsTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock))
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock))
         // The list is a page of Audio, opened by its row.
         let (pane, window) = try settingsSubpage(.audioNotSuggested, services: services, apps: apps)
         await pane.loaded()

@@ -21,7 +21,7 @@ nonisolated struct RecordingsDeletion: Error {
     }
 
     /// Why something of the recordings is still in the library, or still on the disk.
-    enum Problem: Sendable {
+    enum Problem: Error {
         /// Frames in a chunk that capture is still writing, which cannot be written again
         /// yet. Sealing the open chunks first (`CaptureController.sealForViewing()`) leaves none.
         case chunksBeingWritten(count: Int, frameCount: Int)
@@ -30,10 +30,8 @@ nonisolated struct RecordingsDeletion: Error {
         case chunksNotRewritten(count: Int, frameCount: Int, error: any Error)
         /// The transaction that deletes the records failed.
         case recordsNotDeleted(error: any Error)
-        /// The vectors of the deleted pictures could not be removed, or the space of the deleted
-        /// rows could not be given back to the disk; both are done again when the library is
-        /// next opened.
-        case cleanUpNotFinished(error: any Error)
+        /// The library keeps a durable note until the files match the remaining pictures.
+        case pictureVectorsNotRemoved(error: any Error)
         case filesNotRemoved(count: Int, error: any Error)
         case journalNotUpdated(error: any Error)
         case checkpointBlocked(count: Int)
@@ -66,6 +64,14 @@ nonisolated struct RecordingsDeletion: Error {
 
     /// Whether nothing of the recordings is left, in the library or on the disk.
     var isComplete: Bool { commit == .complete && remaining == .zero && problems.isEmpty }
+
+    /// Deleting the same rows again cannot repair an unavailable picture store.
+    var awaitsPictureCleanup: Bool {
+        commit == .complete && remaining == .zero && !problems.isEmpty && problems.allSatisfy {
+            if case .pictureVectorsNotRemoved = $0 { return true }
+            return false
+        }
+    }
 
     static func failed(_ error: any Error) -> Self {
         Self(commit: .none, deleted: .zero, remaining: nil, problems: [.recordsNotDeleted(error: error)])

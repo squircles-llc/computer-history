@@ -42,7 +42,7 @@ import Testing
         system.settings.ask = { alert, _ in answers.ask(alert) }
         await apps.restore(from: library, sources: system.applications)
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludedAppsDeletionTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let (pane, window) = settingsPane(.general, services: services, apps: apps)
         await pane.loaded()
         return (services, pane, window, try #require(pane.groupViews.compactMap(\.apps).first))
@@ -121,16 +121,28 @@ import Testing
         #expect(answers.alerts.last?.buttons.map(\.title) == ["OK", "Try Again"])
     }
 
+    @Test func onlyDeferredPictureCleanupRemainsAfterTheAppsRowsAreGone() {
+        let deletion = RecordingsDeletion(
+            commit: .complete, deleted: .init(frames: 1), remaining: .zero,
+            problems: [.pictureVectorsNotRemoved(error: CocoaError(.fileWriteNoPermission))]
+        )
+        let alert = SettingsCatalog.deletionAlert(for: deletion, forApps: true, strings: .app)
+        #expect(alert.buttons.map(\.title) == ["OK"])
+        #expect(alert.messageText == "Some picture data couldn’t be removed.")
+        #expect(alert.informativeText.isEmpty)
+    }
+
     @Test func whatCouldNotBeDeletedIsSaidOnceForEachReason() {
         struct Failure: LocalizedError { var errorDescription: String? { "The disk is full." } }
         let reasons = SettingsCatalog.reasons(
-            [.statesStillHold(spanCount: 1), .recordsNotDeleted(error: Failure()), .cleanUpNotFinished(error: Failure()), .statesStillHold(spanCount: 2)],
+            [.statesStillHold(spanCount: 1), .recordsNotDeleted(error: Failure()), .pictureVectorsNotRemoved(error: Failure()), .statesStillHold(spanCount: 2)],
             someDeleted: true, strings: .app
         )
         #expect(reasons == [
             "Some of what was recorded in the apps is still in the library.",
             "Activity that hasn’t ended yet is deleted when you try again after it ends.",
             "An unexpected error occurred.",
+            "Some picture data couldn’t be removed.",
         ])
     }
 }
