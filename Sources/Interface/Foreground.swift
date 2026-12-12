@@ -39,6 +39,8 @@ final class Foreground {
         var isActive: () -> Bool
         /// This app's key window.
         var keyWindow: () -> NSWindow?
+        /// The policy the app has now.
+        var activationPolicy: () -> NSApplication.ActivationPolicy
         var setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
         /// The screen the pointer is on.
         var pointerScreen: () -> NSScreen?
@@ -69,6 +71,7 @@ final class Foreground {
                 frontmostApplication: { NSWorkspace.shared.frontmostApplication },
                 isActive: { NSApp.isActive },
                 keyWindow: { NSApp.keyWindow },
+                activationPolicy: { NSApp.activationPolicy() },
                 setActivationPolicy: { NSApp.setActivationPolicy($0) },
                 pointerScreen: { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main },
                 orderIn: { $0.makeKeyAndOrderFront(nil) },
@@ -92,9 +95,6 @@ final class Foreground {
     private let logger = Logger(subsystem: "Interface", category: "Foreground")
     /// The windows that are open, which make the app a regular one.
     private var windows: [NSWindow] = []
-    /// The policy last set, so that it is set only when it changes. The app starts as an
-    /// accessory app (`LSUIElement`).
-    private var policy = NSApplication.ActivationPolicy.accessory
     /// The app that was frontmost when this app was brought forward, given the keyboard back
     /// when what was brought in goes away. Forgotten when this app stops being the active one.
     private var previousApplication: NSRunningApplication?
@@ -202,8 +202,10 @@ final class Foreground {
 
     private func applyPolicy() {
         let wanted: NSApplication.ActivationPolicy = showsInDock || !windows.isEmpty ? .regular : .accessory
-        guard wanted != policy else { return }
-        policy = wanted
+        // Compared with the policy the app has, not one remembered: the app launches with the
+        // one its `Info.plist` gives (an accessory, `LSUIElement`, in every build but a Debug
+        // build made visible to tools), and the system may refuse a change.
+        guard wanted != system.activationPolicy() else { return }
         system.setActivationPolicy(wanted)
     }
 

@@ -39,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hasRepliedToTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
         Task.detached(priority: .utility) { SystemSettingsNames.load() }
@@ -66,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             #endif
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+            // The menu opens Settings and About, which need the services.
+            NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
             do {
                 try await services.semanticIndex.finishRemovalIfNeeded()
             } catch {

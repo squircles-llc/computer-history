@@ -13,6 +13,9 @@ import Testing
         var acceptsFrontmost = true
         var isActive = true
         var keyWindow: NSWindow?
+        /// The app's policy: the one it launched with until a change is accepted.
+        var policy = NSApplication.ActivationPolicy.accessory
+        var acceptsPolicy = true
         var modalResponse = NSApplication.ModalResponse.alertThirdButtonReturn
         /// The answer of the save panel, given when the test calls it.
         var answerSavePanel: ((NSApplication.ModalResponse) -> Void)?
@@ -25,7 +28,11 @@ import Testing
             frontmostApplication: { self.calls.append("read"); return self.frontmost },
             isActive: { self.isActive },
             keyWindow: { self.keyWindow },
-            setActivationPolicy: { self.calls.append($0 == .regular ? "regular" : "accessory") },
+            activationPolicy: { self.policy },
+            setActivationPolicy: {
+                self.calls.append($0 == .regular ? "regular" : "accessory")
+                if self.acceptsPolicy { self.policy = $0 }
+            },
             pointerScreen: { nil },
             orderIn: { self.calls.append("order in \($0.title)") },
             orderInWithoutFocus: { self.calls.append("order in without focus \($0.title)") },
@@ -110,6 +117,28 @@ import Testing
         #expect(recorder.calls == ["regular", "read", "request", "frontmost", "order in Settings"])
         recorder.foreground.showsInDock = false
         #expect(recorder.calls.last == "accessory")
+    }
+
+    /// A Debug build made visible to tools has no `LSUIElement` and launches as a regular app:
+    /// the Dock icon goes once the preferences are read, and Show in Dock keeps it.
+    @Test func theAppThatLaunchedRegularBecomesAnAccessoryUnlessShownInTheDock() {
+        let recorder = Recorder()
+        recorder.policy = .regular
+        recorder.foreground.showsInDock = false
+        #expect(recorder.calls == ["accessory"])
+        recorder.foreground.showsInDock = true
+        recorder.foreground.showsInDock = true
+        #expect(recorder.calls == ["accessory", "regular"])
+    }
+
+    /// A change the system refused is asked for again at the next change of what is wanted.
+    @Test func aRefusedPolicyIsAskedForAgain() {
+        let recorder = Recorder()
+        recorder.acceptsPolicy = false
+        recorder.foreground.showsInDock = true
+        recorder.acceptsPolicy = true
+        recorder.foreground.showsInDock = true
+        #expect(recorder.calls == ["regular", "regular"])
     }
 
     @Test func theOverlayChangesNeitherTheMenuBarNorTheDockAndGivesTheKeyboardBack() throws {

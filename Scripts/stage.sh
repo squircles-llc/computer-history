@@ -27,6 +27,11 @@
 # colour is blue in place of Multicolor, or `-stagePermissions "screen=refused"` to read permissions in
 # states from launch on. The app quits at the end.
 #
+# STAGE_VISIBLE_TO_TOOLS=1 builds the app without `LSUIElement` (VISIBLE_TO_TOOLS = YES, read by
+# the Debug configuration only), so that tools that leave out apps with the key list the app and
+# can drive it. It runs as a regular app with a Dock icon from launch to quit, because the stage
+# sets no activation policy. The next run without it builds the app with the key again.
+#
 # The stage never records anything real either: the app's recorders on the stage have no screen,
 # sound or activity to read, the switches are launched off and STAGE_ARGUMENTS may not set
 # them, and the run fails if the copy of the library gained a frame, a sound or an event.
@@ -69,10 +74,18 @@ for folder in /tmp/stage.*(N/); do
     rm -rf "$folder"
 done
 
-xcodebuild build -project "$repository/App.xcodeproj" -scheme App -configuration Debug -derivedDataPath "$repository/build" -quiet
+case ${STAGE_VISIBLE_TO_TOOLS:-0} in
+0) visibleToTools=NO ;;
+1) visibleToTools=YES ;;
+*) print -u2 "STAGE_VISIBLE_TO_TOOLS is 1 or 0."; exit 64 ;;
+esac
+xcodebuild build -project "$repository/App.xcodeproj" -scheme App -configuration Debug -derivedDataPath "$repository/build" -quiet VISIBLE_TO_TOOLS=$visibleToTools
 app=("$repository"/build/Build/Products/Debug/*.app(N))
 [[ ${#app} -ge 1 ]] || { print -u2 "No Debug app was built."; exit 1 }
 app=$app[1]
+plutil -lint -s "$app/Contents/Info.plist" || { print -u2 "The app's Info.plist cannot be read."; exit 1 }
+uiElement=$(plutil -extract LSUIElement raw "$app/Contents/Info.plist" 2>/dev/null || print missing)
+[[ $uiElement == $([[ $visibleToTools == YES ]] && print false || print true) ]] || { print -u2 "The app was built with LSUIElement $uiElement, not as STAGE_VISIBLE_TO_TOOLS asks."; exit 1 }
 
 # A socket's path is short, so the folder is too.
 work=$(mktemp -d /tmp/stage.XXXXXX)

@@ -42,6 +42,13 @@ INFOPLIST_KEY_NSPrincipalClass = NSApplication
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
 // Menu bar app: no Dock icon unless the user turns on "Show in Dock".
 INFOPLIST_KEY_LSUIElement = YES
+// A Debug build made with VISIBLE_TO_TOOLS = YES (`Scripts/stage.sh` with STAGE_VISIBLE_TO_TOOLS=1)
+// leaves the key out, so that tools that list only apps without it list the app and can drive
+// it on the stage. Only the Debug configuration reads the setting: a Release build always has the key.
+// Any value but YES keeps the key.
+VISIBLE_TO_TOOLS = NO
+INFOPLIST_KEY_LSUIElement[config=Debug] = $(LSUIELEMENT_VISIBLE_TO_TOOLS_$(VISIBLE_TO_TOOLS):default=YES)
+LSUIELEMENT_VISIBLE_TO_TOOLS_YES = NO
 INFOPLIST_KEY_NSMicrophoneUsageDescription = While Audio is on, Computer History records and transcribes what your microphone hears.
 INFOPLIST_KEY_NSContactsUsageDescription = Computer History uses Contacts to show the names and pictures of the people you messaged or called.
 // Keys that Xcode does not generate, merged into the generated Info.plist.
