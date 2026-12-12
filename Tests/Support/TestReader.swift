@@ -9,7 +9,8 @@ import CoreVideo
 nonisolated struct TestReader: TextReader {
     /// What a frame decoded from its chunk says.
     var linesOfStoredFrames: [String] = []
-    /// How long a reading takes; a reading is cancelled when it is given up on.
+    /// How long a reading takes, as one request with the reader's time limit; a reading is
+    /// cancelled when it is given up on.
     var duration: Duration = .zero
     /// Told when a reading begins.
     var started: AsyncStream<Void>.Continuation?
@@ -18,13 +19,14 @@ nonisolated struct TestReader: TextReader {
 
     func prepare() async throws {}
 
-    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8) async throws -> FrameText {
-        FrameText(content: try await lines(of: pixelBuffer), record: nil)
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+        FrameText(content: try await lines(of: pixelBuffer, limit: limit), record: nil)
     }
 
-    private func lines(of pixelBuffer: CVReadOnlyPixelBuffer) async throws -> FrameContent {
+    private func lines(of pixelBuffer: CVReadOnlyPixelBuffer, limit: TimeLimit.Bound) async throws -> FrameContent {
         started?.yield()
-        try await Task.sleep(for: duration)
+        let duration = duration
+        try await limit.run { try await Task.sleep(for: duration) }
         // A frame decoded from its chunk carries no record of the lines drawn on it.
         guard let drawn = TestImages.lines(of: pixelBuffer) else {
             return FrameContent(lines: linesOfStoredFrames.enumerated().map { index, text in

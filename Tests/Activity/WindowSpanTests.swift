@@ -1,3 +1,4 @@
+import CoreVideo
 import Foundation
 import Testing
 @testable import App
@@ -311,6 +312,79 @@ import Testing
         #expect(await quiet.readWaitingFrames())
         #expect(try await library.framesAwaitingText(limit: 10).isEmpty)
         #expect(try await library.search(SearchQuery(text: "slow")).count == 1)
+    }
+
+    /// Reads a frame in `requests` requests to read, each taking `duration` on the limit's clock.
+    private struct RequestsReader: TextReader {
+        let requests: Int
+        let duration: Duration
+        /// Told when a request begins.
+        let started: AsyncStream<Void>.Continuation
+        var provenance: String { "requests-reader" }
+        func prepare() async throws {}
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+            for _ in 0..<requests {
+                started.yield()
+                let duration = duration
+                try await limit.run { try await limit.clock.sleep(for: duration) }
+            }
+            return FrameText(content: FrameContent(lines: TestImages.lines(of: pixelBuffer) ?? []), record: nil)
+        }
+    }
+
+    /// The time limit is of each request to read, not of a frame: a frame read in two
+    /// requests, each in time, is read, though the two together take longer than the limit.
+    @Test(.timeLimit(.minutes(1))) func theTimeLimitIsOfEachRequest() async throws {
+        let (library, _) = try makeLibrary()
+        let clock = TestClock()
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let indexer = TextIndexer(
+            library: library, recognitionTimeLimit: .seconds(10), clock: clock, reader: RequestsReader(requests: 2, duration: .seconds(8), started: start)
+        )
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Read in two requests"]), displayID: 1, date: date(0)))
+        var requests = started.makeAsyncIterator()
+        for _ in 0..<2 {
+            _ = await requests.next()
+            await clock.advance(by: .seconds(8))
+        }
+        await pipeline.seal()
+        await indexer.drain()
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+        #expect(try await library.search(SearchQuery(text: "requests")).count == 1)
+    }
+
+    /// A frame whose reading did not finish more often waits behind those that did not finish
+    /// fewer times, however new it is, so that a frame that never finishes holds up no other.
+    @Test func aFrameTriedMoreOftenWaitsBehind() async throws {
+        let (library, _) = try makeLibrary()
+        for chunk in [Int64(1), 2] {
+            try await library.insert(ChunkRecord(id: chunk, relativePath: "\(chunk).mov", displayID: 1, width: 10, height: 10, startDate: date(Double(chunk) * 10)))
+            for index in [Int64(1), 2] {
+                let id = (chunk - 1) * 2 + index
+                try await library.insert(FrameRecord(id: id, date: date(Double(id) * 10), chunkID: chunk, chunkIndex: Int(index) - 1, windowSpanID: nil))
+            }
+            try await library.sealChunk(id: chunk, frameCount: 2, byteCount: 1)
+        }
+        try await library.setTextState(.unfinished, forFrame: 4)
+        try await library.setTextState(.unfinished, forFrame: 4)
+        try await library.setTextState(.unfinished, forFrame: 3)
+        try await library.setTextState(.unfinished, forFrame: 1)
+        // Not read first, the newest chunk first.
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [2])
+        try await library.setTextState(.read, forFrame: 2)
+        // Then the unfinished, tried once: frame 3 of the newer chunk, without frame 4 of the same
+        // chunk, tried twice; then frame 1; frame 4 last.
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [3])
+        try await library.setTextState(.read, forFrame: 3)
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [1])
+        try await library.setTextState(.read, forFrame: 1)
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [4])
+        // A frame read is no longer counted as tried: read again by another reader, the frames
+        // of a chunk wait together, however often they were tried before.
+        try await library.setTextState(.read, forFrame: 4)
+        try await library.prepareText(for: "another-reader")
+        #expect(try await library.framesAwaitingText(limit: 10).map(\.frame.id) == [3, 4])
     }
 
     /// Frames that wait are given up without being read, so that what waits cannot hold up

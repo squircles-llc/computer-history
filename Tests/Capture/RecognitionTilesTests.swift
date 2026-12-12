@@ -33,6 +33,13 @@ struct RecognitionTilesTests {
         #expect(abs(area - 1) < 0.000_001)
     }
 
+    /// Where the tiles' length is rounded, the zones still meet: no pixel is in no zone.
+    @Test(arguments: [3840, 4097, 6017]) func zonesMeetWhateverTheLength(width: Int) {
+        let tiles = RecognitionTiles(pixelWidth: width, pixelHeight: 1000).tiles
+        #expect(tiles.count >= 2)
+        for (left, right) in zip(tiles, tiles.dropFirst()) { #expect(abs(left.zone.maxX - right.zone.minX) * Double(width) < 0.001) }
+    }
+
     /// A line that crosses from one zone into the next is read in both tiles; each keeps the
     /// words whose middles are in its zone, and the two parts are one line again.
     @Test func aLineAcrossTwoZonesIsJoined() {

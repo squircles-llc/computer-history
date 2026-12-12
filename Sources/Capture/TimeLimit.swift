@@ -5,6 +5,18 @@ import os
 nonisolated enum TimeLimit {
     struct Exceeded: Error {}
 
+    /// A limit for each of several pieces of work, on a clock.
+    struct Bound: Sendable {
+        let duration: Duration
+        /// The clock `duration` is measured on; a test gives one it moves itself.
+        let clock: any Clock<Duration>
+
+        /// The result of `operation`, within the limit (`run(_:on:_:)`).
+        func run<Value: Sendable>(_ operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
+            try await TimeLimit.run(duration, on: clock, operation)
+        }
+    }
+
     /// The result of `operation`, or `Exceeded` when it has not finished within `limit`, or
     /// `CancellationError` at once when the task that waits is cancelled. Work that is given
     /// up on is cancelled; work that does not heed cancellation is left to finish or not, and

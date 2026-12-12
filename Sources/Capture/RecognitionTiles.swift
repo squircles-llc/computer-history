@@ -29,46 +29,62 @@ nonisolated struct RecognitionTiles: Equatable {
         let zone: CGRect
     }
 
-    /// The tiles, row by row from the top, each row from the left. One, the whole frame, for
-    /// a frame within the limit.
+    /// The tiles, row by row from the top, each row from the left. One, the whole region, for
+    /// a region within the limit.
     let tiles: [Tile]
     let pixelWidth: Int
     let pixelHeight: Int
+    /// The part of the frame the tiles cover, as a unit rectangle with a top-left origin: the
+    /// whole frame, or a region of it read alone. Its edges are where nothing more was read,
+    /// as the frame's edges are.
+    let bounds: CGRect
 
+    /// The tiles of a whole frame.
     init(pixelWidth: Int, pixelHeight: Int) {
+        self.init(pixelWidth: pixelWidth, pixelHeight: pixelHeight, region: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+    }
+
+    /// The tiles of a region of a frame, in pixels with a top-left origin, on whole pixels:
+    /// a region read alone is tiled as a frame of its size would be, where it lies.
+    init(pixelWidth: Int, pixelHeight: Int, region: CGRect) {
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
-        let columns = Self.spans(of: pixelWidth), rows = Self.spans(of: pixelHeight)
+        let width = Double(pixelWidth), height = Double(pixelHeight)
+        bounds = CGRect(x: region.minX / width, y: region.minY / height, width: region.width / width, height: region.height / height)
+        let columns = Self.spans(of: Int(region.width), from: region.minX), rows = Self.spans(of: Int(region.height), from: region.minY)
         tiles = rows.flatMap { row in
             columns.map { column in
                 Tile(
-                    rect: CGRect(x: column.tile.lowerBound, y: row.tile.lowerBound, width: column.tile.upperBound - column.tile.lowerBound, height: row.tile.upperBound - row.tile.lowerBound),
-                    zone: CGRect(x: column.zone.lowerBound, y: row.zone.lowerBound, width: column.zone.upperBound - column.zone.lowerBound, height: row.zone.upperBound - row.zone.lowerBound)
+                    rect: CGRect(x: column.tile.lowerBound / width, y: row.tile.lowerBound / height, width: (column.tile.upperBound - column.tile.lowerBound) / width, height: (row.tile.upperBound - row.tile.lowerBound) / height),
+                    zone: CGRect(x: column.zone.lowerBound / width, y: row.zone.lowerBound / height, width: (column.zone.upperBound - column.zone.lowerBound) / width, height: (row.zone.upperBound - row.zone.lowerBound) / height)
                 )
             }
         }
     }
 
-    /// The stretches of a side of `length` pixels that the tiles cover and own, as shares of
-    /// the side: the fewest tiles of at most the limit's length that overlap by the overlap,
-    /// all of one length, spread evenly.
-    private static func spans(of length: Int) -> [(tile: ClosedRange<Double>, zone: ClosedRange<Double>)] {
-        guard length > sideLimit else { return [(0...1, 0...1)] }
+    /// The stretches of a side of `length` pixels starting at pixel `origin` that the tiles
+    /// cover and own, in pixels: the fewest tiles of at most the limit's length that overlap by
+    /// the overlap, all of one length, spread evenly.
+    private static func spans(of length: Int, from origin: Double) -> [(tile: ClosedRange<Double>, zone: ClosedRange<Double>)] {
+        let side = Double(length)
+        guard length > sideLimit else { return [(origin...(origin + side), origin...(origin + side))] }
         // n tiles of length t overlapping by v cover n·t − (n − 1)·v.
         var count = 2
         while (length + (count - 1) * overlap + count - 1) / count > sideLimit { count += 1 }
         let tileLength = Double(length + (count - 1) * overlap) / Double(count)
-        let step = tileLength - Double(overlap), side = Double(length)
+        let step = tileLength - Double(overlap)
         // Each tile starts on a whole pixel and is a whole number of pixels long, both rounded
         // down (the last can end a pixel short of the edge), so that Vision reads the same
         // pixels whatever way it rounds a region of interest.
-        return (0..<count).map { index in
+        let spans = (0..<count).map { index in
             let start = (Double(index) * step).rounded(.down)
-            let end = start + tileLength.rounded(.down)
-            // A zone ends in the middle of the overlap with the next tile.
-            let zoneStart = index == 0 ? 0 : start + Double(overlap) / 2
-            let zoneEnd = index == count - 1 ? side : end - Double(overlap) / 2
-            return ((start / side)...(end / side), (zoneStart / side)...(zoneEnd / side))
+            return (start: start, end: start + tileLength.rounded(.down))
+        }
+        // A zone ends in the middle of the overlap with the next tile, where the next one's
+        // zone starts: one boundary for both, so that no pixel is in neither.
+        let boundaries = [0] + (1..<count).map { (spans[$0 - 1].end + spans[$0].start) / 2 } + [side]
+        return spans.indices.map { index in
+            ((origin + spans[index].start)...(origin + spans[index].end), (origin + boundaries[index])...(origin + boundaries[index + 1]))
         }
     }
 
@@ -160,11 +176,11 @@ nonisolated struct RecognitionTiles: Equatable {
     /// the width of a character of large text.
     static let edgeMargin = 64.0
 
-    /// Whether a box keeps clear of the edges of the tile that lie inside the frame.
+    /// Whether a box keeps clear of the edges of the tile that lie inside the tiles' bounds.
     private func isAwayFromInnerEdges(_ box: CGRect, of tile: CGRect) -> Bool {
         let marginX = Self.edgeMargin / Double(pixelWidth), marginY = Self.edgeMargin / Double(pixelHeight)
-        return (tile.minX <= 0 || box.minX > tile.minX + marginX) && (tile.maxX >= 1 || box.maxX < tile.maxX - marginX)
-            && (tile.minY <= 0 || box.minY > tile.minY + marginY) && (tile.maxY >= 1 || box.maxY < tile.maxY - marginY)
+        return (tile.minX <= bounds.minX || box.minX > tile.minX + marginX) && (tile.maxX >= bounds.maxX || box.maxX < tile.maxX - marginX)
+            && (tile.minY <= bounds.minY || box.minY > tile.minY + marginY) && (tile.maxY >= bounds.maxY || box.maxY < tile.maxY - marginY)
     }
 
     /// Whether two boxes are the same line read twice: their intersection is more than half
@@ -188,13 +204,13 @@ nonisolated struct RecognitionTiles: Equatable {
     /// middles are in the zone.
     private func part(of reading: Reading, in zone: CGRect) -> Part? {
         // A line belongs to the row of tiles that owns its middle, at the bottom edge to the row above.
-        guard reading.box.midY >= zone.minY, reading.box.midY < zone.maxY || zone.maxY >= 1 else { return nil }
+        guard reading.box.midY >= zone.minY, reading.box.midY < zone.maxY || zone.maxY >= bounds.maxY else { return nil }
         if reading.box.minX >= zone.minX, reading.box.maxX <= zone.maxX { return Part(text: reading.text, box: reading.box) }
         guard reading.box.maxX > zone.minX, reading.box.minX < zone.maxX else { return nil }
         let pieces = reading.pieces()
         // A piece on a boundary belongs to the zone its middle is in, so the two tiles that
         // read it agree on which of them keeps it.
-        let kept = pieces.indices.filter { pieces[$0].box.midX >= zone.minX && (pieces[$0].box.midX < zone.maxX || zone.maxX >= 1) }
+        let kept = pieces.indices.filter { pieces[$0].box.midX >= zone.minX && (pieces[$0].box.midX < zone.maxX || zone.maxX >= bounds.maxX) }
         guard let first = kept.first, let last = kept.last else { return nil }
         var text = ""
         for index in first...last {

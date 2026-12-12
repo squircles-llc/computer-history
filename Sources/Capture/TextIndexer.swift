@@ -19,10 +19,13 @@ actor TextIndexer {
 
     /// Only this many captured frames are held in memory for reading; older ones are let go.
     private static let maximumPendingJobCount = 3
-    /// A frame whose text takes longer than this to read is left unfinished, to be read
-    /// again later, so that one pathological image or a busy Neural Engine cannot hold up
-    /// the frames behind it. Recognition normally takes a tenth of a second. The time Vision
-    /// takes to get its models ready is not counted: that is done before the first frame.
+    /// A frame one of whose requests to read takes longer than this is left unfinished, to be
+    /// read again later, so that one pathological image or a busy Neural Engine cannot hold
+    /// up the frames behind it. A request normally takes a tenth of a second. The limit is of
+    /// one request, not of a frame: a frame is read in up to a dozen requests, and while other
+    /// work keeps the Neural Engine busy each waits, so a limit on the whole frame failed
+    /// frames whose every request was in time. The time Vision takes to get its models ready
+    /// is not counted: that is done before the first frame.
     static let recognitionTimeLimit: Duration = .seconds(10)
 
     private let library: Library
@@ -105,7 +108,7 @@ actor TextIndexer {
     private func index(_ job: Job) async {
         do {
             let reading = try await recognize { [earlier = latestReading[job.displayID]] in
-                try await $0.read(job.pixelBuffer, after: earlier, noise: 0)
+                try await $0.read(job.pixelBuffer, after: earlier, noise: 0, limit: $1)
             }
             latestReading[job.displayID] = reading
             let recognized = reading.content
@@ -188,7 +191,7 @@ actor TextIndexer {
             }
             do {
                 let reading = try await recognize { [earlier] in
-                    try await $0.read(next.pixelBuffer, after: earlier, noise: ChunkFrames.decodingNoise)
+                    try await $0.read(next.pixelBuffer, after: earlier, noise: ChunkFrames.decodingNoise, limit: $1)
                 }
                 earlier = reading
                 let recognized = reading.content
@@ -236,14 +239,13 @@ actor TextIndexer {
         isPrepared = true
     }
 
-    /// Recognizes the text of a frame within the time limit, once the reader is ready.
+    /// Recognizes the text of a frame with the time limit for each request, once the reader is ready.
     private func recognize(
-        _ work: @escaping @Sendable (any TextReader) async throws -> FrameText
+        _ work: @escaping @Sendable (any TextReader, TimeLimit.Bound) async throws -> FrameText
     ) async throws(RecognitionFailure) -> FrameText {
-        let reader = reader
         do {
             try await prepare()
-            return try await TimeLimit.run(recognitionTimeLimit, on: clock) { try await work(reader) }
+            return try await work(reader, TimeLimit.Bound(duration: recognitionTimeLimit, clock: clock))
         } catch {
             throw RecognitionFailure(reason: error)
         }

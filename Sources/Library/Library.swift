@@ -869,6 +869,13 @@ actor Library {
         """
         CREATE TABLE fileToRemove (path TEXT PRIMARY KEY) WITHOUT ROWID;
         """,
+        // How many times reading a frame's text did not finish, so that a frame that never
+        // finishes waits behind those that have been tried less.
+        """
+        ALTER TABLE frame ADD COLUMN textTries INTEGER NOT NULL DEFAULT 0;
+        DROP INDEX frame_awaitingText;
+        CREATE INDEX frame_awaitingText ON frame(textState, textTries, id DESC) WHERE textState IN (0, 3);
+        """,
     ]
 
     /// The statements of schema version 39 that keep the conversation of one message, or of
@@ -1823,7 +1830,8 @@ actor Library {
         let former = try database.query("SELECT readingID FROM frame WHERE id = ?", [frameID]) { $0.optionalInteger(0) }.first ?? nil
         if let former, former != readingID { hasReplacedText = true }
         try database.run(
-            "UPDATE frame SET readingID = ?, textState = ? WHERE id = ?", readingID, TextState.read.rawValue, frameID
+            // A frame read is no longer counted as tried.
+            "UPDATE frame SET readingID = ?, textState = ?, textTries = 0 WHERE id = ?", readingID, TextState.read.rawValue, frameID
         )
     }
 
@@ -1833,9 +1841,15 @@ actor Library {
     }
 
     /// Notes that reading a frame was given up, or that it cannot be read. Text it showed
-    /// before stays: it is the best there is of the frame.
+    /// before stays: it is the best there is of the frame. A reading that did not finish is
+    /// counted as one more try; a frame read is no longer counted as tried.
     func setTextState(_ state: TextState, forFrame frameID: Int64) throws {
-        try change { try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID) }
+        let tries = switch state {
+        case .unfinished: "textTries + 1"
+        case .read: "0"
+        case .notRead, .unreadable: "textTries"
+        }
+        try change { try database.run("UPDATE frame SET textState = ?, textTries = \(tries) WHERE id = ?", state.rawValue, frameID) }
     }
 
     /// Notes the text state of frames that were looked up in the chunk file at
@@ -1880,18 +1894,21 @@ actor Library {
     /// Viewable frames whose text is still to be read, from one chunk, in the order the chunk
     /// holds them, so that the chunk is decoded once for all of them. The chunk is the one
     /// that holds the newest frame nobody has tried, or, when every frame has been tried, the
-    /// newest frame whose reading did not finish; of that chunk come the frames in the same
-    /// state as that frame. With `since`, only frames captured from then on count.
+    /// newest of the frames whose reading did not finish the fewest times; of that chunk come
+    /// the frames in the same state, tried as often, as that frame. So a frame whose reading
+    /// never finishes waits behind every other. With `since`, only frames captured from then
+    /// on count.
     func framesAwaitingText(limit: Int, since: Date? = nil) throws -> [FrameAwaitingText] {
         let bound = Self.frameBound(since)
         return try database.query(
             """
             WITH newest AS (
-                SELECT frame.chunkID, frame.textState FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-                WHERE frame.textState IN (0, 3) \(bound.condition) ORDER BY frame.textState, frame.id DESC LIMIT 1
+                SELECT frame.chunkID, frame.textState, frame.textTries FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
+                WHERE frame.textState IN (0, 3) \(bound.condition) ORDER BY frame.textState, frame.textTries, frame.id DESC LIMIT 1
             )
             SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
-            WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest) \(bound.condition)
+            WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest)
+                AND frame.textTries = (SELECT textTries FROM newest) \(bound.condition)
             ORDER BY frame.chunkIndex LIMIT ?
             """,
             bound.values + bound.values + [limit as (any SQLiteBindable)?]
