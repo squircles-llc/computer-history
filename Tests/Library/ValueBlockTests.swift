@@ -277,7 +277,7 @@ struct ValueBlockTests {
         var readings: [String] = []
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 29, device: .current)
+            try Library.migrate(database, at: location, through: "entries", device: .current)
             try database.run("INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed) VALUES (1, '1.mov', 1, 10, 10, ?, 60, 1)", start)
             // A description, with parts that are in no entry, and readings of recognized text in its document.
             try database.run("INSERT INTO reading (id, hash, source) VALUES (1, ?, 'window')", Data(repeating: 1, count: 16))

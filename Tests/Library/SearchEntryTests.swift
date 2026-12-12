@@ -237,7 +237,7 @@ struct SearchEntryTests {
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 28, device: .current)
+            try Library.migrate(database, at: location, through: "pictureVectorFiles", device: .current)
             try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
             try database.run(
                 "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed) VALUES (1, '1.mov', 1, 10, 10, ?, 4, 1)",

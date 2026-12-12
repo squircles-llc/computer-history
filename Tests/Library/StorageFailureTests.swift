@@ -23,7 +23,7 @@ import Testing
         let wrapped = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue, userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC) as NSError])
         #expect(StorageFailure(wrapped) == .diskFull)
         #expect(StorageFailure(CocoaError(.fileReadCorruptFile)) == nil)
-        #expect(StorageFailure(Library.MigrationError.newerVersion(found: 2, known: 1)) == nil)
+        #expect(StorageFailure(Library.MigrationError.unknownMigrations(["later"])) == nil)
     }
 
     /// A library whose database file is not a database is damaged.

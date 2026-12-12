@@ -1184,7 +1184,7 @@ import Testing
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 31, device: mac)
+            try Library.migrate(database, at: location, through: "reportedDevices", device: mac)
             let thisMac = try #require(try database.query("SELECT id FROM device WHERE identifier = ?", [mac.identifier]) { $0.integer(0) }.first)
             try database.run("INSERT INTO device (id) VALUES (?)", thisMac + 1)
             let spans: [(kind: String, device: Int64, start: Double, end: Double?, identifier: String, value: String, source: String)] = [

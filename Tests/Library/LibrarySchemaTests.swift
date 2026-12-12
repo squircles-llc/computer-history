@@ -4,11 +4,13 @@ import zlib
 import Testing
 @testable import App
 
-/// Which libraries a build opens: its own schema version and older ones, never a newer one.
+/// Which libraries a build opens: those that have had its own migrations or the first of
+/// them, never one that had a migration this build does not have.
 @Suite(.temporaryFolder)
 struct LibrarySchemaTests {
-    /// A library migrated by a newer build is refused before anything is written to it, and
-    /// the error says why in the words the alert shows.
+    /// A library from before the migrations were named, with a version above this build's
+    /// last migration, was migrated by a newer build: it is refused before anything is written
+    /// to it, and the error says why in the words the alert shows.
     @Test func aLibraryFromANewerBuildIsNotOpened() throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
         try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
@@ -21,9 +23,8 @@ struct LibrarySchemaTests {
         #expect {
             _ = try Library(location: location)
         } throws: { error in
-            guard case Library.MigrationError.newerVersion(let found, let known) = error else { return false }
-            return found == newer && known == Library.schemaVersion
-                && (error as? any LocalizedError)?.recoverySuggestion
+            guard case Library.MigrationError.unknownMigrations = error else { return false }
+            return (error as? any LocalizedError)?.recoverySuggestion
                 == "The library is from a newer version of \(LocalizedText.appName). Install the latest version of \(LocalizedText.appName) to open it."
         }
 
@@ -31,6 +32,53 @@ struct LibrarySchemaTests {
         #expect(try database.query("PRAGMA user_version") { Int($0.integer(0)) } == [newer])
         #expect(try database.query("SELECT name FROM sqlite_master") { $0.text(0) } == ["future"])
         #expect(try database.query("PRAGMA journal_mode") { $0.text(0) } == ["delete"])
+    }
+
+    /// A library that had a migration this build does not have, as a build of other changes
+    /// makes one, is refused before anything is written to it, though it has had as many
+    /// migrations as this build has; so is one whose version counts a migration its names do
+    /// not hold, as a build from before the names were kept would leave it.
+    @Test(arguments: [
+        ("UPDATE migration SET name = 'otherChange' WHERE position = \(Library.schemaVersion)", ["otherChange"]),
+        ("PRAGMA user_version = \(Library.schemaVersion + 1)", ["schema version \(Library.schemaVersion + 1)"]),
+    ])
+    func aLibraryMigratedByAnotherBuildIsNotOpened(change: String, named: [String]) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try await Library(location: location).close()
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try database.execute("PRAGMA journal_mode = DELETE; \(change)")
+        }
+        try FileManager.default.removeItem(at: location.chunksDirectory)
+        let before = try Data(contentsOf: location.databaseURL)
+
+        #expect {
+            _ = try Library(location: location)
+        } throws: { error in
+            guard case Library.MigrationError.unknownMigrations(let names) = error else { return false }
+            return names == named
+        }
+        #expect(try Data(contentsOf: location.databaseURL) == before)
+        #expect(!FileManager.default.fileExists(atPath: location.chunksDirectory.path))
+    }
+
+    /// A library from before the migrations were named counts the migrations it had in its
+    /// version: it is given their names, in order, and the migrations after them.
+    @Test func aLibraryOfNumberedMigrationsIsGivenTheirNames() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "playsLeftOutByEndDropped", device: .current)
+            try database.execute("DROP TABLE migration")
+            #expect(try database.query("PRAGMA user_version") { Int($0.integer(0)) } == [44])
+        }
+
+        try await Library(location: location).close()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let names = try database.query("SELECT name FROM migration ORDER BY position") { $0.text(0) }
+        #expect(names.count == Library.schemaVersion && names.first == "recordings" && names[44] == "logRunEnds")
+        #expect(try database.query("PRAGMA user_version") { Int($0.integer(0)) } == [Library.schemaVersion])
     }
 
     /// A library at this build's own version opens as it is.
@@ -115,7 +163,7 @@ struct LibrarySchemaTests {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 27, device: .current)
+            try Library.migrate(database, at: location, through: "windowTextByApplication", device: .current)
             try database.run("INSERT INTO property (name, value) VALUES ('pictureProvenance', ?)", pictures.description)
             try database.run(
                 "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount) VALUES (1, '1.mov', 1, 10, 10, ?, 10)", start
@@ -143,7 +191,7 @@ struct LibrarySchemaTests {
         // The entry alone, so that the stores are seen as it leaves them.
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 27, to: 28, device: .current)
+            try Library.migrate(database, at: location, through: "pictureVectorFiles", device: .current)
         }
         // The folder of the passages' vectors, as it is named at that version.
         let passageVectors = location.vectorsDirectory.appending(path: "Passages").appending(path: passages.description)
@@ -191,11 +239,11 @@ struct LibrarySchemaTests {
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 34, device: .current)
+            try Library.migrate(database, at: location, through: "handlesNotByContact", device: .current)
             try database.run(
                 "INSERT INTO application (bundleID, icon, red, green, blue) VALUES ('com.example.app', ?, 0.1, 0.2, 0.3)", Data([1])
             )
-            try Library.migrate(database, at: location, from: 34, to: 35, device: .current)
+            try Library.migrate(database, at: location, through: "applicationsOfEveryDevice", device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT bundleID, name IS NULL, red FROM application") { [$0.text(0), "\($0.integer(1))", "\($0.double(2))"] }
@@ -213,9 +261,9 @@ struct LibrarySchemaTests {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 35, device: .current)
+            try Library.migrate(database, at: location, through: "applicationsOfEveryDevice", device: .current)
             try database.run("INSERT INTO star (date) VALUES (?)", date)
-            try Library.migrate(database, at: location, from: 35, to: 36, device: .current)
+            try Library.migrate(database, at: location, through: "markers", device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT date FROM marker") { $0.date(0) } == [date])
@@ -231,14 +279,14 @@ struct LibrarySchemaTests {
         let untitled = StateReading.encoded(NowPlayingValue(bundleID: "com.apple.TV"))
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 36, device: .current)
+            try Library.migrate(database, at: location, through: "markers", device: .current)
             for (id, value) in [(1, titled), (2, untitled)] {
                 try database.run(
                     "INSERT INTO span (id, kind, deviceID, startDate, resolution, value, source, uuid) VALUES (?, 'nowPlaying', (SELECT MIN(id) FROM device), 0, 0, ?, 'Biome.Media.NowPlaying', ?)",
                     Int64(id), value, UUID().uuidString
                 )
             }
-            try Library.migrate(database, at: location, from: 36, to: 37, device: .current)
+            try Library.migrate(database, at: location, through: "artwork", device: .current)
         }
         let library = try Library(location: location)
         let values = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 10), kinds: [SpanRecord.nowPlayingKind])
@@ -257,7 +305,7 @@ struct LibrarySchemaTests {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 37, device: .current)
+            try Library.migrate(database, at: location, through: "artwork", device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
             for (kind, value) in [
                 ("window", #"{"bundleID":"com.example.music"}"#), ("window", #"{"bundleID":"com.example.browser"}"#),
@@ -277,7 +325,7 @@ struct LibrarySchemaTests {
                     kind, date, holder, #"{"processName":"\#(holder)"}"#
                 )
             }
-            try Library.migrate(database, at: location, from: 37, to: 38, device: .current)
+            try Library.migrate(database, at: location, through: "soundApplications", device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         let apps = try database.query(
@@ -306,7 +354,7 @@ struct LibrarySchemaTests {
         let recorder = "ActivityRecorder", helper = NowPlayingSource.Method.helper.rawValue
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 44, device: .current)
+            try Library.migrate(database, at: location, through: "playsLeftOutByEndDropped", device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
             let rows: [(id: Int64, kind: String, identifier: String, start: Double, end: Double?, resolution: Double, value: String, source: String)] = [
                 // The run wrote a frame after its checkpoint; the next run's frame came before its log.
@@ -338,7 +386,7 @@ struct LibrarySchemaTests {
                 )
             }
             try database.run("INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('test', 9, 6015, NULL, '{}', ?)", recorder)
-            try Library.migrate(database, at: location, from: 44, to: 45, device: .current)
+            try Library.migrate(database, at: location, through: "logRunEnds", device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         let spans = try database.query("SELECT startDate, endDate, resolution FROM span ORDER BY id") { [$0.double(0), $0.double(1), $0.double(2)] }

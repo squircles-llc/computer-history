@@ -79,13 +79,13 @@ actor Library {
     init(location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval) throws {
         self.location = location
         self.commitInterval = commitInterval
-        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
         lock = try LibraryLock(directory: location.directory)
         database = try SQLiteDatabase(url: location.databaseURL)
         // Before anything is written: a library from a newer build has tables and rows in
         // shapes this build does not know, and writing in its own shapes would damage it.
-        let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
-        guard version <= Self.schemaVersion else { throw MigrationError.newerVersion(found: version, known: Self.schemaVersion) }
+        _ = try Self.appliedMigrations(in: database)
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         // Rows deleted leave their pages free in the file. In incremental mode the file keeps
         // what it needs to give them back (`giveBackFreePages`); a new file takes the mode here,
         // before its first table, and a file made without it takes it by one VACUUM below.
@@ -104,7 +104,7 @@ actor Library {
             PRAGMA secure_delete = ON;
             """
         )
-        try Self.migrate(database, at: location, from: version, device: device)
+        try Self.migrate(database, at: location, device: device)
         if try database.query("PRAGMA auto_vacuum", map: { $0.integer(0) }) != [2] {
             try database.execute("VACUUM")
         }
@@ -154,32 +154,57 @@ actor Library {
 
     enum MigrationError: LocalizedError {
         /// Rows were left referring to rows that are gone.
-        case brokenReferences(version: Int)
-        /// The library was migrated by a newer build, to a schema version this one does not have.
-        case newerVersion(found: Int, known: Int)
+        case brokenReferences(migration: String)
+        /// The library was migrated by a newer build, or by a build of other changes: it has
+        /// had entries of `migrations` that this build does not have, or in another order.
+        case unknownMigrations([String])
 
         var errorDescription: String? {
             switch self {
-            case .brokenReferences(let version): "Migrating the library to version \(version) left rows referring to rows that are gone."
-            case .newerVersion(let found, let known): "The library is at schema version \(found); this build knows versions up to \(known)."
+            case .brokenReferences(let name): "The migration \(name) left rows referring to rows that are gone."
+            case .unknownMigrations(let names): "The library has had migrations this build does not have, or in another order: \(names.joined(separator: ", "))."
             }
         }
 
         var recoverySuggestion: String? {
             switch self {
             case .brokenReferences: nil
-            case .newerVersion: String(localized: "The library is from a newer version of \(LocalizedText.appName). Install the latest version of \(LocalizedText.appName) to open it.", comment: "Under the alert that the app can’t open its library, when a newer version of the app made it. Both placeholders are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+            case .unknownMigrations: String(localized: "The library is from a newer version of \(LocalizedText.appName). Install the latest version of \(LocalizedText.appName) to open it.", comment: "Under the alert that the app can’t open its library, when a newer version of the app made it. Both placeholders are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
             }
         }
     }
 
-    /// The schema version this build makes: `PRAGMA user_version` counts the migrations applied.
+    /// The schema version this build makes. The library keeps the names of the entries of
+    /// `migrations` it has had (`migration`), and `PRAGMA user_version` counts them, which is
+    /// what builds from before the names were kept read to refuse a library they do not know.
     static var schemaVersion: Int { migrations.count }
+
+    /// One change to the library's schema and stored data, known by its name, which never
+    /// changes: the library keeps the names of the entries it has had, so that a build tells
+    /// a library migrated by another build's entries from its own. The entries run in the
+    /// order of `migrations`, as the established migrators of SQLite apps run theirs
+    /// (GRDB's `DatabaseMigrator`).
+    private struct Migration {
+        let name: String
+        let sql: String
+        /// Whether the entry makes a table again that other tables refer to. SQLite can only
+        /// do that with foreign keys off; they are checked before the entry is kept.
+        let rebuildsTables: Bool
+        /// Work on the stored data that SQL alone cannot do, after the SQL.
+        let dataMove: (@Sendable (SQLiteDatabase, LibraryLocation) throws -> Void)?
+
+        init(_ name: String, sql: String, rebuildsTables: Bool = false, then dataMove: (@Sendable (SQLiteDatabase, LibraryLocation) throws -> Void)? = nil) {
+            self.name = name
+            self.sql = sql
+            self.rebuildsTables = rebuildsTables
+            self.dataMove = dataMove
+        }
+    }
 
     // MARK: Schema
 
-    private static let migrations: [String] = [
-        """
+    private static let migrations: [Migration] = [
+        Migration("recordings", sql: """
         CREATE TABLE chunk (
             id INTEGER PRIMARY KEY,
             relativePath TEXT NOT NULL,
@@ -230,10 +255,10 @@ actor Library {
         CREATE TRIGGER content_afterDelete AFTER DELETE ON content BEGIN
             INSERT INTO contentSearch(contentSearch, rowid, text) VALUES ('delete', old.id, old.text);
         END;
-        """,
+        """),
         // Text of the frontmost window, other text and the window title are indexed apart
         // so search can weigh them.
-        """
+        Migration("textFieldsApart", sql: """
         ALTER TABLE content ADD COLUMN otherText TEXT NOT NULL DEFAULT '';
         ALTER TABLE content ADD COLUMN title TEXT NOT NULL DEFAULT '';
         UPDATE content SET title = COALESCE((
@@ -256,17 +281,17 @@ actor Library {
             VALUES ('delete', old.id, old.text, old.otherText, old.title);
         END;
         INSERT INTO contentSearch(contentSearch) VALUES ('rebuild');
-        """,
+        """),
         // A star marks a moment in time, not a frame; the frame is looked up from the time.
-        """
+        Migration("starsByTime", sql: """
         CREATE TABLE star (date REAL PRIMARY KEY) WITHOUT ROWID;
         INSERT OR IGNORE INTO star SELECT date FROM frame WHERE isStarred = 1;
         DROP INDEX frame_isStarred;
         ALTER TABLE frame DROP COLUMN isStarred;
-        """,
+        """),
         // How each recorded app looked when it was last seen installed, for showing its
         // recordings after the app itself is gone.
-        """
+        Migration("applicationLooks", sql: """
         CREATE TABLE application (
             bundleID TEXT PRIMARY KEY,
             icon BLOB NOT NULL,
@@ -274,10 +299,10 @@ actor Library {
             green REAL NOT NULL,
             blue REAL NOT NULL
         );
-        """,
+        """),
         // Vectors that stand for the meaning of a screen's text, a few per distinct content,
         // and which model made them. They go when their content goes.
-        """
+        Migration("textVectors", sql: """
         CREATE TABLE embedding (
             id INTEGER PRIMARY KEY,
             contentID INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
@@ -285,11 +310,11 @@ actor Library {
         );
         CREATE INDEX embedding_contentID ON embedding(contentID);
         CREATE TABLE property (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-        """,
+        """),
         // The activity log: states that held over a stretch of time (spans) and things that
         // happened at one moment (events), each with the device it was recorded on. A value
         // is stored as it was at the time, beside the system's identifier where there is one.
-        """
+        Migration("activityLog", sql: """
         CREATE TABLE device (
             id INTEGER PRIMARY KEY,
             identifier TEXT NOT NULL UNIQUE,
@@ -318,11 +343,11 @@ actor Library {
             source TEXT NOT NULL
         );
         CREATE INDEX event_date ON event(date);
-        """,
+        """),
         // Which window was in front is a window span like any other window's, not a table
         // of its own. Each segment becomes the span of its window, and frames point to it.
         // `temp.thisDevice` is filled in by `migrate`.
-        """
+        Migration("frontWindowSpans", sql: """
         INSERT OR IGNORE INTO device (identifier, model) SELECT identifier, model FROM temp.thisDevice;
         CREATE TEMP TABLE spanOffset AS SELECT COALESCE(MAX(id), 0) AS value FROM span;
         INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source)
@@ -355,34 +380,34 @@ actor Library {
         DROP TABLE spanOffset;
         CREATE INDEX span_frontWindow ON span(startDate) WHERE kind = 'window' AND json_extract(value, '$.isFront');
         CREATE INDEX span_windowBundleID ON span(json_extract(value, '$.bundleID')) WHERE kind = 'window';
-        """,
+        """),
         // Text has one store whatever it came from; each row says where it came from.
-        """
+        Migration("textSource", sql: """
         ALTER TABLE content ADD COLUMN source TEXT NOT NULL DEFAULT 'recognition';
-        """,
+        """),
         // Whether a frame's text was read, so that "no text" does not also mean "not read yet".
-        """
+        Migration("frameTextState", sql: """
         ALTER TABLE frame ADD COLUMN textState INTEGER NOT NULL DEFAULT 0;
         UPDATE frame SET textState = 1 WHERE contentID IS NOT NULL;
         CREATE INDEX frame_notRead ON frame(id) WHERE textState = 0;
-        """,
+        """),
         // Pixels per point of the display, so a frame can be shown at the size it had.
         // Empty for chunks recorded before this was stored.
-        """
+        Migration("chunkScale", sql: """
         ALTER TABLE chunk ADD COLUMN scale REAL;
-        """,
+        """),
         // Text kept once however often it appears, named by the records that show it.
-        """
+        Migration("textBlocks", sql: """
         CREATE TABLE block (
             id INTEGER PRIMARY KEY,
             hash BLOB NOT NULL UNIQUE,
             text TEXT NOT NULL
         );
-        """,
+        """),
         // One store for all text. A passage is a piece of text kept once, with a word index;
         // a reading is the text one source gave at one moment, as passages in order. The
         // text kept until now is moved over by `moveTextToReadings` before the next entry.
-        """
+        Migration("passagesAndReadings", sql: """
         CREATE TABLE passage (
             id INTEGER PRIMARY KEY,
             hash BLOB NOT NULL UNIQUE,
@@ -412,10 +437,10 @@ actor Library {
         ) WITHOUT ROWID;
         CREATE INDEX readingPassage_passageID ON readingPassage(passageID);
         CREATE TABLE contentReading (contentID INTEGER PRIMARY KEY, readingID INTEGER NOT NULL);
-        """,
+        """, then: { database, _ in try moveTextToReadings(database) }),
         // Frames name their reading. The earlier stores of text go, and so do the vectors
         // made from them: a vector now belongs to a passage.
-        """
+        Migration("framesNameReadings", sql: """
         CREATE TABLE frameNew (
             id INTEGER PRIMARY KEY,
             date REAL NOT NULL,
@@ -449,15 +474,15 @@ actor Library {
             passageID INTEGER NOT NULL UNIQUE REFERENCES passage(id) ON DELETE CASCADE,
             vector BLOB NOT NULL
         );
-        """,
+        """),
         // A window span names a reading too: the window's description.
-        """
+        Migration("windowDescriptions", sql: """
         DROP INDEX span_reading;
         CREATE INDEX span_reading ON span(json_extract(value, '$.reading'));
-        """,
+        """, then: { database, _ in try moveTitlesToWindowDescriptions(database) }),
         // The words of the passages are indexed outside the database (`WordIndex`), which
         // tells passages apart by identifier alone: an identifier is never given twice.
-        """
+        Migration("wordIndexOutside", sql: """
         DROP TRIGGER passage_afterInsert;
         DROP TRIGGER passage_afterDelete;
         DROP TABLE passageSearch;
@@ -469,10 +494,10 @@ actor Library {
         INSERT INTO passageNew (id, hash, text) SELECT id, hash, text FROM passage;
         DROP TABLE passage;
         ALTER TABLE passageNew RENAME TO passage;
-        """,
+        """, rebuildsTables: true),
         // Pictures: each kept once with its vector, and where each frame shows it. An
         // identifier is never given twice, so vectors can be loaded from the last one seen.
-        """
+        Migration("pictures", sql: """
         CREATE TABLE picture (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             hash BLOB NOT NULL UNIQUE,
@@ -487,26 +512,26 @@ actor Library {
         CREATE INDEX framePicture_picture ON framePicture(pictureID, frameID);
         ALTER TABLE frame ADD COLUMN pictureState INTEGER NOT NULL DEFAULT 0;
         CREATE INDEX frame_picturesNotLookedAt ON frame(id) WHERE pictureState = 0;
-        """,
+        """),
         // The vectors of passages are kept in files of their own (`VectorStore`), where a
         // search reads them without loading them, under their provenance. Nothing records
         // which files made the vectors here, so they go and are made again.
-        """
+        Migration("passageVectorFiles", sql: """
         DROP TABLE embedding;
         DELETE FROM property WHERE name = 'embeddingModel';
-        """,
+        """),
         // Windows by app, then whether in front, then start: finding an app's windows, the
         // latest window of each app in front (`applications`) and every app recorded are
         // walks of this one index, not scans of every window.
-        """
+        Migration("windowsByApplication", sql: """
         DROP INDEX span_windowBundleID;
         CREATE INDEX span_windowApplication
             ON span(json_extract(value, '$.bundleID'), json_extract(value, '$.isFront'), startDate) WHERE kind = 'window';
-        """,
+        """),
         // Sound: one file for each stretch in which the Mac played or heard something, with
         // a track for each source. What was said is a span of the activity log that names
         // a reading, like any other text.
-        """
+        Migration("sounds", sql: """
         CREATE TABLE sound (
             id INTEGER PRIMARY KEY,
             relativePath TEXT NOT NULL,
@@ -518,48 +543,48 @@ actor Library {
         CREATE INDEX sound_startDate ON sound(startDate);
         CREATE INDEX sound_notRead ON sound(id) WHERE textState = 0;
         CREATE INDEX span_sound ON span(json_extract(value, '$.sound')) WHERE kind = 'speech';
-        """,
+        """),
         // The web sites seen in windows, by host, with the icon each gives for itself.
-        """
+        Migration("sites", sql: """
         CREATE TABLE site (
             host TEXT PRIMARY KEY,
             icon BLOB,
             checkedDate REAL NOT NULL
         ) WITHOUT ROWID;
-        """,
+        """),
         // A frame is given up on only once reading it from its chunk failed too. The frames
         // given up on before, many of them only because Vision was not ready yet, get that
         // reading.
-        "UPDATE frame SET textState = 0 WHERE textState = 2;",
+        Migration("framesGivenUpReadAgain", sql: "UPDATE frame SET textState = 0 WHERE textState = 2;"),
         // Frames whose reading did not finish wait with those nobody has tried, behind them.
-        """
+        Migration("unfinishedFramesWait", sql: """
         DROP INDEX frame_notRead;
         CREATE INDEX frame_awaitingText ON frame(textState, id) WHERE textState IN (0, 3);
-        """,
+        """),
         // A key press names its key as the system's menus do: the arrows, delete keys, page
         // and line keys and F1 to F20 were stored as the characters AppKit gives them, which
         // no font draws, and a space as a space.
-        """
+        Migration("keyNames", sql: """
         UPDATE event SET value = json_set(value, '$.keys', replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(json_extract(value, '$.keys'), char(63232), '↑'), char(63233), '↓'), char(63234), '←'), char(63235), '→'), char(63236), 'F1'), char(63237), 'F2'), char(63238), 'F3'), char(63239), 'F4'), char(63240), 'F5'), char(63241), 'F6'), char(63242), 'F7'), char(63243), 'F8'), char(63244), 'F9'), char(63245), 'F10'), char(63246), 'F11'), char(63247), 'F12'), char(63248), 'F13'), char(63249), 'F14'), char(63250), 'F15'), char(63251), 'F16'), char(63252), 'F17'), char(63253), 'F18'), char(63254), 'F19'), char(63255), 'F20'), char(63272), '⌦'), char(63273), '↖'), char(63275), '↘'), char(63276), '⇞'), char(63277), '⇟'), char(63289), '⌧'), char(127), '⌫'))
         WHERE kind = 'keyPress';
         UPDATE event SET value = json_set(value, '$.keys', substr(json_extract(value, '$.keys'), 1, length(json_extract(value, '$.keys')) - 1) || '␣')
         WHERE kind = 'keyPress' AND substr(json_extract(value, '$.keys'), -1) = ' ';
-        """,
+        """, then: { database, _ in try nameModifiersByIdentifier(database) }),
         // Pictures are kept under their provenance, the files and the code that made them.
         // Nothing records which code made the pictures here, so they are made again.
-        "DELETE FROM property WHERE name = 'pictureModel';",
+        Migration("pictureProvenance", sql: "DELETE FROM property WHERE name = 'pictureModel';"),
         // A span is named outside the app by a UUID of its own, which no change to the
         // library's rows changes (`LibraryLink`). `nameSpansByUUID` gives one to every span.
-        """
+        Migration("spanUUIDs", sql: """
         ALTER TABLE span ADD COLUMN uuid BLOB;
         CREATE UNIQUE INDEX span_uuid ON span(uuid);
-        """,
+        """, then: { database, _ in try nameSpansByUUID(database) }),
         // Speech is kept under its provenance, the files and the code that wrote it down.
         // Nothing records which files wrote the speech here, so its value keeps the model's
         // identifier, and its sounds are transcribed again (`prepareSpeech`). A sound is
         // transcribed one window at a time, while it is still being recorded, and each window
         // of a track transcribed is a row: where a sound has been transcribed to.
-        """
+        Migration("speechProvenance", sql: """
         UPDATE span SET value = json_remove(json_set(value, '$.provenance', json_extract(value, '$.model')), '$.model')
         WHERE kind = 'speech';
         CREATE TABLE soundWindow (
@@ -569,18 +594,18 @@ actor Library {
             end INTEGER NOT NULL,
             PRIMARY KEY (soundID, track, start)
         ) WITHOUT ROWID;
-        """,
+        """),
         // The text of the windows of some apps in a period, which a search kept to those
         // apps looks up, as it does their windows (`span_windowApplication`).
-        """
+        Migration("windowTextByApplication", sql: """
         CREATE INDEX span_windowContentApplication
             ON span(json_extract(value, '$.bundleID'), startDate) WHERE kind = 'windowContent';
-        """,
+        """),
         // The vectors of pictures are kept as the vectors of passages are, in files of their
         // own (`VectorStore`), where a search reads them without loading them; a picture's
         // row keeps its hash, by which a frame that shows it again finds it. Each kind of
         // vector has its folder (`moveVectorsToFoldersByKind`).
-        "",
+        Migration("pictureVectorFiles", sql: "", rebuildsTables: true, then: moveVectorsToFoldersByKind),
         // What search ranks is an entry: a passage in the document it was read in, or a
         // document's description by itself. A reading is the text one source gave in one
         // document: it names the description of the window it was read in, and each of its
@@ -588,7 +613,7 @@ actor Library {
         // a reading to its entries without a look-up of the pair. An identifier is never
         // given twice: the indexes of entries tell them apart by it alone. The text kept
         // until now is given its documents and entries by `placeReadingsInDocuments`.
-        """
+        Migration("entries", sql: """
         CREATE TABLE entry (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             passageID INTEGER REFERENCES passage(id) ON DELETE CASCADE,
@@ -602,7 +627,7 @@ actor Library {
         CREATE INDEX reading_descriptionID ON reading(descriptionID) WHERE descriptionID IS NOT NULL;
         ALTER TABLE readingPassage ADD COLUMN entryID INTEGER REFERENCES entry(id);
         CREATE INDEX readingPassage_entryID ON readingPassage(entryID) WHERE entryID IS NOT NULL;
-        """,
+        """, then: placeReadingsInDocuments),
         // The values of neighbouring rows are nearly the same bytes, and are kept together:
         // a passage's text and a reading's layout are in a table of the new values, and are
         // then packed with their neighbours' into a block (`ValueBlocks`). A block holds the
@@ -617,7 +642,7 @@ actor Library {
         // again without the constraint on its passage, which needed that index to look for
         // a deleted passage's uses; a passage goes only when no entry and no description
         // holds it (`deleteOrphanedRows`).
-        """
+        Migration("valueBlocks", sql: """
         CREATE TABLE readingPassageNew (
             readingID INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
             position INTEGER NOT NULL,
@@ -632,7 +657,7 @@ actor Library {
         ALTER TABLE readingPassageNew RENAME TO readingPassage;
         CREATE INDEX readingPassage_entryID ON readingPassage(entryID) WHERE entryID IS NOT NULL;
         CREATE INDEX readingPassage_passageWithoutEntry ON readingPassage(passageID) WHERE entryID IS NULL;
-        """,
+        """, rebuildsTables: true, then: { database, _ in try keepValuesInBlocks(database) }),
         // Rows that the system reported of the user's devices, read from its own store. A
         // device is known by the identifier of its hardware (a Mac the app recorded on) or by
         // the identifier the system's messaging gives it; each identifier the system's sync
@@ -644,7 +669,7 @@ actor Library {
         // user deleted, of which nothing reported later is stored. Each kind of state that is
         // read has indexes of its spans by device, by start and by end, which is how the
         // states that a new record ends are found.
-        """
+        Migration("reportedDevices", sql: """
         CREATE TABLE deviceNew (
             id INTEGER PRIMARY KEY,
             identifier TEXT UNIQUE,
@@ -691,13 +716,13 @@ actor Library {
         CREATE INDEX span_focusEnd ON span(deviceID, endDate) WHERE kind = 'focus';
         CREATE INDEX span_interaction ON span(identifier) WHERE kind = 'interaction';
         CREATE INDEX event_interaction ON event(identifier) WHERE kind = 'interaction';
-        """,
+        """, rebuildsTables: true),
         // Nothing the system reported of this Mac is kept for a time the user paused
         // recording on it. The log's own stretches of not being written are found by device
         // and start. `cutImportedWhilePaused` takes out what was stored before this version.
-        """
+        Migration("importedLeftOutWhilePaused", sql: """
         CREATE INDEX span_logUnavailable ON span(deviceID, startDate) WHERE kind = 'unavailable' AND identifier = 'activity';
-        """,
+        """, then: { database, _ in try cutImportedWhilePaused(database) }),
         // The people each interaction was with, by the handle the system gave for them, so
         // that a person's interactions are found without reading every interaction's value:
         // the sender of a message, the recipients of one sent, the other side of a call. The
@@ -709,7 +734,7 @@ actor Library {
         // one handle and one contact, so that the two are known to go together. The rows
         // are made by triggers from the value of each interaction stored, so that every way
         // in (the import, a span cut in pieces) keeps them, and go with it.
-        """
+        Migration("interactionHandles", sql: """
         CREATE TABLE interactionHandle (
             spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
             eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
@@ -734,20 +759,20 @@ actor Library {
         \(interactionHandles(id: "row.id", value: "row.value", from: "span AS row,", where: "row.kind = 'interaction' AND"));
         INSERT INTO interactionHandle (eventID, handle, app, contact, name)
         \(interactionHandles(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
-        """,
+        """),
         // Handles are found by their contact only by reading each handle's own rows: which
         // handles are one person's is for the user's contacts to say, read when people are
         // shown, so no search goes from a contact to its handles.
-        """
+        Migration("handlesNotByContact", sql: """
         DROP INDEX interactionHandle_contact;
-        """,
+        """),
         // An app's look is kept for every app the library has records of, the apps of the
         // user's other devices among them, with the name it had; the records are found by
         // app through an index of each table. What Apple's lookup said of an app is kept by
         // the app's bundle identifier in lower case: the name, seller and artwork it gave,
         // or none when it knew no such app, with when it was asked and until when its
         // answer holds.
-        """
+        Migration("applicationsOfEveryDevice", sql: """
         ALTER TABLE application ADD COLUMN name TEXT;
         CREATE INDEX span_bundleID ON span(json_extract(value, '$.bundleID'));
         CREATE INDEX event_bundleID ON event(json_extract(value, '$.bundleID'));
@@ -762,22 +787,22 @@ actor Library {
             artworkURL TEXT,
             artwork BLOB
         );
-        """,
+        """),
         // The moments the user marks are named for what the app calls them: markers.
-        """
+        Migration("markers", sql: """
         ALTER TABLE star RENAME TO marker;
-        """,
+        """),
         // The pictures of what played, each kept once by the SHA-256 of its bytes, which the
         // value of a span of kind `nowPlaying` names. The title, artist and album of what
         // played are a reading, as every text is, so that search finds them;
         // `describePlays` gives the spans stored before this version theirs.
-        """
+        Migration("artwork", sql: """
         CREATE TABLE artwork (
             name TEXT PRIMARY KEY,
             data BLOB NOT NULL,
             type TEXT
         ) WITHOUT ROWID;
-        """,
+        """, then: { database, _ in try describePlays(database) }),
         // A span of sound in use names, beside the process, the app the process worked for,
         // as every record about an app does: `$.bundleID`. Before, it named the process
         // alone, and the app was read from it as the process's own identifier without
@@ -785,7 +810,7 @@ actor Library {
         // records of an app by that identifier; the others, WebKit's process among them,
         // keep no app. What played names the media service's client, which can be a helper,
         // so its records do not count.
-        """
+        Migration("soundApplications", sql: """
         UPDATE span SET value = json_set(span.value, '$.bundleID', app.bundleID)
         FROM (
             SELECT id, CASE WHEN substr(identifier, -7) = '.helper' THEN substr(identifier, 1, length(identifier) - 7) ELSE identifier END AS bundleID
@@ -797,7 +822,7 @@ actor Library {
                     SELECT 1 FROM span AS other WHERE json_extract(other.value, '$.bundleID') = app.bundleID
                         AND other.kind NOT IN ('audioInputInUse', 'audioOutputInUse', 'nowPlaying')
                 ) OR EXISTS (SELECT 1 FROM event WHERE json_extract(event.value, '$.bundleID') = app.bundleID AND event.kind != 'nowPlaying'));
-        """,
+        """),
         // A conversation is a thing: the identifier the system gave of it, in its app, and
         // whether the system calls it a group. A message belongs to one where the system
         // gave the identifier with it (`interactionConversation`), and to none otherwise.
@@ -814,7 +839,7 @@ actor Library {
         // from the value of each interaction stored, so that every way in (the import, a
         // span cut in pieces) keeps them, and go with it; a conversation goes with its last
         // message.
-        """
+        Migration("conversations", sql: """
         DROP TRIGGER span_interactionHandle;
         DROP TRIGGER event_interactionHandle;
         DROP TABLE interactionHandle;
@@ -868,27 +893,27 @@ actor Library {
         \(interactionParticipants(id: "row.id", value: "row.value", from: "span AS row,", where: "row.kind = 'interaction' AND"));
         INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
         \(interactionParticipants(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
-        """,
+        """),
         // The times what an app played was left out, for a private window of the app: what
         // the system reported of this Mac's plays then is left out too, found by where each
         // such time ends.
-        """
+        Migration("playsLeftOutByEnd", sql: """
         CREATE INDEX span_nowPlayingLeftOutEnd ON span(deviceID, endDate) WHERE kind = 'unavailable' AND identifier = 'nowPlaying';
-        """,
+        """),
         // The files that no row names any more and are still to be removed from the disk, by
         // their paths in the library's folder: written in the transaction that stops naming a
         // file (or, for a file being made, before it is made), and cleared once the file is
         // gone, so that a file is removed even when the app stops in between.
-        """
+        Migration("filesToRemove", sql: """
         CREATE TABLE fileToRemove (path TEXT PRIMARY KEY) WITHOUT ROWID;
-        """,
+        """),
         // How many times reading a frame's text did not finish, so that a frame that never
         // finishes waits behind those that have been tried less.
-        """
+        Migration("textTries", sql: """
         ALTER TABLE frame ADD COLUMN textTries INTEGER NOT NULL DEFAULT 0;
         DROP INDEX frame_awaitingText;
         CREATE INDEX frame_awaitingText ON frame(textState, textTries, id DESC) WHERE textState IN (0, 3);
-        """,
+        """),
         // An interaction has a row of its own (`interaction`): its conversation, where it has
         // one, in the place of `interactionConversation`, and its label. A label is what the
         // interaction's title and group name are made of (`interactionLabel(of:)`), kept
@@ -911,7 +936,7 @@ actor Library {
         //
         // The index of spans by the reading they hold holds their dates too, so that the
         // readings that spans held in a stretch are read from the index alone.
-        """
+        Migration("interactions", sql: """
         CREATE TABLE readingPassageNew (
             readingID INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
             position INTEGER NOT NULL,
@@ -984,11 +1009,11 @@ actor Library {
             INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
             \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
         END;
-        """,
+        """),
         // Nothing looks for the times what an app played was left out any more.
-        """
+        Migration("playsLeftOutByEndDropped", sql: """
         DROP INDEX span_nowPlayingLeftOutEnd;
-        """,
+        """),
         // A run of the log that ended without closing its spans ended at the last thing it
         // wrote, not at its last checkpoint before that (`resumeActivity`). Each stretch the
         // log was not written that began at a checkpoint (its resolution is not zero) begins
@@ -1008,7 +1033,7 @@ actor Library {
         // it; and a span of what played that a run left open, which the log closed only under
         // its own source before, ends where the next stretch without the log begins: a pause
         // or a quit would have closed it.
-        """
+        Migration("logRunEnds", sql: """
         CREATE TEMP TABLE logGap AS
         SELECT gap.id, gap.deviceID, gap.source, gap.startDate AS checkpoint, gap.resolution AS checkpointResolution,
             \(lastWritten(
@@ -1064,14 +1089,18 @@ actor Library {
                 AND json_extract(gap.value, '$.reason') IN ('notRunning', 'paused') AND gap.startDate >= span.startDate
                 AND gap.endDate IS NOT NULL
         );
-        """,
+        """, then: { database, _ in
+            // A stretch this entry found to be a pause leaves out what the system reported then.
+            try nameTheAppNotRunning(database, application: .current)
+            try cutImportedWhilePaused(database)
+        }),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
     /// beyond any date, and within its 32-bit numbers.
     private static let openSpanEnd = "1e38"
 
-    /// The statements of schema version 39 that keep the conversation of one message, or of
+    /// The statements of the entry `conversations` that keep the conversation of one message, or of
     /// every message of `rows`: the conversation itself when it is not kept yet, with what the
     /// first message stored says of it, and that the message belongs to it. A message has
     /// one when the system gave its identifier.
@@ -1149,7 +1178,7 @@ actor Library {
             """
     }
 
-    /// The statement of schema version 39 that reads the participants of one interaction, or
+    /// The statement of the entry `conversations` that reads the participants of one interaction, or
     /// of every row of `from`, from the value: one row for each handle it lists.
     private static func interactionParticipants(id: String, value: String, from rows: String, where condition: String = "") -> String {
         // The role of the contacts that go with a role of handles.
@@ -1195,23 +1224,6 @@ actor Library {
                     OR (json_extract(handle.value, '$.role') = 'recipientHandles' AND json_extract(\(value), '$.direction') = 'sent'))
             """
     }
-
-    /// The schema versions whose entry makes a table again that other tables refer to.
-    /// SQLite can only do that with foreign keys off; they are checked before the entry is kept.
-    private static let tableRebuilds: Set<Int> = [15, 28, 30, 31]
-
-    /// Work on the stored data that SQL alone cannot do, by the schema version it follows.
-    private static let dataMoves: [Int: @Sendable (SQLiteDatabase, LibraryLocation) throws -> Void] = [
-        12: { database, _ in try moveTextToReadings(database) }, 14: { database, _ in try moveTitlesToWindowDescriptions(database) },
-        23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
-        28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
-        32: { database, _ in try cutImportedWhilePaused(database) }, 37: { database, _ in try describePlays(database) },
-        // A stretch that schema 45 found to be a pause leaves out what the system reported then.
-        45: { database, _ in
-            try nameTheAppNotRunning(database, application: .current)
-            try cutImportedWhilePaused(database)
-        },
-    ]
 
     /// Names in each stretch the app did not run the app that keeps the log: the app migrating
     /// the library, since each app keeps a library of its own.
@@ -1598,28 +1610,78 @@ actor Library {
         }
     }
 
-    /// Runs the entries of `migrations` after `version` up to `target`. A test of an entry
-    /// makes a library at the version before it this way, so that the entry runs once, on the
-    /// schema it was written for.
-    static func migrate(
-        _ database: SQLiteDatabase, at location: LibraryLocation, from version: Int, to target: Int = schemaVersion, device: DeviceIdentity
-    ) throws {
+    /// Runs the entries of `migrations` that the library has not had, in order, up to the one
+    /// named `last`, or to the end. A test of an entry makes a library at the entry before it
+    /// this way, so that the entry runs once, on the schema it was written for.
+    static func migrate(_ database: SQLiteDatabase, at location: LibraryLocation, through last: String? = nil, device: DeviceIdentity) throws {
+        let applied = try appliedMigrations(in: database)
+        if try !isRecordingMigrations(database) {
+            try database.transaction {
+                try database.execute("CREATE TABLE migration (position INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+                for (position, name) in zip(1..., applied) {
+                    try database.run("INSERT INTO migration (position, name) VALUES (?, ?)", position, name)
+                }
+            }
+        }
+        let target = last.map { name in
+            guard let index = migrations.firstIndex(where: { $0.name == name }) else { preconditionFailure("No migration is named \(name).") }
+            return index + 1
+        } ?? migrations.count
         try database.execute("CREATE TEMP TABLE thisDevice (identifier TEXT NOT NULL, model TEXT NOT NULL)")
         try database.run("INSERT INTO thisDevice (identifier, model) VALUES (?, ?)", device.identifier, device.model)
         defer { try? database.execute("DROP TABLE temp.thisDevice") }
-        for (index, migration) in migrations.enumerated().dropFirst(version).prefix(target - version) {
-            let rebuildsTables = tableRebuilds.contains(index + 1)
-            if rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
-            defer { if rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
+        for (index, migration) in migrations.enumerated().dropFirst(applied.count).prefix(max(target - applied.count, 0)) {
+            if migration.rebuildsTables { try database.execute("PRAGMA foreign_keys = OFF") }
+            defer { if migration.rebuildsTables { try? database.execute("PRAGMA foreign_keys = ON") } }
             try database.transaction {
-                try database.execute(migration)
-                try dataMoves[index + 1]?(database, location)
-                if rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
-                    throw MigrationError.brokenReferences(version: index + 1)
+                try database.execute(migration.sql)
+                try migration.dataMove?(database, location)
+                if migration.rebuildsTables, try !database.query("PRAGMA foreign_key_check", map: { _ in true }).isEmpty {
+                    throw MigrationError.brokenReferences(migration: migration.name)
                 }
+                try database.run("INSERT INTO migration (position, name) VALUES (?, ?)", index + 1, migration.name)
                 try database.execute("PRAGMA user_version = \(index + 1)")
             }
         }
+    }
+
+    /// The names of the entries of `migrations` the library has had, which are this build's
+    /// first entries in its order. A library that has had an entry this build does not have,
+    /// or had them in another order, was migrated by a newer build or by a build of other
+    /// changes: it holds tables and rows in shapes this build does not know, and writing in
+    /// its own shapes would damage it. Only reads.
+    static func appliedMigrations(in database: SQLiteDatabase) throws -> [String] {
+        let known = migrations.map(\.name)
+        let version = try database.query("PRAGMA user_version") { Int($0.integer(0)) }.first ?? 0
+        let applied: [String]
+        if try isRecordingMigrations(database) {
+            let rows = try database.query("SELECT position, name FROM migration ORDER BY position") { (Int($0.integer(0)), $0.text(1)) }
+            applied = rows.map(\.1)
+            // The version counts the entries, which a build from before the names were kept
+            // raises without adding a name: then the names are not all the library has had.
+            guard rows.enumerated().allSatisfy({ $0.offset + 1 == $0.element.0 }), version == rows.count else {
+                throw MigrationError.unknownMigrations(applied.filter { !known.contains($0) } + ["schema version \(version)"])
+            }
+        } else {
+            // A library from before the entries were named: its version counts the entries it
+            // has had, in order.
+            guard (0...lastNumberedMigration).contains(version) else { throw MigrationError.unknownMigrations(["schema version \(version)"]) }
+            applied = Array(known.prefix(version))
+        }
+        guard applied.elementsEqual(known.prefix(applied.count)) else {
+            let unknown = applied.filter { !known.contains($0) }
+            throw MigrationError.unknownMigrations(unknown.isEmpty ? applied : unknown)
+        }
+        return applied
+    }
+
+    /// The last entry of builds from before the names were kept, which counted the entries in
+    /// `PRAGMA user_version` alone: a library without names has had at most this many.
+    private static let lastNumberedMigration = 45
+
+    /// Whether the library keeps the names of the entries it has had (`migration`).
+    private static func isRecordingMigrations(_ database: SQLiteDatabase) throws -> Bool {
+        try !database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'migration'") { _ in true }.isEmpty
     }
 
     /// How many pages the library has written to its log of writes since it was opened.

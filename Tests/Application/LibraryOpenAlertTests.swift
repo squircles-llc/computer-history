@@ -23,7 +23,7 @@ import Testing
         #expect(locked.informativeText.hasPrefix("\(name) doesn’t have permission to use the library’s folder."))
 
         // A cause with the app's own words keeps them, with nothing to open.
-        let newer = LibraryOpenAlert(Library.MigrationError.newerVersion(found: 2, known: 1))
+        let newer = LibraryOpenAlert(Library.MigrationError.unknownMigrations(["later"]))
         #expect(newer.informativeText == "The library is from a newer version of \(name). Install the latest version of \(name) to open it.")
         #expect(newer.remedy == nil && newer.make().buttons.map(\.title) == ["Quit"])
         let held = LibraryOpenAlert(LibraryLock.Failure.held)

@@ -347,7 +347,7 @@ import Testing
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 32, device: .current)
+            try Library.migrate(database, at: location, through: "importedLeftOutWhilePaused", device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'OTHER', 'Test1,1')")
             try database.run(
                 "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('interaction', 9, ?, 'a', ?, 'test')",
@@ -361,7 +361,7 @@ import Testing
             try database.run(
                 "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('notification', 9, ?, 'c', '{}', 'test')", date(30)
             )
-            try Library.migrate(database, at: location, from: 32, to: 33, device: .current)
+            try Library.migrate(database, at: location, through: "interactionHandles", device: .current)
             let rows = try database.query(
                 "SELECT spanID IS NOT NULL, handle, app, contact, name FROM interactionHandle ORDER BY handle"
             ) { "\($0.bool(0)) \($0.text(1)) \($0.optionalText(2) ?? "-") \($0.optionalText(3) ?? "-") \($0.optionalText(4) ?? "-")" }
@@ -381,7 +381,7 @@ import Testing
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 38, device: .current)
+            try Library.migrate(database, at: location, through: "soundApplications", device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'OTHER', 'Test1,1')")
             let insert = "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('interaction', 9, ?, ?, ?, 'test')"
             try database.run(insert, date(10), "a", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", contact: "A1:ABPerson")))
@@ -395,7 +395,7 @@ import Testing
             // Something asked to play has an identifier of a group that is no conversation.
             let played = InteractionValue(type: "INPlayMediaIntent", bundleID: "com.example.player", groupIdentifier: "show", entities: [])
             try database.run(insert, date(60), "f", StateReading.encoded(played))
-            try Library.migrate(database, at: location, from: 38, to: 39, device: .current)
+            try Library.migrate(database, at: location, through: "conversations", device: .current)
 
             let conversations = { try database.query("SELECT app, identifier, isGroup FROM conversation ORDER BY identifier") { "\($0.text(0)) \($0.text(1)) \($0.bool(2))" } }
             #expect(try conversations() == ["com.apple.mobilesms any;+;chat1 true", "com.apple.mobilesms any;-;+15550001 false"])
@@ -442,7 +442,7 @@ import Testing
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
             // The version before the one that gives each interaction its row (43).
-            try Library.migrate(database, at: location, from: 0, to: 42, device: .current)
+            try Library.migrate(database, at: location, through: "textTries", device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'OTHER', 'Test1,1')")
             try database.run(insert, date(10), "a", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", contact: "A1:ABPerson")))
             try database.run(insert, date(20), "b", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", others: [Self.ben], group: "Club")))
@@ -451,7 +451,7 @@ import Testing
                 "INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source) VALUES ('interaction', 9, ?, ?, 0, 'e', ?, 'test')",
                 date(50), date(80), StateReading.encoded(Self.call(with: Self.anaMail, name: "Ana"))
             )
-            try Library.migrate(database, at: location, from: 42, to: Library.schemaVersion, device: .current)
+            try Library.migrate(database, at: location, device: .current)
 
             let rows = { try database.query(
                 """
