@@ -63,6 +63,8 @@ struct SettingsPage {
         var isCode = false
         /// A symbol in front of the title, with its colour, that is not a state's.
         var symbol: (name: String, color: NSColor)?
+        /// A picture in front of the title, as an app's icon for a row that stands for an app.
+        var icon: (() -> NSImage)?
         /// What the title's help tag says.
         var toolTip: String?
         /// Whether the note comes and goes while the row is shown. A note that is always

@@ -2,39 +2,51 @@ import AppKit
 import Testing
 @testable import App
 
-/// Settings' group for the offer to record audio: the checkbox, and the apps answered "Don’t
-/// Suggest" for, which can be removed.
-@MainActor @Suite struct AudioSuggestionSettingsTests {
-    @Test func theListCanBeEmptiedAndIsDimmedWhileOffersAreOff() throws {
+/// Settings, General: the switch for the suggestion to record audio, and the apps answered
+/// "Don’t Suggest" for, which can be removed.
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct AudioSuggestionSettingsTests {
+    @Test func theListCanBeEmptiedAndIsDimmedWhileSuggestionsAreOff() async throws {
+        let directory = TemporaryFolder.current.appending(path: "AudioSuggestionSettingsTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioSuggestionSettingsTests-\(UUID().uuidString)")))
-        let view = AudioSuggestionSettingsView(preferences: preferences)
-        #expect(view.checkbox.state == .on && view.bundleIDs.isEmpty)
-        #expect(!view.removeButton.isEnabled && !view.removeAllButton.isEnabled)
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        let (pane, window) = settingsPane(.general, services: services, apps: AppCatalog())
+        defer { window.close() }
+        await pane.loaded()
+        let toggle = try #require(pane.rowView("general.audioSuggestion")?.toggle)
+        #expect(toggle.state == .on)
+        func listed() -> [String] { pane.rowViews.map(\.row.id).filter { $0.hasPrefix("general.audioNotSuggested.") } }
+        // Empty, the list says so and has no button.
+        #expect(listed() == ["general.audioNotSuggested.empty"])
+        #expect(pane.rowView("general.audioNotSuggested.empty")?.row.title == "No Apps")
 
+        /// Lets the pane read its rows again after a change of the preferences.
+        func settle() async {
+            await Task.yield()
+            await pane.loaded()
+        }
         preferences.audioNotSuggestedBundleIDs = ["com.example.b", "com.example.a", "com.example.c"]
-        #expect(view.bundleIDs.count == 3 && view.tableView.numberOfRows == 3)
-        #expect(view.removeAllButton.isEnabled && !view.removeButton.isEnabled)
+        await settle()
+        #expect(listed() == ["a", "b", "c", "removeAll"].map { $0 == "removeAll" ? "general.audioNotSuggested.removeAll" : "general.audioNotSuggested.com.example.\($0)" })
 
-        // Remove takes the selected rows away; so does the Delete key.
-        view.tableView.selectRowIndexes([0], byExtendingSelection: false)
-        #expect(view.removeButton.isEnabled)
-        let first = view.bundleIDs[0]
-        view.removeButton.performClick(nil)
-        #expect(preferences.audioNotSuggestedBundleIDs.count == 2 && !preferences.audioNotSuggestedBundleIDs.contains(first))
-        view.tableView.selectRowIndexes([0], byExtendingSelection: false)
-        let delete = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-            characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51
-        ))
-        view.tableView.keyDown(with: delete)
-        #expect(preferences.audioNotSuggestedBundleIDs.count == 1)
+        // Remove takes its app out of the list.
+        try #require(pane.rowView("general.audioNotSuggested.com.example.a")?.button).performClick(nil)
+        await settle()
+        #expect(preferences.audioNotSuggestedBundleIDs == ["com.example.b", "com.example.c"])
+        #expect(listed().count == 3)
 
-        // Off: dimmed, the list kept.
-        view.checkbox.performClick(nil)
-        #expect(!preferences.suggestsAudioRecording)
-        #expect(!view.removeAllButton.isEnabled && !view.tableView.isEnabled && view.bundleIDs.count == 1)
-        view.checkbox.performClick(nil)
-        view.removeAllButton.performClick(nil)
-        #expect(preferences.audioNotSuggestedBundleIDs.isEmpty)
+        // Off: the buttons are dimmed, the list kept.
+        toggle.performClick(nil)
+        await settle()
+        #expect(!preferences.suggestsAudioRecording && preferences.audioNotSuggestedBundleIDs.count == 2)
+        #expect(pane.rowView("general.audioNotSuggested.com.example.b")?.button?.isEnabled == false)
+        #expect(pane.rowView("general.audioNotSuggested.removeAll")?.button?.isEnabled == false)
+        toggle.performClick(nil)
+        await settle()
+        let removeAll = try #require(pane.rowView("general.audioNotSuggested.removeAll")?.button)
+        #expect(removeAll.isEnabled && removeAll.accessibilityLabel() == "Remove All")
+        removeAll.performClick(nil)
+        await settle()
+        #expect(preferences.audioNotSuggestedBundleIDs.isEmpty && listed() == ["general.audioNotSuggested.empty"])
     }
 }

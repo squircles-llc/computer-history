@@ -108,6 +108,36 @@ final class SettingsCatalog {
             }
         )
         command.isCode = true
+        let apps = apps
+        let suggestion = SettingsPage.Row(
+            "general.audioSuggestion", s("Suggest recording audio when an app uses the microphone"), searchTitle: s("Audio Recording Suggestions"),
+            keywords: k("microphone, call, meeting, offer, suggest, sound, record audio"),
+            control: .toggle(isOn: { preferences.suggestsAudioRecording }) { isOn, _ in preferences.suggestsAudioRecording = isOn }
+        )
+        // The apps the user answered "Don’t Suggest" for, by name, each with a button that
+        // takes it out of the list, and under them one that empties the list. While the
+        // suggestion is off the buttons are dimmed and the list keeps its apps.
+        let notSuggested: () async -> [SettingsPage.Row] = {
+            let bundleIDs = preferences.audioNotSuggestedBundleIDs.sorted { apps.name(for: $0).localizedStandardCompare(apps.name(for: $1)) == .orderedAscending }
+            guard !bundleIDs.isEmpty else { return [] }
+            var rows = bundleIDs.map { bundleID in
+                var row = SettingsPage.Row(
+                    "general.audioNotSuggested.\(bundleID)", apps.name(for: bundleID), keywords: [bundleID],
+                    control: .button(title: s("Remove"), isDestructive: false) { _ in preferences.audioNotSuggestedBundleIDs.remove(bundleID) }
+                )
+                row.icon = { apps.icon(for: bundleID) }
+                row.isEnabled = { preferences.suggestsAudioRecording }
+                return row
+            }
+            var removeAll = SettingsPage.Row(
+                "general.audioNotSuggested.removeAll", "",
+                control: .button(title: s("Remove All"), isDestructive: false) { _ in preferences.audioNotSuggestedBundleIDs = [] }
+            )
+            removeAll.isSearchable = false
+            removeAll.isEnabled = { preferences.suggestsAudioRecording }
+            rows.append(removeAll)
+            return rows
+        }
         return SettingsPage(id: .general, title: s("General"), symbolName: "gearshape", groups: [
             SettingsPage.Group(id: "general.application", content: .rows([
                 SettingsPage.Row(
@@ -122,6 +152,11 @@ final class SettingsCatalog {
                 ),
             ])),
             SettingsPage.Group(id: "general.reminder", content: .rows([reminder])),
+            SettingsPage.Group(
+                id: "general.audio", title: s("Audio"),
+                footer: s("Make sure you follow the laws on recording other people that apply where you and they are."), content: .rows([suggestion])
+            ),
+            SettingsPage.Group(id: "general.audioNotSuggested", title: s("Don’t Suggest For"), content: .loaded(notSuggested, empty: s("No Apps"))),
             SettingsPage.Group(id: "general.agents", title: s("Agents"), content: .rows([
                 SettingsPage.Row(
                     "general.agents", AgentServer.allowTitle, searchTitle: s("External Agents"),
@@ -131,7 +166,7 @@ final class SettingsCatalog {
                 ),
                 command,
             ])),
-        ], refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() })
+        ], refreshes: [(.permissionsDidChange, monitor), (.preferencesDidChange, preferences)], willAppear: { monitor.check() })
     }
 
     /// What the note under the reminder says in a state of the Notifications permission;

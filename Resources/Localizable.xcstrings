@@ -59,6 +59,8 @@
     "Allowed": {},
     "Allow…": {},
     "Are you sure you want to permanently delete all Computer History recordings?": {},
+    "Audio": {},
+    "Audio Recording Suggestions": {},
     "Back": {},
     "Back/Forward": {},
     "Build %@ · %@ · %@": {
@@ -80,6 +82,7 @@
     "Delete…": {},
     "Devices": {},
     "Disk Space Used": {},
+    "Don’t Suggest For": {},
     "Exclude Apps": {},
     "External Agents": {},
     "Forward": {},
@@ -92,8 +95,10 @@
     "MCP, Model Context Protocol, server, connect, copy, command": {
       "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
     },
+    "Make sure you follow the laws on recording other people that apply where you and they are.": {},
     "Most used: %@": {},
     "Most used: none reported": {},
+    "No Apps": {},
     "No Results": {},
     "No Results for “%@”": {
       "comment": "What the list says when a search finds nothing; the words searched for go in your language's quotation marks."
@@ -113,6 +118,8 @@
     "Picture Model": {},
     "Ranking Model": {},
     "Remind me after recording has been paused for an hour": {},
+    "Remove": {},
+    "Remove All": {},
     "Retention Period": {},
     "Screen": {},
     "Screen recordings are stored locally and never leave this Mac.": {},
@@ -125,6 +132,7 @@
     "Show in Dock": {},
     "Status": {},
     "Storage": {},
+    "Suggest recording audio when an app uses the microphone": {},
     "This cannot be undone.": {},
     "This will delete all data older than %@. Are you sure you want to proceed?": {},
     "To connect an agent, add this command to it as an MCP server.": {},
@@ -162,6 +170,9 @@
       "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
     },
     "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.": {},
+    "microphone, call, meeting, offer, suggest, sound, record audio": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
     "model, download, image, photo, visual, AI": {
       "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
     },

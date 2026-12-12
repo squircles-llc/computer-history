@@ -32,7 +32,6 @@ struct ExcludeAppsScrollCostTests {
         defer { window.close() }
         await pane.loaded()
         let table = try #require(pane.groupViews.compactMap(\.applications).first).tableView
-        let clip = try #require(table.enclosingScrollView?.contentView)
         try await Self.scroll(table, in: window, by: step, named: "EXCLUDE rows \(table.numberOfRows)")
     }
 
