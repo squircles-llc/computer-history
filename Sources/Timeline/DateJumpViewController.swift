@@ -220,7 +220,8 @@ final class DateJumpViewController: NSViewController {
         let titleFont = SelectableButton.font(weight: .semibold)
         return Metrics(
             dayWidth: days.map { width(dayTitle($0), titleFont) }.max() ?? 0,
-            hourWidth: hours(ofDayOf: now).map { width(hourTitle($0), titleFont) }.max() ?? 0,
+            // With the time zone's name, the longest form an hour's title takes.
+            hourWidth: hours(ofDayOf: now).map { width(zonedHourTitle($0), titleFont) }.max() ?? 0,
             monthWidth: months.map { width(monthTitle($0), Self.monthFont) }.max() ?? 0,
             // With its year, the longest form the title takes.
             dayTitleWidth: days.map { width($0.formatted(format.month(.abbreviated).day().year()), Self.monthFont) }.max() ?? 0
@@ -235,6 +236,17 @@ final class DateJumpViewController: NSViewController {
 
     private func dayTitle(_ day: Date) -> String { day.formatted(format.day()) }
     private func hourTitle(_ hour: Date) -> String { hour.formatted(format.hour()) }
+    /// An hour with its time zone's short name ("1 AM PDT"), as the system tells apart the two
+    /// hours of the same name on the day the clocks go back.
+    private func zonedHourTitle(_ hour: Date) -> String { hour.formatted(format.hour().timeZone(.specificName(.short))) }
+
+    /// The titles of the hours of a day: each its hour, and an hour the day has twice with its
+    /// time zone's name.
+    private func hourTitles(_ starts: [Date]) -> [String] {
+        let titles = starts.map(hourTitle)
+        let repeated = Set(Dictionary(grouping: titles, by: { $0 }).filter { $0.value.count > 1 }.keys)
+        return zip(starts, titles).map { repeated.contains($1) ? zonedHourTitle($0) : $1 }
+    }
     private func monthTitle(_ month: Date) -> String { month.formatted(format.month(.wide).year()) }
     /// The selected day over its hours, as the system writes a date in short: "Dec 11", with
     /// the year once it is not this year's.
@@ -311,10 +323,11 @@ final class DateJumpViewController: NSViewController {
         guard starts != hourStarts else { return }
         hourStarts = starts
         hourButtons.forEach { $0.removeFromSuperview() }
+        let titles = hourTitles(starts)
         hourButtons = starts.enumerated().map { index, start in
             let button = SelectableButton(target: self, action: #selector(hourPressed(_:)))
             button.tag = index
-            button.title = hourTitle(start)
+            button.title = titles[index]
             button.onArrowKey = { [weak self] in self?.moveFocus(from: $0, by: $1) }
             button.frame = NSRect(
                 x: Metrics.hourInset, y: CGFloat(index) * Metrics.hourHeight + 2, width: metrics.hourWidth - 2 * Metrics.hourInset, height: Metrics.hourHeight - 4

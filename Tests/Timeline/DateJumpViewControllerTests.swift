@@ -88,7 +88,14 @@ import Testing
         let dayStart = calendar.startOfDay(for: Self.date(month, day, 12))
         let starts = (0..<count).map { dayStart.addingTimeInterval(Double($0) * 3600) }
         let format = Date.FormatStyle(locale: calendar.locale!, calendar: calendar, timeZone: Self.zone).hour()
-        #expect(buttons.map(\.title) == starts.map { $0.formatted(format) })
+        // The hour the day has twice says its time zone; every other hour is the hour alone.
+        let titles = starts.map { $0.formatted(format) }
+        let expected = starts.map { start in
+            titles.filter { $0 == start.formatted(format) }.count > 1 ? start.formatted(format.timeZone(.specificName(.short))) : start.formatted(format)
+        }
+        #expect(buttons.map(\.title) == expected)
+        #expect(Set(buttons.map(\.title)).count == count)
+        if count == 25 { #expect(buttons[1].title.hasSuffix("PDT") && buttons[2].title.hasSuffix("PST") && buttons[3].title.hasSuffix("AM")) }
         for button in buttons { button.sendAction(button.action, to: button.target) }
         #expect(picker.jumps == starts)
         // The hour that holds the frame is the selected one and can be chosen.
