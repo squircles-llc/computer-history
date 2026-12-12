@@ -3,7 +3,7 @@ import AppKit
 /// One cell of the search results grid: a thumbnail, the app or the interaction, and when it was seen.
 final class SearchResultItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultItem")
-    static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 46)
+    static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
 
     private static let iconSide: CGFloat = 20
 
@@ -47,10 +47,10 @@ final class SearchResultItem: NSCollectionViewItem {
         thumbnailView.layer?.masksToBounds = true
         thumbnailView.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.25).cgColor
         updateSelection()
-        nameLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
         for label in [dateLabel, reasonLabel] {
-            label.font = .systemFont(ofSize: 9)
+            label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
         }
         // By leading and trailing edges, so that the icon comes first in a language written
@@ -75,27 +75,46 @@ final class SearchResultItem: NSCollectionViewItem {
             tileNote.leadingAnchor.constraint(greaterThanOrEqualTo: thumbnailView.leadingAnchor, constant: 6),
             tileNote.topAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 20),
             iconView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            iconView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18),
+            iconView.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
             iconView.heightAnchor.constraint(equalToConstant: Self.iconSide),
             nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
             nameLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
-            nameLabel.heightAnchor.constraint(equalToConstant: 14),
+            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -30),
+            nameLabel.heightAnchor.constraint(equalToConstant: 16),
             dateLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
-            dateLabel.heightAnchor.constraint(equalToConstant: 12),
+            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
+            dateLabel.heightAnchor.constraint(equalToConstant: 14),
             reasonLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             reasonLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             reasonLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
-            reasonLabel.heightAnchor.constraint(equalToConstant: 12),
+            reasonLabel.heightAnchor.constraint(equalToConstant: 14),
         ])
     }
 
     /// - Parameter person: The person a message or call was with, when it was with one the
     ///   user's interactions know.
-    func configure(with result: SearchResult, person: Person?, imageProvider: FrameImageProvider) {
+    /// The result shown, whose name line `namesWindow` chooses.
+    private var result: SearchResult?
+    /// Whether the name line gives the window's title, when the result has one, rather than
+    /// the app's name, which the icon still shows.
+    var namesWindow = false {
+        didSet { updateName() }
+    }
+
+    private func updateName() {
+        guard let result else { return }
+        let title = result.frame?.windowTitle.flatMap { $0.isEmpty ? nil : $0 }
+        nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
+            ?? (namesWindow ? title : nil) ?? result.frame.map(Self.appName(of:)) ?? ""
+    }
+
+    /// - Parameter namesWindow: Whether the name line gives the window's title, where other
+    ///   results are of the same app and its name would not tell them apart.
+    func configure(with result: SearchResult, person: Person?, namesWindow: Bool = false, imageProvider: FrameImageProvider) {
+        self.result = result
+        self.namesWindow = namesWindow
         if let interaction = result.interaction?.value {
             // A message or call stands for the person it was with, badged with its app; with
             // several people, for none in particular.
@@ -107,7 +126,7 @@ final class SearchResultItem: NSCollectionViewItem {
         } else {
             iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
         }
-        nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
+        iconView.setAccessibilityLabel(result.frame.map(Self.appName(of:)))
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         // Why it was found, where the picture does not mark the words.

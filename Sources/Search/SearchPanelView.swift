@@ -114,7 +114,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let resultsTopEdge = NSBox()
     private let resultsBottomEdge = NSBox()
     /// The results shown, in their order.
-    private var results: [SearchResult] = []
+    private var results: [SearchResult] = [] {
+        didSet { sharedApps = Self.sharedApps(in: results) }
+    }
+    /// The apps that more than one recorded result is of, whose results the window's title
+    /// tells apart.
+    private var sharedApps: Set<String> = []
     /// How many of the results, from the first, a model judged to answer the query, once the
     /// second stage has judged them; `nil` before. The results after them stand under a
     /// heading (`SearchResultsHeading`), in the grid's second section.
@@ -976,6 +981,25 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 }
             }
         }
+        // A result already shown keeps its item; whether its app is shared may have changed.
+        for indexPath in collectionView.indexPathsForVisibleItems() {
+            guard let item = collectionView.item(at: indexPath) as? SearchResultItem else { continue }
+            item.namesWindow = namesWindow(results[place(of: indexPath)])
+        }
+    }
+
+    /// The apps that more than one recorded result is of.
+    nonisolated static func sharedApps(in results: [SearchResult]) -> Set<String> {
+        var counts: [String: Int] = [:]
+        for result in results where result.interaction == nil {
+            if let bundleID = result.frame?.bundleID, !bundleID.isEmpty { counts[bundleID, default: 0] += 1 }
+        }
+        return Set(counts.filter { $0.value > 1 }.keys)
+    }
+
+    /// Whether a result's name line gives its window's title rather than its app's name.
+    private func namesWindow(_ result: SearchResult) -> Bool {
+        result.frame.map { sharedApps.contains($0.bundleID) } ?? false
     }
 
     /// The place in `results` where the results under the heading begin: the end of the list
@@ -1088,7 +1112,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
         item.isEmphasized = self.collectionView.isEmphasized
         let result = results[place(of: indexPath)]
-        item.configure(with: result, person: result.interaction.flatMap(person(in:)), imageProvider: imageProvider)
+        item.configure(with: result, person: result.interaction.flatMap(person(in:)), namesWindow: namesWindow(result), imageProvider: imageProvider)
         return item
     }
 

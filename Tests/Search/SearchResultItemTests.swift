@@ -13,17 +13,17 @@ import Testing
         )
     }
 
-    private func result(bundleID: String, appName: String) -> SearchResult {
+    private func result(bundleID: String, appName: String, windowTitle: String? = nil, id: Int64 = 1) -> SearchResult {
         let frame = FrameReference(
-            id: 1, date: Date(timeIntervalSinceReferenceDate: 800_000_000), chunkRelativePath: "missing.mov", chunkIndex: 0,
-            bundleID: bundleID, appName: appName, windowTitle: nil, url: nil
+            id: id, date: Date(timeIntervalSinceReferenceDate: 800_000_000), chunkRelativePath: "missing.mov", chunkIndex: 0,
+            bundleID: bundleID, appName: appName, windowTitle: windowTitle, url: nil
         )
         return SearchResult(frame: frame, date: frame.date, matches: [])
     }
 
     private func name(of item: SearchResultItem) throws -> String {
         let labels = item.view.descendants(ofType: NSTextField.self)
-        return try #require(labels.first { $0.font?.pointSize == 11 }).stringValue
+        return try #require(labels.first { $0.font?.pointSize == 13 }).stringValue
     }
 
     /// A result is named as the interface names an app everywhere, never left blank.
@@ -124,6 +124,27 @@ import Testing
         #expect(try name(of: item) == "Message to Climbing Club")
         item.configure(with: message("received", group: nil), person: nil, imageProvider: services.imageProvider)
         #expect(try name(of: item) == "Message from Sam Rivera")
+        await item.thumbnailSettled()
+    }
+
+    /// Where more than one result is of the same app, its name would not tell them apart, so
+    /// the name line gives the window's title; the icon still shows the app.
+    @Test func resultsOfOneAppAreNamedByTheirWindows() async throws {
+        let services = try await makeServices()
+        let results = [
+            result(bundleID: "com.example.notes", appName: "Notes", windowTitle: "Groceries", id: 1),
+            result(bundleID: "com.example.notes", appName: "Notes", windowTitle: "", id: 2),
+            result(bundleID: "com.example.mail", appName: "Mail", windowTitle: "Inbox", id: 3),
+        ]
+        #expect(SearchPanelView.sharedApps(in: results) == ["com.example.notes"])
+        let item = SearchResultItem()
+        item.configure(with: results[0], person: nil, namesWindow: true, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Groceries")
+        item.namesWindow = false
+        #expect(try name(of: item) == AppCatalog.shared.name(for: "com.example.notes"))
+        // Without a title the app's name stays.
+        item.configure(with: results[1], person: nil, namesWindow: true, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == AppCatalog.shared.name(for: "com.example.notes"))
         await item.thumbnailSettled()
     }
 }
