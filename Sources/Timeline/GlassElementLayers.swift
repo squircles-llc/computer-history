@@ -38,7 +38,10 @@ struct GlassElementLayers {
     static let classes: (element: CALayer.Type, sdf: AnyClass, backdrop: AnyClass)? = {
         guard let element = NSClassFromString("CASDFElementLayer") as? CALayer.Type,
               let sdf = NSClassFromString("CASDFLayer"), let backdrop = NSClassFromString("CABackdropLayer"),
-              elementKeys.allSatisfy({ element.instancesRespond(to: NSSelectorFromString($0)) })
+              elementKeys.allSatisfy({ key in
+                  element.instancesRespond(to: NSSelectorFromString(key))
+                      && element.instancesRespond(to: NSSelectorFromString("set\(key.prefix(1).uppercased())\(key.dropFirst()):"))
+              })
         else { return nil }
         return (element, sdf, backdrop)
     }()
@@ -94,6 +97,7 @@ struct GlassElementLayers {
 
         var shapes: CALayer?
         var tintLayers: [Int: (layer: CALayer, elements: CALayer)] = [:]
+        var tintFrames: [Int: CGRect] = [:]
         var holders = 0
         Self.visit(root) { holder in
             let elements = holder.sublayers ?? []
@@ -102,13 +106,18 @@ struct GlassElementLayers {
             if layer.superlayer === backdrop {
                 shapes = holder
             } else if elements.count == colors.count, elements.count(where: { !$0.isHidden }) == 1, let index = elements.firstIndex(where: { !$0.isHidden }) {
-                // In the layer of a tint, only that tint's element is shown.
+                // In the layer of a tint, only that tint's element is shown; which tint it
+                // is, is told by the capsule it stands on.
                 tintLayers[index] = (layer, holder)
+                tintFrames[index] = elements[index].frame
             }
         }
         guard let shapes, shapes.sublayers?.count == colors.count, tintLayers.count == colors.count, holders == colors.count + 1,
               let prototype = shapes.sublayers?.first, let tintGroup = tintLayers[0]?.layer.superlayer,
-              tintLayers.values.allSatisfy({ $0.layer.superlayer === tintGroup && $0.layer.bounds.size == size })
+              tintLayers.values.allSatisfy({ $0.layer.superlayer === tintGroup && $0.layer.bounds.size == size }),
+              // The template's capsules stand left to right in the order of the tints.
+              let capsules = shapes.sublayers?.map(\.frame), capsules.map(\.minX) == capsules.map(\.minX).sorted(),
+              tintFrames.allSatisfy({ capsules[$0.key] == $0.value })
         else { throw Mismatch(description: "\(holders) layers of elements for \(colors.count) tints, not arranged as expected") }
 
         var sized: [(CALayer, Bool)] = []
@@ -154,15 +163,18 @@ struct GlassElementLayers {
     /// keep the order of `tints`.
     func show(tints shown: Set<NSColor>) {
         let layers = tints.filter { shown.contains($0.color) }.map(\.layer)
-        let attached = tints.map(\.layer).filter { $0.superlayer != nil }
+        // In the order the render server draws them, which for a copy is SwiftUI's.
+        let attached = (tintGroup.sublayers ?? []).filter { layer in tints.contains { $0.layer === layer } }
         guard attached.count != layers.count || zip(attached, layers).contains(where: { $0 !== $1 }) else { return }
         for layer in attached { layer.removeFromSuperlayer() }
         // Under the layer that cuts the color to the shape.
         for (index, layer) in layers.enumerated() { tintGroup.insertSublayer(layer, at: UInt32(index)) }
     }
 
-    /// The tints the render server draws.
-    var shownTints: [NSColor] { tints.filter { $0.layer.superlayer != nil }.map(\.color) }
+    /// The tints the render server draws, from the lowest layer up.
+    var shownTints: [NSColor] {
+        (tintGroup.sublayers ?? []).compactMap { layer in tints.first { $0.layer === layer }?.color }
+    }
 
     /// Stretches the glass over a row of bars, in the coordinates of the root's superlayer.
     func place(in bounds: CGRect, row: CGRect) {

@@ -110,11 +110,15 @@ final class TimelineTrackView: NSView {
             }
             let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
             IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space.copyPropertyList() ?? "" as CFString)
-            surface.lock(seed: nil)
-            if let context = CGContext(
+            guard surface.lock(seed: nil) == kIOReturnSuccess else {
+                layer?.contents = nil
+                return
+            }
+            let context = CGContext(
                 data: surface.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: surface.bytesPerRow, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            ) {
+            )
+            if let context {
                 context.clear(CGRect(x: 0, y: 0, width: width, height: height))
                 context.scaleBy(x: scale, y: scale)
                 NSGraphicsContext.saveGraphicsState()
@@ -122,8 +126,9 @@ final class TimelineTrackView: NSView {
                 effectiveAppearance.performAsCurrentDrawingAppearance { drawContent?() }
                 NSGraphicsContext.restoreGraphicsState()
             }
-            surface.unlock(seed: nil)
-            layer?.contents = surface
+            // Only a surface that was drawn is shown.
+            let unlocked = surface.unlock(seed: nil) == kIOReturnSuccess
+            layer?.contents = context != nil && unlocked ? surface : nil
         }
 
         // Drawn into a context that is not the view's layer, as for a picture of the view.
@@ -160,6 +165,8 @@ final class TimelineTrackView: NSView {
     /// one tick to another.
     private var settlingEnd: TimeInterval = 0
     private let barView = TimelineBarGlass(barHeight: TimelineTrackView.barHeight)
+    /// Where the bars' colors and the icons come from.
+    var catalog = AppCatalog.shared
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
@@ -290,6 +297,13 @@ final class TimelineTrackView: NSView {
         layoutContent()
     }
 
+    /// Lays the content out if needed and returns once its bars are drawn as they will be
+    /// seen, for a window that is not yet on screen.
+    func barsMade() async {
+        layoutContentIfNeeded()
+        await barView.glassMade()
+    }
+
     /// Lays the content out around the scroll position, and, while the drawing glides, around
     /// all of its way there.
     func layoutContent() {
@@ -379,7 +393,7 @@ final class TimelineTrackView: NSView {
         bars = barsInContent()
         barView.show(bars.map { bar in
             let rect = rect(of: bar, from: 0, to: content.frame.width)
-            return TimelineBarGlass.Bar(id: bar.span.offset, tint: AppCatalog.shared.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
+            return TimelineBarGlass.Bar(id: bar.span.offset, tint: catalog.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
         })
         let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.offset))
         for (offset, view) in iconViews where !withIcons.contains(offset) {
@@ -391,7 +405,7 @@ final class TimelineTrackView: NSView {
             guard bar.hasIcon, iconViews[bar.span.offset] == nil else { continue }
             let icon = spareIconViews.popLast() ?? makeIconView()
             iconViews[bar.span.offset] = icon
-            icon.image = AppCatalog.shared.icon(for: bar.span.bundleID)
+            icon.image = catalog.icon(for: bar.span.bundleID)
             icon.isHidden = false
         }
     }

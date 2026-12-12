@@ -22,16 +22,11 @@ import Testing
         (0..<count).map { TimelineBarGlass.Bar(id: TimeInterval($0), tint: tints[$0 % tints.count], minX: CGFloat($0) * 40, width: 36) }
     }
 
-    /// Has SwiftUI make a template's layers, as a refresh of the display does on screen,
-    /// until the glass holds as many tints as asked for.
-    private func awaitTints(_ count: Int, in glass: TimelineBarGlass, _ window: NSWindow) async throws {
-        while glass.usesElements, glass.elementTints.count < count {
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.contentView?.displayIfNeeded()
-            CATransaction.flush()
-            glass.takeTemplate()
-            try await Task.sleep(for: .milliseconds(5))
-        }
+    /// Has the glass made in the window off screen, as the overlay has before it is
+    /// ordered in, and checks that it holds as many tints as asked for.
+    private func awaitTints(_ count: Int, in glass: TimelineBarGlass) async throws {
+        await glass.glassMade()
+        if glass.usesElements { #expect(glass.elementTints.count == count) }
     }
 
     /// The layers SwiftUI makes for a glass container are those that `GlassElementLayers`
@@ -44,9 +39,10 @@ import Testing
         defer { window.close() }
         #expect(glass.usesElements)
         glass.show(bars(9))
-        try await awaitTints(3, in: glass, window)
+        try await awaitTints(3, in: glass)
         try #require(glass.usesElements, "the glass's layers are not arranged as GlassElementLayers expects")
         #expect(glass.elementTints == Self.tints)
+        #expect(glass.shownElementTints == Self.tints)
         // A bar is one element in the layer that shapes the glass and one in its tint's layer.
         #expect(glass.elementCounts.shapes == 9)
         #expect(glass.elementCounts.tints == [3, 3, 3])
@@ -57,11 +53,11 @@ import Testing
         let (glass, window) = makeGlass()
         defer { window.close() }
         glass.show(bars(4, tints: Array(Self.tints.suffix(2))))
-        try await awaitTints(2, in: glass, window)
+        try await awaitTints(2, in: glass)
         try #require(glass.usesElements)
         glass.show(bars(6))
         #expect(glass.elementTints.count == 2)
-        try await awaitTints(3, in: glass, window)
+        try await awaitTints(3, in: glass)
         // The tint that came last is the lowest: the order follows from the colors alone.
         #expect(glass.elementTints == Self.tints)
         #expect(glass.elementCounts.shapes == 6)
@@ -71,6 +67,35 @@ import Testing
         #expect(glass.shownElementTints == Array(Self.tints.suffix(2)))
         glass.show(bars(6))
         #expect(glass.shownElementTints == Self.tints)
+    }
+
+    /// The tints' layers are drawn in an order that follows from their colors alone, not
+    /// in the order SwiftUI made them, so the same bars give the same picture.
+    @Test func theTintsAreDrawnInTheOrderOfTheirColors() async throws {
+        let (glass, window) = makeGlass()
+        defer { window.close() }
+        glass.show(bars(6, tints: Self.tints.reversed()))
+        try await awaitTints(3, in: glass)
+        try #require(glass.usesElements)
+        #expect(glass.shownElementTints == Self.tints)
+    }
+
+    /// A bar whose tint changes to one the glass does not hold yet is not shown in its old
+    /// tint while the new tint's glass is made.
+    @Test func aBarThatChangesToANewTintLeavesItsOldTint() async throws {
+        let (glass, window) = makeGlass()
+        defer { window.close() }
+        glass.show(bars(4, tints: Array(Self.tints.suffix(2))))
+        try await awaitTints(2, in: glass)
+        try #require(glass.usesElements)
+        var changed = glass.bars
+        changed[0].tint = Self.tints[0]
+        glass.show(changed)
+        #expect(glass.elementCounts.shapes == 3)
+        #expect(glass.elementCounts.tints == [1, 2])
+        try await awaitTints(3, in: glass)
+        #expect(glass.elementCounts.shapes == 4)
+        #expect(glass.elementCounts.tints == [1, 1, 2])
     }
 
     /// Without the system's layers the bars are one SwiftUI glass shape for each tint.

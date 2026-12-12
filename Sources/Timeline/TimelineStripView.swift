@@ -46,6 +46,9 @@ final class TimelineStripView: NSView {
         }
     }
 
+    /// Returns once the bars are drawn as they will be seen, for a window not yet on screen.
+    func barsMade() async { await track.barsMade() }
+
     /// Places the timeline at an offset as the recording that plays does, at each refresh
     /// of the display. Only the scroll position changes, by any part of a point: the
     /// scroll view keeps a position between two pixels, and the track draws what lies

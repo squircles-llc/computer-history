@@ -45,7 +45,6 @@ final class TimelineBarGlass: NSView {
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Timeline", category: "TimelineBarGlass")
 
     private let barHeight: CGFloat
-    private var displayOptionsObservation: (any NSObjectProtocol)?
 
     // The bars as elements.
     private var layers: GlassElementLayers?
@@ -70,7 +69,7 @@ final class TimelineBarGlass: NSView {
 
     /// The tints the glass holds, from the lowest layer up.
     var elementTints: [NSColor] { layers?.tints.map(\.color) ?? [] }
-    /// The tints the render server draws.
+    /// The tints the render server draws, from the lowest layer up.
     var shownElementTints: [NSColor] { layers?.shownTints ?? [] }
     /// How many elements are shown: in the layer that shapes the glass, and in each tint's.
     var elementCounts: (shapes: Int, tints: [Int]) {
@@ -99,15 +98,18 @@ final class TimelineBarGlass: NSView {
             layerHost.wantsLayer = true
             layerHost.autoresizingMask = [.width, .height]
             addSubview(layerHost)
-            displayOptionsObservation = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.makeGlassAgain() }
-            }
+            // An observer by selector is let go with the view.
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(accessibilityDisplayOptionsDidChange(_:)), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
+            )
         } else {
-            if GlassElementLayers.classes == nil { Self.logFault("the glass's layer classes are missing") }
+            if GlassElementLayers.classes == nil { Self.recordFault("the glass's layer classes are missing") }
             showShapes()
         }
+    }
+
+    @objc private func accessibilityDisplayOptionsDidChange(_ notification: Notification) {
+        makeGlassAgain()
     }
 
     @available(*, unavailable)
@@ -124,7 +126,16 @@ final class TimelineBarGlass: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, template != nil { startTemplateLink() }
+        // A display link holds its view: it runs only while there is a template to take and
+        // a window whose refreshes drive it.
+        if window != nil, template != nil { startTemplateLink() } else { stopTemplateLink() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        // The corner radii are whole device pixels.
+        placeElements()
+        if shapes != nil { placeShapes() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -148,8 +159,11 @@ final class TimelineBarGlass: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let shown = Set(bars.lazy.map(\.id))
-        for (id, element) in elements where !shown.contains(id) {
+        // An element whose bar is gone, or has another tint now, is put aside first, so
+        // that no bar shows in a tint it no longer has while the glass of its new tint is
+        // being made.
+        let tints = Dictionary(bars.lazy.map { ($0.id, $0.tint) }) { first, _ in first }
+        for (id, element) in elements where tints[id] != element.color {
             element.shape.isHidden = true
             element.tint.isHidden = true
             spareElements[element.color, default: []].append(element)
@@ -162,12 +176,6 @@ final class TimelineBarGlass: NSView {
         for bar in bars {
             guard let holder = holders[bar.tint] else { continue }
             var element = elements[bar.id]
-            if let known = element, known.color != bar.tint {
-                known.shape.isHidden = true
-                known.tint.isHidden = true
-                spareElements[known.color, default: []].append(known)
-                element = nil
-            }
             if element == nil {
                 if let spare = spareElements[bar.tint]?.popLast() {
                     spare.shape.isHidden = false
@@ -183,8 +191,8 @@ final class TimelineBarGlass: NSView {
             }
             guard let element else { continue }
             let frame = CGRect(x: bar.minX, y: y, width: bar.width, height: barHeight)
-            guard element.shape.frame != frame else { continue }
-            let radius = min(barHeight, bar.width) / 2
+            let radius = TimelineBarShapes.cornerRadius(of: frame, pixelsPerPoint: pixelsPerPoint)
+            guard element.shape.frame != frame || element.shape.cornerRadius != radius else { continue }
             for layer in [element.shape, element.tint] {
                 layer.frame = frame
                 layer.cornerRadius = radius
@@ -192,6 +200,8 @@ final class TimelineBarGlass: NSView {
         }
         layers.show(tints: Set(bars.lazy.map(\.tint)))
     }
+
+    private var pixelsPerPoint: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     /// Stretches the glass over the row of the bars, as wide as the view.
     private func placeGlass() {
@@ -212,8 +222,9 @@ final class TimelineBarGlass: NSView {
         for bar in bars where !missing.contains(bar.tint) && !held.contains(bar.tint) {
             missing.append(bar.tint)
         }
-        guard !missing.isEmpty, template.map({ made in missing.allSatisfy(made.tints.contains) }) != true else { return }
-        template?.view.removeFromSuperview()
+        // A template in work is let finish, so that tints that keep coming cannot keep the
+        // glass from being made; the tints it lacks get the next one.
+        guard !missing.isEmpty, template == nil else { return }
         let view = NSHostingView(rootView: Template(tints: missing, height: barHeight))
         view.sizingOptions = []
         view.frame = NSRect(origin: .zero, size: Template.size(tints: missing.count, height: barHeight))
@@ -240,22 +251,42 @@ final class TimelineBarGlass: NSView {
     /// they have them: the bars of a new tint are drawn a refresh or two after the others.
     private func startTemplateLink() {
         guard templateLink == nil, window != nil else { return }
-        let link = displayLink(target: self, selector: #selector(templateLinkDidFire))
+        let link = displayLink(target: self, selector: #selector(templateLinkDidFire(_:)))
         link.add(to: .main, forMode: .common)
         templateLink = link
     }
 
-    @objc private func templateLinkDidFire() {
-        if takeTemplate() || template == nil {
-            templateLink?.invalidate()
-            templateLink = nil
-        } else if window?.isVisible == true {
+    private func stopTemplateLink() {
+        templateLink?.invalidate()
+        templateLink = nil
+    }
+
+    @objc private func templateLinkDidFire(_ link: CADisplayLink) {
+        if !takeTemplate(), template != nil, window?.isVisible == true {
             refreshesWithoutTemplate += 1
             if refreshesWithoutTemplate > Self.refreshesToWaitForTemplate { useShapes(because: "SwiftUI made no glass layers for a template") }
         }
-        // The bars are placed in the track's coordinates, which run left to right in every
-        // language.
-        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    /// Returns once the glass holds every tint of the bars shown, or the bars are SwiftUI
+    /// shapes: what the overlay waits for before it is ordered in, when no display drives
+    /// the display link. SwiftUI makes a template's layers in a window off screen as well,
+    /// within a turn or two of the run loop. If it has not after as many turns as the
+    /// display link waits refreshes, the bars come with the display link once on screen.
+    func glassMade() async {
+        var turns = 0
+        while usesElements, template != nil, turns <= Self.refreshesToWaitForTemplate {
+            if let view = template?.view {
+                view.layoutSubtreeIfNeeded()
+                view.displayIfNeeded()
+                CATransaction.flush()
+            }
+            if takeTemplate() { continue }
+            turns += 1
+            await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
+                RunLoop.main.perform { turn.resume() }
+            }
+        }
     }
 
     /// Takes the copy of the template in work, if SwiftUI has made its layers and given
@@ -291,6 +322,7 @@ final class TimelineBarGlass: NSView {
         placeGlass()
         // The bars may have tints by now that this template did not hold.
         makeTemplateIfNeeded()
+        if self.template == nil { stopTemplateLink() }
         placeElements()
         return true
     }
@@ -300,13 +332,13 @@ final class TimelineBarGlass: NSView {
     /// Draws the bars as SwiftUI shapes from now on, in this view and in every view made
     /// after it.
     private func useShapes(because reason: String) {
-        Self.elementFault = reason
-        Self.logFault(reason)
+        Self.recordFault(reason)
         usesElements = false
-        templateLink?.invalidate()
-        templateLink = nil
+        stopTemplateLink()
         template?.view.removeFromSuperview()
         template = nil
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        layers?.root.removeFromSuperlayer()
         layers = nil
         elements = [:]
         spareElements = [:]
@@ -316,7 +348,6 @@ final class TimelineBarGlass: NSView {
 
     private func showShapes() {
         let shapes = TimelineBarShapes()
-        shapes.cornerRadius = barHeight / 2
         let host = NSHostingView(rootView: TimelineBarShapesView(model: shapes))
         host.sizingOptions = []
         host.frame = bounds
@@ -344,7 +375,10 @@ final class TimelineBarGlass: NSView {
         if shapes.shapes != made { shapes.shapes = made }
     }
 
-    private static func logFault(_ reason: String) {
+    /// Keeps the first reason the system's layers were not as expected, and logs it once.
+    private static func recordFault(_ reason: String) {
+        guard elementFault == nil else { return }
+        elementFault = reason
         logger.fault("The timeline's bars are drawn as SwiftUI shapes, which is slower: \(reason, privacy: .public)")
     }
 
@@ -377,6 +411,8 @@ final class TimelineBarGlass: NSView {
                 .padding(.top, Self.origin.y)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            // The capsules stand where the copy looks for them in every language.
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }

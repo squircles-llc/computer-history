@@ -467,6 +467,10 @@ final class TimelineViewController: NSViewController {
             }
         }
         await settle()
+        // The overlay appears with its bars, whose glass is made from a template once the
+        // strip has its size.
+        view.layoutSubtreeIfNeeded()
+        await stripView.barsMade()
         finishChanges()
     }
 

@@ -6,15 +6,39 @@ import Testing
 /// across a pause and at each step of a zoom, zoomed out so that a screen holds most of a
 /// day of short sessions. Prints the median of each; it measures and does not judge, so it
 /// runs only when `STRIP_MEASUREMENT_RUNS` says how many times. Run it in a Release build.
-@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_RUNS"] != nil))
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_RUNS"] != nil), .temporaryFolder)
 struct TimelineStripCostTests {
     nonisolated static var runs: Int { Int(ProcessInfo.processInfo.environment["STRIP_MEASUREMENT_RUNS"] ?? "") ?? 0 }
 
+    private static let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Notes", "com.apple.Terminal", "com.apple.dt.Xcode"]
+
+    /// A catalog in which each of the six apps has an icon of its own color, as installed
+    /// apps have, so that the bars have six tints.
+    private func makeCatalog() async throws -> AppCatalog {
+        var installed: [String: AppCatalog.SystemApplication] = [:]
+        for (index, bundleID) in Self.apps.enumerated() {
+            let hue = CGFloat(index) / CGFloat(Self.apps.count)
+            let image = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+                NSColor(colorSpace: .sRGB, hue: hue, saturation: 0.8, brightness: 0.9, alpha: 1).setFill()
+                rect.fill()
+                return true
+            }
+            installed[bundleID.lowercased()] = AppCatalog.SystemApplication(name: bundleID, icon: image, defaultIcon: nil)
+        }
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let catalog = AppCatalog()
+        await catalog.restore(from: library, sources: AppCatalog.Sources(
+            installed: { [installed] in installed[$0.lowercased()] }, otherDevices: { _ in nil }, store: { _ in nil },
+            installedApplications: { [] }, runningApplications: { [] }, applicationAt: { _ in nil }, systemIcon: { _, _ in nil }
+        ))
+        return catalog
+    }
+
     /// 18 hours of sessions of 20 s to 5 min among six apps, a pause of 3 h 17 min, and 18
     /// hours more, in a strip as wide as a 5K display's points.
-    private func makeStrip() -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
+    private func makeStrip() async throws -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
         let start = Date(timeIntervalSinceReferenceDate: 0)
-        let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Notes", "com.apple.Terminal", "com.apple.dt.Xcode"]
+        let apps = Self.apps
         var random = SystemRandomNumberGenerator.Seeded(seed: 7)
         var windows: [FrontWindowRecord] = []
         let pause = 64_800.0...(64_800 + 11_822)
@@ -33,6 +57,7 @@ struct TimelineStripCostTests {
         window.isReleasedWhenClosed = false
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2560, height: 44), motion: .test)
         window.contentView?.addSubview(strip)
+        strip.subviews.compactMap { $0 as? TimelineTrackView }[0].catalog = try await makeCatalog()
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(pause.upperBound + 64_800))
         strip.pointsPerSecond = 0.047
         strip.playheadOffset = pause.lowerBound
@@ -67,19 +92,15 @@ struct TimelineStripCostTests {
         return cost
     }
 
-    /// Waits until the bars are drawn as the user sees them: as elements of the system's
-    /// glass, once SwiftUI has made the glass of every tint.
+    /// Waits until the bars are drawn as the user sees them, as the overlay does before it
+    /// is ordered in.
     private func awaitBars(_ window: NSWindow, _ track: TimelineTrackView) async throws {
-        track.layoutContentIfNeeded()
+        await track.barsMade()
         let glass = try #require(track.subviews.first?.subviews.compactMap { $0 as? TimelineBarGlass }.first)
-        while glass.usesElements, glass.elementTints.count < Set(glass.bars.map(\.tint)).count {
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.contentView?.displayIfNeeded()
-            CATransaction.flush()
-            glass.takeTemplate()
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        print("STRIP bars drawn as \(glass.usesElements ? "elements of the system's glass" : "SwiftUI shapes"): \(glass.bars.count) bars, \(glass.elementCounts.shapes) elements")
+        let tints = Set(glass.bars.map(\.tint)).count
+        #expect(tints == Self.apps.count)
+        if glass.usesElements { #expect(glass.elementTints.count == tints) }
+        print("STRIP bars drawn as \(glass.usesElements ? "elements of the system's glass" : "SwiftUI shapes"): \(glass.bars.count) bars in \(tints) tints, \(glass.elementCounts.shapes) elements")
     }
 
     private func report(_ name: String, _ costs: [Cost]) {
@@ -88,7 +109,7 @@ struct TimelineStripCostTests {
     }
 
     @Test(.timeLimit(.minutes(5))) func aJumpAcrossAPause() async throws {
-        let (strip, window, pause) = makeStrip()
+        let (strip, window, pause) = try await makeStrip()
         defer { window.close() }
         let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
         try await awaitBars(window, track)
@@ -101,7 +122,7 @@ struct TimelineStripCostTests {
     }
 
     @Test(.timeLimit(.minutes(5))) func aZoom() async throws {
-        let (strip, window, _) = makeStrip()
+        let (strip, window, _) = try await makeStrip()
         defer { window.close() }
         let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
         try await awaitBars(window, track)
