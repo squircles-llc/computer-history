@@ -96,6 +96,15 @@
     "%@ in front" : {
       "comment" : "A row of a moment's Your Devices: the app in front on a device, by its name."
     },
+    "%@ is using the microphone." : {
+      "comment" : "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."
+    },
+    "%@ is using the microphone. Recording stops when the microphone is no longer in use." : {
+      "comment" : "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."
+    },
+    "%@ was using the microphone" : {
+      "comment" : "Under a row of a moment's What Was Done about the offer to record audio: the app that used the microphone."
+    },
     "%@ · %@" : {
       "comment" : "Two facts about one thing side by side, such as a time and where it was reported: “2:14:05 PM · Reported by macOS”. The first may itself be facts side by side.",
       "localizations" : {
@@ -715,6 +724,9 @@
     },
     "Allowed" : {},
     "Allow…" : {},
+    "An app was using the microphone" : {
+      "comment" : "Under a row of a moment's What Was Done about the offer to record audio, when the app's name is not known."
+    },
     "An excluded app was using a microphone" : {
       "comment" : "Why the microphone was not recorded at a moment: an app the user excluded from recording used it."
     },
@@ -797,6 +809,12 @@
     "Check the spelling or try a new search." : {},
     "Checking…" : {
       "comment" : "In Settings, while the app counts what is still to be prepared for search."
+    },
+    "Chose %@" : {
+      "comment" : "A row of a moment's What Was Done: the button or action the user chose in the offer to record audio, quoted."
+    },
+    "Chose not to be offered audio recording for an app" : {
+      "comment" : "A row of a moment's What Was Done: the user chose not to be offered audio recording again for an app whose name is not known."
     },
     "Clicked" : {
       "comment" : "A row of a moment's What Was Done."
@@ -882,6 +900,9 @@
     "Close Window" : {
       "comment" : "A command of the File menu."
     },
+    "Closed the offer to record audio" : {
+      "comment" : "A row of a moment's What Was Done: the user closed the offer to record audio without choosing."
+    },
     "Collapse" : {
       "comment" : "What VoiceOver says of the button that makes the search panel small again."
     },
@@ -897,8 +918,20 @@
     "Computer History can’t open its library." : {
       "comment" : "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error."
     },
+    "Computer History has been paused since %@." : {
+      "comment" : "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM."
+    },
+    "Computer History has been paused." : {
+      "comment" : "The alert that reminds the user that recording is paused, when it is not known since when."
+    },
     "Computer History has not recorded anything on this Mac for an hour." : {
       "comment" : "The notification that reminds the user that recording is paused."
+    },
+    "Computer History has not recorded anything on this Mac since %@." : {
+      "comment" : "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM."
+    },
+    "Computer History has not recorded anything on this Mac." : {
+      "comment" : "The notification that reminds the user that recording is paused, when it is not known since when."
     },
     "Computer History keeps working without a permission and records what it can. Each permission is given in %@." : {},
     "Computer History was not running" : {
@@ -1033,6 +1066,9 @@
       "comment" : "A label in a moment's details: the file of the document in front."
     },
     "Don’t Suggest For" : {},
+    "Don’t Suggest for %@" : {
+      "comment" : "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name."
+    },
     "Double-clicked" : {
       "comment" : "A row of a moment's What Was Done."
     },
@@ -1135,8 +1171,17 @@
     "Input and Window Text" : {
       "comment" : "A source of recording that was not available at a moment: typing, clicks and the text of windows."
     },
+    "Keep Audio Recording On" : {
+      "comment" : "An action of the notification that offers to record audio: turns audio recording on and leaves it on."
+    },
+    "Keep Paused" : {
+      "comment" : "The button of the alert about paused recording that leaves it paused."
+    },
     "Keep Recording" : {
       "comment" : "The default button of the question asked when the user quits: the app stays open and records."
+    },
+    "Keep audio recording on afterward" : {
+      "comment" : "A checkbox of the alert that offers to record audio: leaves audio recording on once the microphone is no longer in use."
     },
     "Kept up to a limit" : {
       "comment" : "Under a text the user copied: it was longer than what was kept."
@@ -1185,6 +1230,9 @@
     },
     "Mac and Microphone" : {
       "comment" : "Under Audio in the app's menu: what is recorded while Audio is on, the sound the Mac plays and the microphone."
+    },
+    "Mac and Microphone, This Time Only" : {
+      "comment" : "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the sound the Mac plays and the microphone, and that it turns itself off."
     },
     "Mac asleep" : {
       "comment" : "Why the screen was not recorded at a moment: the Mac was asleep."
@@ -1270,6 +1318,9 @@
     "Not Allowed in %@" : {
       "comment" : "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings."
     },
+    "Not Now" : {
+      "comment" : "A button that puts a question off without answering it."
+    },
     "Not Recorded" : {
       "comment" : "A group of a moment's info: what could not be recorded then, and why."
     },
@@ -1321,6 +1372,15 @@
     "Now Playing can’t be read on this version of macOS." : {},
     "OK" : {
       "comment" : "A button that accepts what an alert says."
+    },
+    "Offer to record audio" : {
+      "comment" : "A row of a moment's What Was Done: an offer to record audio, when what came of it is not known."
+    },
+    "Offer to record audio taken back" : {
+      "comment" : "A row of a moment's What Was Done: the app took back its offer to record audio once the microphone was no longer in use."
+    },
+    "Offered to record audio" : {
+      "comment" : "A row of a moment's What Was Done: the app offered to record audio while an app used the microphone."
     },
     "Open %@" : {},
     "Open %@ Settings…" : {},
@@ -1501,6 +1561,18 @@
     "Reason unknown" : {
       "comment" : "Why something was not recorded at a moment, when it is not known."
     },
+    "Record" : {
+      "comment" : "The button of the alert that offers to record audio, which records."
+    },
+    "Record Audio with Computer History?" : {
+      "comment" : "The title of the notification that offers to record audio while an app uses the microphone."
+    },
+    "Record This Time Only" : {
+      "comment" : "An action of the notification that offers to record audio: records while the app uses the microphone, then stops."
+    },
+    "Record audio with Computer History?" : {
+      "comment" : "The title of the alert that offers to record audio while an app uses the microphone."
+    },
     "Recorded From" : {
       "comment" : "A label in a moment's details: the microphone sound was recorded from."
     },
@@ -1518,6 +1590,12 @@
     },
     "Recording paused" : {
       "comment" : "Why nothing was recorded at a moment: the user paused recording."
+    },
+    "Recording screen and audio" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar."
+    },
+    "Recording screen and audio, needs attention" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed."
     },
     "Recording screen and sound" : {
       "comment" : "What VoiceOver says of the app's icon in the menu bar."
@@ -1546,6 +1624,9 @@
     "Redo" : {
       "comment" : "A command of the Edit menu."
     },
+    "Remind Me in an Hour" : {
+      "comment" : "An action of the notification and a button of the alert about paused recording: reminds the user again an hour later."
+    },
     "Remind me after recording has been paused for an hour" : {},
     "Remove" : {},
     "Remove All" : {},
@@ -1553,10 +1634,16 @@
       "comment" : "Under a row of a moment's Your Devices, after its time: what the row says was not recorded by the app, but reported by macOS."
     },
     "Resume" : {
-      "comment" : "A button that goes on with a download paused to save network data."
+      "comment" : "The button of the alert about paused recording that starts recording again."
     },
     "Resume Recording" : {
       "comment" : "A command that starts recording again after a pause."
+    },
+    "Resume Recording?" : {
+      "comment" : "The title of the notification that reminds the user that recording is paused."
+    },
+    "Resume recording?" : {
+      "comment" : "The title of the alert that reminds the user that recording is paused."
     },
     "Retention Period" : {},
     "Return to Now" : {
@@ -1922,6 +2009,18 @@
     },
     "display, recording, capture, privacy, local, cloud, upload" : {
       "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "download.resume" : {
+      "comment" : "A button that goes on with a download paused to save network data.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Resume"
+          }
+        }
+      }
     },
     "erase, reset, remove, clear, wipe, trash, recordings" : {
       "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."

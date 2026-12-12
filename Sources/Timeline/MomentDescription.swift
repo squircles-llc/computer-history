@@ -617,18 +617,24 @@ struct MomentDescription: Equatable {
                 ?? String(localized: "Quit an app", comment: "A row of a moment's What Was Done: the user quit an app whose name is not known.")
             return ("xmark.app", text, nil, nil)
         case AudioOffer.eventKind:
-            let name = value["name"] as? String ?? event.identifier ?? "an app"
-            let text = switch AudioOffer.Event.Step(rawValue: value["step"] as? String ?? "") {
-            case .offered: "Offered to record audio"
-            case .recordThisTimeOnly: "Chose “Record This Time Only”"
-            case .keepRecordingOn: "Chose “Keep Audio Recording On”"
-            case .dontSuggest: "Chose “Don’t Suggest for \(name)”"
-            case .notNow: "Chose “Not Now”"
-            case .closed: "Closed the offer to record audio"
-            case .withdrawn: "Offer to record audio taken back"
-            case nil: "Offer to record audio"
+            let name = value["name"] as? String ?? event.identifier
+            func chose(_ title: String) -> String {
+                String(localized: "Chose \(LocalizedText.quoted(title))", comment: "A row of a moment's What Was Done: the button or action the user chose in the offer to record audio, quoted.")
             }
-            return ("waveform", text, "\(name) was using the microphone", nil)
+            let text = switch AudioOffer.Event.Step(rawValue: value["step"] as? String ?? "") {
+            case .offered: String(localized: "Offered to record audio", comment: "A row of a moment's What Was Done: the app offered to record audio while an app used the microphone.")
+            case .recordThisTimeOnly: chose(AudioOffer.recordThisTimeOnlyTitle)
+            case .keepRecordingOn: chose(AudioOffer.keepRecordingOnTitle)
+            case .dontSuggest: name.map { chose(AudioOffer.dontSuggestTitle($0)) }
+                ?? String(localized: "Chose not to be offered audio recording for an app", comment: "A row of a moment's What Was Done: the user chose not to be offered audio recording again for an app whose name is not known.")
+            case .notNow: chose(SystemString.notNow.text)
+            case .closed: String(localized: "Closed the offer to record audio", comment: "A row of a moment's What Was Done: the user closed the offer to record audio without choosing.")
+            case .withdrawn: String(localized: "Offer to record audio taken back", comment: "A row of a moment's What Was Done: the app took back its offer to record audio once the microphone was no longer in use.")
+            case nil: String(localized: "Offer to record audio", comment: "A row of a moment's What Was Done: an offer to record audio, when what came of it is not known.")
+            }
+            let detail = name.map { String(localized: "\($0) was using the microphone", comment: "Under a row of a moment's What Was Done about the offer to record audio: the app that used the microphone.") }
+                ?? String(localized: "An app was using the microphone", comment: "Under a row of a moment's What Was Done about the offer to record audio, when the app's name is not known.")
+            return ("waveform", text, detail, nil)
         default:
             return ("circle.dotted", event.kind, event.value, nil)
         }

@@ -212,28 +212,43 @@ final class AudioOffer {
         system.record(Event(step: .offered, bundleID: app.bundleID, name: app.name, process: process))
     }
 
+    /// The notification's action that records while the microphone is in use.
+    static var recordThisTimeOnlyTitle: String {
+        String(localized: "Record This Time Only", comment: "An action of the notification that offers to record audio: records while the app uses the microphone, then stops.")
+    }
+
+    /// The notification's action that turns audio recording on.
+    static var keepRecordingOnTitle: String {
+        String(localized: "Keep Audio Recording On", comment: "An action of the notification that offers to record audio: turns audio recording on and leaves it on.")
+    }
+
+    /// The action and button that stop the offers for an app.
+    static func dontSuggestTitle(_ app: String) -> String {
+        String(localized: "Don’t Suggest for \(app)", comment: "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name.")
+    }
+
     /// The offer for an app: the notification and the alert its click opens.
     func notice(for app: App) -> Notice {
-        let dontSuggest = "Don’t Suggest for \(app.name)"
+        let dontSuggest = Self.dontSuggestTitle(app.name)
         return Notice(
             identifier: Self.identifier,
-            title: "Record Audio with Computer History?",
-            body: "\(app.name) is using the microphone.",
+            title: String(localized: "Record Audio with Computer History?", comment: "The title of the notification that offers to record audio while an app uses the microphone."),
+            body: String(localized: "\(app.name) is using the microphone.", comment: "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."),
             actions: [
-                .init(choice: Self.recordThisTimeOnly, title: "Record This Time Only"),
-                .init(choice: Self.keepRecordingOn, title: "Keep Audio Recording On"),
+                .init(choice: Self.recordThisTimeOnly, title: Self.recordThisTimeOnlyTitle),
+                .init(choice: Self.keepRecordingOn, title: Self.keepRecordingOnTitle),
                 .init(choice: Self.dontSuggest, title: dontSuggest),
             ],
             reportsClosing: true,
             alert: {
                 Notice.Alert(
-                    message: "Record audio with Computer History?",
-                    informativeText: "\(app.name) is using the microphone. Recording stops when the microphone is no longer in use.",
-                    checkbox: "Keep audio recording on afterward",
+                    message: String(localized: "Record audio with Computer History?", comment: "The title of the alert that offers to record audio while an app uses the microphone."),
+                    informativeText: String(localized: "\(app.name) is using the microphone. Recording stops when the microphone is no longer in use.", comment: "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."),
+                    checkbox: String(localized: "Keep audio recording on afterward", comment: "A checkbox of the alert that offers to record audio: leaves audio recording on once the microphone is no longer in use."),
                     buttons: [
-                        .init(title: "Record", role: .default, choice: Self.recordThisTimeOnly, choiceWhenChecked: Self.keepRecordingOn),
+                        .init(title: String(localized: "Record", comment: "The button of the alert that offers to record audio, which records."), role: .default, choice: Self.recordThisTimeOnly, choiceWhenChecked: Self.keepRecordingOn),
                         .init(title: dontSuggest, role: .other, choice: Self.dontSuggest),
-                        .init(title: "Not Now", role: .cancel, choice: Self.notNow),
+                        .init(title: SystemString.notNow.text, role: .cancel, choice: Self.notNow),
                     ],
                     icon: Self.icon(badgedWith: app.icon)
                 )

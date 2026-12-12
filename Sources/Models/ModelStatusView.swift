@@ -98,7 +98,7 @@ final class ModelStatusView: NSView {
     private let progress = NSProgressIndicator()
     private let button = NSButton(title: "", target: nil, action: nil)
     /// Lets a download paused for the network's limits go on over it.
-    private let resumeButton = NSButton(title: String(localized: "Resume", comment: "A button that goes on with a download paused to save network data."), target: nil, action: nil)
+    private let resumeButton = NSButton(title: String(localized: "download.resume", defaultValue: "Resume", comment: "A button that goes on with a download paused to save network data."), target: nil, action: nil)
     /// Whether an installed model can be deleted from here.
     private let offersDeletion: Bool
 

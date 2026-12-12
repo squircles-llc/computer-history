@@ -27,6 +27,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     case previousMonth, nextMonth
     /// The name of the space bar in a keyboard shortcut (AppKit, `FunctionKeyNames`, `Space`).
     case spaceKey
+    /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
+    case notNow
 
     /// Where the system keeps a string.
     struct Source: Sendable, Equatable {
@@ -83,6 +85,7 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .previousMonth: .appKit("Accessibility", "Previous Month")
         case .nextMonth: .appKit("Accessibility", "Next Month")
         case .spaceKey: .appKit("FunctionKeyNames", "Space")
+        case .notNow: .appKit("Document", "Not Now")
         }
     }
 
@@ -109,6 +112,7 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .previousMonth: String(localized: "Previous Month", comment: "A button of the calendar that goes to the month before.")
         case .nextMonth: String(localized: "Next Month", comment: "A button of the calendar that goes to the month after.")
         case .spaceKey: String(localized: "Space", comment: "The space bar, as a keyboard shortcut names it, such as Control-Option-Space.")
+        case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
         }
     }
 

@@ -24,7 +24,9 @@ final class StatusItemController: NSObject {
     /// What Audio's row says under its title: what is recorded, and, while Audio is on for one
     /// use of the microphone, that it turns itself off.
     static func audioSubtitle(_ audio: AudioRecording) -> String {
-        audio == .thisTimeOnly ? "Mac and Microphone, This Time Only" : "Mac and Microphone"
+        audio == .thisTimeOnly
+            ? String(localized: "Mac and Microphone, This Time Only", comment: "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the sound the Mac plays and the microphone, and that it turns itself off.")
+            : String(localized: "Mac and Microphone", comment: "Under Audio in the app's menu: what is recorded while Audio is on, the sound the Mac plays and the microphone.")
     }
     // The two rows that turn things on and off are made once and change in place, so that the
     // open menu they are clicked in stays as it is around them.
