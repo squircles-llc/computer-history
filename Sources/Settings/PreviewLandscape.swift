@@ -1,9 +1,9 @@
 import AppKit
 
-/// The fictional bay in the example recordings, drawn at the size of the desktop or cover.
+/// The fictional bay in the example recordings, drawn at the size of the desktop.
 final class PreviewLandscape: NSView {
     enum Sky {
-        case day, sunset, twilight
+        case day, sunset, twilight, moonlight
 
         /// Zenith, horizon, distant hills, water and shore, from back to front.
         fileprivate func palette(dark: Bool) -> [NSColor] {
@@ -11,9 +11,11 @@ final class PreviewLandscape: NSView {
             case (.day, false): [0x50B6F1, 0xD5F6F4, 0x719FD5, 0x34B8CA, 0x146985]
             case (.sunset, false): [0x9985EC, 0xFFD5A1, 0xD88796, 0xF59177, 0x594189]
             case (.twilight, false): [0x6E86EB, 0xFFCFDF, 0x996CCD, 0x8994ED, 0x48338B]
+            case (.moonlight, false): [0x394599, 0xFFBBA4, 0x995DA1, 0x5967CE, 0x2E286B]
             case (.day, true): [0x09265B, 0x76CFEE, 0x216899, 0x217FA9, 0x0B3B60]
             case (.sunset, true): [0x34245D, 0xFFAA86, 0xAD5979, 0xC06179, 0x40244D]
             case (.twilight, true): [0x1B1954, 0x9889ED, 0x5351A3, 0x515CC9, 0x211E61]
+            case (.moonlight, true): [0x091540, 0xCC7298, 0x603F97, 0x384395, 0x141544]
             }
             return colors.map { rgb in
                 NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
@@ -49,7 +51,7 @@ final class PreviewLandscape: NSView {
         }
     }
 
-    let sky: Sky
+    private let sky: Sky
     private let sun: Sun
 
     init(sky: Sky, sun: Sun) {
@@ -67,17 +69,51 @@ final class PreviewLandscape: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let w = bounds.width, h = bounds.height
+        Self.paint(sky: sky, sun: sun, size: bounds.size, dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+
+    /// A complete picture, including the part outside the viewport of a moving timeline.
+    /// The same drawing can stand in for a frame read by the search grid.
+    static func image(
+        sky: Sky, sun: Sun, size: NSSize, scale: CGFloat, dark: Bool, foreground: () -> Void = {}
+    ) -> CGImage? {
+        guard size.width > 0, size.height > 0, let context = CGContext(
+            data: nil, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        paint(sky: sky, sun: sun, size: size, dark: dark)
+        foreground()
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+
+    private static func paint(sky: Sky, sun position: Sun, size: NSSize, dark: Bool) {
+        let w = size.width, h = size.height
         guard w > 0 && h > 0 else { return }
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let colors = sky.palette(dark: dark)
         let horizon = h * 0.38
         let water = NSRect(x: 0, y: 0, width: w, height: horizon)
         NSGradient(starting: colors[1], ending: colors[0])?.draw(in: NSRect(x: 0, y: horizon, width: w, height: h - horizon), angle: 90)
         NSGradient(starting: colors[3], ending: colors[1])?.draw(in: water, angle: 90)
 
-        let sun = NSPoint(x: self.sun.x(in: w), y: h * 0.74)
-        if let radius = self.sun.radius(min(h * 0.108, w * 0.056), in: w) {
+        if sky == .moonlight {
+            // The stars stay in the clear strip of sky above the glass as the rows grow.
+            let stars: [(CGFloat, CGFloat, CGFloat)] = [
+                (0.04, 15, 0.6), (0.09, 29, 1.1), (0.13, 25, 0.55), (0.21, 9, 0.8),
+                (0.34, 19, 0.6), (0.39, 31, 0.65), (0.47, 12, 1.1), (0.52, 23, 0.55),
+                (0.65, 28, 0.9), (0.68, 11, 0.55), (0.77, 17, 0.8), (0.84, 28, 0.55),
+            ]
+            for (x, inset, radius) in stars {
+                NSColor.white.withAlphaComponent(radius * 0.8).setFill()
+                NSBezierPath(ovalIn: NSRect(x: w * x - radius, y: h - inset - radius, width: radius * 2, height: radius * 2)).fill()
+            }
+        }
+        let sun = NSPoint(x: position.x(in: w), y: h * 0.74)
+        if let radius = position.radius(min(h * 0.108, w * 0.056), in: w) {
             let glow = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.52)
             NSGradient(starting: glow, ending: .white.withAlphaComponent(0))?.draw(
                 fromCenter: sun, radius: radius, toCenter: sun, radius: radius * 4, options: []

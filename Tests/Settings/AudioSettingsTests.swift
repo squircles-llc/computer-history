@@ -219,7 +219,7 @@ import Testing
         listWindow.close()
         let (pane, window) = settingsPane(.audio, services: services, apps: apps)
         defer { window.close() }
-        #expect(catalog.pages.map(\.id) == [.general, .search, .shortcuts, .screen, .appsAndWindows, .audio, .keyboardAndClicks, .clipboard, .nowPlaying, .otherDevices, .about])
+        #expect(catalog.pages.map(\.id) == [.general, .search, .shortcuts, .screen, .windowText, .audio, .keyboardAndClicks, .clipboard, .nowPlaying, .otherDevices, .about])
         #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform" && catalog.page(.audio).section == .recording)
         #expect(pane.groupViews.map(\.group.id) == ["audio.about", "audio.switch", "audio.suggestion", "audio.permissions"])
         #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.suggestion.notifications", "audio.notSuggested", "audio.permissions.microphone", "audio.permissions.systemSound"])

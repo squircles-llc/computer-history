@@ -270,6 +270,11 @@ struct LocalizationTests {
         // AppKit has German, Hebrew and Simplified Chinese.
         for language in ["de", "he", "zh-Hans"] {
             let value = try #require(SystemString.lookUp(string.source, language: language), "\(string.source.description) in \(language)")
+            // AppKit names both modifiers in English on a Simplified Chinese keyboard.
+            if language == "zh-Hans", string == .controlKey || string == .optionKey {
+                #expect(value == english)
+                continue
+            }
             #expect(value != english || ["OK", "Space"].contains(english), "\(string.source.description) in \(language) is the English")
         }
     }

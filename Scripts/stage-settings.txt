@@ -69,6 +69,9 @@ wait 1.5
 shot audio-notifications-off
 permission notifications allowed
 wait 0.5
+settings audio audio.suggestion
+wait 1.5
+shot audio-suggestion
 press audio.suggestion
 wait 1
 shot audio-suggestion-off
@@ -118,15 +121,24 @@ readiness library
 # A page for each source of recording: its switch and the permissions it needs, allowed,
 # then refused or not asked yet.
 settings screen
-wait 2
+wait 0.3
+film screen-timeline 6
+wait 1.2
 shot screen
+wait 1.4
+shot screen-earlier
+wait 3.9
 press screen.records
 wait 1
 shot screen-off
 press screen.records
-settings appsAndWindows
+settings windowText
 wait 2
-shot apps-and-windows
+shot window-text
+press windowText.records
+wait 1
+shot window-text-off
+press windowText.records
 settings keyboardAndClicks
 wait 2
 shot keyboard-and-clicks
@@ -152,9 +164,9 @@ permission contacts notDecided
 settings screen
 wait 2
 shot screen-refused
-settings appsAndWindows
+settings windowText
 wait 2
-shot apps-and-windows-refused
+shot window-text-refused
 settings audio
 wait 2
 shot audio-not-asked
@@ -182,9 +194,15 @@ shot acknowledgments
 settings shortcuts
 wait 0.4
 film open-with-scroll 6
-wait 2
+wait 0.2
+shot shortcuts-hover
+wait 1.2
 shot shortcuts
-wait 4.5
+wait 1.2
+shot shortcuts-return
+wait 1.8
+shot shortcuts-rest
+wait 1.8
 shortcut marker other
 wait 1
 shot shortcuts-changed

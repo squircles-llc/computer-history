@@ -122,7 +122,7 @@ extension SettingsCatalog {
     static func destination(of permission: Permission) -> SettingsDestination {
         switch permission {
         case .screenRecording: destination(of: [permission], on: .screen)
-        case .accessibility: destination(of: [permission], on: .appsAndWindows)
+        case .accessibility: destination(of: [permission], on: .windowText)
         case .microphone, .systemAudio: destination(of: [permission], on: .audio)
         case .fullDiskAccess: destination(of: [permission], on: .otherDevices)
         case .contacts: SettingsDestination(.search, row: "search.people.\(permission.rawValue)")

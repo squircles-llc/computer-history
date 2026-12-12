@@ -28,13 +28,13 @@ final class SettingsCatalog {
             clock: services.clock, models: [services.searchModel, services.transcriptionModel, services.pictureModel, services.rerankerModel],
             missingModels: { services.missingSearchModels }
         ) { try? await services.indexingProgress() }
-        pages = [general, search, shortcuts, screen, appsAndWindows, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices, about]
+        pages = [general, search, shortcuts, screen, windowText, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices, about]
     }
 
     /// The headings of the sidebar's sections.
     var headings: [SettingsPage.Section: String] {
         [
-            .recording: strings(.init("settings.section.recording", defaultValue: "Recording", comment: "In the sidebar of the Settings window: the heading over the panes of what the app records, one for each source: the screen, apps and windows, audio, and so on.")),
+            .recording: strings(.init("settings.section.recording", defaultValue: "Recording", comment: "In the sidebar of the Settings window: the heading over the panes of what the app records, one for each source: the screen, window text, audio, and so on.")),
             .about: LocalizedText.appName,
         ]
     }

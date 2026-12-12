@@ -45,7 +45,7 @@ final class MomentInfoViewController: NSViewController {
     private let infoScrollView = NSScrollView()
 
     private let stack = NSStackView()
-    private let header = MomentHeaderView(apps: .shared)
+    private let header = MomentHeaderView()
     /// The line of what was happening, with what it says.
     private var headline: (shown: MomentDescription.Headline, view: NSView)?
     /// What played on this Mac at the moment, under the line of what was happening.
@@ -253,7 +253,7 @@ final class MomentInfoViewController: NSViewController {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             before.append(label)
         }
-        let line = makeCutLine(before: before, text: text, width: Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing, whole: headline.whole, isInPart: headline.isInPart)
+        let line = Self.makeCutLine(before: before, text: text, width: Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing, whole: headline.whole, isInPart: headline.isInPart, in: self)
         let row = MomentRow(symbol: Self.symbolImage(headline.symbolName), content: line, baseline: text)
         row.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth).isActive = true
         return row
@@ -357,7 +357,7 @@ final class MomentInfoViewController: NSViewController {
         case .action(let action): makeActionRow(action)
         case .run(let run): makeRun(run)
         case .moment(let time): Self.makeMomentMark(time: time)
-        case .text(let text): makeText(text)
+        case .text(let text): Self.makeText(text, in: self)
         case .window(let window): makeOtherWindow(window)
         case .stateLine(let line): Self.makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
@@ -490,12 +490,13 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// A text there was: from the app, in the picture, selected.
-    private func makeText(_ item: MomentDescription.Text) -> NSView {
+    /// The example in Settings has no controller to open a second page.
+    static func makeText(_ item: MomentDescription.Text, in controller: MomentInfoViewController?) -> NSView {
         let title = NSTextField(labelWithString: item.title)
         title.font = Metrics.body
         let value = Self.cutLabel(item.value)
         value.textColor = .secondaryLabelColor
-        let first = makeCutLine(before: [title], text: value, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: item.whole, isInPart: item.isInPart)
+        let first = makeCutLine(before: [title], text: value, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: item.whole, isInPart: item.isInPart, in: controller)
         var lines: [NSView] = [first]
         if let detail = item.detail { lines.append(Self.quietLabel(detail, width: Metrics.groupWidth - Metrics.symbolWidth - 6)) }
         let column = NSStackView(views: lines)
@@ -520,7 +521,7 @@ final class MomentInfoViewController: NSViewController {
         // A long title goes on in a second line before it is cut.
         let title = Self.cutLabel(window.title, lines: 2)
         title.textColor = .secondaryLabelColor
-        let line = makeCutLine(before: [name], text: title, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: window.whole, isInPart: false)
+        let line = Self.makeCutLine(before: [name], text: title, width: Metrics.groupWidth - Metrics.symbolWidth - 6, whole: window.whole, isInPart: false, in: self)
         let row = NSStackView(views: [icon, line])
         row.alignment = .top
         row.spacing = 6
@@ -627,7 +628,9 @@ final class MomentInfoViewController: NSViewController {
     /// line and is cut at its end beyond that, with all of it in its help tag, so that the text
     /// and Show All always have room; what must never be cut (its compression resistance is
     /// required), such as how far from the moment the first line was, keeps its width.
-    private func makeCutLine(before: [NSView], text: NSTextField, width: CGFloat, whole: MomentDescription.FullText, isInPart: Bool) -> NSView {
+    private static func makeCutLine(
+        before: [NSView], text: NSTextField, width: CGFloat, whole: MomentDescription.FullText, isInPart: Bool, in controller: MomentInfoViewController?
+    ) -> NSView {
         let spacing: CGFloat = 6
         var views = before + [text]
         let share = (width / 2 - spacing * CGFloat(before.count)) / CGFloat(max(before.count, 1))
@@ -649,7 +652,7 @@ final class MomentInfoViewController: NSViewController {
             room -= min(fitting, share) + spacing
         }
         if isInPart || Self.isCut(text, room: room) {
-            let button = makeShowAllButton(whole)
+            let button = makeShowAllButton(whole, in: controller)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
             views.append(button)
             room -= button.fittingSize.width + spacing
@@ -675,8 +678,9 @@ final class MomentInfoViewController: NSViewController {
 
     /// An action drawn as text in the run of the text, as System Settings shows "Show All": in
     /// the accent colour, as a borderless button is. The link colour is for a link to a web page.
-    private func makeShowAllButton(_ fullText: MomentDescription.FullText) -> NSButton {
-        let button = ShowTextButton(title: "", target: self, action: #selector(showText(_:)))
+    private static func makeShowAllButton(_ fullText: MomentDescription.FullText, in controller: MomentInfoViewController?) -> NSButton {
+        let button = ShowTextButton(title: "", target: controller, action: controller == nil ? nil : #selector(MomentInfoViewController.showText(_:)))
+        button.refusesFirstResponder = controller == nil
         button.fullText = fullText
         button.isBordered = false
         button.attributedTitle = NSAttributedString(string: String(localized: "Show All", comment: "A link under a text that shows only its start: shows the whole text."), attributes: [.font: Metrics.small, .foregroundColor: NSColor.controlAccentColor])
@@ -685,7 +689,7 @@ final class MomentInfoViewController: NSViewController {
 
     /// "Show All" on a line of its own, its text in line with the text above it.
     private func makeShowAll(_ fullText: MomentDescription.FullText) -> NSView {
-        let button = makeShowAllButton(fullText)
+        let button = Self.makeShowAllButton(fullText, in: self)
         // The button's title is inset from its edge; the link lines up with the text beside it.
         let holder = NSView()
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -843,16 +847,14 @@ final class MomentInfoViewController: NSViewController {
 /// What the moment is, at the top of its info: the app's icon beside the window's title, the
 /// site or document, and the time. While a recording plays, the time is another at every
 /// second and the rest stays; then only the time's label changes.
-final class MomentHeaderView: NSStackView {
-    private let apps: AppCatalog
+private final class MomentHeaderView: NSStackView {
     private var shown: MomentDescription.Header?
     private var shownSiteIcon: Data?
     private let siteView = NSImageView()
     private var timeLabel: NSTextField?
 
-    init(apps: AppCatalog) {
-        self.apps = apps
-        super.init(frame: .zero)
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         alignment = .top
         spacing = 10
         siteView.contentTintColor = .secondaryLabelColor
@@ -885,7 +887,7 @@ final class MomentHeaderView: NSStackView {
     private func fill(_ header: MomentDescription.Header) {
         let icon = NSImageView()
         if let bundleID = header.bundleID {
-            icon.image = apps.icon(for: bundleID)
+            icon.image = AppCatalog.shared.icon(for: bundleID)
         } else {
             icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: String(localized: "Unknown app", comment: "What VoiceOver says of the icon shown when no app in front was recorded."))?
                 .withSymbolConfiguration(.init(pointSize: 28, weight: .light))

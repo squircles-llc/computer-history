@@ -21,14 +21,13 @@ final class SettingsExamples {
     }
 
     func gesture() -> SettingsPreview {
-        SettingsPreview(ScrollGesturePreview(apps: apps, motion: motion))
+        SettingsPreview(ScrollGesturePreview(apps: apps, motion: motion, strings: strings))
     }
 
-    func appsAndWindows() -> SettingsPreview {
-        let details = moment.details
-        let header = MomentHeaderView(apps: apps)
-        header.show(details.header, siteIcon: nil)
-        return .card(header, on: .day, description: LocalizedText.facts([details.header.title, details.header.subtitle, details.header.time].compactMap { $0 }))
+    func windowText() -> SettingsPreview {
+        let texts = moment.details.texts
+        let lines = texts.map { MomentInfoViewController.makeText($0, in: nil) }
+        return .card(column(lines), on: .day, description: LocalizedText.facts(texts.flatMap { [$0.title, $0.value] }))
     }
 
     func audio() -> SettingsPreview {
@@ -47,41 +46,19 @@ final class SettingsExamples {
     }
 
     func clipboard() -> SettingsPreview {
-        let details = moment.details
-        let header = MomentHeaderView(apps: apps)
-        header.show(details.header, siteIcon: nil)
-        let copied = details.actions.filter { $0.kind == InputEventRecorder.clipboardKind }
-        let lines = column([header, divider()] + copied.map(action), spacing: 10)
-        return .card(lines, on: .sunset, description: LocalizedText.facts([details.header.title] + copied.map(\.text)))
+        let copied = moment.details.actions.filter { $0.kind == InputEventRecorder.clipboardKind }
+        return .card(column(copied.map(action)), on: .sunset, description: LocalizedText.facts(copied.map(\.text)))
     }
 
     func nowPlaying() -> SettingsPreview {
-        let details = moment.details
-        let artwork = PreviewLandscape(sky: .sunset, sun: .at(0.66))
-        artwork.wantsLayer = true
-        artwork.layer?.cornerRadius = 8
-        artwork.layer?.cornerCurve = .continuous
-        artwork.layer?.masksToBounds = true
-        NSLayoutConstraint.activate([
-            artwork.heightAnchor.constraint(equalToConstant: 64), artwork.widthAnchor.constraint(equalTo: artwork.heightAnchor),
-        ])
-        let app = "com.apple.Music"
-        let source = NSStackView(views: [icon(apps.icon(for: app), side: 18), label(apps.name(for: app), secondary: true)])
-        source.spacing = 4
-        let text = column(details.stateLines.map(MomentInfoViewController.makeState) + [source], spacing: 6)
-        let row = NSStackView(views: [artwork, text])
-        row.spacing = 12
-        return .card(row, on: .twilight, description: LocalizedText.facts(details.stateLines.map(\.text)))
+        let lines = moment.details.stateLines
+        return .card(column(lines.map(MomentInfoViewController.makeState)), on: .moonlight,
+                     description: LocalizedText.facts(lines.map(\.text)), margin: 40)
     }
 
     func otherDevices() -> SettingsPreview {
         let reported = moment.details.reported
-        let heading = MomentDescription.Group.Kind.reported.title
-        let symbol = NSImageView(image: NSImage(systemSymbolName: "iphone", accessibilityDescription: nil) ?? NSImage())
-        symbol.symbolConfiguration = .init(pointSize: 17, weight: .medium)
-        let title = NSStackView(views: [symbol, label(heading, bold: true)])
-        title.spacing = 6
-        let lines = column([title, divider()] + reported.map(MomentInfoViewController.makeDetail))
+        let lines = column(reported.map(MomentInfoViewController.makeDetail))
         return .card(lines, on: .day, description: LocalizedText.facts(reported.flatMap { [$0.label, $0.value] }))
     }
 
@@ -123,78 +100,71 @@ final class SettingsExamples {
         query.spacing = 10
         let grid = NSStackView()
         grid.spacing = 12
-        let size = SearchResultItem.size
+        let size = SearchResultTile.size
         var spoken = [personLabel]
-        for (app, type, role, offset) in [(messages, "INSendMessageIntent", "sender", 0.0), ("com.apple.FaceTime", "INStartVideoCallIntent", "contacts", -960.0)] {
-            let result = InteractionValue(type: type, bundleID: app, direction: "received", entities: [.init(role: role, name: name)])
-            let tile = SearchResultTile(frame: .zero)
-            tile.showPerson(person, in: result, apps: apps)
-            tile.nameLabel.stringValue = result.titleWithGroup
-            tile.dateLabel.stringValue = sample.formatter.string(for: sample.date.addingTimeInterval(offset))
-            let picture = result.isCall ? callPicture() : messagePicture()
-            picture.translatesAutoresizingMaskIntoConstraints = false
-            let thumbnail = tile.thumbnailView
-            thumbnail.addSubview(picture)
+        let message = InteractionRecord(
+            row: .event(1), deviceID: 2, date: sample.date, endDate: nil,
+            value: InteractionValue(type: "INSendMessageIntent", bundleID: messages, direction: "received", entities: [
+                .init(role: "senderHandle", identifier: handle.handle.identifier, name: name, handleType: "email"),
+            ])
+        )
+        let faceTime = "com.apple.FaceTime"
+        let call = InteractionRecord(
+            row: .span(2), deviceID: 1, date: sample.date.addingTimeInterval(-960), endDate: sample.date.addingTimeInterval(-780),
+            value: InteractionValue(type: "INStartVideoCallIntent", bundleID: faceTime, direction: "received", entities: [
+                .init(role: "contactHandles", identifier: handle.handle.identifier, name: name, handleType: "email"),
+            ])
+        )
+        let frame = FrameReference(id: 1, date: call.date, chunkRelativePath: "", chunkIndex: 0,
+                                   bundleID: faceTime, appName: apps.name(for: faceTime), windowTitle: name, url: nil)
+        for result in [SearchResult(interaction: message, frame: nil), SearchResult(interaction: call, frame: frame)] {
+            let tile = SearchResultTile(apps: apps)
+            tile.configure(with: result, person: person, formatter: sample.formatter) { _ in
+                Self.callPicture(name: name)
+            }
             grid.addArrangedSubview(tile)
             NSLayoutConstraint.activate([
-                picture.leadingAnchor.constraint(equalTo: thumbnail.leadingAnchor), picture.trailingAnchor.constraint(equalTo: thumbnail.trailingAnchor),
-                picture.topAnchor.constraint(equalTo: thumbnail.topAnchor), picture.bottomAnchor.constraint(equalTo: thumbnail.bottomAnchor),
                 tile.widthAnchor.constraint(equalToConstant: size.width), tile.heightAnchor.constraint(equalToConstant: size.height),
             ])
-            spoken.append(result.titleWithGroup)
+            spoken.append(tile.nameLabel.stringValue)
+            if !tile.unrecordedNote.isHidden { spoken.append(tile.unrecordedNote.stringValue) }
         }
         let padding: CGFloat = 12
         return .card(column([query, divider(), grid], spacing: 10), on: .twilight, description: LocalizedText.facts(spoken),
                      width: 2 * (size.width + padding) + grid.spacing, padding: padding, margin: 18)
     }
 
-    /// The two invented pictures in the search grid. The reply is the same place as in
-    /// the audio and typed text examples.
-    private func messagePicture() -> NSView {
-        let picture = PreviewLandscape(sky: .day, sun: .at(0.82))
-        func bubble(_ text: String, reply: Bool) -> NSView {
-            let box = NSBox()
-            box.boxType = .custom
-            box.borderWidth = 0
-            box.cornerRadius = 12
-            box.fillColor = reply ? .systemBlue : .white
-            box.contentViewMargins = .zero
-            let line = label(text)
-            line.textColor = reply ? .white : .black
-            line.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-            line.preferredMaxLayoutWidth = SearchThumbnail.pointSize.width - 48
-            line.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(line)
-            NSLayoutConstraint.activate([
-                line.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
-                line.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
-                line.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
-                line.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
-            ])
-            box.translatesAutoresizingMaskIntoConstraints = false
-            picture.addSubview(box)
-            return box
+    /// A recorded screen keeps its own appearance when the surrounding panel changes.
+    /// Only the contents of the frame are drawn here. The grid makes its thumbnail.
+    private static func callPicture(name: String) -> CGImage? {
+        let size = SearchThumbnail.pointSize
+        return PreviewLandscape.image(sky: .sunset, sun: .at(0.14), size: size, scale: 3, dark: false) {
+            let window = NSRect(x: size.width * 0.23, y: 14, width: size.width * 0.63, height: size.height - 28)
+            let shape = NSBezierPath(roundedRect: window, xRadius: 10, yRadius: 10)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setShadow(offset: CGSize(width: 0, height: -3), blur: 9, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+            NSColor.black.setFill()
+            shape.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            let dusk = NSColor(srgbRed: 0.3, green: 0.26, blue: 0.45, alpha: 1)
+            NSGradient(starting: .black, ending: dusk)?.draw(in: shape, angle: 80)
+            NSColor.white.withAlphaComponent(0.35).setStroke()
+            shape.lineWidth = 0.5
+            shape.stroke()
+            for (index, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
+                color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: window.minX + 8 + CGFloat(index) * 7, y: window.maxY - 11, width: 4, height: 4)).fill()
+            }
+            let avatar = PersonAvatar.image(picture: nil, name: name, badge: nil, side: 48)
+            avatar.draw(in: NSRect(x: window.midX - 24, y: window.midY - 16, width: 48, height: 48))
+            for (index, symbol) in ["video.fill", "mic.fill", "phone.down.fill"].enumerated() {
+                let center = NSPoint(x: window.midX + CGFloat(index - 1) * 21, y: window.minY + 17)
+                (index == 2 ? NSColor.systemRed : .white.withAlphaComponent(0.24)).setFill()
+                NSBezierPath(ovalIn: NSRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)).fill()
+                let image = LayeredSymbol.system(symbol).adding(.init(pointSize: 7, weight: .semibold)).adding(.init(hierarchicalColor: .white))
+                image.draw(at: NSPoint(x: center.x - image.size.width / 2, y: center.y - image.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1)
+            }
         }
-        let question = bubble(moment.question, reply: false)
-        let reply = bubble(moment.place, reply: true)
-        NSLayoutConstraint.activate([
-            question.leadingAnchor.constraint(equalTo: picture.leadingAnchor, constant: 12),
-            question.bottomAnchor.constraint(equalTo: picture.centerYAnchor, constant: -3),
-            reply.trailingAnchor.constraint(equalTo: picture.trailingAnchor, constant: -12),
-            reply.topAnchor.constraint(equalTo: picture.centerYAnchor, constant: 3),
-        ])
-        return picture
-    }
-
-    private func callPicture() -> NSView {
-        let picture = PreviewLandscape(sky: .sunset, sun: .at(0.22))
-        let portrait = icon(PersonAvatar.image(picture: nil, name: moment.name, badge: nil, side: 56), side: 56)
-        portrait.translatesAutoresizingMaskIntoConstraints = false
-        picture.addSubview(portrait)
-        NSLayoutConstraint.activate([
-            portrait.centerXAnchor.constraint(equalTo: picture.centerXAnchor), portrait.centerYAnchor.constraint(equalTo: picture.centerYAnchor),
-        ])
-        return picture
     }
 
     private func action(_ action: MomentDescription.Action) -> NSView {
@@ -219,10 +189,9 @@ final class SettingsExamples {
         return divider
     }
 
-    private func label(_ text: String, bold: Bool = false, secondary: Bool = false) -> NSTextField {
+    private func label(_ text: String, bold: Bool = false) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
-        label.font = secondary ? .preferredFont(forTextStyle: .subheadline) : .systemFont(ofSize: NSFont.systemFontSize, weight: bold ? .semibold : .regular)
-        if secondary { label.textColor = .secondaryLabelColor }
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: bold ? .semibold : .regular)
         label.isSelectable = false
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label

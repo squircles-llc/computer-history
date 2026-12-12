@@ -58,7 +58,7 @@ final class StatusItemController: NSObject {
             switch self {
             case .audio: .audio
             case .recorded(.screen): .screen
-            case .recorded(.windowText): .appsAndWindows
+            case .recorded(.windowText): .windowText
             case .recorded(.typedText): .keyboardAndClicks
             case .recorded(.clipboard): .clipboard
             case .recorded(.nowPlaying): .nowPlaying

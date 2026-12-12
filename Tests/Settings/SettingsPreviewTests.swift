@@ -5,7 +5,7 @@ import Testing
 /// The illustrations use the real formatters and controls without offering another way
 /// to change a setting, read a contact or answer a notification.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SettingsPreviewTests {
-    @Test func theExamplesBelongToTheirPlatesAndTakeNoInput() async throws {
+    private func makeSettings() async throws -> (AppServices, AppCatalog, NSImage) {
         let directory = TemporaryFolder.current.appending(path: "SettingsPreviewTests")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsPreviewTests-\(UUID().uuidString)")))
@@ -13,8 +13,52 @@ import Testing
         system.motion.reducesMotion = { true }
         let privacy = NSImage(size: NSSize(width: 64, height: 64))
         system.settings.privacyIcon = { privacy }
+        system.applications.installed = { identifier in
+            let name = identifier == "com.apple.Music" ? "Music" : identifier
+            return .init(name: name, icon: NSImage(size: NSSize(width: 32, height: 32)), defaultIcon: nil)
+        }
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let apps = AppCatalog()
+        await apps.restore(from: library, sources: system.applications)
+        return (services, apps, privacy)
+    }
+
+    @Test func picturesAndWindowTextHaveSeparateSwitchesAndPermissionLinks() async throws {
+        let (services, apps, _) = try await makeSettings()
+        let preferences = services.preferences
+        let catalog = SettingsCatalog(services: services, apps: apps)
+        let index = SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale)
+        // Excluded Apps names apps and their windows too; Screen is among what the words find.
+        #expect(index.results(for: "apps windows").contains { $0.destination == SettingsDestination(.screen) })
+        #expect(index.results(for: "window text").first?.destination == SettingsDestination(.windowText))
+        #expect(index.results(for: "record window text").first?.destination == SettingsDestination(.windowText, row: "windowText.records"))
+        #expect(index.results(for: "website").contains { $0.destination == SettingsDestination(.windowText) })
+        for id in [SettingsPage.ID.screen, .windowText] {
+            let (pane, window) = settingsPane(id, services: services, apps: apps)
+            defer { window.close() }
+            await pane.loaded()
+            let screen = id == .screen
+            let row = try #require(pane.rowView(screen ? "screen.records" : "windowText.records"))
+            #expect(row.noteText == (screen ? "The app and window in front are always recorded while recording is on." : ""))
+            let permission = SettingsCatalog.destination(of: screen ? .screenRecording : .accessibility)
+            #expect(permission.page == id)
+            let permissionRow = try #require(permission.row)
+            #expect(pane.rowView(permissionRow) != nil)
+            let source: RecordingSwitch = screen ? .screen : .windowText
+            let other: RecordingSwitch = screen ? .windowText : .screen
+            let wasOn = preferences.records(other)
+            let toggle = try #require(row.toggle)
+            for state: NSControl.StateValue in [.off, .on] {
+                toggle.state = state
+                toggle.sendAction(toggle.action, to: toggle.target)
+                #expect(preferences.records(source) == (state == .on))
+                #expect(preferences.records(other) == wasOn)
+            }
+        }
+    }
+
+    @Test func theExamplesBelongToTheirPlatesAndTakeNoInput() async throws {
+        let (services, apps, privacy) = try await makeSettings()
         var seen: Set<String> = []
         for id in SettingsPage.ID.allCases where id != .about {
             let (pane, window) = settingsPane(id, services: services, apps: apps)
@@ -37,22 +81,26 @@ import Testing
                 let first = try #require(group.rowViews.first)
                 let row = first.convert(first.bounds, to: group.plate)
                 #expect(abs(preview.frame.minY - row.maxY) <= 0.5)
+                if id == .shortcuts || id == .screen {
+                    let timeline = try #require(preview.descendants(ofType: PreviewTimeline.self).first)
+                    #expect(!timeline.isAnimating)
+                    #expect(timeline.position == (id == .shortcuts ? ScrollGesturePreview.Step.still.timeline : .screen(at: nil)))
+                    let strip = try #require(timeline.descendants(ofType: TimelineTrackView.self).first)
+                    let time = try #require(timeline.descendants(ofType: TitledButton.self).first)
+                    let seconds = timeline.position.secondsBack
+                    let scrollX = CGFloat(strip.layout.duration - seconds) * strip.pointsPerSecond
+                    #expect(strip.scrollX == scrollX)
+                    let formatter = MomentFormatter(now: strip.layout.start.addingTimeInterval(strip.layout.duration))
+                    #expect(time.title == formatter.string(for: formatter.now.addingTimeInterval(-seconds), toTheSecond: true))
+                    #expect(time.action == nil && time.refusesFirstResponder)
+                }
                 if id == .shortcuts {
                     let gesture = try #require(preview.subviews.first as? ScrollGesturePreview)
                     #expect(gesture.step == .still)
                     #expect(first.toggle?.accessibilityLabel() == "Open with Scroll")
                 }
-                if group.group.id == "search.people" {
-                    let label = try #require(preview.accessibilityLabel())
-                    #expect(label.contains("Message from Mira Chen") && label.contains("Call from Mira Chen"))
-                    let tiles = preview.descendants(ofType: SearchResultTile.self)
-                    #expect(tiles.count == 2)
-                    for tile in tiles {
-                        #expect(tile.frame.size == SearchResultItem.size)
-                        #expect(tile.iconView.image != nil && tile.nameLabel.stringValue.contains("Mira Chen"))
-                        #expect(tile.thumbnailView.subviews.contains { $0 is PreviewLandscape })
-                    }
-                }
+                if group.group.id == "search.people" { try await checkPeople(in: preview) }
+                try checkRows(in: preview, of: id)
                 if group.group.id == "audio.suggestion" {
                     let text = AudioOffer.banner(for: "Safari")
                     let label = try #require(preview.accessibilityLabel())
@@ -61,9 +109,56 @@ import Testing
             }
         }
         #expect(seen == [
-            "search.people", "shortcuts.scroll", "screen.about", "appsAndWindows.about", "audio.about", "audio.suggestion",
+            "search.people", "shortcuts.scroll", "screen.about", "windowText.about", "audio.about", "audio.suggestion",
             "keyboardAndClicks.about", "clipboard.about", "nowPlaying.about", "otherDevices.about",
         ])
+    }
+
+    private func checkPeople(in preview: SettingsPreview) async throws {
+        let label = try #require(preview.accessibilityLabel())
+        #expect(label.contains("Message from Mira Chen") && label.contains("Call from Mira Chen"))
+        let tiles = preview.descendants(ofType: SearchResultTile.self)
+        try #require(tiles.count == 2)
+        let message = try #require(tiles.first { $0.result?.interaction?.deviceID == 2 })
+        #expect(message.result?.frame == nil && message.thumbnailState == nil)
+        #expect(message.nameLabel.stringValue == "Message from Mira Chen")
+        #expect(message.thumbnailView.image != nil && message.thumbnailView.imageScaling == .scaleNone)
+        #expect(!message.unrecordedNote.isHidden && label.contains(message.unrecordedNote.stringValue))
+        let call = try #require(tiles.first { $0.result?.interaction?.deviceID == 1 })
+        await call.thumbnailSettled()
+        #expect(call.result?.frame?.bundleID == "com.apple.FaceTime")
+        #expect(call.nameLabel.stringValue == "Call from Mira Chen")
+        #expect(call.thumbnailState == .shown && call.unrecordedNote.isHidden)
+        #expect(call.thumbnailView.image?.size == SearchThumbnail.pointSize && call.thumbnailView.imageScaling == .scaleAxesIndependently)
+        for tile in tiles {
+            #expect(tile.frame.size == SearchResultTile.size)
+            #expect(tile.iconView.image != nil && tile.nameLabel.stringValue.contains("Mira Chen"))
+            #expect(tile.thumbnailView.descendants(ofType: PreviewLandscape.self).isEmpty)
+        }
+    }
+
+    private func checkRows(in preview: SettingsPreview, of id: SettingsPage.ID) throws {
+        let rows = MomentInfoViewController.rows(in: preview)
+        let labels = rows.compactMap { ($0.columns.first as? NSTextField)?.stringValue }
+        let fields = preview.descendants(ofType: NSTextField.self).map(\.stringValue)
+        switch id {
+        case .windowText:
+            #expect(labels == ["From Safari", "Selected"])
+            #expect(fields.contains("3 lines") && fields.contains(LocalizedText.quoted("Juniper Bay")))
+            let show = try #require(preview.descendants(ofType: NSButton.self).first { $0.attributedTitle.string == "Show All" })
+            #expect(show.action == nil && show.refusesFirstResponder)
+        case .clipboard:
+            #expect(rows.map(\.hasTime) == [true, true])
+            #expect(labels == ["Copied “Juniper Bay”", "Copied “https://juniper.example”"])
+            #expect(!fields.contains("juniper.example"))
+        case .nowPlaying:
+            #expect(labels == ["Playing “Juniper Bay” by Mira Chen", "Sound playing from Music"])
+            #expect(rows.allSatisfy { !$0.hasTime })
+        case .otherDevices:
+            #expect(fields.contains("iPhone") && !fields.contains("Your Devices"))
+            #expect(preview.descendants(ofType: NSBox.self).isEmpty)
+        default: break
+        }
     }
 
     @Test func theMomentHasBothSidesOfTheConversationAndActionsAroundIt() {
@@ -71,30 +166,81 @@ import Testing
         let info = example.details
         #expect(info.header.host == "juniper.example")
         #expect(info.quotes.map(\.symbolName) == ["speaker.wave.2", "mic"])
-        #expect(info.actions.map(\.symbolName) == ["keyboard", "cursorarrow.click", "doc.on.clipboard"])
-        #expect(info.actions.map(\.isAfter) == [false, true, true])
-        #expect(info.stateLines.map(\.symbolName) == ["music.note"])
+        #expect(info.actions.map(\.symbolName) == ["keyboard", "cursorarrow.click", "doc.on.clipboard", "doc.on.clipboard"])
+        #expect(info.actions.map(\.isAfter) == [false, true, true, true])
+        #expect(info.texts.map(\.symbolName) == ["macwindow", "selection.pin.in.out"])
+        #expect(info.texts.map(\.isInPart) == [true, false])
+        #expect(info.stateLines.map(\.symbolName) == ["music.note", "speaker.wave.2"])
         #expect(info.reported.map(\.label) == ["iPhone"])
         #expect(info.reported.first?.detail?.contains(MomentDescription.reportedSource) == true)
     }
 
-    /// Each stroke moves the recording into the past only while the keys are held.
-    /// Between them the fingers reposition out of sight. The reset is also out of sight.
-    @Test func theGestureAndThePictureMoveTogether() {
+    @Test func theKeysAndTheTimelineEncloseOneContinuousTouch() {
         typealias Step = ScrollGesturePreview.Step
         let beginning = Step.at(0)
-        #expect(beginning.overlay == 0 && beginning.secondsBack == 0)
-        for time in [0.85, 2.35] {
-            let stroke = Step.at(time)
-            #expect(stroke.held == 1 && stroke.contact == 1 && stroke.overlay == 1)
-            #expect(stroke.blur > 0 && stroke.secondsBack > Step.at(time - 0.1).secondsBack)
+        #expect(beginning.visibility == 0 && beginning.held == 0 && beginning.overlay == 0)
+        #expect(abs(Step.at(0.39).visibility - 0.5) < 0.001)
+        let hovering = Step.at(0.71)
+        #expect(hovering.visibility == 1 && hovering.contact == 0 && hovering.held == 1)
+        #expect(abs(Step.at(0.82).contact - 0.5) < 0.001)
+        for time in [1.2, 1.9, 2.5, 3.22, 3.72] {
+            let step = Step.at(time)
+            #expect(step.held == 1 && step.contact == 1 && step.overlay == 1)
+            #expect(!step.showsDirection)
         }
-        let lifted = Step.at(1.7)
-        #expect(lifted.contact == 0 && lifted.secondsBack == 15 && lifted.overlay == 1)
-        let resting = Step.at(3.5)
-        #expect(resting.held == 0 && resting.contact == 0 && resting.overlay == 1)
-        #expect(resting.secondsBack == Step.still.secondsBack && Step.still.blur == 0)
-        #expect(Step.at(Step.duration - 0.1).overlay == 0)
-        #expect(Step.at(Step.duration) == beginning)
+        let lifted = Step.at(3.96)
+        #expect(lifted.contact == 0 && lifted.held == 1 && lifted.overlay == 1)
+        let released = Step.at(4.4)
+        #expect(released.held == 0 && released.overlay == 0 && released.visibility == 1)
+        #expect(abs(Step.at(4.765).visibility - 0.5) < 0.001)
+        #expect(Step.at(5.1) == beginning && Step.at(Step.duration) == beginning)
+        #expect(Step.still.showsDirection && Step.still.contact == 1 && Step.still.held == 1)
+        #expect(Step.still.trail == 0 && Step.still.timeline == PreviewTimeline.Position(secondsBack: 18))
+    }
+
+    @Test func theTrailFollowsTheFingersAndTheDesktopFollowsTheStrip() {
+        typealias Step = ScrollGesturePreview.Step
+        for time in [1.42, 2.38, 2.6, 2.72, 3.72] {
+            #expect(Step.at(time).trail == 0)
+        }
+        for time in [1.90, 3.22] {
+            let step = Step.at(time)
+            let previous = Step.at(time - 0.1)
+            #expect(abs(step.timeline.secondsBack - 18) < 0.001)
+            #expect(abs(step.trail - (step.position - previous.position)) < 0.001)
+            #expect((step.trail > 0) == (time < 2))
+            #expect((step.timeline.crop.minX < previous.timeline.crop.minX) == (step.trail > 0))
+        }
+        #expect(Step.at(1.42).timeline.secondsBack == 0)
+        #expect(Step.at(2.5).timeline.secondsBack == 36)
+        #expect(Step.at(3.72).timeline.secondsBack == 0)
+    }
+
+    @Test func screenSweepsBackAndReturnsWithoutACut() {
+        typealias Position = PreviewTimeline.Position
+        #expect(Position.screen(at: 0) == Position(secondsBack: 30))
+        #expect(Position.screen(at: 3) == Position(secondsBack: 54))
+        #expect(Position.screen(at: 6) == Position.screen(at: 0))
+        #expect(Position.screen(at: nil) == Position(secondsBack: 42))
+        var last = Position.screen(at: 0)
+        for frame in 1...360 {
+            let next = Position.screen(at: Double(frame) / 60)
+            #expect((next.secondsBack > last.secondsBack) == (frame <= 180))
+            #expect(next.crop.minX >= 0 && next.crop.maxX <= 1)
+            #expect(abs(next.crop.minX - last.crop.minX) < 0.002)
+            last = next
+        }
+    }
+
+    @Test func onlyATimelineInAWindowRuns() {
+        let timeline = PreviewTimeline(apps: AppCatalog(), motion: .test)
+        #expect(!timeline.isAnimating)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 184), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = timeline
+        #expect(timeline.isAnimating)
+        window.contentView = nil
+        #expect(!timeline.isAnimating && timeline.position == .screen(at: nil))
     }
 }

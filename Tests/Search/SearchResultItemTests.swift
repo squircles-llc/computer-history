@@ -104,7 +104,13 @@ import Testing
         #expect(note().map { !$0.isHidden } == true)
         item.configure(with: result(bundleID: "com.example", appName: "Example"), person: nil, imageProvider: services.imageProvider)
         #expect(note().map(\.isHidden) == true)
+        // Reuse while the frame is still loading must leave the next message intact.
+        item.prepareForReuse()
+        #expect(item.result == nil && item.thumbnailState == nil)
+        item.configure(with: SearchResult(interaction: message, frame: nil), person: nil, imageProvider: services.imageProvider)
         await item.thumbnailSettled()
+        #expect(item.thumbnailState == nil && note()?.isHidden == false)
+        #expect(try name(of: item) == "Message from Sam Rivera")
     }
 
     /// A message in a group names the group as well as the sender, so that a group message
@@ -140,7 +146,7 @@ import Testing
         let item = SearchResultItem()
         item.configure(with: results[0], person: nil, namesWindow: true, imageProvider: services.imageProvider)
         #expect(try name(of: item) == "Groceries")
-        item.namesWindow = false
+        item.configure(with: results[0], person: nil, imageProvider: services.imageProvider)
         #expect(try name(of: item) == AppCatalog.shared.name(for: "com.example.notes"))
         // Without a title the app's name stays.
         item.configure(with: results[1], person: nil, namesWindow: true, imageProvider: services.imageProvider)

@@ -1,36 +1,57 @@
 import AppKit
 
-/// A short timeline of invented windows. The strip, glass bars, ticks, time and soft
-/// edge are the overlay's own. The pictures behind them are illustrations.
+/// The same recording in Screen and Shortcuts. One position moves the recorded picture,
+/// the real timeline strip and the time on its glass button.
 final class PreviewTimeline: NSView {
+    /// Distance into the past, and how much of the overlay is visible over the desktop.
+    struct Position: Equatable {
+        let secondsBack: TimeInterval
+        var opacity: CGFloat = 1
+
+        /// Screen stays in the recording, with a full strip on either side of the playhead.
+        /// A nil time asks for a single still in the middle of the sweep.
+        static func screen(at elapsed: TimeInterval?) -> Position {
+            guard let elapsed else { return Position(secondsBack: 42) }
+            return Position(secondsBack: 42 - 12 * cos(elapsed * .pi / 3))
+        }
+
+        /// The desktop is wider than the display. Moving the crop instead of the view
+        /// keeps the picture sharp and lets the compositor pan by fractions of a point.
+        var crop: CGRect {
+            let width: CGFloat = 0.625
+            return CGRect(x: (1 - width) * (1 - secondsBack / 60), y: 0, width: width, height: 1)
+        }
+    }
+
     private let track: TimelineTrackView
     private let edge = TimelineEdgeEffectView()
     private let time: TitledButton
+    private let forward: NSButton
     private let transport: NSStackView
     private let formatter: MomentFormatter
-    private let pictures = [
-        PreviewLandscape(sky: .day, sun: .at(0.74)),
-        PreviewLandscape(sky: .sunset, sun: .at(0.28)),
-        PreviewLandscape(sky: .twilight, sun: .at(0.66)),
-    ]
+    private let desktop = CALayer()
+    private let motion: Motion
+    private let sample: @MainActor (TimeInterval?) -> Position
+    private var link: CADisplayLink?
+    private var start: CFTimeInterval?
+    private var displayOptions: (any NSObjectProtocol)?
     private var shownSecond = -1
+    private(set) var position: Position
+    var isAnimating: Bool { link != nil }
 
-    init(apps: AppCatalog, motion: Motion) {
+    /// Shortcuts supplies the position of its fingers at the same display time.
+    init(apps: AppCatalog, motion: Motion, sample: @escaping @MainActor (TimeInterval?) -> Position = Position.screen) {
+        self.motion = motion
+        self.sample = sample
+        position = sample(nil)
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         formatter = MomentFormatter(now: now)
         track = TimelineTrackView(motion: motion, apps: apps)
-        let play = NSButton.glass(symbol: NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil), shape: .circle, target: nil, action: nil)
-        time = TitledButton.glass(title: formatter.string(for: now.addingTimeInterval(-32)), target: nil, action: nil)
-        time.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(scale: .small))
-        time.imagePosition = .imageTrailing
-        time.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        let forward = NSButton.glass(symbol: NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil), shape: .circle, target: nil, action: nil)
-        forward.bezelColor = .controlAccentColor
-        for button in [play, time, forward] {
-            button.controlSize = .regular
-            button.refusesFirstResponder = true
-        }
-        transport = NSStackView(views: [play, time, forward])
+        let buttons = TimelineViewController.makeTransport(in: nil)
+        time = buttons.time
+        forward = buttons.now
+        time.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        transport = NSStackView(views: [buttons.play, time, forward])
         transport.spacing = 6
         super.init(frame: .zero)
         userInterfaceLayoutDirection = .leftToRight
@@ -39,7 +60,7 @@ final class PreviewTimeline: NSView {
         track.appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.masksToBounds = true
-        for picture in pictures { addSubview(picture) }
+        layer?.addSublayer(desktop)
         addSubview(edge)
         addSubview(track)
         addSubview(transport)
@@ -48,45 +69,126 @@ final class PreviewTimeline: NSView {
             transport.centerXAnchor.constraint(equalTo: centerXAnchor),
             transport.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -50),
             transport.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -20),
+            buttons.play.heightAnchor.constraint(equalTo: time.heightAnchor),
+            forward.heightAnchor.constraint(equalTo: time.heightAnchor),
         ])
 
-        let sessions = ["com.apple.mail", "com.apple.Music", "com.apple.MobileSMS", "com.apple.Safari", "com.apple.Photos", "com.apple.finder"]
+        let sessions = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Music",
+                        "com.apple.MobileSMS", "com.apple.Safari", "com.apple.Photos", "com.apple.finder"]
         let windows = sessions.enumerated().map { index, app in
             let start = now.addingTimeInterval(Double(index - sessions.count) * 12)
             return FrontWindowRecord(id: Int64(index), bundleID: app, appName: apps.name(for: app), windowTitle: nil, url: nil,
                                      displayID: 1, startDate: start, endDate: start.addingTimeInterval(12), source: "example")
         }
         track.layout = TimelineLayout(windows: windows, now: now)
-        track.markerOffsets = [25, 46]
-        show(secondsBack: 32, opacity: 1, jumping: true)
+        track.markerOffsets = [36, 61, 79]
+        show(position, move: .jump)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    isolated deinit {
+        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
+        link?.invalidate()
+    }
+
     override func layout() {
         super.layout()
-        for picture in pictures { picture.frame = bounds }
+        if desktop.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            desktop.frame = bounds
+            CATransaction.commit()
+            needsDisplay = true
+        }
         edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 32)
-        track.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 44)
+        let strip = NSRect(x: 0, y: 0, width: bounds.width, height: 44)
+        if track.frame != strip { track.frame = strip }
         if track.leadingInset != bounds.midX { track.leadingInset = bounds.midX }
     }
 
-    /// The overlay opens at the present and scrolls back by the distance already swiped.
-    func show(secondsBack: Double, opacity: CGFloat, jumping: Bool) {
-        let second = Int(secondsBack)
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let size = NSSize(width: bounds.width / position.crop.width, height: bounds.height)
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let image = PreviewLandscape.image(sky: .twilight, sun: .at(0.5), size: size, scale: window?.backingScaleFactor ?? 2, dark: dark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        desktop.contents = image
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NSWorkspace.shared.notificationCenter
+        if let displayOptions { center.removeObserver(displayOptions) }
+        displayOptions = nil
+        if window != nil {
+            displayOptions = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMotion() }
+            }
+        }
+        updateMotion()
+    }
+
+    private func updateMotion() {
+        link?.invalidate()
+        link = nil
+        start = nil
+        guard window != nil, !motion.reducesMotion() else {
+            show(sample(nil), move: .jump)
+            return
+        }
+        show(sample(0), move: .jump)
+        let link = displayLink(target: self, selector: #selector(advance(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func advance(_ link: CADisplayLink) {
+        let origin = start ?? link.targetTimestamp
+        start = origin
+        show(sample(link.targetTimestamp - origin), move: .continuous)
+    }
+
+    /// The playhead is the tick in the middle. Earlier bars slide to the right under it.
+    private func show(_ position: Position, move: TimelineTrackView.Move) {
+        self.position = position
+        let seconds = position.secondsBack
+        let second = seconds == 0 ? 0 : max(1, Int(seconds))
         if shownSecond != second {
             shownSecond = second
-            let index = min(second / 12, pictures.count - 1)
-            for (i, picture) in pictures.enumerated() { picture.isHidden = i > 0 && i != index }
-            time.title = formatter.string(for: formatter.now.addingTimeInterval(-Double(max(second, 1))), toTheSecond: true)
+            time.title = second == 0 ? TimelineViewController.nowTitle : formatter.string(for: formatter.now.addingTimeInterval(-seconds), toTheSecond: true)
+            // Keep the space so the time stays centred at Now.
+            forward.alphaValue = second == 0 ? 0 : 1
         }
-        let x = (track.layout.duration - secondsBack) * track.pointsPerSecond
-        if x != track.scrollX { track.scroll(to: x, jumping ? .jump : .continuous) }
-        if track.alphaValue != opacity {
-            // Closing reveals the desktop again before the loop rewinds.
-            for view in [track, transport, edge] { view.alphaValue = opacity }
-            for picture in pictures.dropFirst() { picture.alphaValue = opacity }
+        let x = (track.layout.duration - seconds) * track.pointsPerSecond
+        if case .jump = move {
+            track.scroll(to: x, .jump)
+        } else if x != track.scrollX {
+            track.scroll(to: x, move)
+        }
+        if desktop.contentsRect != position.crop {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            desktop.contentsRect = position.crop
+            CATransaction.commit()
+        }
+        if track.alphaValue != position.opacity {
+            for view in [track, transport, edge] { view.alphaValue = position.opacity }
         }
     }
 }

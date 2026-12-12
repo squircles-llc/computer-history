@@ -52,7 +52,7 @@ nonisolated enum SettingsSubpage: Hashable, Sendable {
 struct SettingsPage {
     nonisolated enum ID: String, CaseIterable, Sendable {
         case general, search, shortcuts
-        case screen, appsAndWindows, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices
+        case screen, windowText, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices
         case about
     }
 

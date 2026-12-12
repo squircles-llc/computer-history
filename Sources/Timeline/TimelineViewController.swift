@@ -8,7 +8,7 @@ final class TimelineViewController: NSViewController {
 
     // Words used in more than one place of the timeline.
     private static var searchTitle: String { SystemString.search.text }
-    private static var nowTitle: String { String(localized: "Now", comment: "The timeline's time button while the present moment is shown.") }
+    static var nowTitle: String { String(localized: "Now", comment: "The timeline's time button while the present moment is shown.") }
     private static var playTitle: String { String(localized: "Play", comment: "A button of the timeline that plays the recording from the moment shown.") }
     private static var getInfoTitle: String { String(localized: "Get Info", comment: "A button and command of the timeline that shows the info of the moment shown.") }
     private static var unableToLoadRecording: String {
@@ -67,7 +67,7 @@ final class TimelineViewController: NSViewController {
     /// The light or dark side each glass control is on.
     private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
     /// The glass controls in the row above the timeline.
-    private var glassControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
+    private var glassControls: [NSView] { [searchPill, playbackControls.play, playbackControls.time, playbackControls.now, zoomControl, textButton, infoButton, moreButton] }
     /// Everything that floats over the picture and takes its own light or dark side from it.
     private var adaptiveControls: [NSView] { glassControls + [pictureLabel, recordingNotice] }
     /// Says, over the picture, why it is older than the moment shown, in a stretch without
@@ -87,10 +87,8 @@ final class TimelineViewController: NSViewController {
     private var recordingObservers: [any NSObjectProtocol] = []
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: Self.searchTitle, symbol: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil), target: self, action: #selector(expandSearch))
-    private lazy var timePill = TitledButton.glass(title: Self.nowTitle, target: self, action: #selector(showDatePicker))
+    private lazy var playbackControls = Self.makeTransport(in: self)
     private lazy var textButton = ProgressButton.glass(symbol: NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil), label: String(localized: "Highlight Text", comment: "A button of the timeline: marks the text in the picture of the screen that can be selected."), shape: .circle, target: self, action: #selector(toggleTextHighlight))
-    /// Plays the recording from the moment shown on, or pauses it.
-    private lazy var playButton = NSButton.glass(symbol: NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil), label: Self.playTitle, shape: .circle, target: self, action: #selector(togglePlayback))
     /// Whether the recording plays: its sound is heard and the timeline moves with it,
     /// except while the user moves or zooms the timeline.
     private var isPlaying = false
@@ -121,7 +119,6 @@ final class TimelineViewController: NSViewController {
     /// Opens what was recorded about the moment shown.
     private lazy var infoButton = NSButton.glass(symbol: NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil), label: Self.getInfoTitle, shape: .circle, target: self, action: #selector(showMomentInfo))
     private lazy var moreButton = NSButton.glass(symbol: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil), label: String(localized: "More", comment: "A button of the timeline that opens a menu of more commands."), shape: .circle, target: self, action: #selector(showMoreMenu))
-    private lazy var nowButton = NSButton.glass(symbol: NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil), label: String(localized: "Return to Now", comment: "A button of the timeline: goes to the present moment."), shape: .circle, target: self, action: #selector(returnToNow))
     /// Holds the zoom as the base-2 logarithm of points per second.
     private lazy var zoomControl = TimelineZoomControl(range: -4...5, value: 3, motion: services.motion)
     private lazy var searchPanel = SearchPanelView(
@@ -215,6 +212,36 @@ final class TimelineViewController: NSViewController {
         recordingObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    /// The three buttons around the playhead. Settings shows the same controls at
+    /// regular size, without actions or help tags.
+    static func makeTransport(in controller: TimelineViewController?) -> (play: NSButton, time: TitledButton, now: NSButton) {
+        let play = NSButton.glass(
+            symbol: NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil),
+            label: controller == nil ? nil : playTitle, shape: .circle, target: controller,
+            action: controller == nil ? nil : #selector(TimelineViewController.togglePlayback)
+        )
+        let time = TitledButton.glass(
+            title: nowTitle, target: controller, action: controller == nil ? nil : #selector(TimelineViewController.showDatePicker)
+        )
+        let now = NSButton.glass(
+            symbol: NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil),
+            label: controller == nil ? nil : String(localized: "Return to Now", comment: "A button of the timeline: goes to the present moment."),
+            shape: .circle, target: controller, action: controller == nil ? nil : #selector(TimelineViewController.returnToNow)
+        )
+        if controller == nil {
+            for button in [play, time, now] {
+                button.controlSize = .regular
+                button.refusesFirstResponder = true
+            }
+        }
+        time.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(scale: .small))
+        time.imagePosition = .imageTrailing
+        // Digits of one width keep the controls still as the seconds go by.
+        time.font = .monospacedDigitSystemFont(ofSize: time.font?.pointSize ?? NSFont.systemFontSize, weight: .regular)
+        now.bezelColor = .controlAccentColor
+        return (play, time, now)
+    }
+
     override func loadView() {
         let root = NSView()
         root.wantsLayer = true
@@ -297,13 +324,6 @@ final class TimelineViewController: NSViewController {
             return Duration.seconds((width / pow(2, value)).rounded())
                 .formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2))
         }
-        timePill.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(scale: .small))
-        timePill.imagePosition = .imageTrailing
-        // Digits of one width, so the title does not change width as the seconds go by.
-        timePill.font = .monospacedDigitSystemFont(ofSize: timePill.font?.pointSize ?? NSFont.systemFontSize, weight: .regular)
-        // The one tinted control: it is the way back while the timeline shows the past.
-        nowButton.bezelColor = .controlAccentColor
         // A toggle: it stays pressed while the highlight is on.
         textButton.setButtonType(.pushOnPushOff)
         textButton.toolTip = String(localized: "Highlight Selectable Text", comment: "The help tag of the timeline's Highlight Text button.")
@@ -329,7 +349,7 @@ final class TimelineViewController: NSViewController {
         // Play, the time and the way back to the present, which stand together in the middle.
         let transport = NSLayoutGuide()
         controls.addLayoutGuide(transport)
-        let centeredTime = timePill.centerXAnchor.constraint(equalTo: controls.centerXAnchor)
+        let centeredTime = playbackControls.time.centerXAnchor.constraint(equalTo: controls.centerXAnchor)
         centeredTime.priority = .required - 1
         searchPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
@@ -347,44 +367,44 @@ final class TimelineViewController: NSViewController {
             controlsContainer.bottomAnchor.constraint(equalTo: stripView.topAnchor),
             controlsContainer.heightAnchor.constraint(equalToConstant: Self.controlsHeight - Self.stripHeight),
             centeredTime,
-            timePill.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -Self.controlSpacing),
+            playbackControls.time.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -Self.controlSpacing),
             searchPill.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: Self.margin),
-            searchPill.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            searchPill.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
             moreButton.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -Self.margin),
-            moreButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            moreButton.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
             infoButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -Self.controlSpacing),
-            infoButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            infoButton.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
             textButton.trailingAnchor.constraint(equalTo: infoButton.leadingAnchor, constant: -Self.controlSpacing),
-            textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            textButton.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
             // First of the group from the middle, so its platter has room to open toward it.
             zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
-            zoomControl.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            zoomControl.heightAnchor.constraint(equalTo: timePill.heightAnchor),
+            zoomControl.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
+            zoomControl.heightAnchor.constraint(equalTo: playbackControls.time.heightAnchor),
             // The time is the middle of the row, whatever stands beside it: Play at its
             // left and the way back to the present at its right, each the same space from it.
             // These are playback controls, so like the timeline they keep left and right in a
             // language written from right to left; the rest of the row is mirrored.
-            playButton.rightAnchor.constraint(equalTo: timePill.leftAnchor, constant: -Self.controlSpacing),
-            playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            nowButton.leftAnchor.constraint(equalTo: timePill.rightAnchor, constant: Self.controlSpacing),
-            nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
+            playbackControls.play.rightAnchor.constraint(equalTo: playbackControls.time.leftAnchor, constant: -Self.controlSpacing),
+            playbackControls.play.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
+            playbackControls.now.leftAnchor.constraint(equalTo: playbackControls.time.rightAnchor, constant: Self.controlSpacing),
+            playbackControls.now.centerYAnchor.constraint(equalTo: playbackControls.time.centerYAnchor),
             // The three groups of the row never overlap: the search button gives way first, its
             // title cut short, then the open zoom platter, and only then the time leaves the middle.
-            transport.leftAnchor.constraint(equalTo: playButton.leftAnchor),
-            transport.rightAnchor.constraint(equalTo: nowButton.rightAnchor),
+            transport.leftAnchor.constraint(equalTo: playbackControls.play.leftAnchor),
+            transport.rightAnchor.constraint(equalTo: playbackControls.now.rightAnchor),
             searchPill.trailingAnchor.constraint(lessThanOrEqualTo: transport.leadingAnchor, constant: -Self.controlSpacing),
             zoomControl.leadingAnchor.constraint(greaterThanOrEqualTo: transport.trailingAnchor, constant: Self.controlSpacing),
-            pictureLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
-            pictureLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
+            pictureLabel.centerXAnchor.constraint(equalTo: playbackControls.time.centerXAnchor),
+            pictureLabel.bottomAnchor.constraint(equalTo: playbackControls.time.topAnchor, constant: -2 * Self.controlSpacing),
             // In the label's place, which is empty at "Now".
-            recordingNotice.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
-            recordingNotice.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
+            recordingNotice.centerXAnchor.constraint(equalTo: playbackControls.time.centerXAnchor),
+            recordingNotice.bottomAnchor.constraint(equalTo: playbackControls.time.topAnchor, constant: -2 * Self.controlSpacing),
             recordingNotice.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -4 * Self.controlSpacing),
         ])
         // Round buttons take the height the system gives the titled ones, so the row is even.
         // The zoom control is as tall as its own glass button, which matches these.
-        for button in [playButton, textButton, infoButton, moreButton, nowButton] {
-            button.heightAnchor.constraint(equalTo: timePill.heightAnchor).isActive = true
+        for button in [playbackControls.play, textButton, infoButton, moreButton, playbackControls.now] {
+            button.heightAnchor.constraint(equalTo: playbackControls.time.heightAnchor).isActive = true
         }
 
         searchPanel.onSelectResult = { [weak self] in self?.show($0) }
@@ -562,7 +582,7 @@ final class TimelineViewController: NSViewController {
         var value = Self.nowTitle
         if let momentDate, !isAtNow {
             let range = markerRange(at: momentDate)
-            let time = timePill.title
+            let time = playbackControls.time.title
             var facts = [markerDates.contains { range.contains($0) }
                 ? String(localized: "\(time), marker", comment: "What VoiceOver says of a moment's time when the user added a marker at it.")
                 : time]
@@ -645,7 +665,7 @@ final class TimelineViewController: NSViewController {
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         isPictureOfPlayhead = false
-        nowButton.isHidden = isAtNow
+        playbackControls.now.isHidden = isAtNow
         // Nothing is recorded about a moment that is still going on.
         infoButton.isEnabled = !isAtNow
         if isAtNow {
@@ -749,7 +769,7 @@ final class TimelineViewController: NSViewController {
 
     /// Writes the time button's title when it says something else.
     private func setTimeTitle(_ title: String) {
-        if timePill.title != title { timePill.title = title }
+        if playbackControls.time.title != title { playbackControls.time.title = title }
     }
 
     /// Names the moment shown on the time button, counted from the present: to the second
@@ -953,7 +973,7 @@ final class TimelineViewController: NSViewController {
             searchPanel.appearance = NSAppearance(named: searchTone.appearanceName)
         }
         // A popover is a window of its own; it takes the side of the control it opens from.
-        datePopover.setAppearance(timePill.effectiveAppearance)
+        datePopover.setAppearance(playbackControls.time.effectiveAppearance)
         infoPopover.setAppearance(infoButton.effectiveAppearance)
     }
 
@@ -1220,9 +1240,9 @@ final class TimelineViewController: NSViewController {
         self.isPlaying = isPlaying
         // The button names what a click does, as a player's does.
         let title = isPlaying ? String(localized: "Pause", comment: "A button of the timeline that stops playing the recording.") : Self.playTitle
-        playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
-        playButton.setAccessibilityLabel(title)
-        playButton.toolTip = title
+        playbackControls.play.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
+        playbackControls.play.setAccessibilityLabel(title)
+        playbackControls.play.toolTip = title
         updateTimeTitle()
         unannouncedRest?.cancel()
         unannouncedRest = nil
@@ -1652,6 +1672,6 @@ final class TimelineViewController: NSViewController {
             library: services.library, date: layout.date(at: playheadOffset), now: Date(), calendar: .current
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
-        datePopover.show(controller, relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)
+        datePopover.show(controller, relativeTo: playbackControls.time.bounds, of: playbackControls.time, preferredEdge: .maxY)
     }
 }

@@ -26431,269 +26431,6 @@
         }
       }
     },
-    "app, window, title, website, browser, address, text, focus" : {
-      "comment" : "Search words for the Apps & Windows pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تطبيق، نافذة، عنوان، موقع ويب، متصفح، رابط، نص، تركيز"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicació, finestra, títol, lloc web, web, navegador, adreça, URL, text, primer pla"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "aplikace, okno, název, web, prohlížeč, adresa, text, popředí"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, program, vindue, titel, websted, hjemmeside, browser, adresse, url, tekst, fokus"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App, Programm, Fenster, Titel, Website, Webseite, Browser, Adresse, URL, Text, Fokus"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "εφαρμογή, παράθυρο, τίτλος, ιστότοπος, πρόγραμμα περιήγησης, διεύθυνση, κείμενο, εστίαση"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, window, title, website, browser, address, text, focus"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, window, title, website, browser, address, text, focus"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, window, title, website, browser, address, text, focus"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, window, title, website, browser, address, text, focus"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, window, title, website, browser, address, text, focus"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicación, ventana, título, sitio web, web, navegador, dirección, URL, texto, primer plano"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicación, ventana, título, sitio web, web, navegador, dirección, URL, texto, primer plano"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicación, ventana, título, sitio web, web, navegador, dirección, URL, texto, primer plano"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "appi, sovellus, ikkuna, otsikko, verkkosivusto, sivu, selain, osoite, url, teksti, fokus"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, application, fenêtre, titre, site web, navigateur, adresse, URL, texte, premier plan"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, application, fenêtre, titre, site web, navigateur, adresse, URL, texte, premier plan"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "יישום, אפליקציה, חלון, כותרת, אתר, דפדפן, כתובת, מלל, טקסט"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ऐप, विंडो, शीर्षक, वेबसाइट, ब्राउज़र, पता, टेक्स्ट, फ़ोकस"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "aplikacija, prozor, naslov, web, preglednik, adresa, tekst, fokus"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, alkalmazás, ablak, cím, webhely, böngésző, URL, szöveg, fókusz"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplikasi, jendela, judul, situs web, browser, peramban, alamat, teks, fokus"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, applicazione, finestra, titolo, sito web, browser, indirizzo, URL, testo, primo piano"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "アプリ, ウインドウ, タイトル, Webサイト, ブラウザ, アドレス, URL, テキスト, 最前面"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "앱, 윈도우, 창, 제목, 웹 사이트, 브라우저, 주소, URL, 텍스트, 포커스"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplikasi, tetingkap, tajuk, laman web, pelayar, alamat, teks, fokus"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, program, vindu, tittel, nettsted, nettside, nettleser, adresse, url, tekst, fokus"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, programma, venster, titel, website, browser, adres, url, tekst, focus"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "aplikacja, okno, tytuł, strona, witryna, przeglądarka, adres, tekst, aktywne"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicativo, janela, título, site, navegador, endereço, URL, texto, primeiro plano"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, aplicação, janela, título, site, sítio web, navegador, endereço, URL, texto, primeiro plano"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "aplicație, fereastră, titlu, site web, browser, navigator, adresă, URL, text, prim-plan"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "приложение, окно, заголовок, сайт, браузер, адрес, текст, фокус"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "apka, aplikácia, okno, názov, web, prehliadač, adresa, text, popredie"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "aplikacija, okno, naslov, spletna stran, brskalnik, naslov URL, besedilo, fokus"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "app, program, fönster, titel, webbplats, webbsida, webbläsare, adress, url, text, fokus"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "แอป, หน้าต่าง, ชื่อเรื่อง, เว็บไซต์, เบราว์เซอร์, ที่อยู่, ข้อความ, โฟกัส"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "uygulama, pencere, başlık, web sitesi, tarayıcı, adres, metin, odak"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "програма, застосунок, вікно, заголовок, сайт, браузер, адреса, текст, фокус"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ứng dụng, cửa sổ, tiêu đề, trang web, trình duyệt, địa chỉ, văn bản, tiêu điểm"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App，應用程式，視窗，標題，網站，瀏覽器，網址，文字，最前面"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App，应用，窗口，标题，网站，浏览器，地址，网址，文本，前台"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App，應用程式，視窗，標題，網站，瀏覽器，網址，文字，最前方"
-          }
-        }
-      }
-    },
     "App: %@" : {
       "comment" : "What VoiceOver says of a token in the search field that keeps the search to an app. The placeholder is the app's name.",
       "localizations" : {
@@ -27216,269 +26953,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "App"
-          }
-        }
-      }
-    },
-    "Apps & Windows" : {
-      "comment" : "The name of the Apps & Windows pane of Settings, which holds the settings of what the app records of apps and windows, in its sidebar and its window’s title.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "التطبيقات والنوافذ"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps i finestres"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikace a okna"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps og vinduer"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Fenster"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Εφαρμογές και παράθυρα"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Windows"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Windows"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Windows"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Windows"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps & Windows"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps y ventanas"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps y ventanas"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps y ventanas"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apit ja ikkunat"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps et fenêtres"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps et fenêtres"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "יישומים וחלונות"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ऐप्स और विंडो"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikacije i prozori"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Appok és ablakok"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App & Jendela"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App e finestre"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "アプリとウインドウ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "앱 및 윈도우"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App & Tetingkap"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apper og vinduer"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps en vensters"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikacje i okna"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apps e Janelas"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplicações e janelas"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplicații și ferestre"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Приложения и окна"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Apky a okná"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikacije in okna"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Appar och fönster"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "แอปและหน้าต่าง"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uygulamalar ve Pencereler"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Програми й вікна"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ứng dụng & cửa sổ"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App和視窗"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App与窗口"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "App與視窗"
           }
         }
       }
@@ -42579,6 +42053,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "電腦"
+          }
+        }
+      }
+    },
+    "Control" : {
+      "comment" : "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تحكم"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontroller"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control-Taste"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ctrl"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Contrôle"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Contrôle"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Control"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कंट्रोल"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrola"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ctrl"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Controllo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontroll"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Controle"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Controlo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontroll"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrol"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Керування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
           }
         }
       }
@@ -95341,6 +95078,269 @@
         }
       }
     },
+    "Option" : {
+      "comment" : "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "مفتاح option"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opció"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alternativ"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option-Taste"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opción"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opción"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opción"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Option"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "विकल्प"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opzione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tilvalg"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opção"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opção"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Opțiune"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alternativ"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Option"
+          }
+        }
+      }
+    },
     "Option modifier must be combined with Command or Control." : {
       "comment" : "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut.",
       "localizations" : {
@@ -102705,265 +102705,265 @@
         }
       }
     },
-    "pictures, screenshots, capture, display, monitor" : {
+    "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus" : {
       "comment" : "Search words for the Screen pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "صور، لقطات شاشة، التقاط، شاشة، عرض"
+            "value" : "صور، لقطات شاشة، التقاط، شاشة، عرض، تطبيقات، نوافذ، عناوين، تركيز"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imatges, captures de pantalla, captura, pantalla, monitor"
+            "value" : "imatges, captures de pantalla, captura, pantalla, monitor, apps, finestres, títols, focus"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "snímky, snímky obrazovky, zachycení, obrazovka, displej, monitor"
+            "value" : "snímky, snímky obrazovky, zachycení, obrazovka, displej, monitor, aplikace, okna, názvy, zaměření"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "billeder, skærmbilleder, screenshots, optagelse, skærm, monitor"
+            "value" : "billeder, skærmbilleder, screenshots, optagelse, skærm, monitor, apps, vinduer, titler, fokus"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bilder, Bildschirmfotos, Screenshots, Aufnahme, Bildschirm, Display, Monitor"
+            "value" : "Bilder, Bildschirmfotos, Screenshots, Aufnahme, Bildschirm, Display, Monitor, Apps, Fenster, Titel, Fokus"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "εικόνες, στιγμιότυπα οθόνης, λήψη, οθόνη, μόνιτορ"
+            "value" : "εικόνες, στιγμιότυπα οθόνης, λήψη, οθόνη, μόνιτορ, εφαρμογές, παράθυρα, τίτλοι, εστίαση"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "pictures, screenshots, capture, display, monitor"
+            "value" : "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "pictures, screenshots, capture, display, monitor"
+            "value" : "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "pictures, screenshots, capture, display, monitor"
+            "value" : "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "pictures, screenshots, capture, display, monitor"
+            "value" : "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "pictures, screenshots, capture, display, monitor"
+            "value" : "pictures, screenshots, capture, display, monitor, apps, windows, titles, focus"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor"
+            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor, apps, ventanas, títulos, foco"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor"
+            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor, apps, ventanas, títulos, enfoque"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor"
+            "value" : "imágenes, capturas de pantalla, captura, pantalla, monitor, apps, ventanas, títulos, enfoque"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "kuvat, kuvakaappaukset, näyttökuvat, kaappaus, näyttö, monitori"
+            "value" : "kuvat, kuvakaappaukset, näyttökuvat, kaappaus, näyttö, monitori, apit, ikkunat, otsikot, kohdistus"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "images, captures d’écran, capture, écran, moniteur"
+            "value" : "images, captures d’écran, capture, écran, moniteur, apps, fenêtres, titres, premier plan"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "images, captures d’écran, capture, écran, moniteur"
+            "value" : "images, captures d’écran, capture, écran, moniteur, apps, fenêtres, titres, premier plan"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "תמונות, צילומי מסך, לכידה, צג, מסך"
+            "value" : "תמונות, צילומי מסך, לכידה, צג, מסך, יישומים, חלונות, כותרות, מיקוד"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "तस्वीरें, स्क्रीनशॉट, कैप्चर, डिस्प्ले, मॉनिटर"
+            "value" : "तस्वीरें, स्क्रीनशॉट, कैप्चर, डिस्प्ले, मॉनिटर, ऐप्स, विंडो, शीर्षक, फ़ोकस"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "slike, snimke zaslona, snimanje zaslona, zaslon, monitor"
+            "value" : "slike, snimke zaslona, snimanje zaslona, zaslon, monitor, aplikacije, prozori, naslovi, fokus"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "képek, képernyőképek, rögzítés, kijelző, képernyő, monitor"
+            "value" : "képek, képernyőképek, rögzítés, kijelző, képernyő, monitor, appok, ablakok, címek, fókusz"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "gambar, jepretan layar, tangkapan layar, layar, monitor"
+            "value" : "gambar, jepretan layar, tangkapan layar, layar, monitor, app, jendela, judul, fokus"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "immagini, istantanee, screenshot, cattura, schermo, monitor, display"
+            "value" : "immagini, istantanee, screenshot, cattura, schermo, monitor, display, app, finestre, titoli, primo piano"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "画像, スクリーンショット, キャプチャ, 画面, ディスプレイ, モニタ"
+            "value" : "画像, スクリーンショット, キャプチャ, 画面, ディスプレイ, モニタ, アプリ, ウインドウ, タイトル, フォーカス"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "이미지, 스크린샷, 캡처, 화면, 디스플레이, 모니터"
+            "value" : "이미지, 스크린샷, 캡처, 화면, 디스플레이, 모니터, 앱, 윈도우, 제목, 초점"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "gambar, tangkapan skrin, tangkap, paparan, monitor"
+            "value" : "gambar, tangkapan skrin, tangkap, paparan, monitor, app, tetingkap, tajuk, fokus"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "bilder, skjermbilder, skjermdump, screenshots, opptak, skjerm, monitor"
+            "value" : "bilder, skjermbilder, skjermdump, screenshots, opptak, skjerm, monitor, apper, vinduer, titler, fokus"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "afbeeldingen, schermafbeeldingen, screenshots, vastleggen, scherm, beeldscherm, monitor"
+            "value" : "afbeeldingen, schermafbeeldingen, screenshots, vastleggen, scherm, beeldscherm, monitor, apps, vensters, titels, focus"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "obrazy, zrzuty ekranu, przechwytywanie, ekran, wyświetlacz, monitor"
+            "value" : "obrazy, zrzuty ekranu, przechwytywanie, ekran, wyświetlacz, monitor, aplikacje, okna, tytuły, fokus"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imagens, capturas de tela, captura, tela, monitor"
+            "value" : "imagens, capturas de tela, captura, tela, monitor, apps, janelas, títulos, foco"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imagens, capturas de ecrã, captura, ecrã, monitor"
+            "value" : "imagens, capturas de ecrã, captura, ecrã, monitor, aplicações, janelas, títulos, foco"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "imagini, capturi de ecran, captură, ecran, monitor, afișaj"
+            "value" : "imagini, capturi de ecran, captură, ecran, monitor, afișaj, aplicații, ferestre, titluri, focalizare"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "снимки, скриншоты, снимки экрана, захват, экран, дисплей, монитор"
+            "value" : "снимки, скриншоты, снимки экрана, захват, экран, дисплей, монитор, приложения, окна, заголовки, фокус"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "snímky, snímky obrazovky, zachytávanie, obrazovka, displej, monitor"
+            "value" : "snímky, snímky obrazovky, zachytávanie, obrazovka, displej, monitor, apky, okná, názvy, zameranie"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "slike, posnetki zaslona, zajem, zaslon, monitor"
+            "value" : "slike, posnetki zaslona, zajem, zaslon, monitor, aplikacije, okna, naslovi, fokus"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "bilder, skärmavbilder, skärmdumpar, screenshots, inspelning, skärm, bildskärm"
+            "value" : "bilder, skärmavbilder, skärmdumpar, screenshots, inspelning, skärm, bildskärm, appar, fönster, titlar, fokus"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ภาพ, ภาพหน้าจอ, จับภาพ, จอภาพ, มอนิเตอร์"
+            "value" : "ภาพ, ภาพหน้าจอ, จับภาพ, จอภาพ, มอนิเตอร์, แอป, หน้าต่าง, ชื่อเรื่อง, โฟกัส"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "resimler, ekran görüntüleri, yakalama, ekran, monitör"
+            "value" : "resimler, ekran görüntüleri, yakalama, ekran, monitör, uygulamalar, pencereler, başlıklar, odak"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "знімки, скриншоти, знімки екрана, захоплення, екран, дисплей, монітор"
+            "value" : "знімки, скриншоти, знімки екрана, захоплення, екран, дисплей, монітор, програми, вікна, заголовки, фокус"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "hình ảnh, ảnh chụp màn hình, chụp, màn hình, màn hình ngoài"
+            "value" : "hình ảnh, ảnh chụp màn hình, chụp, màn hình, màn hình ngoài, ứng dụng, cửa sổ, tiêu đề, tiêu điểm"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "圖片，截圖，螢幕截圖，擷取，顯示器，螢幕"
+            "value" : "圖片，截圖，螢幕截圖，擷取，顯示器，螢幕，App，視窗，標題，焦點"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "图像，截图，截屏，屏幕快照，捕捉，显示器，屏幕"
+            "value" : "图像，截图，截屏，屏幕快照，捕捉，显示器，屏幕，App，窗口，标题，焦点"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "圖片，截圖，螢幕快照，擷取，顯示器，螢幕"
+            "value" : "圖片，截圖，螢幕快照，擷取，顯示器，螢幕，App，視窗，標題，焦點"
           }
         }
       }
@@ -112706,7 +112706,7 @@
       }
     },
     "Record Window Text" : {
-      "comment" : "In Settings, Apps & Windows: a switch that turns the recording of the text of the window in front, and of what is selected in it, on and off.",
+      "comment" : "In Settings, Window Text: a switch that turns the recording of the text of the window in front, and of what is selected in it, on and off.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -117460,269 +117460,6 @@
         }
       }
     },
-    "Records the app and window in front, the titles of windows, the websites open in them and the text of windows." : {
-      "comment" : "In Settings, Apps & Windows: the line at the top of the pane that says what the source records.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يسجل التطبيق والنافذة في المقدمة، وعناوين النوافذ، ومواقع الويب المفتوحة فيها، ونص النوافذ."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava l’app i la finestra en primer pla, els títols de les finestres, els llocs web que s’hi obren i el text de les finestres."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zaznamenává aplikaci a okno v popředí, názvy oken, webové stránky v nich otevřené a text oken."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optager appen og vinduet forrest, vinduernes titler, de websteder, der er åbne i dem, og teksten i vinduer."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nimmt die App und das Fenster im Vordergrund, die Fenstertitel, die darin geöffneten Websites und den Text von Fenstern auf."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Καταγράφει την εφαρμογή και το παράθυρο στο προσκήνιο, τους τίτλους των παραθύρων, τους ιστότοπους που είναι ανοιχτοί σε αυτά και το κείμενο των παραθύρων."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records the app and window in front, the titles of windows, the websites open in them and the text of windows."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records the app and window in front, the titles of windows, the websites open in them and the text of windows."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records the app and window in front, the titles of windows, the websites open in them and the text of windows."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records the app and window in front, the titles of windows, the websites open in them and the text of windows."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records the app and window in front, the titles of windows, the websites open in them and the text of windows."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba la app y la ventana en primer plano, los títulos de las ventanas, los sitios web abiertos en ellas y el texto de las ventanas."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba la app y la ventana en primer plano, los títulos de las ventanas, los sitios web abiertos en ellas y el texto de las ventanas."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba la app y la ventana en primer plano, los títulos de las ventanas, los sitios web abiertos en ellas y el texto de las ventanas."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallentaa edessä olevan apin ja ikkunan, ikkunoiden otsikot, niissä avoinna olevat verkkosivustot ja ikkunoiden tekstin."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistre l’app et la fenêtre au premier plan, les titres des fenêtres, les sites web qui y sont ouverts et le texte des fenêtres."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistre l’app et la fenêtre au premier plan, les titres des fenêtres, les sites web qui y sont ouverts et le texte des fenêtres."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מקליטה את היישום והחלון שבחזית, את כותרות החלונות, את האתרים הפתוחים בהם ואת המלל של החלונות."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "सामने वाले ऐप और विंडो, विंडो के शीर्षक, उनमें खुली वेबसाइट और विंडो का टेक्स्ट रिकॉर्ड करता है।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snima aplikaciju i prozor u prvom planu, naslove prozora, web-stranice otvorene u njima i tekst prozora."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rögzíti az előtérben lévő appot és ablakot, az ablakok címét, a bennük megnyitott webhelyeket és az ablakok szövegét."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merekam app dan jendela di depan, judul jendela, situs web yang terbuka di dalamnya, dan teks jendela."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Registra l’app e la finestra in primo piano, i titoli delle finestre, i siti web aperti al loro interno e il testo delle finestre."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "最前面のアプリとウインドウ、ウインドウのタイトル、ウインドウで開いているWebサイト、ウインドウのテキストを記録します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "맨 앞의 앱과 윈도우, 윈도우 제목, 윈도우에서 열린 웹 사이트, 윈도우의 텍스트를 기록합니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merakam app dan tetingkap di depan, tajuk tetingkap, laman web yang dibuka di dalamnya dan teks tetingkap."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tar opp appen og vinduet som er foran, titlene på vinduer, nettstedene som er åpne i dem, og teksten i vinduer."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Neemt de app en het venster op de voorgrond op, de titels van vensters, de websites die erin geopend zijn en de tekst van vensters."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nagrywa aplikację i okno na pierwszym planie, tytuły okien, otwarte w nich strony internetowe i tekst okien."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava o app e a janela em primeiro plano, os títulos das janelas, os sites abertos nelas e o texto das janelas."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava a aplicação e a janela em primeiro plano, os títulos das janelas, os sites abertos nelas e o texto das janelas."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Înregistrează aplicația și fereastra din prim-plan, titlurile ferestrelor, site-urile web deschise în ele și textul ferestrelor."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записывает приложение и окно на переднем плане, заголовки окон, открытые в них сайты и текст окон."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nahráva apku a okno v popredí, názvy okien, webové stránky v nich otvorené a text okien."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snema aplikacijo in okno v ospredju, naslove oken, spletne strani, odprte v njih, in besedilo oken."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelar in appen och fönstret längst fram, fönstrens titlar, webbplatserna som är öppna i dem och texten i fönster."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "บันทึกแอปและหน้าต่างที่อยู่ด้านหน้า ชื่อหน้าต่าง เว็บไซต์ที่เปิดอยู่ในหน้าต่าง และข้อความในหน้าต่าง"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Öndeki uygulamayı ve pencereyi, pencerelerin başlıklarını, bunlarda açık web sitelerini ve pencerelerin metnini kaydeder."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записує програму й вікно на передньому плані, заголовки вікон, відкриті в них сайти й текст вікон."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ghi ứng dụng và cửa sổ ở phía trước, tiêu đề cửa sổ, các trang web đang mở trong đó và văn bản của cửa sổ."
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄製最前面的App和視窗、視窗標題、視窗中開啟的網站，以及視窗中的文字。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "录制前台的App和窗口、窗口标题、窗口中打开的网站以及窗口中的文本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄製最前方的App和視窗、視窗標題、視窗中開啟的網站，以及視窗中的文字。"
-          }
-        }
-      }
-    },
     "Records the sound your Mac plays while audio recording is on." : {
       "comment" : "In Settings, what the System Audio Recording permission gives the app. Audio recording is the app’s feature that records sound, turned on in Settings and in the app’s menu in the menu bar.",
       "localizations" : {
@@ -117982,6 +117719,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "錄音開啟時，錄製Mac播放的聲音。"
+          }
+        }
+      }
+    },
+    "Records the text in the front window and what you select in it." : {
+      "comment" : "In Settings, Window Text: the line at the top of the pane that says what the source records.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يسجّل النص في النافذة الأمامية وما تحدده فيها."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistra el text de la finestra en primer pla i el que hi selecciones."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaznamenává text v okně v popředí a to, co v něm vyberete."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registrerer teksten i det forreste vindue, og hvad du vælger i det."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zeichnet den Text im vordersten Fenster und deine Auswahl darin auf."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Καταγράφει το κείμενο του παραθύρου που βρίσκεται στο προσκήνιο και ό,τι επιλέγετε σε αυτό."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records the text in the front window and what you select in it."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records the text in the front window and what you select in it."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records the text in the front window and what you select in it."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records the text in the front window and what you select in it."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records the text in the front window and what you select in it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra el texto de la ventana en primer plano y lo que seleccionas en ella."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra el texto de la ventana en primer plano y lo que seleccionas en ella."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra el texto de la ventana en primer plano y lo que seleccionas en ella."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallentaa etummaisen ikkunan tekstin ja sen, mitä valitset ikkunassa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistre le texte de la fenêtre au premier plan et ce que vous y sélectionnez."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistre le texte de la fenêtre au premier plan et ce que vous y sélectionnez."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מתעד את הטקסט בחלון הקדמי ואת מה שנבחר בו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "सबसे आगे वाली विंडो का टेक्स्ट और उसमें आप जो चुनते हैं, उसे रिकॉर्ड करता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bilježi tekst u prednjem prozoru i ono što u njemu odaberete."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rögzíti az előtérben lévő ablak szövegét, valamint azt, amit kijelöl benne."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Merekam teks di jendela paling depan dan apa yang Anda pilih di dalamnya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra il testo della finestra in primo piano e ciò che selezioni al suo interno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "最前面のウインドウのテキストと、その中で選択した内容を記録します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "맨 앞 윈도우의 텍스트와 해당 윈도우에서 선택한 내용을 기록합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Merakam teks dalam tetingkap paling hadapan dan perkara yang anda pilih dalamnya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registrerer teksten i det fremste vinduet og det du markerer i det."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Legt de tekst in het voorste venster vast en wat je daarin selecteert."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rejestruje tekst w oknie na pierwszym planie oraz to, co w nim zaznaczasz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra o texto da janela em primeiro plano e o que você seleciona nela."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Regista o texto da janela em primeiro plano e o que seleciona nessa janela."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Înregistrează textul din fereastra din prim-plan și ceea ce selectați în aceasta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записывает текст в окне на переднем плане и то, что Вы в нем выделяете."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaznamenáva text v okne v popredí a to, čo v ňom vyberiete."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Beleži besedilo v oknu v ospredju in vse, kar v njem izberete."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registrerar texten i det främsta fönstret och det du markerar i det."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "บันทึกข้อความในหน้าต่างที่อยู่ด้านหน้าสุดและสิ่งที่คุณเลือกในหน้าต่างนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En öndeki pencerede bulunan metni ve bu pencerede seçtiklerinizi kaydeder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записує текст у вікні на передньому плані й те, що ви в ньому вибираєте."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ghi lại văn bản trong cửa sổ ở phía trước và nội dung bạn chọn trong cửa sổ đó."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記錄最前方視窗中的文字和你在其中選取的內容。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "记录最前方窗口中的文本和你在其中选择的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記錄最前方視窗中的文字和你在其中選取的內容。"
           }
         }
       }
@@ -136231,7 +136231,7 @@
       }
     },
     "settings.section.recording" : {
-      "comment" : "In the sidebar of the Settings window: the heading over the panes of what the app records, one for each source: the screen, apps and windows, audio, and so on.",
+      "comment" : "In the sidebar of the Settings window: the heading over the panes of what the app records, one for each source: the screen, window text, audio, and so on.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -144916,265 +144916,265 @@
         }
       }
     },
-    "Takes pictures of the screen, which you can scroll back through and search by the text and things in them." : {
+    "Takes pictures of the screen. You can scroll back through them or search for text and images." : {
       "comment" : "In Settings, Screen: the line at the top of the pane that says what the source records.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "يلتقط صورًا للشاشة يمكنك التمرير للخلف عبرها والبحث فيها حسب النص والأشياء الموجودة فيها."
+            "value" : "يلتقط صورًا للشاشة. يمكنك التمرير للخلف لاستعراضها أو البحث فيها عن نصوص وصور."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Fa imatges de la pantalla que pots recórrer enrere i cercar pel text i pel que s’hi veu."
+            "value" : "Fa captures de la pantalla. Pots desplaçar-te enrere per veure-les o cercar-hi text i imatges."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pořizuje snímky obrazovky, kterými můžete listovat zpět a hledat v nich podle textu a věcí, které obsahují."
+            "value" : "Pořizuje snímky obrazovky. Můžete jimi procházet zpět nebo v nich hledat text a obrázky."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tager billeder af skærmen, som du kan rulle tilbage igennem og søge i efter tekst og ting i dem."
+            "value" : "Tager billeder af skærmen. Du kan rulle tilbage gennem dem eller søge efter tekst og billeder i dem."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Erstellt Bilder des Bildschirms, durch die du zurückblättern und nach ihrem Text und Inhalt suchen kannst."
+            "value" : "Nimmt Bildschirmfotos auf. Du kannst zurückscrollen oder in den Aufnahmen nach Text und Bildern suchen."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Τραβά εικόνες της οθόνης, στις οποίες μπορείτε να κάνετε κύλιση προς τα πίσω και να τις αναζητήσετε με βάση το κείμενο και τα αντικείμενα που περιέχουν."
+            "value" : "Λαμβάνει στιγμιότυπα οθόνης. Μπορείτε να κυλήσετε προς τα πίσω για να τα δείτε ή να αναζητήσετε κείμενο και εικόνες σε αυτά."
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Takes pictures of the screen, which you can scroll back through and search by the text and things in them."
+            "value" : "Takes pictures of the screen. You can scroll back through them or search for text and images."
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Takes pictures of the screen, which you can scroll back through and search by the text and things in them."
+            "value" : "Takes pictures of the screen. You can scroll back through them or search for text and images."
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Takes pictures of the screen, which you can scroll back through and search by the text and things in them."
+            "value" : "Takes pictures of the screen. You can scroll back through them or search for text and images."
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Takes pictures of the screen, which you can scroll back through and search by the text and things in them."
+            "value" : "Takes pictures of the screen. You can scroll back through them or search for text and images."
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Takes pictures of the screen, which you can scroll back through and search by the text and things in them."
+            "value" : "Takes pictures of the screen. You can scroll back through them or search for text and images."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Toma imágenes de la pantalla que puedes recorrer hacia atrás y buscar por su texto y por lo que aparece en ellas."
+            "value" : "Hace capturas de pantalla. Puedes desplazarte hacia atrás para verlas o buscar texto e imágenes en ellas."
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Toma imágenes de la pantalla que puedes recorrer hacia atrás y buscar por su texto y por lo que aparece en ellas."
+            "value" : "Toma capturas de pantalla. Puedes desplazarte hacia atrás para verlas o buscar texto e imágenes en ellas."
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Toma imágenes de la pantalla que puedes recorrer hacia atrás y buscar por su texto y por lo que aparece en ellas."
+            "value" : "Toma capturas de pantalla. Puedes desplazarte hacia atrás para verlas o buscar texto e imágenes en ellas."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ottaa näytöstä kuvia, joita voit vierittää taaksepäin ja joista voit etsiä niiden tekstin ja sisällön perusteella."
+            "value" : "Ottaa näyttökuvia. Voit selata niitä taaksepäin tai etsiä niistä tekstiä ja kuvia."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Prend des images de l’écran, que vous pouvez faire défiler en arrière et rechercher d’après leur texte et ce qu’elles montrent."
+            "value" : "Prend des captures d’écran. Vous pouvez les faire défiler en arrière ou y rechercher du texte et des images."
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Prend des images de l’écran, que vous pouvez faire défiler en arrière et rechercher d’après leur texte et ce qu’elles montrent."
+            "value" : "Prend des captures d’écran. Vous pouvez les faire défiler en arrière ou y rechercher du texte et des images."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "מצלמת תמונות של המסך, שבהן ניתן לגלול אחורה ולחפש לפי המלל והפריטים שבהן."
+            "value" : "מצלם את המסך. אפשר לגלול אחורה כדי לעבור בין הצילומים או לחפש בהם טקסט ותמונות."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "स्क्रीन की तस्वीरें लेता है, जिन्हें आप पीछे स्क्रॉल करके देख सकते हैं और उनमें मौजूद टेक्स्ट और चीज़ों से खोज सकते हैं।"
+            "value" : "स्क्रीन की तस्वीरें लेता है। आप इन्हें देखने के लिए पीछे स्क्रोल कर सकते हैं या इनमें टेक्स्ट और इमेज खोज सकते हैं।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Snima slike zaslona kroz koje se možete pomicati unatrag i pretraživati ih po tekstu i stvarima na njima."
+            "value" : "Snima zaslon. Možete listati snimke unatrag ili u njima tražiti tekst i slike."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Képeket készít a képernyőről, amelyeket visszagörgethet, és a bennük lévő szöveg és tárgyak alapján kereshet."
+            "value" : "Képernyőfotókat készít. Visszagörgetve áttekintheti őket, vagy szöveget és képeket kereshet rajtuk."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mengambil gambar layar, yang dapat Anda gulir kembali dan cari berdasarkan teks dan benda di dalamnya."
+            "value" : "Mengambil tangkapan layar. Anda dapat menggulir kembali untuk melihatnya atau mencari teks dan gambar di dalamnya."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Scatta immagini dello schermo che puoi scorrere a ritroso e cercare in base al testo e a ciò che contengono."
+            "value" : "Scatta istantanee dello schermo. Puoi scorrerle a ritroso o cercare testo e immagini al loro interno."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "画面の画像を撮影します。画像はさかのぼってスクロールでき、写っているテキストやものから検索できます。"
+            "value" : "画面のスクリーンショットを撮ります。スクロールして過去の画面を見返したり、テキストや画像を検索したりできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "화면 이미지를 캡처합니다. 이미지를 스크롤하여 되돌아볼 수 있고, 이미지 속 텍스트와 사물로 검색할 수 있습니다."
+            "value" : "화면을 캡처합니다. 뒤로 스크롤하여 캡처한 화면을 보거나 화면에서 텍스트와 이미지를 검색할 수 있습니다."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mengambil gambar skrin, yang boleh anda tatal semula dan cari mengikut teks dan benda di dalamnya."
+            "value" : "Mengambil tangkapan skrin. Anda boleh menskrol ke belakang untuk melihatnya atau mencari teks dan imej dalam tangkapan skrin."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tar bilder av skjermen som du kan rulle tilbake gjennom og søke i etter teksten og tingene i dem."
+            "value" : "Tar skjermbilder. Du kan rulle tilbake for å se dem eller søke etter tekst og bilder i dem."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Maakt afbeeldingen van het scherm, waar je doorheen kunt terugscrollen en die je kunt doorzoeken op de tekst en dingen erin."
+            "value" : "Maakt schermafbeeldingen. Je kunt terugscrollen om ze te bekijken of er tekst en afbeeldingen in zoeken."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Robi obrazy ekranu, które można przewijać wstecz i przeszukiwać według zawartego w nich tekstu i obiektów."
+            "value" : "Robi zrzuty ekranu. Możesz przewijać je wstecz lub szukać na nich tekstu i obrazów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tira imagens da tela, que você pode percorrer para trás e buscar pelo texto e pelo que aparece nelas."
+            "value" : "Faz capturas de tela. Você pode rolar para trás para vê-las ou buscar texto e imagens nas capturas."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tira imagens do ecrã, que pode percorrer para trás e pesquisar pelo texto e pelo que aparece nelas."
+            "value" : "Tira capturas de ecrã. Pode deslocar-se para trás para as ver ou pesquisar texto e imagens nas capturas."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Face imagini ale ecranului, prin care puteți derula înapoi și pe care le puteți căuta după textul și obiectele din ele."
+            "value" : "Realizează capturi de ecran. Puteți derula înapoi pentru a le vedea sau puteți căuta text și imagini în ele."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Делает снимки экрана, которые можно пролистывать назад и искать по тексту и объектам на них."
+            "value" : "Делает снимки экрана. Можно прокрутить назад, чтобы просмотреть снимки, или найти на них текст и изображения."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Robí snímky obrazovky, ktorými môžete listovať späť a vyhľadávať v nich podľa textu a vecí, ktoré obsahujú."
+            "value" : "Vytvára snímky obrazovky. Môžete nimi prechádzať dozadu alebo na nich vyhľadávať text a obrázky."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zajema slike zaslona, po katerih se lahko pomikate nazaj in jih iščete po besedilu in stvareh na njih."
+            "value" : "Zajema posnetke zaslona. Po njih se lahko pomikate nazaj ali na njih iščete besedilo in slike."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tar bilder av skärmen som du kan rulla tillbaka genom och söka i efter texten och sakerna i dem."
+            "value" : "Tar bilder av skärmen. Du kan rulla bakåt för att se dem eller söka efter text och bilder i dem."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ถ่ายภาพหน้าจอ ซึ่งคุณสามารถเลื่อนย้อนกลับไปดูและค้นหาจากข้อความและสิ่งต่างๆ ในภาพได้"
+            "value" : "ถ่ายภาพหน้าจอ คุณสามารถเลื่อนย้อนกลับเพื่อดูภาพเหล่านี้หรือค้นหาข้อความและรูปภาพในภาพหน้าจอได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekranın resimlerini çeker; bunlarda geriye doğru kaydırabilir, içlerindeki metne ve nesnelere göre arama yapabilirsiniz."
+            "value" : "Ekran resimleri çeker. Bu resimleri görmek için geriye doğru kaydırabilir veya resimlerde metin ve görsel arayabilirsiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Робить знімки екрана, які можна гортати назад і шукати за текстом і об’єктами на них."
+            "value" : "Робить знімки екрана. Можна прокрутити назад, щоб переглянути їх, або знайти на них текст і зображення."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Chụp ảnh màn hình mà bạn có thể cuộn ngược lại để xem và tìm kiếm theo văn bản cũng như đồ vật trong đó."
+            "value" : "Chụp ảnh màn hình. Bạn có thể cuộn ngược lại để xem hoặc tìm kiếm văn bản và hình ảnh trong các ảnh chụp."
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "擷取螢幕圖片，你可以往回捲動瀏覽，並按其中的文字和物件搜尋。"
+            "value" : "擷取螢幕畫面。你可以向後捲動以查看截圖，或在其中搜尋文字和影像。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "截取屏幕图像，你可以往回滚动浏览，并按其中的文本和事物进行搜索。"
+            "value" : "截取屏幕画面。你可以向后滚动查看截屏，也可以在其中搜索文本和图像。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "擷取螢幕圖片，你可以往回捲動瀏覽，並依其中的文字和物件搜尋。"
+            "value" : "擷取螢幕畫面。你可以向後捲動來查看螢幕快照，或在其中搜尋文字和影像。"
           }
         }
       }
@@ -147284,7 +147284,7 @@
       }
     },
     "The app and window in front are always recorded while recording is on." : {
-      "comment" : "In Settings, Apps & Windows: a line that says the app and window in front are recorded whatever the switches say, as long as recording is on.",
+      "comment" : "Under Record Screen in Settings. The app and window in front are still recorded when the user turns off just the pictures.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -153597,269 +153597,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "未有錄製Mac播放的聲音。"
-          }
-        }
-      }
-    },
-    "The text of the window in front and what you select in it." : {
-      "comment" : "In Settings, Apps & Windows: the note under the switch Record Window Text.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "نص النافذة في المقدمة وما تحدده فيها."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "El text de la finestra en primer pla i el que hi seleccionis."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Text okna v popředí a to, co v něm vyberete."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Teksten i vinduet forrest og det, du vælger i det."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Der Text des Fensters im Vordergrund und was du darin auswählst."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Το κείμενο του παραθύρου στο προσκήνιο και ό,τι επιλέγετε σε αυτό."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "The text of the window in front and what you select in it."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "The text of the window in front and what you select in it."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "The text of the window in front and what you select in it."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "The text of the window in front and what you select in it."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "The text of the window in front and what you select in it."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "El texto de la ventana en primer plano y lo que selecciones en ella."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "El texto de la ventana en primer plano y lo que selecciones en ella."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "El texto de la ventana en primer plano y lo que selecciones en ella."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Edessä olevan ikkunan teksti ja se, mitä valitset siinä."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Le texte de la fenêtre au premier plan et ce que vous y sélectionnez."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Le texte de la fenêtre au premier plan et ce que vous y sélectionnez."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "המלל של החלון שבחזית ומה שאתה בוחר בו."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "सामने वाली विंडो का टेक्स्ट और उसमें आपके द्वारा चुनी गई चीज़ें।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tekst prozora u prvom planu i ono što u njemu odaberete."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Az előtérben lévő ablak szövege és az, amit kijelöl benne."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Teks jendela di depan dan apa yang Anda pilih di dalamnya."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Il testo della finestra in primo piano e ciò che selezioni al suo interno."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "最前面のウインドウのテキストと、その中で選択した内容。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "맨 앞 윈도우의 텍스트와 그 안에서 선택한 내용."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Teks tetingkap di depan dan apa yang anda pilih di dalamnya."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Teksten i vinduet som er foran, og det du markerer i det."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "De tekst van het venster op de voorgrond en wat je erin selecteert."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tekst okna na pierwszym planie i to, co w nim zaznaczysz."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O texto da janela em primeiro plano e o que você seleciona nela."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O texto da janela em primeiro plano e o que seleciona nela."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Textul ferestrei din prim-plan și ce selectați în ea."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Текст окна на переднем плане и то, что вы в нем выделяете."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Text okna v popredí a to, čo v ňom vyberiete."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Besedilo okna v ospredju in kar v njem izberete."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Texten i fönstret längst fram och det du markerar i det."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ข้อความในหน้าต่างที่อยู่ด้านหน้าและสิ่งที่คุณเลือกในหน้าต่างนั้น"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Öndeki pencerenin metni ve içinde seçtikleriniz."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Текст вікна на передньому плані й те, що ви в ньому вибираєте."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Văn bản của cửa sổ ở phía trước và những gì bạn chọn trong đó."
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "最前面視窗中的文字，以及你在其中選取的內容。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "前台窗口中的文本以及你在其中选择的内容。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "最前方視窗中的文字，以及你在其中選取的內容。"
           }
         }
       }
@@ -165719,6 +165456,269 @@
         }
       }
     },
+    "website, browser, address, selection, accessibility" : {
+      "comment" : "Search words for the Window Text pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "موقع ويب، متصفح، عنوان، تحديد، تسهيلات الاستخدام"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "lloc web, navegador, adreça, selecció, accessibilitat"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "web, prohlížeč, adresa, výběr, zpřístupnění"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "websted, browser, adresse, markering, tilgængelighed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Website, Browser, Adresse, Auswahl, Bedienungshilfen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ιστότοπος, πρόγραμμα περιήγησης, διεύθυνση, επιλογή, προσβασιμότητα"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, address, selection, accessibility"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, address, selection, accessibility"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, address, selection, accessibility"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, address, selection, accessibility"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, address, selection, accessibility"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "sitio web, navegador, dirección, selección, accesibilidad"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "sitio web, navegador, dirección, selección, accesibilidad"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "sitio web, navegador, dirección, selección, accesibilidad"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "verkkosivusto, selain, osoite, valinta, käyttöapu"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "site web, navigateur, adresse, sélection, accessibilité"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "site web, navigateur, adresse, sélection, accessibilité"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "אתר, דפדפן, כתובת, בחירה, נגישות"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "वेबसाइट, ब्राउज़र, पता, चयन, ऐक्सेसिबिलिटी"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "web stranica, preglednik, adresa, odabir, pristupačnost"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "webhely, böngésző, cím, kijelölés, kisegítő lehetőségek"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "situs web, browser, alamat, pilihan, aksesibilitas"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "sito web, browser, indirizzo, selezione, accessibilità"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Webサイト, ブラウザ, アドレス, 選択範囲, アクセシビリティ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "웹사이트, 브라우저, 주소, 선택 항목, 손쉬운 사용"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "tapak web, pelayar, alamat, pilihan, kebolehcapaian"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "nettsted, nettleser, adresse, markering, tilgjengelighet"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "website, browser, adres, selectie, toegankelijkheid"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "witryna, przeglądarka, adres, zaznaczenie, dostępność"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "site, navegador, endereço, seleção, acessibilidade"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "site, navegador, endereço, seleção, acessibilidade"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "site web, browser, adresă, selecție, accesibilitate"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "веб-сайт, браузер, адрес, выделение, универсальный доступ"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "webová stránka, prehliadač, adresa, výber, prístupnosť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "spletno mesto, brskalnik, naslov, izbor, dostopnost"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "webbplats, webbläsare, adress, markering, hjälpmedel"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "เว็บไซต์, เบราว์เซอร์, ที่อยู่, การเลือก, การช่วยการเข้าถึง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "web sitesi, tarayıcı, adres, seçim, erişilebilirlik"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "вебсайт, браузер, адреса, вибір, доступність"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "trang web, trình duyệt, địa chỉ, phần lựa chọn, trợ năng"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "網站，瀏覽器，位址，所選範圍，輔助使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "网站，浏览器，地址，所选内容，辅助功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "網站，瀏覽器，位址，所選範圍，輔助使用"
+          }
+        }
+      }
+    },
     "Websites" : {
       "comment" : "A heading of the suggestions under the search field: websites to keep the search to.",
       "localizations" : {
@@ -167035,7 +167035,7 @@
       }
     },
     "Window Text" : {
-      "comment" : "A source of recording: the text of the window in front and what is selected in it. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.",
+      "comment" : "A source of recording: the text of the window in front and what is selected in it. A row of the app's menu that turns it on and off, the name of its pane in Settings, and in a moment's info a source that was not recorded at a moment.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

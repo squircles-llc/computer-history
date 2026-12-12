@@ -304,7 +304,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         measureCompactWidth()
 
         let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = SearchResultItem.size
+        layout.itemSize = SearchResultTile.size
         layout.minimumInteritemSpacing = 20
         layout.minimumLineSpacing = 20
         collectionView.collectionViewLayout = layout

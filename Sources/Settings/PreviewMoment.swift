@@ -4,8 +4,6 @@ import Foundation
 /// As with a recorded moment, Get Info supplies the words, symbols, quotations and times.
 struct PreviewMoment {
     let name: String
-    let question: String
-    let place: String
     let date: Date
     let formatter: MomentFormatter
     let details: MomentDescription
@@ -17,8 +15,6 @@ struct PreviewMoment {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
         self.date = date
         self.name = name
-        self.question = question
-        self.place = place
         formatter = MomentFormatter(now: date.addingTimeInterval(600), locale: strings.locale)
 
         func json(_ value: some Encodable) -> String {
@@ -35,18 +31,25 @@ struct PreviewMoment {
         let address = "https://juniper.example"
         let window = WindowValue(bundleID: "com.apple.Safari", applicationName: "Safari", title: place, url: address, displayID: 1, isFront: true)
         let song = NowPlayingValue(bundleID: "com.apple.Music", title: place, artist: name)
+        let content = span(WindowContentSource.kind, -16, "")
+        let reading = TextReading(windowLines: [question, place, address])
         let moment = MomentRecord(
             date: date, frame: nil, spans: [
                 span(SpanRecord.windowKind, -50, json(window)),
                 span(SpanRecord.nowPlayingKind, -35, json(song)),
+                span(AudioStateSource.outputUseKind, -35, json(["bundleID": song.applicationBundleID])),
                 span(SpanRecord.appFocusKind, -18, json(AppFocusValue(bundleID: "com.apple.Maps", focusType: "App")), device: 2),
-            ], windowText: nil, surroundings: DateInterval(start: date.addingTimeInterval(-30), duration: 60), sounds: [],
+                content,
+                span(SelectionStateSource.kind, -4, json(["text": place])),
+            ], windowText: .init(span: content, text: reading, isTruncated: false),
+            surroundings: DateInterval(start: date.addingTimeInterval(-30), duration: 60), sounds: [],
             speech: [
                 .init(span: span(SpanRecord.speechKind, -8, ""), track: .system, text: TextReading(speech: question)),
                 .init(span: span(SpanRecord.speechKind, -4, ""), track: .microphone, text: TextReading(speech: place)),
             ], site: nil, events: [
                 event(InputEventRecorder.typedTextKind, -2, json(["text": place])),
                 event(InputEventRecorder.clickKind, 1, json(["target": ["title": strings(.search)]])),
+                event(InputEventRecorder.clipboardKind, 4, json(["text": place])),
                 event(InputEventRecorder.clipboardKind, 9, json(["text": address])),
             ], markers: [],
             devices: [2: DeviceRecord(id: 2, label: MomentDescription.platformName("iPhone"))]

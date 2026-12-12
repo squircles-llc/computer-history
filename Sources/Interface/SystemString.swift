@@ -25,8 +25,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     /// The labels of a calendar's buttons for the month before and after, as the system's date
     /// picker names them to VoiceOver (AppKit, `Accessibility`).
     case previousMonth, nextMonth
-    /// The name of the space bar in a keyboard shortcut (AppKit, `FunctionKeyNames`, `Space`).
-    case spaceKey
+    /// Keys in shortcuts and on the keyboard (AppKit, `FunctionKeyNames`).
+    case spaceKey, controlKey, optionKey
     /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
     case notNow
 
@@ -85,6 +85,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .previousMonth: .appKit("Accessibility", "Previous Month")
         case .nextMonth: .appKit("Accessibility", "Next Month")
         case .spaceKey: .appKit("FunctionKeyNames", "Space")
+        case .controlKey: .appKit("FunctionKeyNames", "Control")
+        case .optionKey: .appKit("FunctionKeyNames", "Option")
         case .notNow: .appKit("Document", "Not Now")
         }
     }
@@ -112,6 +114,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .previousMonth: String(localized: "Previous Month", comment: "A button of the calendar that goes to the month before.")
         case .nextMonth: String(localized: "Next Month", comment: "A button of the calendar that goes to the month after.")
         case .spaceKey: String(localized: "Space", comment: "The space bar, as a keyboard shortcut names it, such as Control-Option-Space.")
+        case .controlKey: String(localized: "Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
+        case .optionKey: String(localized: "Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
         case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
         }
     }

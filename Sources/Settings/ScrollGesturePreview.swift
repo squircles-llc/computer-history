@@ -1,53 +1,62 @@
 import AppKit
 
-/// The two parts of the demonstration share a display clock. Each swipe brings earlier
-/// moments to the middle. Lifting the fingers lets the strip coast a little farther.
+/// The keyboard and trackpad beside the timeline. Both sample the same display clock.
 final class ScrollGesturePreview: NSView {
+    /// One pose of the demonstration. The distance behind a finger is signed so the
+    /// trail changes sides on the way back.
     struct Step: Equatable {
-        static let duration = 5.0
-        var held: CGFloat
-        var contact: CGFloat
-        var position: CGFloat
-        var blur: CGFloat
-        var secondsBack: Double
-        var overlay: CGFloat
+        static let duration = 5.52
+        let held: CGFloat
+        let visibility: CGFloat
+        let contact: CGFloat
+        let position: CGFloat
+        let trail: CGFloat
+        let overlay: CGFloat
+        var showsDirection = false
 
-        /// Reduce Motion shows where to move and the open timeline together.
-        static let still = Step(held: 1, contact: 1, position: 0.3, blur: 0, secondsBack: 30, overlay: 1)
+        var timeline: PreviewTimeline.Position {
+            PreviewTimeline.Position(secondsBack: 36 * position, opacity: overlay)
+        }
 
-        static func at(_ elapsed: Double) -> Step {
+        static let still = Step(held: 1, visibility: 1, contact: 1, position: 0.5, trail: 0, overlay: 1, showsDirection: true)
+
+        /// Ease both ends of each stroke, leaving the dots in contact through the turn.
+        static func at(_ elapsed: TimeInterval) -> Step {
             let time = elapsed.truncatingRemainder(dividingBy: duration)
-            func ramp(_ start: Double, _ length: Double) -> Double {
-                let t = min(1, max(0, (time - start) / length))
+            func ramp(_ start: Double, _ end: Double, at instant: Double) -> Double {
+                let t = min(1, max(0, (instant - start) / (end - start)))
                 return t * t * (3 - 2 * t)
             }
-            let swipe = time < 1.85 ? 0.55 : 2.05
-            let position = ramp(swipe, 0.66)
-            let distance = ramp(0.55, 0.88) + ramp(2.05, 0.88)
+            func position(at instant: Double) -> Double {
+                ramp(1.42, 2.38, at: instant) - ramp(2.72, 3.72, at: instant)
+            }
+            let distance = position(at: time)
+            let moving = (1.42..<2.38).contains(time) || (2.72..<3.72).contains(time)
             return Step(
-                held: ramp(0.08, 0.22) - ramp(3.05, 0.28),
-                contact: ramp(swipe - 0.18, 0.18) - ramp(swipe + 0.6, 0.2),
-                position: position, blur: position - ramp(swipe + 0.1, 0.66),
-                secondsBack: 15 * distance, overlay: ramp(0.55, 0.2) - ramp(4.1, 0.33)
+                held: ramp(0.50, 0.70, at: time) - ramp(3.98, 4.18, at: time),
+                visibility: ramp(0.28, 0.50, at: time) - ramp(4.58, 4.95, at: time),
+                contact: ramp(0.72, 0.92, at: time) - ramp(3.72, 3.95, at: time),
+                position: distance, trail: moving ? distance - position(at: time - 0.1) : 0,
+                overlay: ramp(0.72, 0.92, at: time) - ramp(3.98, 4.25, at: time)
             )
         }
     }
 
-    private let motion: Motion
-    private let fingers = Trackpad()
-    private let screen: PreviewTimeline
-    private var link: CADisplayLink?
-    private var start: CFTimeInterval?
-    private var displayOptions: (any NSObjectProtocol)?
+    private let fingers: Trackpad
+    var step: Step { fingers.step }
 
-    init(apps: AppCatalog, motion: Motion) {
-        self.motion = motion
-        screen = PreviewTimeline(apps: apps, motion: motion)
+    init(apps: AppCatalog, motion: Motion, strings: SettingsStrings) {
+        let fingers = Trackpad(strings: strings)
+        self.fingers = fingers
+        let screen = PreviewTimeline(apps: apps, motion: motion) { elapsed in
+            let step = elapsed.map(Step.at) ?? .still
+            if fingers.step != step { fingers.step = step }
+            return step.timeline
+        }
         super.init(frame: .zero)
+        screen.layer?.cornerRadius = 10
+        screen.layer?.cornerCurve = .continuous
         for view in [fingers, screen] {
-            view.wantsLayer = true
-            view.layer?.cornerRadius = 10
-            view.layer?.cornerCurve = .continuous
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -61,110 +70,112 @@ final class ScrollGesturePreview: NSView {
             screen.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             screen.topAnchor.constraint(equalTo: fingers.topAnchor), screen.bottomAnchor.constraint(equalTo: fingers.bottomAnchor),
         ])
-        show(.still, jumping: true)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    isolated deinit {
-        if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
-        link?.invalidate()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        let center = NSWorkspace.shared.notificationCenter
-        if let displayOptions { center.removeObserver(displayOptions) }
-        displayOptions = nil
-        if window != nil {
-            displayOptions = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateMotion() }
-            }
-        }
-        updateMotion()
-    }
-
-    private func updateMotion() {
-        link?.invalidate()
-        link = nil
-        start = nil
-        guard window != nil, !motion.reducesMotion() else {
-            show(.still, jumping: true)
-            return
-        }
-        let link = displayLink(target: self, selector: #selector(advance))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    /// The pose the trackpad and timeline have in common.
-    var step: Step { fingers.step }
-
-    @objc private func advance(_ link: CADisplayLink) {
-        let origin = start ?? link.targetTimestamp
-        start = origin
-        let step = Step.at(link.targetTimestamp - origin)
-        show(step, jumping: step.overlay == 0 && step.secondsBack == 0)
-    }
-
-    private func show(_ step: Step, jumping: Bool) {
-        if fingers.step != step { fingers.step = step }
-        screen.show(secondsBack: step.secondsBack, opacity: step.overlay, jumping: jumping)
-    }
-
-    /// A diagram, in physical keyboard order. The trailing samples stretch with the
-    /// distance traveled over the last tenth of a second and vanish at rest.
+    /// The keys keep their physical order and the gesture follows the strip in every language.
     private final class Trackpad: NSView {
         var step = Step.still { didSet { needsDisplay = true } }
-        private let blue = NSColor(srgbRed: 0, green: 0.44, blue: 0.98, alpha: 1)
-        private let keys = ["control", "option"].map {
-            NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 19, weight: .semibold))
+        private let legends: [String]
+        private let symbols = ["control", "option"].map { LayeredSymbol.system($0).adding(.init(pointSize: 13, weight: .medium)) }
+
+        init(strings: SettingsStrings) {
+            legends = [strings(.controlKey), strings(.optionKey)].map { $0.lowercased(with: strings.locale) }
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            // The system's fills and label colours, which AppKit resolves in the view's own
-            // appearance while it draws, so the diagram stands on the plate in light and dark.
-            let ink = NSColor.labelColor
-            NSColor.quaternarySystemFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
-            let pad = NSRect(x: 14, y: 22, width: bounds.width - 28, height: 84)
-            let outline = NSBezierPath(roundedRect: pad, xRadius: 7, yRadius: 7)
-            outline.lineWidth = 1.5
-            NSColor.tertiaryLabelColor.setStroke()
+            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            drawKeys(dark: dark)
+            let pad = NSRect(x: bounds.midX - 48.5, y: bounds.midY - 69, width: 97, height: 73.5)
+            let outline = NSBezierPath(roundedRect: pad, xRadius: 9, yRadius: 9)
+            outline.lineWidth = 2
+            (dark ? NSColor.white : .black).withAlphaComponent(0.25).setStroke()
             outline.stroke()
+            guard step.visibility > 0 else { return }
 
-            for (index, key) in keys.enumerated() {
-                let rect = NSRect(x: bounds.midX + (index == 0 ? -47 : 4), y: 123, width: 43, height: 40)
-                let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-                (NSColor.systemFill.blended(withFraction: step.held, of: blue) ?? .systemFill).setFill()
-                path.fill()
-                if let key {
-                    let color = ink.blended(withFraction: step.held, of: .white) ?? ink
-                    let image = key.withSymbolConfiguration(.init(hierarchicalColor: color)) ?? key
-                    image.draw(at: NSPoint(x: rect.midX - image.size.width / 2, y: rect.midY - image.size.height / 2), from: .zero, operation: .sourceOver, fraction: 1)
-                }
+            let blue = NSColor(srgbRed: 0, green: (dark ? 67 : 78) / 255.0, blue: (dark ? 164 : 174) / 255.0, alpha: 1)
+            // The strip moves right to show earlier moments. Centre the two-finger
+            // stroke across the pad, keeping the height and travel of a scroll gesture.
+            let travel = pad.height * 0.43
+            let x = pad.midX + (step.position - 0.5) * travel
+            let y = pad.maxY - pad.height * 0.28
+            for offset: CGFloat in [-8, 8] {
+                drawFinger(at: NSPoint(x: x + offset, y: y), blue: blue, trail: step.trail * travel)
             }
-            let travel = pad.width - 66
-            let x = pad.minX + 33 + step.position * travel
-            for offset: CGFloat in [-12, 12] {
-                let dot = NSRect(x: x + offset - 9, y: pad.midY + offset / 4 - 9, width: 18, height: 18)
-                if step.blur > 0 {
-                    for i in 1...12 {
-                        let t = CGFloat(i) / 13
-                        blue.withAlphaComponent(0.12 * (1 - t) * step.contact).setFill()
-                        NSBezierPath(ovalIn: dot.offsetBy(dx: -travel * step.blur * t, dy: 0)).fill()
-                    }
-                }
-                blue.withAlphaComponent(step.contact).setFill()
-                NSBezierPath(ovalIn: dot).fill()
+            if step.showsDirection {
+                let arrow = LayeredSymbol.system("arrow.right").adding(.init(pointSize: 17, weight: .medium))
+                    .adding(.init(hierarchicalColor: .labelColor))
+                arrow.draw(at: NSPoint(x: pad.midX - arrow.size.width / 2, y: pad.minY + pad.height * 0.31 - arrow.size.height / 2),
+                           from: .zero, operation: .sourceOver, fraction: 1)
             }
-            if step == .still {
-                let arrow = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 17, weight: .medium).applying(.init(hierarchicalColor: blue)))
-                arrow?.draw(at: NSPoint(x: pad.maxX - 38, y: pad.midY - 10), from: .zero, operation: .sourceOver, fraction: 1)
+        }
+
+        /// The face moves toward a fixed bottom edge. Resolve the fills in the drawing
+        /// appearance so switching between light and dark also changes a held key.
+        private func drawKeys(dark: Bool) {
+            let font = NSFont.systemFont(ofSize: 10, weight: .medium)
+            let longest = legends.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            let width = min((bounds.width - 18) / 2, max(45, (longest + 12).rounded(.up)))
+            let fitted = NSFont.systemFont(ofSize: font.pointSize * min(1, (width - 8) / max(1, longest)), weight: .medium)
+            let background = NSColor.controlBackgroundColor
+            let face = background.blended(withFraction: dark ? 0.16 : 0, of: .white) ?? background
+            for (index, legend) in legends.enumerated() {
+                let x = index == 0 ? bounds.midX - 4 - width : bounds.midX + 4
+                let base = NSRect(x: x, y: bounds.midY + 24, width: width, height: 43)
+                NSColor.black.withAlphaComponent(dark ? 0.6 : 0.22).setFill()
+                NSBezierPath(roundedRect: base, xRadius: 7, yRadius: 7).fill()
+                let rect = base.offsetBy(dx: 0, dy: 2 - 1.5 * step.held)
+                let cap = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+                (face.blended(withFraction: step.held * (dark ? 0.18 : 0.09), of: .black) ?? face).setFill()
+                cap.fill()
+                NSColor.labelColor.withAlphaComponent(0.16).setStroke()
+                cap.lineWidth = 0.75
+                cap.stroke()
+                let symbol = symbols[index].adding(.init(hierarchicalColor: .labelColor))
+                symbol.draw(at: NSPoint(x: rect.maxX - symbol.size.width - 5, y: rect.maxY - symbol.size.height / 2 - 12),
+                            from: .zero, operation: .sourceOver, fraction: 1)
+                let size = (legend as NSString).size(withAttributes: [.font: fitted])
+                let origin = NSPoint(x: rect.midX - size.width / 2, y: rect.minY + 11 - size.height / 2)
+                (legend as NSString).draw(at: origin, withAttributes: [.font: fitted, .foregroundColor: NSColor.labelColor])
             }
+        }
+
+        /// The rim narrows as the ring fills. Only the part swept outside the disc
+        /// carries a shadow, so motion never changes the colour of the contact itself.
+        private func drawFinger(at center: NSPoint, blue: NSColor, trail: CGFloat) {
+            let radius = 6.5 - 0.75 * step.contact
+            let rect = NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+            if trail != 0 {
+                let shadow = NSBezierPath(roundedRect: rect.union(rect.offsetBy(dx: -trail, dy: 0)), xRadius: radius, yRadius: radius)
+                shadow.append(NSBezierPath(ovalIn: rect))
+                shadow.windingRule = .evenOdd
+                let start = NSPoint(x: center.x - (trail > 0 ? radius : -radius), y: center.y)
+                NSGraphicsContext.saveGraphicsState()
+                shadow.addClip()
+                NSGradient(starting: .black.withAlphaComponent(0.35), ending: .black.withAlphaComponent(0))?
+                    .draw(from: start, to: NSPoint(x: start.x - trail, y: center.y), options: [.drawsBeforeStartingLocation])
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            let rim = 1 - 0.5 * step.contact
+            let path = NSBezierPath(ovalIn: rect.insetBy(dx: rim / 2, dy: rim / 2))
+            let fill = NSColor.black.blended(withFraction: step.contact, of: blue) ?? blue
+            fill.withAlphaComponent(step.visibility * (0.20 + 0.47 * step.contact)).setFill()
+            path.fill()
+            let border = blue.blended(withFraction: step.contact * 0.42, of: .black) ?? blue
+            border.withAlphaComponent(step.visibility * 0.6).setStroke()
+            path.lineWidth = rim
+            path.stroke()
         }
     }
 }

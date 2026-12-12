@@ -3,6 +3,7 @@ import AppKit
 /// A picture and the caption under it, shared by the results grid and the example in Settings.
 /// Only a grid item supplies handlers for selection and hover.
 final class SearchResultTile: NSView {
+    static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
     private static let iconSide: CGFloat = 20
 
     let thumbnailView = NSImageView()
@@ -13,18 +14,21 @@ final class SearchResultTile: NSView {
     /// shows why.
     let reasonLabel = NSTextField(labelWithString: "")
     /// Said in the tile, under the symbol of a message or call that this Mac did not record.
-    let unrecordedNote = NSTextField(labelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
+    let unrecordedNote = NSTextField(wrappingLabelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    private let apps: AppCatalog
+
+    init(apps: AppCatalog) {
+        self.apps = apps
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
         thumbnailView.imageScaling = .scaleAxesIndependently
         thumbnailView.wantsLayer = true
         thumbnailView.layer?.cornerRadius = 8
         thumbnailView.layer?.cornerCurve = .continuous
         thumbnailView.layer?.masksToBounds = true
         thumbnailView.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.25).cgColor
+        showHairline()
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        nameLabel.lineBreakMode = .byTruncatingTail
         for label in [nameLabel, dateLabel, reasonLabel] {
             if label !== nameLabel {
                 label.font = .systemFont(ofSize: 11)
@@ -34,12 +38,12 @@ final class SearchResultTile: NSView {
             label.lineBreakMode = .byTruncatingTail
             label.allowsExpansionToolTips = true
         }
-        // By leading and trailing edges, so that the icon comes first in a language written
-        // from right to left too.
         unrecordedNote.font = .systemFont(ofSize: 10)
         unrecordedNote.textColor = .secondaryLabelColor
         unrecordedNote.alignment = .center
-        unrecordedNote.lineBreakMode = .byTruncatingTail
+        // Leave room for two or three lines under the symbol in longer translations.
+        unrecordedNote.maximumNumberOfLines = 3
+        unrecordedNote.preferredMaxLayoutWidth = SearchThumbnail.pointSize.width - 12
         unrecordedNote.isHidden = true
         for subview in [thumbnailView, unrecordedNote, iconView, nameLabel, dateLabel, reasonLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
@@ -77,7 +81,149 @@ final class SearchResultTile: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func showPerson(_ person: Person?, in interaction: InteractionValue, apps: AppCatalog) {
+    private var thumbnailTask: Task<Void, Never>?
+
+    /// What the thumbnail of a recorded moment shows.
+    enum ThumbnailState: Equatable {
+        /// The picture is being read: the tile is empty.
+        case loading
+        /// The picture could not be read: the tile says so with a symbol.
+        case missing
+        case shown
+    }
+    /// What the thumbnail shows; `nil` for an interaction this Mac did not record, which has a
+    /// symbol of what it is in place of a picture.
+    private(set) var thumbnailState: ThumbnailState?
+
+    /// The display the result's moment was recorded on, named, when it is not the display the
+    /// overlay is on; `nil` otherwise.
+    var displayName: String? {
+        didSet { updateReason() }
+    }
+
+    /// The line under the time: why the result was found, and the display it is on when that
+    /// is another one, as facts side by side.
+    private func updateReason() {
+        guard let result else { return }
+        var facts = result.reasons.map(SearchResultReason.text(of:))
+        if let displayName {
+            facts.append(String(localized: "result.onDisplay", defaultValue: "On \(displayName)", comment: "Under a search result: the display its moment was recorded on, by the name the system gives it, when that is not the display the timeline is shown on."))
+        }
+        reasonLabel.stringValue = facts.isEmpty ? "" : LocalizedText.facts(facts)
+    }
+
+    private(set) var result: SearchResult?
+
+    /// - Parameter person: The contact that matches the interaction, when known.
+    /// - Parameter image: Reads the recorded frame, or supplies an illustration for Settings.
+    /// - Parameter namesWindow: Whether the name line gives the window's title, where other
+    ///   results are of the same app and its name would not tell them apart.
+    /// - Parameter displayName: The display the moment was recorded on, when it is not the
+    ///   overlay's.
+    func configure(
+        with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil,
+        formatter: MomentFormatter, image readImage: @escaping @MainActor (FrameReference) async throws -> CGImage?
+    ) {
+        let previous = self.result
+        self.result = result
+        self.displayName = displayName
+        let title = result.frame?.windowTitle.flatMap { $0.isEmpty ? nil : $0 }
+        nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
+            ?? (namesWindow ? title : nil) ?? result.frame.map(appName(of:)) ?? ""
+        if let interaction = result.interaction?.value {
+            showPerson(person, in: interaction)
+        } else {
+            iconView.image = result.frame.flatMap { appIcon(of: $0) }
+            iconView.setAccessibilityLabel(result.frame.map(appName(of:)))
+        }
+        toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
+        dateLabel.stringValue = formatter.string(for: result.date)
+        // The same picture with the same marks is not drawn again, for a result given anew.
+        if let frame = result.frame, previous?.frame?.id == frame.id, previous?.matches == result.matches,
+           previous?.pictureBox == result.pictureBox, thumbnailState != nil { return }
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        unrecordedNote.isHidden = result.frame != nil
+        guard let frame = result.frame else {
+            // An interaction that this Mac did not record has no picture: what it is stands in for one.
+            let symbol = result.interaction.map { InteractionSymbol.name(for: $0.value) }
+            thumbnailView.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+            thumbnailView.imageScaling = .scaleNone
+            thumbnailView.contentTintColor = .secondaryLabelColor
+            thumbnailState = nil
+            return
+        }
+        thumbnailView.image = nil
+        thumbnailState = .loading
+        let scale = window?.backingScaleFactor ?? 2
+        thumbnailTask = Task { [weak self] in
+            let image = try? await readImage(frame)
+            guard !Task.isCancelled else { return }
+            let thumbnail = if let image {
+                await SearchThumbnail.render(frame: image, matches: result.matches, pictureBox: result.pictureBox, scale: scale)
+            } else {
+                nil as CGImage?
+            }
+            guard !Task.isCancelled else { return }
+            self?.showThumbnail(thumbnail)
+        }
+    }
+
+    private func showThumbnail(_ image: CGImage?) {
+        if let image {
+            thumbnailView.image = NSImage(cgImage: image, size: SearchThumbnail.pointSize)
+            thumbnailView.imageScaling = .scaleAxesIndependently
+            thumbnailView.contentTintColor = nil
+            thumbnailState = .shown
+        } else {
+            thumbnailView.image = NSImage(
+                systemSymbolName: "photo.badge.exclamationmark",
+                accessibilityDescription: String(localized: "Picture Not Available", comment: "What VoiceOver says of a search result's thumbnail when the recorded picture could not be read.")
+            )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+            thumbnailView.imageScaling = .scaleNone
+            thumbnailView.contentTintColor = .secondaryLabelColor
+            thumbnailState = .missing
+        }
+    }
+
+    /// Returns once the thumbnail being read is shown, or has been given up.
+    func thumbnailSettled() async { await thumbnailTask?.value }
+
+    /// The name of the app a moment was recorded in: as `AppCatalog` names it, else the name its
+    /// windows were recorded under, else that it is not known.
+    private func appName(of frame: FrameReference) -> String {
+        if !frame.bundleID.isEmpty { return apps.name(for: frame.bundleID) }
+        if !frame.appName.isEmpty { return frame.appName }
+        return String(localized: "Unknown App", comment: "The name under a search result whose moment has no app recorded in front.")
+    }
+
+    private func appIcon(of frame: FrameReference) -> NSImage? {
+        guard frame.bundleID.isEmpty else { return apps.icon(for: frame.bundleID) }
+        return NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: nil)
+    }
+
+    /// What says that a result was found by a name and where the name stood, in the words
+    /// of Finder's search field ("Name matches:", "Content contains:"). It names the text
+    /// that matched and no person: two people can have one name.
+    private static func text(of match: NameMatch) -> String {
+        switch match.place {
+        case .windowTitle: String(localized: "Window title matches: \(match.name.name)", comment: "A search result found by a person's name in a window's title. The placeholder is the name.")
+        case .text: String(localized: "Text contains: \(match.name.name)", comment: "A search result found by a person's name in the text of the screen. The placeholder is the name.")
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        result = nil
+        thumbnailState = nil
+        thumbnailView.image = nil
+        unrecordedNote.isHidden = true
+    }
+
+    private func showPerson(_ person: Person?, in interaction: InteractionValue) {
         // A message or call stands for the person it was with, badged with its app; with
         // several people, for none in particular.
         let people = interaction.counterparts
@@ -88,12 +234,20 @@ final class SearchResultTile: NSView {
         iconView.setAccessibilityLabel(interaction.bundleID.map { apps.name(for: $0) })
     }
 
+    /// Every unselected result has the same edge, including a tile outside the grid.
+    func showHairline() {
+        thumbnailView.layer?.borderWidth = 1
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            thumbnailView.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
     var onAppearanceChange: (() -> Void)?
     var onHoverChange: ((Bool) -> Void)?
     var onLayout: (() -> Void)?
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        onAppearanceChange?()
+        if let onAppearanceChange { onAppearanceChange() } else { showHairline() }
     }
 
     override func layout() {

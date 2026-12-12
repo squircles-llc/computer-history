@@ -83,7 +83,7 @@ import Testing
         controller.onOpenSettings = { opened.append($0) }
         click(windowText)
         await services.permissions.settle()
-        #expect(opened == [SettingsDestination(.appsAndWindows, row: "appsAndWindows.permissions.\(Permission.accessibility.rawValue)")])
+        #expect(opened == [SettingsDestination(.windowText, row: "windowText.permissions.\(Permission.accessibility.rawValue)")])
         #expect(preferences.records(.windowText))
         // The same permission for Typed Text points at its own page's row.
         click(try #require(controller.sourceRows[.recorded(.typedText)]))
@@ -109,7 +109,7 @@ import Testing
         states[.accessibility] = .refused
         click(row)
         await services.permissions.settle()
-        #expect(opened == SettingsDestination(.appsAndWindows, row: "appsAndWindows.permissions.accessibility"))
+        #expect(opened == SettingsDestination(.windowText, row: "windowText.permissions.accessibility"))
         #expect(preferences.records(.windowText))
         states[.accessibility] = .allowed
         click(row)
@@ -197,7 +197,7 @@ import Testing
         let catalog = SettingsCatalog(services: services)
         let items = controller.menu.items
         let switches: [RecordingSwitch: String] = [
-            .screen: "screen.records", .windowText: "appsAndWindows.windowText", .typedText: "keyboardAndClicks.typedText", .clipboard: "clipboard.records",
+            .screen: "screen.records", .windowText: "windowText.records", .typedText: "keyboardAndClicks.typedText", .clipboard: "clipboard.records",
             .nowPlaying: "nowPlaying.records", .reportedActivity: "otherDevices.import",
         ]
         for (source, id) in switches {
