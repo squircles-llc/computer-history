@@ -18,7 +18,8 @@ final class TimelineViewController: NSViewController {
 
     /// Called when the overlay should close.
     var onClose: (() -> Void)?
-    var onOpenSettings: (() -> Void)?
+    /// Called to open Settings, at a place or where it was left.
+    var onOpenSettings: ((SettingsDestination?) -> Void)?
     /// Shows a save panel in front and calls back with the answer.
     var beginSavePanel: ((NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
     /// Shows an error in an alert in front.
@@ -379,6 +380,10 @@ final class TimelineViewController: NSViewController {
         searchPanel.onSelectResult = { [weak self] in self?.show($0) }
         searchPanel.onCollapse = { [weak self] in self?.collapseSearch() }
         searchPanel.onCancel = { [weak self] in self?.cancelSearch() }
+        searchPanel.onOpenSettings = { [weak self] destination in
+            self?.onClose?()
+            self?.onOpenSettings?(destination)
+        }
         searchPanel.onArrowKey = { [weak self] in self?.nudgeTimeline(forward: $0) }
         searchPanel.onAnchorChange = { [weak self] in self?.services.preferences.searchPanelOrigin = $0 }
         searchPanel.bottomInset = Self.controlsHeight
@@ -1515,7 +1520,7 @@ final class TimelineViewController: NSViewController {
 
     @objc private func openSettings() {
         onClose?()
-        onOpenSettings?()
+        onOpenSettings?(nil)
     }
 
     /// Stops what the overlay does only for someone looking at it: reading the text of the

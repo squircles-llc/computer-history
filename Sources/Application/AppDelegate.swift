@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         timelineWindowController = TimelineWindowController(services: services, foreground: foreground)
-        timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings() }
+        timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings(at: $0) }
         statusItemController = StatusItemController(services: services)
         statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
         statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }

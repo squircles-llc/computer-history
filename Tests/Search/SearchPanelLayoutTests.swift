@@ -218,6 +218,19 @@ import Testing
         await panel.settled()
     }
 
+    /// The indexing line's Details… link opens Settings at Search, where indexing's progress is
+    /// shown in detail.
+    @Test func theIndexingLineLinksToSearchSettings() async throws {
+        let (panel, window) = try await makePanel()
+        defer { close(window) }
+        var opened: SettingsDestination?
+        panel.onOpenSettings = { opened = $0 }
+        let link = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Details…" })
+        #expect(!link.isBordered)
+        link.performClick(nil)
+        #expect(opened == SettingsDestination(.search))
+    }
+
     /// The search model's state is a note at the end of the filters' row, drawn as text and not
     /// as a filter's capsule, after Apps and Marked.
     @Test func theModelsStateStandsApartFromTheFilters() async throws {

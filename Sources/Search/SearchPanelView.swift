@@ -350,7 +350,15 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // The words start at the panel's left padding like the rows above, and the bar ends
         // at its right padding: a status row with both ends on the panel's own margins.
         indexingRow.setViews([indexingLabel], in: .leading)
-        indexingRow.setViews([indexingProgress], in: .trailing)
+        // The indexing's progress in detail is in Settings, Search, which the link opens.
+        let detailsButton = NSButton(title: String(localized: "Details…", comment: "A link beside the search panel's note on indexing: opens Settings at Search, which shows how far indexing has come."), target: self, action: #selector(openSearchSettings))
+        detailsButton.isBordered = false
+        detailsButton.controlSize = .small
+        detailsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detailsButton.contentTintColor = .linkColor
+        detailsButton.setContentHuggingPriority(.required, for: .horizontal)
+        detailsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        indexingRow.setViews([detailsButton, indexingProgress], in: .trailing)
         indexingRow.isHidden = true
         indexingRow.alphaValue = 0
         for subview in [fieldRow, filterRow, scrollView, resultsTopEdge, resultsBottomEdge, emptyView, indexingRow] {
@@ -851,6 +859,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
         measureCompactWidth()
         updateFrame()
+    }
+
+    /// Called to open Settings at a place.
+    var onOpenSettings: ((SettingsDestination) -> Void)?
+
+    @objc private func openSearchSettings() {
+        onOpenSettings?(SettingsDestination(.search))
     }
 
     @objc private func showAppFilter() {

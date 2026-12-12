@@ -33,7 +33,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    var onOpenSettings: (() -> Void)? {
+    var onOpenSettings: ((SettingsDestination?) -> Void)? {
         get { viewController.onOpenSettings }
         set { viewController.onOpenSettings = newValue }
     }
