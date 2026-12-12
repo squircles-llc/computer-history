@@ -7,8 +7,7 @@ import Testing
 /// the interface; and the words taken from the system come in the app's language or not at
 /// all.
 struct LocalizationTests {
-    /// The folder of the sources, beside this file's folder.
-    private static let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private static let repository = RepositoryFolder.url
 
     private struct Extracted: Decodable {
         struct Entry: Decodable {

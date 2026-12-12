@@ -38,8 +38,68 @@ export CARGO_TARGET_DIR="$TARGET_TEMP_DIR/Cargo"
 export MACOSX_DEPLOYMENT_TARGET
 
 cd "$package"
-cargo rustc --release --locked --target aarch64-apple-darwin --manifest-path "$INPUT_FILE_PATH" -- \
-    --emit "obj=$object,dep-info=$rustc_dependencies"
+
+# With WORD_INDEX_CACHE_DIR set (in Local.xcconfig, as a folder outside the build folder), an
+# object built once is kept there under the digest of everything that decides it: the package's
+# files, the compiler's version, the deployment target, and the settings by which Cargo and
+# rustc can be told to build otherwise (their environment and Cargo's configuration files). A
+# build folder that finds its digest there copies the object instead of compiling it, which
+# takes a minute; the object holds no path of the build folder or of the checkout, so it is the
+# same for every copy of the project. Any step of the digest that fails ends the build.
+digest() {
+    manifest="$(mktemp)"
+    files="$(mktemp)"
+    find Cargo.toml Cargo.lock rust-toolchain.toml build.sh src -type f > "$files" || return 1
+    LC_ALL=C sort "$files" | while IFS= read -r file; do
+        sum="$(shasum -a 256 < "$file")" || exit 1
+        printf '%s %s\n' "$sum" "$file"
+    done > "$manifest" || return 1
+    rustc -vV >> "$manifest" || return 1
+    printf '%s %s\n' "$MACOSX_DEPLOYMENT_TARGET" "$CURRENT_ARCH" >> "$manifest"
+    env | grep -E '^(RUSTFLAGS|RUSTC|RUSTC_[A-Z_]*|CARGO_[A-Z_]*)=' | grep -v '^CARGO_TARGET_DIR=' | LC_ALL=C sort >> "$manifest"
+    folder="$PWD"
+    while :; do
+        for config in "$folder/.cargo/config" "$folder/.cargo/config.toml"; do
+            [ -f "$config" ] && { printf '%s\n' "$config"; cat "$config"; } >> "$manifest"
+        done
+        [ "$folder" = / ] && break
+        folder="$(dirname "$folder")"
+    done
+    for config in "${CARGO_HOME:-$HOME/.cargo}/config" "${CARGO_HOME:-$HOME/.cargo}/config.toml"; do
+        [ -f "$config" ] && { printf '%s\n' "$config"; cat "$config"; } >> "$manifest"
+    done
+    result="$(shasum -a 256 < "$manifest" | cut -c1-64)" || return 1
+    rm -f "$manifest" "$files"
+    [ ${#result} -eq 64 ] || return 1
+    printf '%s\n' "$result"
+}
+
+cache_entry=
+if [ -n "${WORD_INDEX_CACHE_DIR:-}" ]; then
+    key="$(digest)" || { echo "error: the word index's inputs could not be read for its digest" >&2; exit 1; }
+    cache_entry="$WORD_INDEX_CACHE_DIR/$key"
+fi
+
+if [ -n "$cache_entry" ] && [ -f "$cache_entry.o" ]; then
+    cp "$cache_entry.d" "$rustc_dependencies"
+    cp -c "$cache_entry.o" "$object" 2>/dev/null || cp "$cache_entry.o" "$object"
+else
+    cargo rustc --release --locked --target aarch64-apple-darwin --manifest-path "$INPUT_FILE_PATH" -- \
+        --emit "obj=$object,dep-info=$rustc_dependencies"
+    # Kept only if nothing it was built from changed while it was built, as a file saved in
+    # the meantime would: the object would not be the one of the digest.
+    if [ -n "$cache_entry" ] && [ "$(digest)" = "$key" ]; then
+        # Each file is copied beside its place and renamed into it, the object last, so that a
+        # build running at the same time finds a whole entry or none.
+        mkdir -p "$WORD_INDEX_CACHE_DIR"
+        for extension in d o; do
+            source_file="$rustc_dependencies"; [ "$extension" = o ] && source_file="$object"
+            staging="$(mktemp "$WORD_INDEX_CACHE_DIR/.staging.XXXXXX")"
+            cp "$source_file" "$staging"
+            mv -f "$staging" "$cache_entry.$extension"
+        done
+    fi
+fi
 
 # rustc names its sources relative to the package; Xcode reads the paths of a dependency
 # file relative to the project, so they are written out in full. In a makefile a space is

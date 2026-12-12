@@ -7,10 +7,8 @@ import Testing
 /// of materials (`Scripts/Acknowledgments/MakeAcknowledgments.swift`), run on files made here.
 @Suite(.temporaryFolder)
 struct MakeAcknowledgmentsTests {
-    /// The script, in the repository's folder, three folders above this file.
-    static let script = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "Scripts/Acknowledgments/MakeAcknowledgments.swift")
+    /// The script, in the repository's folder.
+    static let script = RepositoryFolder.url.appending(path: "Scripts/Acknowledgments/MakeAcknowledgments.swift")
 
     static let mitTerms = """
     Permission is hereby granted, free of charge, to any person obtaining a copy

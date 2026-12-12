@@ -75,6 +75,20 @@ For translators: `xcodebuild -exportLocalizations -project App.xcodeproj -locali
 ## Build and test
 
 - The commands to build, run and test are in `README.md`.
+- Checkouts on one Mac (a clone's worktrees, for one) can share what they compiled. With these lines in `Configuration/Local.xcconfig`, a checkout's first build takes from the shared folders what another checkout already compiled from the same sources, and adds to them what it compiles: the word index's object (`WORD_INDEX_CACHE_DIR`, kept by `Packages/WordIndex/build.sh` under the digest of what decides it), and Xcode's compilation cache for Debug builds, where each checkout's folder is named by one prefix so that the results do not depend on where the checkout is. Name folders outside every checkout.
+
+```
+WORD_INDEX_CACHE_DIR = /path/to/a/folder/WordIndex
+COMPILATION_CACHE_ENABLE_CACHING[config=Debug] = YES
+COMPILATION_CACHE_CAS_PATH = /path/to/a/folder/CompilationCache
+COMPILATION_CACHE_LIMIT_SIZE = 4G
+SWIFT_ENABLE_PREFIX_MAPPING[config=Debug] = YES
+SWIFT_ENABLE_PROJECT_PREFIX_MAPPING[config=Debug] = YES
+CLANG_ENABLE_PREFIX_MAPPING[config=Debug] = YES
+CLANG_ENABLE_PROJECT_PREFIX_MAPPING[config=Debug] = YES
+```
+
+- A test that reads the checkout's files (the sources, the catalogs, the scripts) finds it at `RepositoryFolder.url`, which the scheme gives the test process. `#filePath` does not name the checkout in a build that maps its folder to a prefix (`Documentation/Lessons.md`, "Tests and tools").
 - One unit test runs the real embedding model and is skipped unless `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of an installed one (`Models/<identifier>` in the library's folder).
 - The tests of `PictureModelTests` run the real picture models and are skipped unless `TEST_RUNNER_PICTURE_MODEL_DIRECTORY` names the folder of installed ones, in the same place. With it and `TEST_RUNNER_PREVIEW_DIRECTORY`, `SearchPanelLayoutTests` also writes images of the search panel with pictures among its results.
 - `PlaybackTests.aLibrarysSoundsPlayedIntoFiles` plays the sounds of a library into WAV files as the app plays them (each from its start to its end, and the first through the engine in manual rendering) and is skipped unless `TEST_RUNNER_PLAYBACK_LIBRARY_DIRECTORY` names a copy of a library's folder and `TEST_RUNNER_PLAYBACK_OUTPUT_DIRECTORY` the folder for the files. No unit test plays sound on the Mac.

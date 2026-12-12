@@ -233,8 +233,7 @@ import Testing
         controller.sidebar.loadViewIfNeeded()
         type("zzz", into: controller.sidebar)
         // The catalog as translators get it, beside the sources.
-        let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "Resources/Localizable.xcstrings")
+        let file = RepositoryFolder.url.appending(path: "Resources/Localizable.xcstrings")
         let catalog = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         let table = try #require(catalog["strings"] as? [String: [String: Any]])
         let used = keys.withLock { $0 }

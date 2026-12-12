@@ -192,10 +192,8 @@ import Testing
         ".begin {", ".begin(completionHandler",
     ]
 
-    /// The app's sources, two folders above this file's folder.
-    nonisolated static let sources = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "Sources")
+    /// The app's sources.
+    nonisolated static let sources = RepositoryFolder.url.appending(path: "Sources")
 
     @Test func everyWindowIsBroughtInThroughForeground() throws {
         let files = try #require(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))
