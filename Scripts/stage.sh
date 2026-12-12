@@ -16,7 +16,7 @@
 #
 # STAGE_APPEARANCE=Dark shows the app in the dark appearance. STAGE_ARGUMENTS adds launch
 # arguments, such as another language and its region (`-AppleLanguages "(de)" -AppleLocale
-# de_DE`), words twice as long (`-NSDoubleLocalizedStrings YES`) or the layout of a language
+# de_DE`), words twice as long (`-NSDoubleLocalizedStrings YES`), the layout of a language
 # written from right to left (`-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES`, as
 # Xcode's right-to-left pseudolanguage sets them) or `-AppleAccentColor 4` for a Mac whose accent
 # colour is blue in place of Multicolor. The app quits at the end.

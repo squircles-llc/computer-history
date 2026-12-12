@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The visible part of the timeline: one rounded bar of tinted glass per app session,
-/// the app icons and the tick scale, on which the moments at markers stand out in yellow.
+/// the app icons and the tick scale, on which the moments at markers stand out in the accent colour.
 /// There is no separate playhead: the moment shown is the one in the middle of the
 /// view, and the tick of the scale nearest to it, the playhead tick, stands tall.
 ///

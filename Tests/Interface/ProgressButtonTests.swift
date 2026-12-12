@@ -75,9 +75,9 @@ import Testing
         #expect(button.state == .off)
     }
 
-    /// The indicator is drawn white, as the image is on the accent fill, in a light and in a
-    /// dark button.
-    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) func theIndicatorIsWhite(appearance: NSAppearance.Name) throws {
+    /// The indicator is drawn as content on the accent fill is, black or white by the accent,
+    /// in a light and in a dark button.
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) func theIndicatorHasTheColourOfContentOnTheAccent(appearance: NSAppearance.Name) throws {
         let button = makeButton(isOn: true)
         button.appearance = NSAppearance(named: appearance)
         button.frame = NSRect(origin: .zero, size: button.fittingSize)
@@ -95,7 +95,11 @@ import Testing
             }
         }
         #expect(ink > 10, "the indicator drew something")
-        #expect(light / ink > 0.98, "the indicator's colour is \(light / ink) of white")
+        if AccentContent.isDark(in: try #require(NSAppearance(named: appearance))) {
+            #expect(light / ink < 0.02, "the indicator's colour is \(light / ink) of white")
+        } else {
+            #expect(light / ink > 0.98, "the indicator's colour is \(light / ink) of white")
+        }
     }
 
     /// With `TEST_RUNNER_PREVIEW_DIRECTORY`, writes the button off, on, and on with its

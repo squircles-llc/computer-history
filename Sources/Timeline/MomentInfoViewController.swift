@@ -536,12 +536,13 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: Pieces
 
-    /// A link in the run of the text, as Settings shows "Show All".
+    /// An action drawn as text in the run of the text, as System Settings shows "Show All": in
+    /// the accent colour, as a borderless button is. The link colour is for a link to a web page.
     private func makeShowAllButton(_ fullText: MomentDescription.FullText) -> NSButton {
         let button = ShowTextButton(title: "", target: self, action: #selector(showText(_:)))
         button.fullText = fullText
         button.isBordered = false
-        button.attributedTitle = NSAttributedString(string: String(localized: "Show All", comment: "A link under a text that shows only its start: shows the whole text."), attributes: [.font: Metrics.small, .foregroundColor: NSColor.linkColor])
+        button.attributedTitle = NSAttributedString(string: String(localized: "Show All", comment: "A link under a text that shows only its start: shows the whole text."), attributes: [.font: Metrics.small, .foregroundColor: NSColor.controlAccentColor])
         return button
     }
 

@@ -493,7 +493,7 @@ final class SettingsCatalog {
             "permissions.nowPlaying", s(.init("Now Playing can’t be read on this version of macOS.", comment: "In Settings, Permissions: a warning that the app can’t read what is playing on the Mac. Now Playing is the name macOS gives it in Control Center.")),
             searchTitle: s(Self.nowPlaying), keywords: k(.init("music, media", comment: "Search words for the warning that Now Playing can’t be read in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
         )
-        unreadable.symbol = ("exclamationmark.triangle.fill", .systemOrange)
+        unreadable.symbol = ("exclamationmark.triangle.fill", nil)
         return SettingsPage(
             id: .permissions, title: s(.init("Permissions", comment: "The name of the Permissions pane of Settings, in its sidebar and its window’s title.")), symbolName: "hand.raised",
             keywords: k(.init("privacy, security, access, allow", comment: "Search words for the Permissions pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),

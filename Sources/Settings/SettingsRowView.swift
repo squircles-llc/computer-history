@@ -74,8 +74,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         var leading: [NSView] = []
         var trailing: [NSView] = []
         if let symbol = row.symbol {
-            self.symbol.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)
-            self.symbol.contentTintColor = symbol.color
+            show(symbolName: symbol.name, color: symbol.color)
             self.symbol.setContentHuggingPriority(.required, for: .horizontal)
             leading.append(self.symbol)
         }
@@ -235,13 +234,21 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             let text = NSMutableAttributedString(string: row.title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
             text.append(NSAttributedString(string: "  " + status.text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
             titleLabel.attributedStringValue = text
-            symbol.image = NSImage(systemSymbolName: status.isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil)
-            symbol.contentTintColor = status.isGood ? .systemGreen : .systemOrange
+            // The warning is the system's: the symbol carries its colours itself.
+            show(symbolName: status.isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", color: status.isGood ? .systemGreen : nil)
             button?.title = status.buttonTitle
             button?.setAccessibilityLabel(Self.label(of: status.buttonTitle, in: row))
         case .none, .button, .textField, .view:
             break
         }
+    }
+
+    /// Shows a symbol in a colour, or in its own colours (its multicolour rendering) where
+    /// none is given.
+    private func show(symbolName: String, color: NSColor?) {
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        symbol.image = color == nil ? image?.withSymbolConfiguration(.preferringMulticolor()) : image
+        symbol.contentTintColor = color
     }
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for

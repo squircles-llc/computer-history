@@ -61,8 +61,9 @@ struct SettingsPage {
         var keywords: [String]
         /// Whether the title is set in a fixed-width font and can be selected, as for a command.
         var isCode = false
-        /// A symbol in front of the title, with its colour, that is not a state's.
-        var symbol: (name: String, color: NSColor)?
+        /// A symbol in front of the title, that is not a state's, with its colour; without one,
+        /// the symbol has its own colours (its multicolour rendering).
+        var symbol: (name: String, color: NSColor?)?
         /// What the title's help tag says.
         var toolTip: String?
         /// Whether the note comes and goes while the row is shown. A note that is always

@@ -5,8 +5,9 @@ import AppKit
 /// timeline. In `marker` the middle tick is the primary layer and the others the secondary
 /// one; `marker.reversed` has the same outlines at the other levels.
 enum MarkerSymbol {
-    /// The colour of a marker: of its tick on the timeline and of the tall tick of its symbol.
-    static let color = NSColor.systemYellow
+    /// The colour of a marker, of its tick on the timeline and of the tall tick of its symbol:
+    /// the accent colour.
+    static var color: NSColor { .controlAccentColor }
 
     /// A marker, and the markers as a whole, to be configured and tinted where it is shown.
     static var marker: NSImage { named("marker") }

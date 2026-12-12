@@ -288,7 +288,7 @@ private final class SelectableButton: NSButton {
 
     private func updateAppearance() {
         let color: NSColor = if isSelected {
-            .white
+            AccentContent.color(in: effectiveAppearance)
         } else if !isEnabled {
             .tertiaryLabelColor
         } else if isEmphasized {

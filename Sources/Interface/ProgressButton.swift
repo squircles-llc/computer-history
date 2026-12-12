@@ -26,10 +26,6 @@ final class ProgressButton: NSButton {
         indicator.controlSize = .small
         indicator.isIndeterminate = true
         indicator.isDisplayedWhenStopped = false
-        // AppKit draws a spinner in the colour of its appearance and gives no other way to
-        // tint one: white in the dark appearance, as the image of a button filled with the
-        // accent colour is drawn, whatever the appearance of the button.
-        indicator.appearance = NSAppearance(named: .darkAqua)
         indicator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(indicator)
         NSLayoutConstraint.activate([
@@ -40,6 +36,20 @@ final class ProgressButton: NSButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateIndicatorAppearance()
+    }
+
+    /// AppKit draws a spinner in the colour of its appearance and gives no other way to tint
+    /// one: black in the light appearance and white in the dark one. The indicator stands on
+    /// a fill of the accent colour, so it has the appearance that draws it as the image is
+    /// drawn there, whatever the appearance of the button.
+    private func updateIndicatorAppearance() {
+        let name: NSAppearance.Name = AccentContent.isDark(in: effectiveAppearance) ? .aqua : .darkAqua
+        if indicator.appearance?.name != name { indicator.appearance = NSAppearance(named: name) }
+    }
 
     /// A press on the indicator is a press on the button.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -53,6 +63,7 @@ final class ProgressButton: NSButton {
             replacedImage = image
             // An image that draws nothing, of the same size: the button keeps its size.
             self.image = NSImage(size: image.size, flipped: false) { _ in true }
+            updateIndicatorAppearance()
             indicator.startAnimation(nil)
         } else if let replacedImage {
             image = replacedImage
