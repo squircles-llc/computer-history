@@ -118,6 +118,7 @@ nonisolated struct SQLiteFunctionCall {
     }
 
     func answerNull() { sqlite3_result_null(context) }
+    func answer(_ value: Int64) { sqlite3_result_int64(context, value) }
 
     /// Answers with a string, or null for `nil`.
     func answer(_ string: String?) {

@@ -15,6 +15,14 @@ actor Library {
     private let blocks: ValueBlocks
     /// How passages, readings and pictures are found by their hashes.
     private let hashes: Hashes
+    /// How the readings that show an entry are found.
+    private let entryUses: EntryUseIndex
+    /// The readings that the SQL function `readingIsInScope` holds true, while a scope is worked out.
+    private let readingScope = ReadingScope()
+
+    private final class ReadingScope: @unchecked Sendable {
+        var readings = IdentifierSet()
+    }
 
     /// The indexes of the rows that the library keeps once, by their hashes.
     private struct Hashes {
@@ -104,6 +112,10 @@ actor Library {
             call.answer(call.text(0).flatMap(SiteRecord.host(of:)))
         }
         hashes = Hashes(database: database)
+        entryUses = try EntryUseIndex(database: database)
+        try database.define(function: "readingIsInScope", argumentCount: 1) { [readingScope] call in
+            call.answer(readingScope.readings.contains(call.integer(0)) ? 1 : 0)
+        }
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
         // A migration may have deleted much.
         try Self.giveBackFreePages(of: database)
@@ -876,31 +888,183 @@ actor Library {
         DROP INDEX frame_awaitingText;
         CREATE INDEX frame_awaitingText ON frame(textState, textTries, id DESC) WHERE textState IN (0, 3);
         """,
+        // An interaction has a row of its own (`interaction`): its conversation, where it has
+        // one, in the place of `interactionConversation`, and its label. A label is what the
+        // interaction's title and group name are made of (`interactionLabel(of:)`), kept
+        // once: a person's thousands of messages have a few hundred labels, and words typed
+        // beside the person are looked for in the labels, not in every value. A label goes
+        // with its last interaction, as a conversation does.
+        //
+        // The readings that show an entry are found through `entryUse` and the uses of the
+        // newest readings in memory (`EntryUseIndex`), not through an index of every use by
+        // entry, which changed a page of its own for nearly every use stored. The uses are
+        // made again without the constraint on their entry: it needed that index to look
+        // for a deleted entry's uses, and an entry goes only when no use holds it
+        // (`deleteOrphanedRows`).
+        //
+        // The spans that hold a time are found by an R*Tree over their start and end
+        // (Beckmann and others, 1990; SQLite's `rtree`), not among every span that began
+        // before it. The tree keeps its bounds as 32-bit numbers, rounded outward, so it
+        // gives a few spans more than asked and the span's own dates decide. A span still
+        // open ends at the tree's far future.
+        //
+        // The index of spans by the reading they hold holds their dates too, so that the
+        // readings that spans held in a stretch are read from the index alone.
+        """
+        CREATE TABLE readingPassageNew (
+            readingID INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            passageID INTEGER NOT NULL,
+            part INTEGER NOT NULL,
+            entryID INTEGER,
+            PRIMARY KEY (readingID, position)
+        ) WITHOUT ROWID;
+        INSERT INTO readingPassageNew (readingID, position, passageID, part, entryID)
+        SELECT readingID, position, passageID, part, entryID FROM readingPassage ORDER BY readingID, position;
+        DROP TABLE readingPassage;
+        ALTER TABLE readingPassageNew RENAME TO readingPassage;
+        CREATE INDEX readingPassage_passageWithoutEntry ON readingPassage(passageID) WHERE entryID IS NULL;
+        CREATE TABLE entryUse (
+            entryID INTEGER NOT NULL,
+            isBehind INTEGER NOT NULL,
+            readingID INTEGER NOT NULL,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (entryID, isBehind, readingID DESC, position)
+        ) WITHOUT ROWID;
+        INSERT INTO entryUse (entryID, isBehind, readingID, position)
+        SELECT entryID, part = \(TextReading.Part.elsewhere.rawValue), readingID, position FROM readingPassage WHERE entryID IS NOT NULL
+        ORDER BY 1, 2, 3 DESC, 4;
+        INSERT INTO property (name, value) VALUES ('entryUseReading', (SELECT CAST(COALESCE(MAX(readingID), 0) AS TEXT) FROM readingPassage))
+        ON CONFLICT (name) DO UPDATE SET value = excluded.value;
+        DROP INDEX span_reading;
+        CREATE INDEX span_reading ON span(json_extract(value, '$.reading'), startDate, endDate);
+        CREATE VIRTUAL TABLE spanTime USING rtree(id, startDate, endDate);
+        INSERT INTO spanTime (id, startDate, endDate) SELECT id, startDate, COALESCE(endDate, \(openSpanEnd)) FROM span;
+        CREATE TRIGGER span_timeInsert AFTER INSERT ON span BEGIN
+            INSERT INTO spanTime (id, startDate, endDate) VALUES (NEW.id, NEW.startDate, COALESCE(NEW.endDate, \(openSpanEnd)));
+        END;
+        CREATE TRIGGER span_timeUpdate AFTER UPDATE OF startDate, endDate ON span BEGIN
+            UPDATE spanTime SET startDate = NEW.startDate, endDate = COALESCE(NEW.endDate, \(openSpanEnd)) WHERE id = NEW.id;
+        END;
+        CREATE TRIGGER span_timeDelete AFTER DELETE ON span BEGIN
+            DELETE FROM spanTime WHERE id = OLD.id;
+        END;
+        DROP TRIGGER span_interaction;
+        DROP TRIGGER event_interaction;
+        CREATE TABLE interactionLabel (
+            id INTEGER PRIMARY KEY,
+            value TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE interaction (
+            spanID INTEGER REFERENCES span(id) ON DELETE CASCADE,
+            eventID INTEGER REFERENCES event(id) ON DELETE CASCADE,
+            conversationID INTEGER REFERENCES conversation(id),
+            labelID INTEGER NOT NULL REFERENCES interactionLabel(id)
+        );
+        \(interactionRows(column: "spanID", id: "row.id", value: "row.value", from: "FROM span AS row", where: "row.kind = 'interaction'"));
+        \(interactionRows(column: "eventID", id: "row.id", value: "row.value", from: "FROM event AS row", where: "row.kind = 'interaction'"));
+        DROP TABLE interactionConversation;
+        CREATE INDEX interaction_spanID ON interaction(spanID) WHERE spanID IS NOT NULL;
+        CREATE INDEX interaction_eventID ON interaction(eventID) WHERE eventID IS NOT NULL;
+        CREATE INDEX interaction_conversationID ON interaction(conversationID) WHERE conversationID IS NOT NULL;
+        CREATE INDEX interaction_labelID ON interaction(labelID);
+        CREATE TRIGGER interaction_last AFTER DELETE ON interaction BEGIN
+            DELETE FROM conversation WHERE id = OLD.conversationID
+                AND NOT EXISTS (SELECT 1 FROM interaction WHERE conversationID = OLD.conversationID);
+            DELETE FROM interactionLabel WHERE id = OLD.labelID AND NOT EXISTS (SELECT 1 FROM interaction WHERE labelID = OLD.labelID);
+        END;
+        CREATE TRIGGER span_interaction AFTER INSERT ON span WHEN NEW.kind = 'interaction' BEGIN
+            \(interactionRows(column: "spanID", id: "NEW.id", value: "NEW.value", from: "", where: "1"));
+            INSERT INTO interactionParticipant (spanID, handle, app, role, direction, contact, name)
+            \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        CREATE TRIGGER event_interaction AFTER INSERT ON event WHEN NEW.kind = 'interaction' BEGIN
+            \(interactionRows(column: "eventID", id: "NEW.id", value: "NEW.value", from: "", where: "1"));
+            INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
+            \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
+        END;
+        """,
     ]
+
+    /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
+    /// beyond any date, and within its 32-bit numbers.
+    private static let openSpanEnd = "1e38"
 
     /// The statements of schema version 39 that keep the conversation of one message, or of
     /// every message of `rows`: the conversation itself when it is not kept yet, with what the
     /// first message stored says of it, and that the message belongs to it. A message has
     /// one when the system gave its identifier.
     private static func interactionConversations(column: String, id: String, value: String, from rows: String, where condition: String) -> String {
-        let app = "lower(json_extract(\(value), '$.bundleID'))"
-        let identifier = "json_extract(\(value), '$.groupIdentifier')"
-        let isOfConversation = """
+        let conversation = Conversation(value: value)
+        return """
+            \(conversation.insertion(id: id, from: rows, where: condition));
+            INSERT INTO interactionConversation (\(column), conversationID)
+            SELECT \(id), (\(conversation.kept)) \(rows) WHERE \(conversation.holds(condition))
+            """
+    }
+
+    /// The SQL of the conversation of an interaction, from its value.
+    private struct Conversation {
+        let value: String
+
+        private var app: String { "lower(json_extract(\(value), '$.bundleID'))" }
+        private var identifier: String { "json_extract(\(value), '$.groupIdentifier')" }
+        /// The identifier of the conversation as kept.
+        var kept: String { "SELECT conversation.id FROM conversation WHERE conversation.app = \(app) AND conversation.identifier = \(identifier)" }
+
+        /// Whether the interaction is a message of a conversation, besides the condition.
+        func holds(_ condition: String) -> String {
+            """
             \(condition) AND json_extract(\(value), '$.type') = 'INSendMessageIntent'
                 AND json_extract(\(value), '$.bundleID') IS NOT NULL AND COALESCE(\(identifier), '') != ''
             """
-        let kept = "SELECT conversation.id FROM conversation WHERE conversation.app = \(app) AND conversation.identifier = \(identifier)"
-        // The statement does not lean on a conflict clause: inside a trigger, the clause of
-        // the statement that fired it would take its place.
-        let new = "SELECT \(app) AS app, \(identifier) AS identifier, json_extract(\(value), '$.isGroup') AS isGroup"
-        let unkept = "\(rows) WHERE \(isOfConversation) AND NOT EXISTS (\(kept))"
-        // Of many rows, each conversation once, as its first row has it: beside `MIN`, the
-        // other columns are those of the row that holds the least.
+        }
+
+        /// The statement that keeps the conversation of one message, or of every message of
+        /// `rows`, when it is not kept yet, with what the first message stored says of it.
+        func insertion(id: String, from rows: String, where condition: String) -> String {
+            // The statement does not lean on a conflict clause: inside a trigger, the clause of
+            // the statement that fired it would take its place.
+            let new = "SELECT \(app) AS app, \(identifier) AS identifier, json_extract(\(value), '$.isGroup') AS isGroup"
+            let unkept = "\(rows) WHERE \(holds(condition)) AND NOT EXISTS (\(kept))"
+            // Of many rows, each conversation once, as its first row has it: beside `MIN`, the
+            // other columns are those of the row that holds the least.
+            return """
+                INSERT INTO conversation (app, identifier, isGroup)
+                \(rows.isEmpty ? "\(new) \(unkept)" : "SELECT app, identifier, isGroup FROM (\(new), MIN(\(id)) \(unkept) GROUP BY 1, 2)")
+                """
+        }
+    }
+
+    /// The statements that keep the row of one interaction, or of every interaction of
+    /// `rows`, in `interaction`: its conversation, as at version 39, and its label, each kept
+    /// when it is not kept yet.
+    private static func interactionRows(column: String, id: String, value: String, from rows: String, where condition: String) -> String {
+        let conversation = Conversation(value: value)
+        let label = interactionLabel(of: value)
+        let kept = "SELECT interactionLabel.id FROM interactionLabel WHERE interactionLabel.value = \(label)"
         return """
-            INSERT INTO conversation (app, identifier, isGroup)
-            \(rows.isEmpty ? "\(new) \(unkept)" : "SELECT app, identifier, isGroup FROM (\(new), MIN(\(id)) \(unkept) GROUP BY 1, 2)");
-            INSERT INTO interactionConversation (\(column), conversationID)
-            SELECT \(id), (\(kept)) \(rows) WHERE \(isOfConversation)
+            \(conversation.insertion(id: id, from: rows, where: condition));
+            INSERT INTO interactionLabel (value)
+            SELECT DISTINCT \(label) \(rows) WHERE \(condition) AND NOT EXISTS (\(kept));
+            INSERT INTO interaction (\(column), conversationID, labelID)
+            SELECT \(id), CASE WHEN \(conversation.holds("1")) THEN (\(conversation.kept)) END, (\(kept)) \(rows) WHERE \(condition)
+            """
+    }
+
+    /// The label of an interaction, in SQL, from its value: the value with only what its
+    /// title and group name are made of (`InteractionValue.labelRoles`), in a form that is
+    /// the same for every interaction with the same title and group.
+    private static func interactionLabel(of value: String) -> String {
+        let roles = InteractionValue.labelRoles.sorted().map { "'\($0)'" }.joined(separator: ", ")
+        let field = { (name: String) in "'\(name)', json_extract(entity.value, '$.\(name)')" }
+        // A merge into an empty object (RFC 7396) leaves out the members that are null.
+        return """
+            json_patch('{}', json_object('type', json_extract(\(value), '$.type'), 'direction', json_extract(\(value), '$.direction'), 'entities', (
+                SELECT json_group_array(json(json_patch('{}', json_object(\(["role", "type", "identifier", "name", "title"].map(field).joined(separator: ", "))))) ORDER BY entity.key)
+                FROM json_each(\(value), '$.entities') AS entity
+                WHERE json_extract(entity.value, '$.role') IN (\(roles)) OR json_extract(entity.value, '$.type') = 'MessageGroup'
+            )))
             """
     }
 
@@ -1432,6 +1596,9 @@ actor Library {
             throw error
         }
         if database.logPageCount >= Self.checkpointPageCount { try database.checkpoint() }
+        // The pictures' vectors are written as they come and not waited for (`close`); the
+        // space the file system set aside for them to grow into goes back with each commit.
+        pictureVectors?.giveBackSetAsideSpace()
     }
 
     /// Packs the new values that hold a block's worth and moves the hashes that are due,
@@ -1445,6 +1612,7 @@ actor Library {
                 try blocks.pack(.passageText)
                 try blocks.pack(.readingLayout)
                 for index in hashes.all { try index.moveIfDue() }
+                try entryUses.moveIfDue()
                 try database.run("RELEASE upkeep")
             } catch {
                 try? database.run("ROLLBACK TO upkeep")
@@ -1462,6 +1630,7 @@ actor Library {
     private func forgetStoredRows() {
         blocks.forgetAll()
         hashes.all.forEach { $0.forget() }
+        entryUses.forget()
     }
 
     /// Closes the library: commits the changes gathered, brings the vectors of the pictures to
@@ -2195,7 +2364,7 @@ actor Library {
             """
             EXISTS (
                 SELECT 1 FROM interactionParticipant AS received
-                JOIN interactionConversation AS message ON message.\(row) = received.\(row)
+                JOIN interaction AS message ON message.\(row) = received.\(row)
                 JOIN conversation ON conversation.id = message.conversationID
                 WHERE received.handle = receiving.handle AND received.app IS receiving.app
                     AND received.role = 'recipient' AND received.direction = 'received' AND conversation.isGroup = 0
@@ -2288,27 +2457,79 @@ actor Library {
     ) throws -> [InteractionRecord] {
         guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
         // The rows are chosen by their dates alone, and the values read of those chosen.
-        let interactions = try database.query(
+        let chosen = try database.query(
             """
-            WITH listed AS (
-                SELECT 0 AS isEvent, span.id AS id, span.startDate AS date FROM span WHERE \(Self.lists("span"))
-                UNION ALL
-                SELECT 1, event.id, event.date FROM event WHERE \(Self.lists("event"))
-                ORDER BY 3 DESC, 1, 2 DESC LIMIT ?5
-            )
-            SELECT listed.isEvent, listed.id, COALESCE(span.deviceID, event.deviceID), listed.date, span.endDate, COALESCE(span.value, event.value)
-            FROM listed LEFT JOIN span ON listed.isEvent = 0 AND span.id = listed.id LEFT JOIN event ON listed.isEvent = 1 AND event.id = listed.id
-            ORDER BY 4 DESC, 1, 2 DESC
+            SELECT 0, span.id, span.startDate FROM span WHERE \(Self.lists("span"))
+            UNION ALL
+            SELECT 1, event.id, event.date FROM event WHERE \(Self.lists("event"))
+            ORDER BY \(Self.listedOrder) LIMIT ?5
             """,
             try Self.listBindings(handles: handles, windows: windows, period: period) + [limit ?? -1]
+        ) { Self.interactionRow(isEvent: $0.integer(0) == 1, id: $0.integer(1)) }
+        return try interactions(chosen)
+    }
+
+    /// The interactions that list any of the handles and whose words hold every word of the
+    /// query, latest first: the words of what the interaction is (`InteractionValue.title`:
+    /// the kind and the people) and the name of its group, each word of the query begun as a
+    /// search begins it. The words are looked for in the labels of the interactions, each
+    /// once, and only the values of the interactions chosen are read.
+    func interactions(
+        with handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil, naming terms: [String], limit: Int
+    ) throws -> [InteractionRecord] {
+        guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
+        // Every interaction of the people, latest first, with its label: identifiers alone.
+        let listed = try database.query(
+            """
+            SELECT 0, span.id, span.startDate, interaction.labelID FROM span JOIN interaction ON interaction.spanID = span.id WHERE \(Self.lists("span"))
+            UNION ALL
+            SELECT 1, event.id, event.date, interaction.labelID FROM event JOIN interaction ON interaction.eventID = event.id WHERE \(Self.lists("event"))
+            ORDER BY \(Self.listedOrder)
+            """,
+            try Self.listBindings(handles: handles, windows: windows, period: period)
+        ) { (row: Self.interactionRow(isEvent: $0.integer(0) == 1, id: $0.integer(1)), label: $0.integer(3)) }
+        let labels = try database.query(
+            "SELECT label.id, label.value FROM json_each(?) AS asked JOIN interactionLabel AS label ON label.id = asked.value",
+            [Self.jsonArray(Array(Set(listed.map(\.label))))]
+        ) { row in (try? JSONDecoder().decode(InteractionValue.self, from: Data(row.text(1).utf8))).map { (id: row.integer(0), value: $0) } }
+            .compactMap(\.self)
+        let named = Set(Self.values(labels.map(\.value), naming: terms).map { labels[$0].id })
+        return try interactions(listed.filter { named.contains($0.label) }.prefix(limit).map(\.row))
+    }
+
+    /// The order of interactions listed as `isEvent`, `id` and date: the latest first.
+    private static let listedOrder = "3 DESC, 1, 2 DESC"
+
+    private static func interactionRow(isEvent: Bool, id: Int64) -> InteractionRecord.Row {
+        isEvent ? .event(id) : .span(id)
+    }
+
+    /// The interactions of the rows, in their order.
+    private func interactions(_ rows: [InteractionRecord.Row]) throws -> [InteractionRecord] {
+        guard !rows.isEmpty else { return [] }
+        let asked = rows.map { row in
+            switch row {
+            case .span(let id): "[0,\(id)]"
+            case .event(let id): "[1,\(id)]"
+            }
+        }
+        return try database.query(
+            """
+            SELECT json_extract(asked.value, '$[0]'), json_extract(asked.value, '$[1]'), COALESCE(span.deviceID, event.deviceID),
+                COALESCE(span.startDate, event.date), span.endDate, COALESCE(span.value, event.value)
+            FROM json_each(?1) AS asked
+            LEFT JOIN span ON json_extract(asked.value, '$[0]') = 0 AND span.id = json_extract(asked.value, '$[1]')
+            LEFT JOIN event ON json_extract(asked.value, '$[0]') = 1 AND event.id = json_extract(asked.value, '$[1]')
+            ORDER BY asked.key
+            """,
+            ["[" + asked.joined(separator: ",") + "]"]
         ) { row -> InteractionRecord? in
-            guard let value = try? JSONDecoder().decode(InteractionValue.self, from: Data(row.text(5).utf8)) else { return nil }
+            guard !row.isNull(5), let value = try? JSONDecoder().decode(InteractionValue.self, from: Data(row.text(5).utf8)) else { return nil }
             return InteractionRecord(
-                row: row.integer(0) == 0 ? .span(row.integer(1)) : .event(row.integer(1)), deviceID: row.integer(2),
+                row: Self.interactionRow(isEvent: row.integer(0) == 1, id: row.integer(1)), deviceID: row.integer(2),
                 date: row.date(3), endDate: row.isNull(4) ? nil : row.date(4), value: value
             )
-        }
-        return interactions.compactMap { $0 }
+        }.compactMap(\.self)
     }
 
     /// The SQL that holds for a row of `table`, `span` or `event`, that is an interaction
@@ -2622,10 +2843,6 @@ actor Library {
         guard !query.isEmpty else { return [] }
         let terms = query.terms
         let isAboutPeople = !query.handles.isEmpty && !query.isLimitedToMarked
-        // Without words only the interactions shown are read; with words, all, for the words to name them.
-        let interactions = try self.interactions(
-            with: query.handles, windows: query.windows, period: query.period, limit: terms.isEmpty && isAboutPeople ? limit : nil
-        )
         // What ties moments to the people: the stretches about their interactions, by the
         // system's records, and the windows titled with a name of theirs, by the name alone.
         let own = query.handles.isEmpty ? [] : try ownHandles()
@@ -2653,7 +2870,7 @@ actor Library {
             moments = apart.isEmpty ? [] : try latestFrameOfEachWindow(
                 windows: query.windows, periods: query.period.map { [$0] }, limit: limit, among: apart.map(\.spanID)
             ).map { SearchMoment(frame: $0.frame, date: $0.date) }
-            named = interactions
+            named = try interactions(with: query.handles, windows: query.windows, period: query.period, limit: limit)
         } else if terms.isEmpty {
             moments = try latestFrameOfEachWindow(windows: query.windows, periods: periods, limit: limit)
                 .map { SearchMoment(frame: $0.frame, date: $0.date) }
@@ -2714,7 +2931,7 @@ actor Library {
             moments = fused.map(\.moment)
             votes = fused.map(\.votes)
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
-            named = Self.interactions(interactions, naming: terms).prefix(Self.orderLength).map { $0 }
+            named = try interactions(with: query.handles, windows: query.windows, period: query.period, naming: terms, limit: Self.orderLength)
         }
         let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit) : []
         // Lines are marked in the frame shown, wherever the words were found, and only
@@ -2860,16 +3077,17 @@ actor Library {
         }
     }
 
-    /// The interactions whose words hold every word of a query, in the order given: the
+    /// Which of the interactions' values hold every word of a query, in the order given: the
     /// words of what the interaction is (`InteractionValue.title`: the kind and the people)
     /// and the name of its group, each word of the query begun as a search begins it.
-    nonisolated static func interactions(_ interactions: [InteractionRecord], naming terms: [String]) -> [InteractionRecord] {
-        let texts = interactions.map { [$0.value.title, $0.value.groupName].compactMap(\.self).joined(separator: " ") }
+    nonisolated static func values(_ values: [InteractionValue], naming terms: [String]) -> [Int] {
+        // One line each: the matcher takes the texts as lines.
+        let texts = values.map { [$0.title, $0.groupName].compactMap(\.self).joined(separator: " ").components(separatedBy: .newlines).joined(separator: " ") }
         var holding = Set(texts.indices)
         for term in terms where !holding.isEmpty {
             holding.formIntersection(WordIndex.lines(holdingAnyOf: [term], among: texts))
         }
-        return interactions.indices.filter(holding.contains).map { interactions[$0] }
+        return values.indices.filter(holding.contains)
     }
 
     /// Orders of results in one, by reciprocal rank fusion as the orders of entries are
@@ -3005,8 +3223,8 @@ actor Library {
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
         let uses = try database.query(
             """
-            SELECT hit.key AS place, use.readingID AS readingID, use.part = \(TextReading.Part.elsewhere.rawValue) AS isBehind
-            FROM json_each(?1) AS hit JOIN readingPassage AS use ON use.entryID = hit.value
+            SELECT hit.key AS place, use.readingID AS readingID, use.isBehind AS isBehind
+            FROM json_each(?1) AS hit JOIN \(EntryUseIndex.uses) AS use ON use.entryID = hit.value
             UNION ALL
             SELECT hit.key, entry.descriptionID, 0 FROM json_each(?1) AS hit JOIN entry ON entry.id = hit.value
             WHERE entry.passageID IS NULL
@@ -3081,30 +3299,84 @@ actor Library {
             frames.insert(row.integer(0))
             if let reading = row.optionalInteger(1) { readings.insert(reading) }
         }
-        _ = try database.query(
-            windows.isEmpty
-                ? """
-                SELECT json_extract(span.value, '$.reading') FROM json_each(?1) AS during JOIN span
-                WHERE \(Self.overlaps("span.startDate", "COALESCE(span.endDate, ?2)", "during")) AND json_extract(span.value, '$.reading') IS NOT NULL
+        if periods?.isEmpty == true {
+            // No stretch: nothing is inside.
+        } else if windows.isEmpty {
+            // The spans that hold a reading, by the index of their readings, which holds
+            // their dates too: a third of the spans, read without their rows. The stretches,
+            // in order and apart, are matched here.
+            let now = Date()
+            let starts = periods?.map(\.start) ?? []
+            _ = try database.query(
                 """
-                : ["window", WindowContentSource.kind].map { kind in
+                SELECT json_extract(span.value, '$.reading'), span.startDate, COALESCE(span.endDate, ?3) FROM span INDEXED BY span_reading
+                WHERE json_extract(span.value, '$.reading') IS NOT NULL AND span.startDate <= ?2 AND COALESCE(span.endDate, ?3) >= ?1
+                """,
+                [periods?.first?.start ?? .distantPast, periods?.last?.end ?? .distantFuture, now]
+            ) { row in
+                guard let periods else { return readings.insert(row.integer(0)) }
+                // The last stretch that begins by the span's end is the only one it can meet.
+                let end = row.date(2)
+                var low = 0, high = starts.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if starts[middle] <= end { low = middle + 1 } else { high = middle }
+                }
+                if low > 0, periods[low - 1].end >= row.date(1) { readings.insert(row.integer(0)) }
+            }
+        } else {
+            _ = try database.query(
+                ["window", WindowContentSource.kind].map { kind in
                     """
                     SELECT json_extract(held.value, '$.reading') FROM json_each(?1) AS during JOIN span AS held
                     WHERE held.kind = '\(kind)' AND \(held.sql)
                         AND \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?2)", "during")) AND json_extract(held.value, '$.reading') IS NOT NULL
                     """
                 }.joined(separator: " UNION ALL "),
-            windows.isEmpty ? during + [Date()] : bindings
-        ) { readings.insert($0.integer(0)) }
-        var entries = try values(of: "entryID", in: "readingPassage", whereKeyIsIn: readings, key: "readingID")
-        // The descriptions by themselves are few beside the passages: one for each document.
-        _ = try database.query("SELECT id, descriptionID FROM entry WHERE passageID IS NULL") { row in
-            if readings.contains(row.integer(1)) { entries.insert(row.integer(0)) }
+                bindings
+            ) { readings.insert($0.integer(0)) }
         }
+        let entries = try self.entries(shownBy: readings)
         return SearchScope(
             windows: windows, periods: periods, readings: readings, entries: entries,
             pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil
         )
+    }
+
+    /// The entries that the readings show: the entry of each passage they hold, and the entry
+    /// that a description is by itself. They are worked out from the smaller side, as a
+    /// database plans a semi-join or an anti-join (`NOT EXISTS`): from the readings given, or,
+    /// when they are most of the library, as every entry but those that only other readings
+    /// show. Such an entry is among the entries of the other readings, and has no use by a
+    /// reading given: the uses by entry (`EntryUseIndex`) are read until one is.
+    private func entries(shownBy readings: IdentifierSet) throws -> IdentifierSet {
+        let readingCount = try database.query("SELECT COUNT(*) FROM reading") { Int($0.integer(0)) }.first ?? 0
+        var entries: IdentifierSet
+        if readingCount - readings.count >= readings.count {
+            entries = try values(of: "entryID", in: "readingPassage", whereKeyIsIn: readings, key: "readingID")
+        } else {
+            let others = try database.query("SELECT id FROM reading") { $0.integer(0) }.filter { !readings.contains($0) }
+            // Every entry that is stored, of passages: an identifier of an entry deleted may
+            // still be in an index of entries that has not caught up.
+            entries = IdentifierSet(try database.query("SELECT id FROM entry WHERE passageID IS NOT NULL") { $0.integer(0) })
+            readingScope.readings = readings
+            defer { readingScope.readings = IdentifierSet() }
+            let isShown = { (table: String) in "EXISTS (SELECT 1 FROM \(table) AS use WHERE use.entryID = other.entryID AND readingIsInScope(use.readingID))" }
+            _ = try database.query(
+                """
+                SELECT other.entryID FROM (
+                    SELECT DISTINCT use.entryID FROM json_each(?1) AS asked JOIN readingPassage AS use ON use.readingID = asked.value WHERE use.entryID IS NOT NULL
+                ) AS other
+                WHERE NOT \(isShown("main.entryUse")) AND NOT \(isShown("temp.recentEntryUse"))
+                """,
+                [Self.jsonArray(others)]
+            ) { entries.remove($0.integer(0)) }
+        }
+        // The descriptions by themselves are few beside the passages: one for each document.
+        _ = try database.query("SELECT id, descriptionID FROM entry WHERE passageID IS NULL") { row in
+            if readings.contains(row.integer(1)) { entries.insert(row.integer(0)) }
+        }
+        return entries
     }
 
     /// The values of a column, where it has one, in the rows of a table whose key is one of
@@ -3961,12 +4233,15 @@ actor Library {
     func spans(from start: Date, to end: Date, kinds: Set<String>? = nil) throws -> [SpanRecord] {
         // The kinds travel as one JSON array, so the statement is the same whatever their number.
         let kindList = kinds.map { StateReading.encoded($0.sorted()) }
+        // The tree first (`CROSS JOIN` keeps the order): left to itself, SQLite reads every
+        // span that began before the end by the index of starts.
         return try database.query(
             """
-            SELECT \(Self.spanColumns) FROM span
-            WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?)
-                AND (?3 IS NULL OR kind IN (SELECT value FROM json_each(?3)))
-            ORDER BY startDate, id
+            SELECT \(Self.spanColumns(of: "span")) FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+            WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?2
+                AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate >= ?2)
+                AND (?3 IS NULL OR span.kind IN (SELECT value FROM json_each(?3)))
+            ORDER BY span.startDate, span.id
             """,
             [end, start, kindList], map: Self.spanRecord
         )
@@ -4604,7 +4879,7 @@ actor Library {
         // The readings that hold it: through its entries, and as a part of a window's description.
         let readings = try database.query(
             """
-            SELECT use.readingID FROM entry JOIN readingPassage AS use ON use.entryID = entry.id WHERE entry.passageID = ?1
+            SELECT use.readingID FROM entry JOIN \(EntryUseIndex.uses) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1
             UNION
             SELECT readingID FROM readingPassage WHERE passageID = ?1 AND entryID IS NULL
             """,
@@ -4657,7 +4932,13 @@ actor Library {
         return nil
     }
 
-    private static let spanColumns = "id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid"
+    private static let spanColumns = spanColumns(of: nil)
+
+    /// The columns of a span that `spanRecord` reads, of the table named when there is one.
+    private static func spanColumns(of table: String?) -> String {
+        ["id", "kind", "deviceID", "startDate", "endDate", "resolution", "identifier", "value", "source", "uuid"]
+            .map { column in table.map { "\($0).\(column)" } ?? column }.joined(separator: ", ")
+    }
 
     private static func spanRecord(_ row: SQLiteRow) -> SpanRecord {
         SpanRecord(
@@ -5259,7 +5540,8 @@ actor Library {
         try database.execute(
             """
             DELETE FROM entry WHERE passageID IS NULL AND descriptionID NOT IN (\(namedBySpans));
-            DELETE FROM entry WHERE passageID IS NOT NULL AND id NOT IN (SELECT entryID FROM readingPassage WHERE entryID IS NOT NULL);
+            DELETE FROM entry WHERE passageID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM main.entryUse WHERE entryID = entry.id)
+                AND NOT EXISTS (SELECT 1 FROM temp.recentEntryUse WHERE entryID = entry.id);
             """
         )
         // A reading holds a passage through an entry of the passage, or, in a window's
@@ -5285,6 +5567,7 @@ actor Library {
             """
         )
         for index in hashes.all { try index.rowsWereDeleted() }
+        try entryUses.readingsWereDeleted()
         try database.run(
             """
             DELETE FROM application
@@ -5311,10 +5594,13 @@ actor Library {
             // files read keep their place, and a record that arrives late with an earlier date
             // is left out.
             try noteDeleted(from: .distantPast, to: Date())
+            // Before the readings, whose uses would each be looked for in them.
+            try database.execute("DELETE FROM main.entryUse; DELETE FROM temp.recentEntryUse")
             for table in ["frame", "reading", "passage", "passageTextBlock", "readingLayoutBlock", "picture", "chunk", "sound", "application", "site", "span", "event", "marker", "artwork"] {
                 try database.execute("DELETE FROM \(table)")
             }
             for index in hashes.all { try index.rowsWereDeleted() }
+            try entryUses.readingsWereDeleted()
         }
         blocks.forgetAll()
         entryRemovalCount += 1

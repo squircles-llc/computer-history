@@ -222,9 +222,9 @@ import Testing
                 ]
             )
         )
-        #expect(Library.interactions([message], naming: ["message", "lim"]).count == 1)
-        #expect(Library.interactions([message], naming: ["climbing"]).count == 1)
-        #expect(Library.interactions([message], naming: ["call"]).isEmpty)
+        #expect(Library.values([message.value], naming: ["message", "lim"]) == [0])
+        #expect(Library.values([message.value], naming: ["climbing"]) == [0])
+        #expect(Library.values([message.value], naming: ["call"]).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func aMessageHoldsItsWindowOnlyWhenTheTitleNamesAParty() async throws {
@@ -430,5 +430,59 @@ import Testing
         let library = try Library(location: location)
         #expect(try await library.ownHandles() == [Self.me])
         #expect(try await library.personHandles().map(\.handle) == [Self.anaMail, Self.ben, Self.ana])
+    }
+
+    /// The interactions stored before the version that gives each a row of its own get their
+    /// rows, with the conversations they had and their labels, each label once; what is
+    /// stored from then on is kept the same way, and words beside a person find them by label.
+    @Test(.timeLimit(.minutes(1))) func interactionsStoredBeforeGetTheirRowsAndLabels() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "PersonSearchTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let insert = "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('interaction', 9, ?, ?, ?, 'test')"
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            // The version before the one that gives each interaction its row.
+            try Library.migrate(database, at: location, from: 0, to: Library.schemaVersion - 1, device: .current)
+            try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'OTHER', 'Test1,1')")
+            try database.run(insert, date(10), "a", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", contact: "A1:ABPerson")))
+            try database.run(insert, date(20), "b", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", others: [Self.ben], group: "Club")))
+            try database.run(insert, date(30), "c", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", others: [Self.ben], group: "Club")))
+            try database.run(
+                "INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source) VALUES ('interaction', 9, ?, ?, 0, 'e', ?, 'test')",
+                date(50), date(80), StateReading.encoded(Self.call(with: Self.anaMail, name: "Ana"))
+            )
+            try Library.migrate(database, at: location, from: Library.schemaVersion - 1, to: Library.schemaVersion, device: .current)
+
+            let rows = { try database.query(
+                """
+                SELECT COALESCE(event.identifier, span.identifier), conversation.identifier, interaction.labelID FROM interaction
+                LEFT JOIN event ON event.id = eventID LEFT JOIN span ON span.id = spanID LEFT JOIN conversation ON conversation.id = conversationID ORDER BY 1
+                """
+            ) { (row: $0.text(0), conversation: $0.optionalText(1), label: $0.integer(2)) } }
+            let migrated = try rows()
+            #expect(migrated.map(\.row) == ["a", "b", "c", "e"])
+            #expect(migrated.map(\.conversation) == ["any;-;+15550001", "any;+;chat1", "any;+;chat1", nil])
+            // The two messages to the club are one label.
+            #expect(migrated[1].label == migrated[2].label)
+            #expect(Set(migrated.map(\.label)).count == 3)
+            #expect(try database.query("SELECT COUNT(*) FROM interactionLabel") { $0.integer(0) } == [3])
+            #expect(try database.query("SELECT name FROM sqlite_master WHERE name LIKE 'interactionConversation%'") { $0.text(0) }.isEmpty)
+            // What is stored from now on is kept the same way.
+            try database.run(insert, date(70), "g", StateReading.encoded(Self.received(from: Self.ben, name: "Ben")))
+            #expect(try rows().last.map { [$0.row, $0.conversation] } == ["g", "any;-;+15550002"])
+            #expect(try database.query("SELECT COUNT(*) FROM interactionLabel") { $0.integer(0) } == [4])
+            // A label and a conversation go with their last interaction.
+            try database.execute("DELETE FROM event WHERE identifier IN ('b', 'g')")
+            #expect(try database.query("SELECT COUNT(*) FROM interactionLabel") { $0.integer(0) } == [3])
+            #expect(try database.query("SELECT COUNT(*) FROM conversation") { $0.integer(0) } == [2])
+            try database.execute("DELETE FROM event WHERE identifier = 'c'")
+            #expect(try database.query("SELECT COUNT(*) FROM interactionLabel") { $0.integer(0) } == [2])
+            #expect(try database.query("SELECT COUNT(*) FROM conversation") { $0.integer(0) } == [1])
+        }
+        let library = try Library(location: location)
+        let named = { (words: [String]) in try await library.interactions(with: [Self.ana, Self.anaMail], naming: words, limit: 10).map(\.date) }
+        #expect(try await named(["message"]) == [date(10)])
+        #expect(try await named(["call", "an"]) == [date(50)])
+        #expect(try await named(["club"]).isEmpty)
     }
 }

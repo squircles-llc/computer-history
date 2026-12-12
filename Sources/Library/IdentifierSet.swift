@@ -14,6 +14,12 @@ nonisolated struct IdentifierSet: Sendable {
         for identifier in identifiers { insert(identifier) }
     }
 
+    mutating func remove(_ identifier: Int64) {
+        guard identifier >= 0 else { return }
+        let word = Int(identifier / 64)
+        if word < words.count { words[word] &= ~(1 << UInt64(identifier % 64)) }
+    }
+
     mutating func insert(_ identifier: Int64) {
         guard identifier >= 0 else { return }
         let word = Int(identifier / 64)

@@ -46,6 +46,27 @@ struct VectorStoreTests {
         #expect(try VectorStore(directory: folder, format: .rangedBytes, dimension: dimension, ranges: other).count == 0)
     }
 
+    /// The files hold the space of their rows and no more once the rows are brought to the
+    /// disk: what the file system set aside for appends goes back.
+    @Test func theFilesHoldNoMoreSpaceThanTheirRows() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x1234_5678_9ABC_DEF1)
+        let dimension = 256
+        let ranges = VectorRanges(lower: [Float](repeating: -1, count: dimension), upper: [Float](repeating: 1, count: dimension))
+        let store = try VectorStore(directory: folder, format: .rangedBytes, dimension: dimension, ranges: ranges)
+        for batch in 0..<40 {
+            try store.append((0..<100).map { row in (identifier: Int64(batch * 100 + row + 1), vector: ranges.coded(unitVector(dimension: dimension, using: &generator))) })
+        }
+        try store.synchronize()
+        let block = 4_096
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            var information = stat()
+            guard stat(folder.appending(path: name).path, &information) == 0, information.st_size > 0 else { continue }
+            let held = Int(information.st_blocks) * 512
+            #expect(held <= (Int(information.st_size) + block - 1) / block * block, "\(name): \(held) bytes for \(information.st_size)")
+        }
+    }
+
     /// A value outside its dimension's range is stored as the end of the range it is beyond.
     @Test func valuesOutsideTheirRangeAreKeptToIt() {
         let ranges = VectorRanges(lower: [-0.5, 0], upper: [0.5, 1])

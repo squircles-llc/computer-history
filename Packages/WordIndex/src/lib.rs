@@ -4,9 +4,12 @@
 //! a query's words by BM25. It stores no text: it can always be made again from the
 //! entries, so a folder that cannot be read is removed and built anew by the caller.
 //!
-//! Two fields hold an entry's words. `text` holds each word. `prefix` holds every prefix
-//! of every word, so that the last word of a query, still being typed, is one term like
-//! any other and the engine can skip entries that cannot reach the best results.
+//! Two fields hold an entry's words. `text` holds each word. `prefix` holds the prefixes
+//! of every word up to `LONGEST_PREFIX` characters, so that the last word of a query, still
+//! being typed, is one term like any other and the engine can skip entries that cannot
+//! reach the best results. A longer word being typed is ranked by its prefix of that
+//! length, among the entries that hold a word beginning with all of it (Elasticsearch's
+//! `index_prefixes`).
 //!
 //! Words are not stemmed. An entry's language is not known, and one language's rules
 //! applied to every language join words that are not related; this is Lucene's standard
@@ -21,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
 use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
 use tantivy::directory::MmapDirectory;
-use tantivy::query::{BooleanQuery, Occur, Query, TermQuery, TermSetQuery};
+use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
@@ -30,11 +33,15 @@ use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPol
 /// terms. A folder written with another number is not opened. What the documents are is
 /// part of the design because nothing else in a folder tells it: a folder that holds other
 /// texts under their own identifiers would be read as entries.
-const DESIGN: &str = "3";
+const DESIGN: &str = "4";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
 const LONGEST_WORD: usize = 255;
+/// Longest prefix of a word that `prefix` holds, in characters: Elasticsearch's default for
+/// `index_prefixes`. A prefix of a few characters is in nearly as many entries as a short
+/// word; longer ones are each in few, and were most of the index when every prefix was kept.
+const LONGEST_PREFIX: usize = 5;
 /// Memory the writer may use before it writes a segment.
 const WRITER_MEMORY: usize = 20 << 20;
 /// Segments are searched side by side on at most this many threads.
@@ -204,7 +211,8 @@ fn parts(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
     }
 }
 
-/// Gives every prefix of each token: one character, two, and so on to the whole token.
+/// Gives the prefixes of each token: one character, two, and so on to the whole token or
+/// `LONGEST_PREFIX` characters.
 #[derive(Clone)]
 struct Prefixes;
 
@@ -236,7 +244,7 @@ impl<T: Tokenizer> Tokenizer for PrefixesTokenizer<T> {
 
 impl<T: TokenStream> TokenStream for PrefixesStream<T> {
     fn advance(&mut self) -> bool {
-        while self.end >= self.whole.len() {
+        while self.end >= self.whole.len() || self.whole[..self.end].chars().count() >= LONGEST_PREFIX {
             if !self.tail.advance() {
                 return false;
             }
@@ -389,10 +397,27 @@ impl WordIndex {
         Ok(found)
     }
 
-    /// One term for a word of the text, or for a word that is still being typed.
+    /// One term for a word of the text, or for a word that is still being typed. A word
+    /// being typed that is longer than the prefixes held is its prefix of that length, kept
+    /// to the entries that hold a word beginning with the whole of it; the condition adds
+    /// nothing to the score.
     fn term_query(&self, word: &str, is_prefix: bool) -> Box<dyn Query> {
-        let term = Term::from_field_text(if is_prefix { self.prefix } else { self.text }, word);
-        Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
+        let held = if is_prefix { word.char_indices().nth(LONGEST_PREFIX).map(|(end, _)| &word[..end]) } else { None };
+        let term = Term::from_field_text(if is_prefix { self.prefix } else { self.text }, held.unwrap_or(word));
+        let scored: Box<dyn Query> = Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
+        if held.is_none() {
+            return scored;
+        }
+        // Every character but a letter or digit by its code, so that none is read as syntax.
+        let mut pattern: String = word
+            .chars()
+            .map(|character| if character.is_alphanumeric() { character.to_string() } else { format!("\\x{{{:X}}}", character as u32) })
+            .collect();
+        pattern.push_str(".*");
+        // The automaton has a bound on its size, which a long word of characters of four
+        // bytes can pass; the word is then its prefix alone.
+        let Ok(beginning) = RegexQuery::from_pattern(&pattern, self.text) else { return scored };
+        Box::new(BooleanQuery::new(vec![(Occur::Must, scored), (Occur::Must, Box::new(ConstScoreQuery::new(Box::new(beginning), 0.0)))]))
     }
 
     /// The entries that hold every one of the words, best first; when none does, the

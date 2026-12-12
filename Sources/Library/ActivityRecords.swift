@@ -336,6 +336,10 @@ nonisolated extension InteractionValue {
     /// none, as for a message sent since the system stopped giving it.
     var conversationIdentifier: String? { groupIdentifier.flatMap { $0.isEmpty ? nil : $0 } }
 
+    /// The roles of the entities that `title` and `groupName` read, besides the entity of
+    /// type `MessageGroup`: what an interaction's label keeps (`Library.interactionLabel(of:)`).
+    static let labelRoles: Set<String> = ["sender", "recipients", "contacts", "senderHandle", "recipientHandles", "contactHandles", "items"]
+
     /// Who and what, never more: the store holds no text of a message.
     var title: String {
         let names = counterparts.compactMap { $0.name ?? $0.identifier }

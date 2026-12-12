@@ -333,7 +333,7 @@ struct ValueBlockTests {
             (0..<5).map { row.isNull($0) ? -1 : row.integer($0) }
         } == uses)
         #expect(try database.query("SELECT name FROM sqlite_master WHERE tbl_name = 'readingPassage' AND type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name") { $0.text(0) }
-            == ["readingPassage_entryID", "readingPassage_passageWithoutEntry"])
+            == ["readingPassage_passageWithoutEntry"])
         for screen in 1...60 {
             #expect(try await stored(Int64(screen), in: library) == content(screen).reading)
         }

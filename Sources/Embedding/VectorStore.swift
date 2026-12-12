@@ -107,6 +107,21 @@ nonisolated final class VectorStore {
             guard ftruncate(descriptor, off_t(rowCount * rowSize)) == 0 else { throw Failure("Could not shorten a file of vectors") }
         }
 
+        /// Gives back the space the file system set aside beyond the file's size. APFS sets
+        /// space aside for a file that grows by appends and keeps it until the file is
+        /// shortened; cutting a file to its own size does not count, so the file is made one
+        /// byte longer and cut back. A file without such space is left alone. A failure
+        /// leaves the space set aside and nothing else, so it is not reported.
+        func giveBackSetAsideSpace() {
+            var information = stat()
+            let block = off_t(4_096)
+            guard fstat(descriptor, &information) == 0,
+                  off_t(information.st_blocks) * 512 > (information.st_size + block - 1) / block * block,
+                  ftruncate(descriptor, information.st_size + 1) == 0
+            else { return }
+            ftruncate(descriptor, information.st_size)
+        }
+
         /// Returns once what was written is on the disk itself, not in a cache in front of it.
         func synchronize() throws {
             guard fcntl(descriptor, F_FULLFSYNC) == 0 else { throw Failure("Could not flush vectors to disk") }
@@ -434,11 +449,19 @@ nonisolated final class VectorStore {
         try map()
     }
 
-    /// Returns once every row added is on the disk itself and `state` counts it.
+    /// Returns once every row added is on the disk itself and `state` counts it, and the
+    /// files hold no more space than their rows.
     func synchronize() throws {
         guard hasUncountedRows else { return }
         try flush()
         try writeState()
+        giveBackSetAsideSpace()
+    }
+
+    /// Gives back the space that the file system set aside for the files to grow into. An
+    /// owner that adds rows without `synchronize` calls it at its own times.
+    func giveBackSetAsideSpace() {
+        for file in files { file.giveBackSetAsideSpace() }
     }
 
     /// Removes the vectors of the given identifiers.
