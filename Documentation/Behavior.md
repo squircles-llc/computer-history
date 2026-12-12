@@ -256,6 +256,11 @@ What the app is required to do, where the code alone would not tell a requiremen
 - The menu bar icon shows a warning both when the Screen Recording permission is missing and when recording cannot start or frames cannot be stored. The menu offers to allow the permission only for the first.
 - "Disk Space Used" is the size of everything in the library's folder, and is read again after old recordings are deleted.
 
+## Accent color
+
+- The app's accent color is amber, the color set `AccentColor`: Display P3 (0.96, 0.58, 0.10) in the light appearance and (1.00, 0.66, 0.16) in the dark one, with the nearest sRGB color of each for a display that is not wide. The system draws it on default buttons, checkboxes, switches, the selection and focus rings while the Mac's accent color is Multicolor; a color the user chose in System Settings takes its place.
+- Every accent the app draws itself (the Return to Now button, the Highlight Text toggle while on, the selected day and hour of the time picker, the Audio circle while on) is `controlAccentColor`, so it follows the same rule. A symbol or a label on the accent is white, as the system's are.
+
 ## About
 
 - The About panel is the system's. Its credits are the notices of the open-source software in the app: each licence with the packages under it and its text, and the `NOTICE` files that packages ask to be passed on. They are made from the packages the build links, and a build with a package whose licence is not accepted fails.

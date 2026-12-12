@@ -18,7 +18,8 @@
 # arguments, such as another language and its region (`-AppleLanguages "(de)" -AppleLocale
 # de_DE`), words twice as long (`-NSDoubleLocalizedStrings YES`) or the layout of a language
 # written from right to left (`-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES`, as
-# Xcode's right-to-left pseudolanguage sets them). The app quits at the end.
+# Xcode's right-to-left pseudolanguage sets them) or `-AppleAccentColor 4` for a Mac whose accent
+# colour is blue in place of Multicolor. The app quits at the end.
 set -eu
 [[ $# -ge 2 ]] || { sed -n '2,15p' "$0"; exit 64 }
 # One stage at a time on the Mac, whoever starts it: with others alongside, most runs lost
