@@ -225,13 +225,19 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
     }
 }
 
-/// The app filter's list: Space ticks the selected row.
+/// The app filter's list: Space ticks the selected row, and Escape is Cancel, which closes
+/// the popover the list is in. A table view passes an Escape it does not use on as a key
+/// press, and a popover hands such a press to the window it points at, where Escape closes
+/// the overlay.
 final class AppFilterTable: NSTableView {
     var onSpace: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " ", event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.charactersIgnoringModifiers == " ", modifiers.isEmpty {
             onSpace?()
+        } else if event.keyCode == 53, modifiers.isEmpty {
+            doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         } else {
             super.keyDown(with: event)
         }

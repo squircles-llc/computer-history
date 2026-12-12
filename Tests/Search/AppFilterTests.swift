@@ -104,6 +104,29 @@ import Testing
         #expect(table.numberOfRows == 32)
     }
 
+    /// Escape in the list is Cancel, sent up the chain of responders, and never reaches the
+    /// windows behind as a key press: there Escape closes the overlay, not the popover.
+    @Test func escapeInTheListIsCancel() throws {
+        let (_, table, window) = try makeFilter(selection: [])
+        defer { window.close() }
+        let spy = ResponderSpy()
+        table.nextResponder = spy
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+        ))
+        table.keyDown(with: escape)
+        #expect(spy.cancelled == 1)
+        #expect(spy.keyPresses == 0)
+    }
+
+    private final class ResponderSpy: NSResponder {
+        var cancelled = 0
+        var keyPresses = 0
+        override func cancelOperation(_ sender: Any?) { cancelled += 1 }
+        override func keyDown(with event: NSEvent) { keyPresses += 1 }
+    }
+
     /// Writes images of the list to the preview folder, when one is given
     /// (`TEST_RUNNER_PREVIEW_DIRECTORY`), under the light and the dark appearance.
     @Test func preview() throws {
