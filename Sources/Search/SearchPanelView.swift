@@ -1010,6 +1010,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             guard let item = collectionView.item(at: indexPath) as? SearchResultItem else { continue }
             item.namesWindow = namesWindow(results[place(of: indexPath)])
         }
+        // A heading already shown keeps its view too; whether any result is close may have changed.
+        for view in collectionView.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader) {
+            (view as? SearchResultsHeading)?.show(noneClose: split == 0)
+        }
     }
 
     /// The apps that more than one recorded result is of.
@@ -1143,11 +1147,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func collectionView(
         _ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath
     ) -> NSView {
-        collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: SearchResultsHeading.identifier, for: indexPath)
+        let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: SearchResultsHeading.identifier, for: indexPath)
+        (view as? SearchResultsHeading)?.show(noneClose: split == 0)
+        return view
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout: NSCollectionViewLayout, referenceSizeForHeaderInSection section: Int) -> NSSize {
-        section == 1 && closeCount != nil && split < results.count ? NSSize(width: collectionView.bounds.width, height: SearchResultsHeading.height) : .zero
+        section == 1 && closeCount != nil && split < results.count
+            ? NSSize(width: collectionView.bounds.width, height: SearchResultsHeading.height(noneClose: split == 0)) : .zero
     }
 
     func collectionView(_ collectionView: NSCollectionView, layout: NSCollectionViewLayout, insetForSectionAt section: Int) -> NSEdgeInsets {

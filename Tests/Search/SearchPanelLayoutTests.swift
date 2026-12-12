@@ -817,10 +817,14 @@ import Testing
         #expect(collectionView.numberOfItems(inSection: 0) == 3 && collectionView.numberOfItems(inSection: 1) == 4)
         let between = try #require(headingFrame())
         // The collection view is flipped: what is lower on screen has a greater y.
-        #expect(between.height == SearchResultsHeading.height)
+        #expect(between.height == SearchResultsHeading.height(noneClose: false))
         #expect(between.minY >= itemFrames(inSection: 0).map(\.maxY).max()! && between.maxY <= itemFrames(inSection: 1).map(\.minY).min()!)
         let shown = try #require(heading())
         #expect(shown.accessibilityRole() == .headingRole && shown.accessibilityLabel() == "Other Results" && shown.isAccessibilityElement())
+        func note(of heading: SearchResultsHeading?) -> NSTextField? {
+            heading?.descendants(ofType: NSTextField.self).first { $0.stringValue == "No Close Matches" }
+        }
+        #expect(note(of: shown)?.isHidden == true)
         #expect(!(try #require(shown.descendants(ofType: NSBox.self).first)).isHidden)
         // The heading is no result: neither a click nor the keyboard can choose it.
         #expect(collectionView.indexPathForItem(at: NSPoint(x: between.midX, y: between.midY)) == nil)
@@ -831,6 +835,9 @@ import Testing
         let first = try #require(headingFrame())
         #expect(first.minY == 0 && first.maxY <= itemFrames(inSection: 1).map(\.minY).min()!)
         #expect(try #require(heading()?.descendants(ofType: NSBox.self).first).isHidden)
+        // And a note above its title says that no result was judged close.
+        #expect(first.height == SearchResultsHeading.height(noneClose: true))
+        #expect(note(of: heading())?.isHidden == false && heading()?.accessibilityLabel() == "No Close Matches, Other Results")
 
         // All judged close: there is nothing to head.
         show(ranked, closeCount: 7)
@@ -859,7 +866,7 @@ import Testing
                 collectionView.descendants(ofType: SearchResultsHeading.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.frame == expected }
             }
             let heading = try #require(shownHeading())
-            #expect(heading.alphaValue == 1 && heading.frame.height == SearchResultsHeading.height)
+            #expect(heading.alphaValue == 1 && heading.frame.height == SearchResultsHeading.height(noneClose: closeCount == 0))
             #expect(collectionView.numberOfItems(inSection: 0) == closeCount)
             #expect(heading.descendants(ofType: NSBox.self).first?.isHidden == (closeCount == 0))
             for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
