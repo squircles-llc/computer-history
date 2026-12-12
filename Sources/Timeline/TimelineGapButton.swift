@@ -22,7 +22,9 @@ final class TimelineGapButton: NSButton {
     init(direction: Direction) {
         self.direction = direction
         super.init(frame: NSRect(origin: .zero, size: Self.size))
-        let label = direction == .backward ? "Back to the End of the Previous Recording" : "Forward to the Start of the Next Recording"
+        let label = direction == .backward
+            ? String(localized: "Back to the End of the Previous Recording", comment: "A button over a stretch of the timeline with no recording.")
+            : String(localized: "Forward to the Start of the Next Recording", comment: "A button over a stretch of the timeline with no recording.")
         // The timeline's glass is the surface; the button is a plain symbol on it.
         image = NSImage(systemSymbolName: direction == .backward ? "backward.end.fill" : "forward.end.fill", accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
@@ -30,6 +32,8 @@ final class TimelineGapButton: NSButton {
         isBordered = false
         contentTintColor = .secondaryLabelColor
         toolTip = label
+        // VoiceOver names the button itself, not its symbol.
+        setAccessibilityLabel(label)
         target = self
         action = #selector(skip)
     }

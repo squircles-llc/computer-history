@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Nothing is recorded: without the library there is nowhere to keep it.
             logger.fault("Could not open the library: \(error)")
             let alert = NSAlert(error: error)
-            alert.messageText = "Computer History can’t open its library."
+            alert.messageText = String(localized: "Computer History can’t open its library.", comment: "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error.")
             _ = foreground.runModal(alert)
             NSApp.terminate(nil)
             return

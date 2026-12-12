@@ -187,9 +187,10 @@ nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
     /// - Parameter appName: The name of an app by its bundle identifier.
     func summary(appName: (String) -> String) -> String {
         switch (title, artist) {
-        case let (title?, artist?): "Playing “\(title)” by \(artist)"
-        case let (title?, nil): "Playing “\(title)”"
-        default: "Playing in \(appName(applicationBundleID))"
+        case let (title?, artist?):
+            String(localized: "Playing \(LocalizedText.quoted(title)) by \(artist)", comment: "What was playing at a moment: the title, quoted, and the artist.")
+        case let (title?, nil): String(localized: "Playing \(LocalizedText.quoted(title))", comment: "What was playing at a moment: the title, quoted.")
+        default: String(localized: "Playing in \(appName(applicationBundleID))", comment: "What was playing at a moment, when only the app that played it is known, by its name.")
         }
     }
 
@@ -331,15 +332,20 @@ nonisolated extension InteractionValue {
         let who = names.isEmpty ? nil : names.formatted(.list(type: .and))
         switch type {
         case "INSendMessageIntent":
-            if direction == "received", let who { return "Message from \(who)" }
-            if direction == "sent", let who { return "Message to \(who)" }
-            return "Message"
+            if direction == "received", let who { return String(localized: "Message from \(who)", comment: "A message the user received, from the people named, a list.") }
+            if direction == "sent", let who { return String(localized: "Message to \(who)", comment: "A message the user sent, to the people named, a list.") }
+            return String(localized: "Message", comment: "A message sent or received, when no one is named.")
         case "INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent":
-            let word = direction == "received" ? "Call from" : direction == "sent" ? "Call to" : "Call with"
-            return who.map { "\(word) \($0)" } ?? "Call"
+            guard let who else { return String(localized: "Call", comment: "A call, when no one is named.") }
+            return switch direction {
+            case "received": String(localized: "Call from \(who)", comment: "A call the user received, from the people named, a list.")
+            case "sent": String(localized: "Call to \(who)", comment: "A call the user made, to the people named, a list.")
+            default: String(localized: "Call with \(who)", comment: "A call with the people named, a list, when who made it is not known.")
+            }
         case "INPlayMediaIntent":
             let title = entities.first { $0.role == "items" }?.title
-            return title.map { "Asked to play “\($0)”" } ?? "Asked to play"
+            return title.map { String(localized: "Asked to play \(LocalizedText.quoted($0))", comment: "The user asked a device, such as by Siri, to play what is quoted.") }
+                ?? String(localized: "Asked to play", comment: "The user asked a device, such as by Siri, to play something not named.")
         default:
             return type
         }
@@ -347,7 +353,10 @@ nonisolated extension InteractionValue {
 
     /// The title with the app the system named.
     /// - Parameter appName: The name of an app by its bundle identifier.
-    func summary(appName: (String) -> String) -> String { title + (bundleID.map { " in \(appName($0))" } ?? "") }
+    func summary(appName: (String) -> String) -> String {
+        guard let bundleID else { return title }
+        return String(localized: "\(title) in \(appName(bundleID))", comment: "A message, call or request, such as “Message from Anna”, and the app it was in, by its name.")
+    }
 
     /// Whether the interaction is a call.
     var isCall: Bool { ["INStartCallIntent", "INStartAudioCallIntent", "INStartVideoCallIntent"].contains(type) }

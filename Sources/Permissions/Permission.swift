@@ -134,30 +134,32 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// What the app cannot record without the permission, said to the user.
     var consequence: String {
         switch self {
-        case .screenRecording: "The screen and window titles are not being recorded."
-        case .accessibility: "Typed text, clicks, window text and web addresses are not being recorded."
-        case .microphone: "The microphone is not being recorded."
-        case .systemAudio: "The sound the Mac plays is not being recorded."
-        case .fullDiskAccess: "Activity that macOS reports from your devices is not being added."
-        case .contacts: "People are shown by what each message or call named, not by your contacts."
-        case .notifications: "Computer History cannot send you notifications."
+        case .screenRecording: String(localized: "The screen and window titles are not being recorded.", comment: "What the app cannot do without the Screen Recording permission.")
+        case .accessibility: String(localized: "Typed text, clicks, window text and web addresses are not being recorded.", comment: "What the app cannot do without the Accessibility permission.")
+        case .microphone: String(localized: "The microphone is not being recorded.", comment: "What the app cannot do without the Microphone permission.")
+        case .systemAudio: String(localized: "The sound the Mac plays is not being recorded.", comment: "What the app cannot do without the System Audio Recording permission.")
+        case .fullDiskAccess: String(localized: "Activity that macOS reports from your devices is not being added.", comment: "What the app cannot do without the Full Disk Access permission.")
+        case .contacts: String(localized: "People are shown by what each message or call named, not by your contacts.", comment: "What the app cannot do without the Contacts permission.")
+        case .notifications: String(localized: "Computer History cannot send you notifications.", comment: "What the app cannot do without the Notifications permission.")
         }
     }
 
     /// What the permission gives, said to the user in Settings.
     var purpose: String {
         switch self {
-        case .screenRecording: "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text."
-        case .accessibility: "Records what you type and click, the text of windows, what you select and the address of web pages."
-        case .microphone: "Records the microphone while Audio is on, so you can search what was said."
+        case .screenRecording: String(localized: "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text.", comment: "In Settings, what the Screen Recording permission gives the app.")
+        case .accessibility: String(localized: "Records what you type and click, the text of windows, what you select and the address of web pages.", comment: "In Settings, what the Accessibility permission gives the app.")
+        case .microphone: String(localized: "Records the microphone while Audio is on, so you can search what was said.", comment: "In Settings, what the Microphone permission gives the app.")
         case .systemAudio:
             // The tap of Core Audio needs this permission of its own, whatever the app may do
             // with the screen: macOS keeps a list for apps that record sound without it.
-            "Records the sound the Mac plays while Audio is on. "
-                + "macOS lists it apart from \(Self.screenRecording.settingsPlace) because Computer History records sound separately from the screen."
-        case .fullDiskAccess: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message."
-        case .contacts: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists."
-        case .notifications: "Sends you notifications, such as a reminder when recording has been paused for an hour."
+            String(
+                localized: "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(Self.screenRecording.settingsPlace) because Computer History records sound separately from the screen.",
+                comment: "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed."
+            )
+        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message.", comment: "In Settings, what the Full Disk Access permission gives the app.")
+        case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists.", comment: "In Settings, what the Contacts permission gives the app.")
+        case .notifications: String(localized: "Sends you notifications, such as a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
         }
     }
 
@@ -173,12 +175,14 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     func advice(in state: PermissionState) -> String? {
         switch self {
         case .fullDiskAccess where !state.isGranted:
-            let list = SystemSettingsNames.filesAndFolders.map { "the list in \($0)" } ?? "the list"
-            return "To allow it, click the Add button (+) below \(list), choose Computer History, then turn on \(settingsPlace)."
+            guard let list = SystemSettingsNames.filesAndFolders else {
+                return String(localized: "To allow it, click the Add button (+) below the list, choose Computer History, then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings.")
+            }
+            return String(localized: "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there.")
         case .notifications where state == .limited:
-            let shown = "Notifications from Computer History are not shown on the desktop when they arrive."
+            let shown = String(localized: "Notifications from Computer History are not shown on the desktop when they arrive.", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive.")
             guard let desktop = SystemSettingsNames.notificationsOnDesktop else { return shown }
-            return "\(shown) To see them, select \(desktop) for Computer History in \(settingsPlace)."
+            return String(localized: "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select \(desktop) for Computer History in \(settingsPlace).", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane.")
         default:
             return nil
         }

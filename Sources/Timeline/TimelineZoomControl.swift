@@ -24,13 +24,14 @@ final class TimelineZoomControl: NSView {
 
     private(set) var isExpanded = false
 
+    private static var zoomTitle: String { String(localized: "Zoom", comment: "A button of the timeline that shows how far the timeline is zoomed in, and changes it.") }
     private static let symbolName = "minus.plus.lines.measurement.horizontal.aligned.bottom"
     private static let sliderWidth: CGFloat = 140
     private static let sliderLeadingInset: CGFloat = 14
 
     /// The collapsed state: a standard glass button.
     private lazy var button = NSButton.glass(
-        symbolName: Self.symbolName, label: "Zoom", shape: .circle, target: self, action: #selector(toggle)
+        symbolName: Self.symbolName, label: Self.zoomTitle, shape: .circle, target: self, action: #selector(toggle)
     )
     /// The expanded state: one piece of glass holding the slider and the symbol.
     private let platter = NSGlassEffectView()
@@ -53,7 +54,7 @@ final class TimelineZoomControl: NSView {
 
         slider.target = self
         slider.action = #selector(sliderDidChange)
-        slider.setAccessibilityLabel("Zoom Level")
+        slider.setAccessibilityLabel(String(localized: "Zoom Level", comment: "What VoiceOver says of the slider that zooms the timeline."))
         // The platter's symbol stands in for the button's: the same image, drawn where and
         // as large as the button draws it (see `layout()`), in the label color a glass
         // button gives its symbol.
@@ -63,7 +64,7 @@ final class TimelineZoomControl: NSView {
         platterSymbolButton.isTransparent = true
         platterSymbolButton.target = self
         platterSymbolButton.action = #selector(toggle)
-        platterSymbolButton.setAccessibilityLabel("Zoom")
+        platterSymbolButton.setAccessibilityLabel(Self.zoomTitle)
 
         let platterContent = NSView()
         // The symbol goes in first, placed by frame in `layout()` from the button's own

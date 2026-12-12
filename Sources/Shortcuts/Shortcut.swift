@@ -63,7 +63,7 @@ struct Shortcut: Equatable {
 
     private var keyName: String {
         switch Int(keyCode) {
-        case kVK_Space: return "Space"
+        case kVK_Space: return SystemString.spaceKey.text
         case kVK_Return: return "↩"
         case kVK_Tab: return "⇥"
         case kVK_Delete: return "⌫"

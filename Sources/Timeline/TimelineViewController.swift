@@ -3,6 +3,16 @@ import AppKit
 /// The contents of the timeline overlay: the recorded frame, the timeline strip with its
 /// controls, and the search panel.
 final class TimelineViewController: NSViewController {
+    // Words used in more than one place of the timeline.
+    private static var searchTitle: String { SystemString.search.text }
+    private static var nowTitle: String { String(localized: "Now", comment: "The timeline's time button while the present moment is shown.") }
+    private static var playTitle: String { String(localized: "Play", comment: "A button of the timeline that plays the recording from the moment shown.") }
+    private static var getInfoTitle: String { String(localized: "Get Info", comment: "A button and command of the timeline that shows the info of the moment shown.") }
+    private static var unableToLoadRecording: String {
+        String(localized: "Unable to Load Recording", comment: "Shown over the timeline when the recording of the moment shown cannot be read.")
+    }
+    static var markerAdded: String { String(localized: "Marker Added", comment: "Shown briefly after the user added a marker.") }
+
     /// Called when the overlay should close.
     var onClose: (() -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -46,11 +56,11 @@ final class TimelineViewController: NSViewController {
     /// recording too short to be a pause.
     private let notRecordedLabel = NotRecordedLabel()
     private let controlsContainer = NSGlassEffectContainerView()
-    private lazy var searchPill = NSButton.glass(title: "Search", symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
-    private lazy var timePill = TitledButton.glass(title: "Now", target: self, action: #selector(showDatePicker))
-    private lazy var textButton = ProgressButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    private lazy var searchPill = NSButton.glass(title: Self.searchTitle, symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
+    private lazy var timePill = TitledButton.glass(title: Self.nowTitle, target: self, action: #selector(showDatePicker))
+    private lazy var textButton = ProgressButton.glass(symbolName: "text.viewfinder", label: String(localized: "Highlight Text", comment: "A button of the timeline: marks the text in the picture of the screen that can be selected."), shape: .circle, target: self, action: #selector(toggleTextHighlight))
     /// Plays the recording from the moment shown on, or pauses it.
-    private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: "Play", shape: .circle, target: self, action: #selector(togglePlayback))
+    private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: Self.playTitle, shape: .circle, target: self, action: #selector(togglePlayback))
     /// Whether the recording plays: its sound is heard and the timeline moves with it,
     /// except while the user moves or zooms the timeline.
     private var isPlaying = false
@@ -79,9 +89,9 @@ final class TimelineViewController: NSViewController {
     /// slider) the timeline is taken to rest.
     private static let unannouncedRestDelay: Duration = .milliseconds(150)
     /// Opens what was recorded about the moment shown.
-    private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: "Get Info", shape: .circle, target: self, action: #selector(showMomentInfo))
-    private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
-    private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: "Return to Now", shape: .circle, target: self, action: #selector(returnToNow))
+    private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: Self.getInfoTitle, shape: .circle, target: self, action: #selector(showMomentInfo))
+    private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: String(localized: "More", comment: "A button of the timeline that opens a menu of more commands."), shape: .circle, target: self, action: #selector(showMoreMenu))
+    private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: String(localized: "Return to Now", comment: "A button of the timeline: goes to the present moment."), shape: .circle, target: self, action: #selector(returnToNow))
     /// Holds the zoom as the base-2 logarithm of points per second.
     private lazy var zoomControl = TimelineZoomControl(range: -4...5, value: 3, motion: services.motion)
     private lazy var searchPanel = SearchPanelView(
@@ -227,10 +237,10 @@ final class TimelineViewController: NSViewController {
         nowButton.bezelColor = .controlAccentColor
         // A toggle: it stays pressed while the highlight is on.
         textButton.setButtonType(.pushOnPushOff)
-        textButton.toolTip = "Highlight Selectable Text"
+        textButton.toolTip = String(localized: "Highlight Selectable Text", comment: "The help tag of the timeline's Highlight Text button.")
         frameView.onTextPendingChange = { [weak self] in self?.updateTextProgress() }
-        infoButton.toolTip = "Get Info"
-        playButton.toolTip = "Play"
+        infoButton.toolTip = Self.getInfoTitle
+        playButton.toolTip = Self.playTitle
 
         // All floating glass shares one container. Each control takes the light or dark
         // appearance that suits the picture behind it (see `adaptToBackdrop(brightness:)`).
@@ -238,7 +248,7 @@ final class TimelineViewController: NSViewController {
         controlsContainer.contentView = controls
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controlsContainer)
-        updateSearchPillTitle("Search")
+        updateSearchPillTitle(Self.searchTitle)
         for subview in glassControls {
             subview.translatesAutoresizingMaskIntoConstraints = false
             controls.addSubview(subview)
@@ -412,7 +422,7 @@ final class TimelineViewController: NSViewController {
         } catch {
             // An empty timeline would say that nothing was recorded.
             hasLoadFailed = true
-            noticeView.show(title: "Unable to Load Timeline", detail: "The library can’t be read.", before: nil, after: nil)
+            noticeView.show(title: String(localized: "Unable to Load Timeline", comment: "Shown in place of the timeline when the recordings cannot be read."), detail: String(localized: "The library can’t be read.", comment: "Under Unable to Load Timeline."), before: nil, after: nil)
         }
         updateNotice()
         layout = TimelineLayout(windows: windows, unrecorded: unrecorded, now: now)
@@ -494,7 +504,7 @@ final class TimelineViewController: NSViewController {
             setFrameVisible(false)
             pauseView.alphaValue = 0
             notRecordedLabel.show(nil, note: nil)
-            timePill.title = "Now"
+            timePill.title = Self.nowTitle
             titledSecond = nil
             return
         }
@@ -562,7 +572,7 @@ final class TimelineViewController: NSViewController {
         frameView.show(nil)
         frameView.highlights = []
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
-        noticeView.show(title: "Unable to Load Recording", before: nil, after: nil)
+        noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
         updateNotice()
         updateNotRecordedLabel()
         let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
@@ -575,7 +585,7 @@ final class TimelineViewController: NSViewController {
         }
         let pictures = await (picture(of: neighbors.before), picture(of: neighbors.after))
         guard unreadableFrame?.id == frame.id else { return }
-        noticeView.show(title: "Unable to Load Recording", before: pictures.0, after: pictures.1)
+        noticeView.show(title: Self.unableToLoadRecording, before: pictures.0, after: pictures.1)
     }
 
     /// Shows the notice while there is something to say, and turns the controls dark over it.
@@ -930,7 +940,7 @@ final class TimelineViewController: NSViewController {
         guard isPlaying != self.isPlaying else { return }
         self.isPlaying = isPlaying
         // The button names what a click does, as a player's does.
-        let title = isPlaying ? "Pause" : "Play"
+        let title = isPlaying ? String(localized: "Pause", comment: "A button of the timeline that stops playing the recording.") : Self.playTitle
         playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         playButton.setAccessibilityLabel(title)
         playButton.toolTip = title
@@ -1011,7 +1021,7 @@ final class TimelineViewController: NSViewController {
         guard isSearchExpanded else { return }
         isSearchExpanded = false
         let text = searchPanel.query.text
-        updateSearchPillTitle(text.isEmpty ? "Search" : text)
+        updateSearchPillTitle(text.isEmpty ? Self.searchTitle : text)
         view.window?.makeFirstResponder(self)
         searchPanel.collapse(to: searchPillFrame) { [self] in
             // A quick re-expand may have happened while the panel was shrinking.
@@ -1093,18 +1103,18 @@ final class TimelineViewController: NSViewController {
         }
         let hasFrame = currentFrame != nil
         // As Final Cut Pro names its items.
-        add(hasMarker ? "Delete Marker" : "Add Marker", #selector(toggleMarker),
+        add(hasMarker ? String(localized: "Delete Marker", comment: "A command that deletes the marker at the moment shown.") : String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
             shortcut: services.preferences.markerShortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
-        add("Save Image…", #selector(saveImage), isEnabled: hasFrame)
-        add("Copy Image", #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
-        add("Get Info", #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
+        add(String(localized: "Save Image…", comment: "A command that saves the picture of the screen shown as a file."), #selector(saveImage), isEnabled: hasFrame)
+        add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
+        add(Self.getInfoTitle, #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
-        add(services.preferences.isRecordingEnabled ? "Pause Recording" : "Resume Recording", #selector(toggleRecording))
-        add("Settings…", #selector(openSettings))
+        add(services.preferences.isRecordingEnabled ? String(localized: "Pause Recording", comment: "A command that stops recording until the user resumes it.") : String(localized: "Resume Recording", comment: "A command that starts recording again after a pause."), #selector(toggleRecording))
+        add(SystemString.settings.text, #selector(openSettings))
         menu.addItem(.separator())
         // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
-        add("Close Timeline", #selector(closeOverlay), shortcut: .closeOverlay)
+        add(String(localized: "Close Timeline", comment: "A command that closes the timeline."), #selector(closeOverlay), shortcut: .closeOverlay)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
     }
 
@@ -1131,7 +1141,7 @@ final class TimelineViewController: NSViewController {
     private func toggleMarker(in library: Library) async throws {
         if isAtNow {
             try await library.addMarker(at: Date())
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: Self.markerAdded, motion: services.motion)
             // The present moment is later than the end of this timeline, which is when
             // the overlay opened. Bring the timeline up to date so the marker can be
             // seen, searched for and opened right away.
@@ -1139,10 +1149,10 @@ final class TimelineViewController: NSViewController {
         } else if hasMarker {
             let range = markerRange
             try await library.deleteMarkers(from: range.lowerBound, to: range.upperBound)
-            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: "Marker Deleted", motion: services.motion)
+            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: String(localized: "Marker Deleted", comment: "Shown briefly after the user deleted a marker."), motion: services.motion)
         } else {
             try await library.addMarker(at: layout.date(at: playheadOffset))
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: Self.markerAdded, motion: services.motion)
         }
     }
 
@@ -1168,14 +1178,14 @@ final class TimelineViewController: NSViewController {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
-        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: "Copied", motion: services.motion)
+        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: String(localized: "toast.copied", defaultValue: "Copied", comment: "Shown briefly after the user copied the picture of the screen."), motion: services.motion)
     }
 
     @objc private func saveImage() {
         guard let image = frameView.image, let frame = currentFrame else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "Computer History \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted))).png"
+        panel.nameFieldStringValue = String(localized: "Computer History \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted)))", comment: "The name of a picture of the screen saved as a file, without its extension: the app's name and when the picture was taken, as numbers.") + ".png"
         // The save panel takes focus, which closes the overlay; the image is already in hand.
         beginSavePanel?(panel) { response in
             guard response == .OK, let url = panel.url,

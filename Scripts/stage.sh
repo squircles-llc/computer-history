@@ -14,7 +14,11 @@
 #   wait <seconds>
 #   # a comment
 #
-# STAGE_APPEARANCE=Dark shows the app in the dark appearance. The app quits at the end.
+# STAGE_APPEARANCE=Dark shows the app in the dark appearance. STAGE_ARGUMENTS adds launch
+# arguments, such as another language and its region (`-AppleLanguages "(de)" -AppleLocale
+# de_DE`), words twice as long (`-NSDoubleLocalizedStrings YES`) or the layout of a language
+# written from right to left (`-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES`, as
+# Xcode's right-to-left pseudolanguage sets them). The app quits at the end.
 set -eu
 [[ $# -ge 2 ]] || { sed -n '2,15p' "$0"; exit 64 }
 scenes=$1 pictures=$2 library=${3:-}
@@ -80,6 +84,7 @@ send() { print -r -- "$*" | nc -U "$socket" }
 
 arguments=(-stage "$socket" -stageOwner $$ -isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
+[[ -n ${STAGE_ARGUMENTS:-} ]] && arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --args $arguments
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
 [[ -S $socket ]] || { print -u2 "The app did not open the stage's socket."; exit 1 }

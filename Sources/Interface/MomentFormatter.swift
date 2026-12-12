@@ -23,13 +23,15 @@ nonisolated struct MomentFormatter: Sendable {
     /// "3 minutes ago", then its day and time to the minute.
     func string(for date: Date) -> String {
         let elapsed = now.timeIntervalSince(date)
-        if elapsed < 60 {
-            let seconds = max(Int(elapsed), 1)
-            return seconds == 1 ? "1 second ago" : "\(seconds) seconds ago"
-        }
         if elapsed < 3600 {
-            let minutes = Int(elapsed / 60)
-            return minutes == 1 ? "1 minute ago" : "\(minutes) minutes ago"
+            // The system's words for a time ago, in whole seconds under a minute and in whole
+            // minutes after, never less than a second.
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.unitsStyle = .full
+            formatter.dateTimeStyle = .numeric
+            return formatter.localizedString(fromTimeInterval: -max(elapsed < 60 ? elapsed.rounded(.down) : (elapsed / 60).rounded(.down) * 60, 1))
         }
         return dayAndTime(date, toTheSecond: false)
     }

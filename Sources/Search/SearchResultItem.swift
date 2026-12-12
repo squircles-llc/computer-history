@@ -47,7 +47,7 @@ final class SearchResultItem: NSCollectionViewItem {
             iconView.image = result.frame.map { AppCatalog.shared.icon(for: $0.bundleID) }
         }
         nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame?.appName ?? ""
-        view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? "More than one person has this name." : nil }
+        view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         thumbnailTask?.cancel()
         guard let frame = result.frame else {
@@ -78,8 +78,8 @@ final class SearchResultItem: NSCollectionViewItem {
     /// that matched and no person: two people can have one name.
     static func text(of match: NameMatch) -> String {
         switch match.place {
-        case .windowTitle: "Window title matches: \(match.name.name)"
-        case .text: "Text contains: \(match.name.name)"
+        case .windowTitle: String(localized: "Window title matches: \(match.name.name)", comment: "A search result found by a person's name in a window's title. The placeholder is the name.")
+        case .text: String(localized: "Text contains: \(match.name.name)", comment: "A search result found by a person's name in the text of the screen. The placeholder is the name.")
         }
     }
 

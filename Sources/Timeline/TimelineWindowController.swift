@@ -170,7 +170,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             Task {
                 do {
                     try await services.library.addMarker(at: Date())
-                    ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
+                    ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: TimelineViewController.markerAdded, motion: services.motion)
                 } catch {
                     NSSound.beep()
                 }

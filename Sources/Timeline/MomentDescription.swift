@@ -51,14 +51,14 @@ struct MomentDescription: Equatable {
 
             var title: String {
                 switch self {
-                case .said: "What Was Said"
-                case .done: "What Was Done"
-                case .text: "Text"
-                case .windows: "Other Windows"
-                case .states: "State of the Mac"
-                case .reported: "Your Devices"
-                case .notRecorded: "Not Recorded"
-                case .details: "Details"
+                case .said: String(localized: "What Was Said", comment: "A group of a moment's info: what was said around the moment.")
+                case .done: String(localized: "What Was Done", comment: "A group of a moment's info: what the user did around the moment, such as clicks and typing.")
+                case .text: String(localized: "Text", comment: "A group of a moment's info: the text there was at the moment.")
+                case .windows: String(localized: "Other Windows", comment: "A group of a moment's info: the windows on screen besides the one in front.")
+                case .states: String(localized: "State of the Mac", comment: "A group of a moment's info: states of the Mac then, such as the screen locked or a microphone in use.")
+                case .reported: String(localized: "Your Devices", comment: "A group of a moment's info: what macOS reported of the user's devices then.")
+                case .notRecorded: String(localized: "Not Recorded", comment: "A group of a moment's info: what could not be recorded then, and why.")
+                case .details: String(localized: "Details", comment: "A group of a moment's info: the rest of what was recorded, as labels and values.")
                 }
             }
         }
@@ -127,7 +127,7 @@ struct MomentDescription: Equatable {
     struct Text: Equatable {
         let symbolName: String
         let title: String
-        /// What the text is, for the group's summary ("Safari", "the picture"); `nil` when
+        /// What the text is, for the group's summary ("Safari", "Picture"); `nil` when
         /// the row says only that it was not read.
         let name: String?
         let value: String
@@ -176,6 +176,8 @@ struct MomentDescription: Equatable {
     let quotes: [Quote]
     /// Whether the sound recorded then was transcribed, when it was not.
     let speechNote: String?
+    /// Whether the picture's text was read, when it was not and no other text is there.
+    let textNote: String?
     /// Every action, one by one; the group's summary counts these.
     let actions: [Action]
     /// The actions as What Was Done shows them, with runs folded.
@@ -205,7 +207,9 @@ struct MomentDescription: Equatable {
         func time(_ date: Date) -> String { formatter.time(date, beside: moment.date) }
         /// When a span began, saying so when the time is not exact.
         func since(_ span: SpanRecord) -> String {
-            span.resolution > 1 ? "Since about \(time(span.startDate))" : "Since \(time(span.startDate))"
+            span.resolution > 1
+                ? String(localized: "Since about \(time(span.startDate))", comment: "When a state began, when the time is not exact. The time may have its day before it.")
+                : String(localized: "Since \(time(span.startDate))", comment: "When a state began. The time may have its day before it.")
         }
 
         // What the moment is.
@@ -218,12 +222,13 @@ struct MomentDescription: Equatable {
                 bundleID: front.bundleID,
                 title: title ?? front.applicationName,
                 subtitle: host ?? front.document.map { URL(fileURLWithPath: $0).lastPathComponent }
-                    ?? (title == nil ? "No title given" : front.applicationName),
+                    ?? (title == nil ? Self.noTitle : front.applicationName),
                 host: host, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         } else {
             header = Header(
-                bundleID: nil, title: "Unknown Window", subtitle: "No window was recorded at this time",
+                bundleID: nil, title: String(localized: "Unknown Window", comment: "The title of a moment's info when no window in front was recorded."),
+                subtitle: String(localized: "No window was recorded at this time", comment: "Under Unknown Window in a moment's info."),
                 host: nil, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         }
@@ -234,19 +239,31 @@ struct MomentDescription: Equatable {
         var stateLines: [StateLine] = []
         var details: [Detail] = []
         if let frame = moment.frame {
-            details.append(Detail(label: "Picture", value: "Taken at \(time(frame.reference.date))"))
             details.append(Detail(
-                label: "Display", value: displayNames[frame.displayID] ?? "Display \(frame.displayID)",
-                detail: "\(frame.pixelWidth) × \(frame.pixelHeight) pixels"
+                label: Self.pictureLabel,
+                value: String(localized: "Taken at \(time(frame.reference.date))", comment: "In a moment's details: when the picture of the screen shown was taken. The time may have its day before it.")
+            ))
+            details.append(Detail(
+                label: String(localized: "Display", comment: "A label in a moment's details: the display the picture is of."),
+                value: displayNames[frame.displayID]
+                    ?? String(localized: "Display \(String(frame.displayID))", comment: "A display the system no longer names, by the number the system gave it."),
+                detail: String(localized: "\(frame.pixelWidth.formatted()) × \(frame.pixelHeight.formatted()) pixels", comment: "The size of a picture of the screen: its width, then its height.")
             ))
         } else {
-            details.append(Detail(label: "Picture", value: "None recorded"))
+            details.append(Detail(label: Self.pictureLabel, value: String(localized: "None recorded", comment: "In a moment's details, beside Picture: no picture of the screen was recorded.")))
         }
         if let front {
-            details.append(Detail(label: "App", value: front.value.applicationName, detail: front.value.bundleID))
-            details.append(Detail(label: "Window", value: front.value.title ?? "No title given", detail: since(front.span)))
-            if let url = front.value.url { details.append(Detail(label: "Address", value: url)) }
-            if let document = front.value.document { details.append(Detail(label: "Document", value: document)) }
+            details.append(Detail(label: String(localized: "App", comment: "A label in a moment's details: the app in front."), value: front.value.applicationName, detail: front.value.bundleID))
+            details.append(Detail(
+                label: String(localized: "Window", comment: "A label in a moment's details: the window in front, by its title."), value: front.value.title ?? Self.noTitle,
+                detail: since(front.span)
+            ))
+            if let url = front.value.url {
+                details.append(Detail(label: String(localized: "Address", comment: "A label in a moment's details: the address of the web page in front."), value: url))
+            }
+            if let document = front.value.document {
+                details.append(Detail(label: String(localized: "Document", comment: "A label in a moment's details: the file of the document in front."), value: document))
+            }
         }
         for span in moment.spans where !span.isImported {
             switch span.kind {
@@ -269,17 +286,17 @@ struct MomentDescription: Equatable {
         let said = moment.speech.map { speech in
             let text = speech.text.passages.map(\.text).joined(separator: " ")
             let (source, symbolName) = switch speech.track {
-            case .microphone: ("Heard by the microphone", "mic")
-            case .system: ("Played by the Mac", "speaker.wave.2")
-            case nil: ("Source unknown", "questionmark")
+            case .microphone: (String(localized: "Heard by the microphone", comment: "Where something said in a moment's info came from."), "mic")
+            case .system: (String(localized: "Played by the Mac", comment: "Where something said in a moment's info came from: the sound the Mac played."), "speaker.wave.2")
+            case nil: (String(localized: "Source unknown", comment: "Where something said in a moment's info came from, when that is not known."), "questionmark")
             }
             let end = speech.span.endDate ?? speech.span.startDate
             let offset = speech.span.startDate > moment.date ? speech.span.startDate.timeIntervalSince(moment.date)
                 : end < moment.date ? end.timeIntervalSince(moment.date) : 0
             return (offset: offset, quote: Quote(
                 time: time(speech.span.startDate), source: source, symbolName: symbolName,
-                text: "“\(Self.excerpt(text, length: Self.quoteLength))”",
-                fullText: Self.fullText("What Was Said", text, length: Self.quoteLength)
+                text: LocalizedText.quoted(Self.excerpt(text, length: Self.quoteLength)),
+                fullText: Self.fullText(Group.Kind.said.title, text, length: Self.quoteLength)
             ))
         }
 
@@ -287,14 +304,17 @@ struct MomentDescription: Equatable {
         // last minute or so is not yet.
         let states = Set(moment.sounds.map(\.textState))
         speechNote = if states.contains(.notRead) {
-            "Not transcribed yet"
+            String(localized: "Not transcribed yet", comment: "In a moment's info, for What Was Said: the sound recorded then is not yet turned into text.")
         } else if states.contains(.unreadable) {
-            "Could not be transcribed"
+            String(localized: "Could not be transcribed", comment: "In a moment's info, for What Was Said: the sound recorded then could not be turned into text.")
         } else {
             nil
         }
         for sound in moment.sounds {
-            details.append(Detail(label: "Sound", value: "Recorded from \(time(sound.interval.start))"))
+            details.append(Detail(
+                label: String(localized: "Sound", comment: "In a moment's info: sound, as a label of the details and as a source of recording that was not available."),
+                value: String(localized: "Recorded from \(time(sound.interval.start))", comment: "In a moment's details: when a recording of sound began. The time may have its day before it.")
+            ))
         }
 
         // What was done around the moment, each with the seconds from the moment, negative
@@ -310,30 +330,41 @@ struct MomentDescription: Equatable {
 
         // The text there was.
         var texts: [Text] = []
-        let applicationName = front?.value.applicationName ?? "the App"
+        var textNote: String?
         if let windowText = moment.windowText {
             let text = windowText.text.passages.map(\.text).joined(separator: "\n")
+            let name = front?.value.applicationName
             texts.append(Text(
-                symbolName: "macwindow", title: "From \(applicationName)", name: applicationName, value: Self.lineCount(text),
-                detail: windowText.isTruncated ? "Read up to a limit, not to the end" : nil,
-                fullText: FullText(title: "Text from \(applicationName)", text: text)
+                symbolName: "macwindow",
+                title: name.map { String(localized: "From \($0)", comment: "A row of a moment's Text: the text of the window in front, read from its app. The placeholder is the app's name.") }
+                    ?? String(localized: "From the App", comment: "A row of a moment's Text: the text of the window in front, when the app's name is not known."),
+                name: name ?? String(localized: "momentInfo.text.app", defaultValue: "App", comment: "In the summary of a moment's Text, a list: the text of the window in front, when the app's name is not known."),
+                value: Self.lineCount(text),
+                detail: windowText.isTruncated ? String(localized: "Read up to a limit, not to the end", comment: "Under a text of a moment's info: the app had more text than was read.") : nil,
+                fullText: FullText(
+                    title: name.map { String(localized: "Text from \($0)", comment: "The title of a window that shows the whole text read from an app. The placeholder is the app's name.") }
+                        ?? String(localized: "Text from the App", comment: "The title of a window that shows the whole text read from the app in front, when its name is not known."),
+                    text: text
+                )
             ))
         }
         if let frame = moment.frame {
-            let title = "In the Picture"
+            let title = String(localized: "In the Picture", comment: "A row of a moment's Text: the text read in the picture of the screen.")
             // A frame that waits to be read again keeps the text it was read with before.
             let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
             if !text.isEmpty {
                 texts.append(Text(
-                    symbolName: "text.viewfinder", title: title, name: "the picture", value: Self.lineCount(text),
-                    fullText: FullText(title: "Text in the Picture", text: text)
+                    symbolName: "text.viewfinder", title: title, name: Self.pictureLabel, value: Self.lineCount(text),
+                    fullText: FullText(title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text)
                 ))
             } else {
                 switch frame.textState {
                 case .notRead, .unfinished:
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Not read yet"))
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: String(localized: "Not read yet", comment: "Beside In the Picture in a moment's info: the picture's text is not yet read.")))
+                    textNote = String(localized: "Picture not read yet", comment: "The summary of a moment's Text when its only text is that of the picture, which is not yet read.")
                 case .unreadable:
-                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: "Could not be read"))
+                    texts.append(Text(symbolName: "text.viewfinder", title: title, name: nil, value: String(localized: "Could not be read", comment: "Beside In the Picture in a moment's info: the picture's text could not be read.")))
+                    textNote = String(localized: "Picture could not be read", comment: "The summary of a moment's Text when its only text is that of the picture, which could not be read.")
                 case .read:
                     break
                 }
@@ -342,14 +373,17 @@ struct MomentDescription: Equatable {
         for span in moment.spans where span.kind == SelectionStateSource.kind {
             guard let value = Self.object(span.value), let text = value["text"] as? String else { continue }
             texts.append(Text(
-                symbolName: "selection.pin.in.out", title: "Selected", name: "a selection", value: "“\(Self.excerpt(text))”", detail: since(span),
-                fullText: Self.fullText("Selected Text", text)
+                symbolName: "selection.pin.in.out", title: String(localized: "Selected", comment: "A row of a moment's Text: the text the user had selected."),
+                name: String(localized: "Selection", comment: "In the summary of a moment's Text, a list: the text the user had selected."),
+                value: LocalizedText.quoted(Self.excerpt(text)), detail: since(span),
+                fullText: Self.fullText(String(localized: "Selected Text", comment: "The title of a window that shows the whole of the text the user had selected."), text)
             ))
         }
         self.texts = texts
+        self.textNote = texts.contains { $0.name != nil } ? nil : textNote
 
         otherWindows = windows.filter { !$0.value.isFront }.map {
-            Window(bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? "No title given")
+            Window(bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? Self.noTitle)
         }
 
         self.details = details
@@ -392,65 +426,58 @@ struct MomentDescription: Equatable {
     /// than the headline shows. A group the headline is taken from counts only the rest.
     var groups: [Group] {
         var groups: [Group] = []
-        let within = "within \(reachSeconds) seconds"
-        /// How many of a group's items to count, and whether to call them more.
-        func rest(_ count: Int, of kind: Group.Kind) -> (count: Int, more: String) {
-            headline?.group == kind ? (count - 1, "more ") : (count, "")
-        }
-        let said = rest(quotes.count, of: .said)
-        if said.count > 0 {
-            groups.append(Group(kind: .said, summary: "\(Self.count(said.count, said.more + "quote")) \(within)", canOpen: true))
+        // A group the headline is taken from counts only the rest, and calls them more.
+        let said = quotes.count - (headline?.group == .said ? 1 : 0)
+        if said > 0 {
+            let summary = headline?.group == .said
+                ? String(localized: "\(said) more quotes within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that many seconds or less from the moment.")
+                : String(localized: "\(said) quotes within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Said: how many things were said that many seconds or less from the moment.")
+            groups.append(Group(kind: .said, summary: summary, canOpen: true))
         } else if let speechNote {
             groups.append(Group(kind: .said, summary: speechNote, canOpen: false))
         }
-        let done = rest(actions.count, of: .done)
-        if done.count > 0 {
-            groups.append(Group(kind: .done, summary: "\(Self.count(done.count, done.more + "action")) \(within)", canOpen: true))
+        let done = actions.count - (headline?.group == .done ? 1 : 0)
+        if done > 0 {
+            let summary = headline?.group == .done
+                ? String(localized: "\(done) more actions within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that many seconds or less from the moment.")
+                : String(localized: "\(done) actions within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Done: how many actions that many seconds or less from the moment.")
+            groups.append(Group(kind: .done, summary: summary, canOpen: true))
         }
         let names = texts.compactMap(\.name)
         if !names.isEmpty {
-            groups.append(Group(kind: .text, summary: "From \(names.formatted(.list(type: .and)))", canOpen: true))
-        } else if let text = texts.first {
-            groups.append(Group(kind: .text, summary: "Picture \(text.value.lowercased())", canOpen: false))
+            groups.append(Group(kind: .text, summary: names.formatted(.list(type: .and)), canOpen: true))
+        } else if let textNote {
+            groups.append(Group(kind: .text, summary: textNote, canOpen: false))
         }
         if !otherWindows.isEmpty {
-            groups.append(Group(kind: .windows, summary: Self.someOf(Self.unique(otherWindows.map(\.applicationName))), canOpen: true))
+            groups.append(Group(kind: .windows, summary: LocalizedText.someOf(Self.unique(otherWindows.map(\.applicationName)), shown: 2), canOpen: true))
         }
         if !stateLines.isEmpty {
-            groups.append(Group(kind: .states, summary: Self.someOf(stateLines.map(\.text), shown: 1), canOpen: stateLines.count > 1))
+            groups.append(Group(kind: .states, summary: LocalizedText.someOf(stateLines.map(\.text), shown: 1), canOpen: stateLines.count > 1))
         }
         if !reported.isEmpty {
-            groups.append(Group(kind: .reported, summary: Self.someOf(Self.unique(reported.map(\.label))), canOpen: true))
+            groups.append(Group(kind: .reported, summary: LocalizedText.someOf(Self.unique(reported.map(\.label)), shown: 2), canOpen: true))
         }
         // When nothing was recorded, or the Mac was locked or asleep, the first line says so
         // and what else was missing says nothing more.
         let nothingRecorded = headline.map { $0.group == .notRecorded || $0.group == .states } ?? false
         if !missing.isEmpty, !nothingRecorded {
-            let sources = Self.unique(missing.map(\.source))
-            // In sentence case, as a list of the sources: "Input and window text, sound".
-            let list = sources.map { $0.lowercased() }.joined(separator: ", ")
-            let summary = list.prefix(1).uppercased() + list.dropFirst()
-            groups.append(Group(kind: .notRecorded, summary: summary, canOpen: true))
+            groups.append(Group(kind: .notRecorded, summary: LocalizedText.names(Self.unique(missing.map(\.source))), canOpen: true))
         }
         if !details.isEmpty {
-            groups.append(Group(kind: .details, summary: Self.someOf(Self.unique(details.map(\.label)), shown: 3), canOpen: true))
+            groups.append(Group(kind: .details, summary: LocalizedText.someOf(Self.unique(details.map(\.label)), shown: 3), canOpen: true))
         }
         return groups
     }
 
-    /// "a" or "an" before a word, by its first letter.
-    private static func article(_ word: String) -> String {
-        "AEIOUaeiou".contains(word.first ?? "x") ? "an" : "a"
+    /// What a window without a title is called.
+    private static var noTitle: String {
+        String(localized: "No title given", comment: "In place of a window's title, when the window had none.")
     }
 
-        /// "1 quote", "4 more actions".
-    private static func count(_ count: Int, _ noun: String) -> String {
-        count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
-    }
-
-    /// The first few of a list, and how many more there are.
-    private static func someOf(_ items: [String], shown: Int = 2) -> String {
-        items.count <= shown + 1 ? items.formatted(.list(type: .and)) : (items.prefix(shown) + ["\(items.count - shown) more"]).formatted(.list(type: .and))
+    /// The label of the picture of the screen, in the details and in the summary of Text.
+    private static var pictureLabel: String {
+        String(localized: "Picture", comment: "A label in a moment's details, and an item of the summary of its Text: the picture of the screen.")
     }
 
     private static func unique(_ items: [String]) -> [String] {
@@ -461,8 +488,10 @@ struct MomentDescription: Equatable {
     /// How far from the moment something was, in whole seconds.
     static func distance(_ offset: TimeInterval) -> String {
         let seconds = Int(abs(offset).rounded())
-        guard seconds > 0 else { return "At this moment" }
-        return "\(seconds == 1 ? "1 second" : "\(seconds) seconds") \(offset < 0 ? "before" : "after")"
+        guard seconds > 0 else { return String(localized: "At this moment", comment: "Under the first line of a moment's info: what it says happened at the moment itself.") }
+        return offset < 0
+            ? String(localized: "\(seconds) seconds before", comment: "Under the first line of a moment's info: how long before the moment what it says happened.")
+            : String(localized: "\(seconds) seconds after", comment: "Under the first line of a moment's info: how long after the moment what it says happened.")
     }
 
     /// How long a quote is shown before it offers the rest.
@@ -505,64 +534,88 @@ struct MomentDescription: Equatable {
         for item in actions.compactMap(\.item) {
             if let index = items.firstIndex(where: { $0.item == item }) { items[index].count += 1 } else { items.append((item, 1)) }
         }
-        func times(_ count: Int) -> String { count == 1 ? "" : " \(count.formatted()) times" }
-        let text: String = if actions[0].kind == InputEventRecorder.keyPressKind {
-            "Pressed " + items.map { "\($0.item)\(times($0.count))" }.formatted(.list(type: .and))
-        } else if items.count == 1 {
-            items[0].item + times(items[0].count)
-        } else {
-            "Clicked" + times(actions.count)
+        func times(_ item: String, _ count: Int) -> String {
+            count == 1 ? item : String(localized: "\(item) \(count) times", comment: "A key press or a click that was repeated, and how many times, as in “⌘W 9 times”.")
         }
-        return Run(actions: actions, text: text, extent: count(actions.count, "action"))
+        let text: String = if actions[0].kind == InputEventRecorder.keyPressKind {
+            String(
+                localized: "Pressed \(items.map { times($0.item, $0.count) }.formatted(.list(type: .and)))",
+                comment: "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”."
+            )
+        } else if items.count == 1 {
+            times(items[0].item, items[0].count)
+        } else {
+            String(localized: "Clicked \(actions.count) times", comment: "A row of a moment's What Was Done: clicks one after the other, more than two.")
+        }
+        return Run(
+            actions: actions, text: text,
+            extent: String(localized: "\(actions.count) actions", comment: "How many actions a row of a moment's What Was Done holds.")
+        )
     }
 
     private static func action(for event: EventRecord) -> (symbolName: String, text: String, detail: String?, fullText: FullText?)? {
         let value = object(event.value) ?? [:]
         switch event.kind {
         case InputEventRecorder.clickKind:
-            let count = value["clickCount"] as? Int ?? 1
-            var verb = count == 2 ? "Double-clicked" : count > 2 ? "Clicked \(count) times" : "Clicked"
-            if value["button"] as? String == "right" { verb = "Right-clicked" }
             let modifiers = InputEvent.Modifier.symbols((value["modifiers"] as? [String] ?? []).compactMap(InputEvent.Modifier.init))
-            if !modifiers.isEmpty { verb = "\(modifiers)-\(verb.lowercased())" }
+            let click = Click(
+                count: value["clickCount"] as? Int ?? 1, isRight: value["button"] as? String == "right", modifiers: modifiers.isEmpty ? nil : modifiers
+            )
             let symbol = "cursorarrow.click"
-            guard let target = value["target"] as? [String: Any] else { return (symbol, verb, nil, nil) }
+            guard let target = value["target"] as? [String: Any] else { return (symbol, click.text(.nothing), nil, nil) }
             if let title = target["title"] as? String, !title.isEmpty {
                 let role = roleDescription(target["role"] as? String, subrole: target["subrole"] as? String)
-                return (symbol, "\(verb) “\(title)”", role, nil)
+                return (symbol, click.text(.element(title)), role, nil)
             }
             // What has no name is said by where it is: its app, and its window when it has
             // a title. The kind of element ("group", "text entry area") says little to anyone.
-            guard let application = target["applicationName"] as? String else { return (symbol, verb, nil, nil) }
-            return (symbol, "\(verb) in \(application)", target["window"] as? String, nil)
+            guard let application = target["applicationName"] as? String else { return (symbol, click.text(.nothing), nil, nil) }
+            return (symbol, click.text(.app(application)), target["window"] as? String, nil)
         case InputEventRecorder.dragKind:
-            return ("hand.draw", "Dragged", nil, nil)
+            return ("hand.draw", String(localized: "Dragged", comment: "A row of a moment's What Was Done: the user dragged with the pointer."), nil, nil)
         case InputEventRecorder.keyPressKind:
-            return ("command", "Pressed \(value["keys"] as? String ?? "a key")", nil, nil)
+            let text = (value["keys"] as? String).map { String(localized: "Pressed \($0)", comment: "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”.") }
+                ?? String(localized: "Pressed a key", comment: "A row of a moment's What Was Done: the user pressed a key that was not recorded.")
+            return ("command", text, nil, nil)
         case InputEventRecorder.typedTextKind:
             let text = value["text"] as? String ?? ""
             let deleted = value["deletedBefore"] as? Int ?? 0
-            return ("keyboard", "Typed “\(excerpt(text))”", deleted > 0 ? "Deleted \(deleted) characters before" : nil, fullText("Typed Text", text))
+            return (
+                "keyboard", String(localized: "Typed \(LocalizedText.quoted(excerpt(text)))", comment: "A row of a moment's What Was Done: the text the user typed, quoted."),
+                deleted > 0 ? String(localized: "Deleted \(deleted) characters before", comment: "Under a text the user typed: how many characters they deleted before typing it.") : nil,
+                fullText(String(localized: "Typed Text", comment: "The title of a window that shows the whole of a text the user typed."), text)
+            )
         case InputEventRecorder.clipboardKind:
             if let text = value["text"] as? String {
                 return (
-                    "doc.on.clipboard", "Copied “\(excerpt(text))”", (value["isTruncated"] as? Bool ?? false) ? "Kept up to a limit" : nil,
-                    fullText("Copied Text", text)
+                    "doc.on.clipboard", String(localized: "Copied \(LocalizedText.quoted(excerpt(text)))", comment: "A row of a moment's What Was Done: the text or the file the user copied, quoted."),
+                    (value["isTruncated"] as? Bool ?? false) ? String(localized: "Kept up to a limit", comment: "Under a text the user copied: it was longer than what was kept.") : nil,
+                    fullText(String(localized: "Copied Text", comment: "The title of a window that shows the whole of a text the user copied."), text)
                 )
             }
             // Files by their names; anything else by the kind of content, in the system's words.
             if let files = value["files"] as? [[String: Any]], let first = files.first?["name"] as? String {
-                let text = files.count == 1 ? "Copied “\(first)”" : "Copied “\(first)” and \(Self.count(files.count - 1, "more file"))"
+                let text = files.count == 1
+                    ? String(localized: "Copied \(LocalizedText.quoted(first))", comment: "A row of a moment's What Was Done: the text or the file the user copied, quoted.")
+                    : String(localized: "Copied \(LocalizedText.quoted(first)) and \(files.count - 1) more files", comment: "A row of a moment's What Was Done: the files the user copied, the first by its name, quoted, and how many more.")
                 return ("doc.on.clipboard", text, nil, nil)
             }
             let types = value["types"] as? [String] ?? []
-            if types.contains(UTType.fileURL.identifier) { return ("doc.on.clipboard", "Copied a file", nil, nil) }
+            if types.contains(UTType.fileURL.identifier) {
+                return ("doc.on.clipboard", String(localized: "Copied a file", comment: "A row of a moment's What Was Done: the user copied a file whose name is not known."), nil, nil)
+            }
             let kind = types.lazy.compactMap { UTType($0) }.first { !$0.isDynamic && $0.localizedDescription != nil }?.localizedDescription
-            return ("doc.on.clipboard", kind.map { "Copied \(Self.article($0)) \($0)" } ?? "Copied", nil, nil)
+            let text = kind.map { String(localized: "momentInfo.copied.kind", defaultValue: "Copied: \($0)", comment: "A row of a moment's What Was Done: what the user copied, by the system's name for its kind of content, such as “Copied: PNG image”.") }
+                ?? String(localized: "Copied", comment: "A row of a moment's What Was Done: the user copied something of no known kind.")
+            return ("doc.on.clipboard", text, nil, nil)
         case ActivityController.applicationLaunchedKind:
-            return ("arrow.up.forward.app", "Opened \(value["name"] as? String ?? event.identifier ?? "an app")", nil, nil)
+            let text = (value["name"] as? String ?? event.identifier).map { String(localized: "Opened \($0)", comment: "A row of a moment's What Was Done: the app the user opened, by its name.") }
+                ?? String(localized: "Opened an app", comment: "A row of a moment's What Was Done: the user opened an app whose name is not known.")
+            return ("arrow.up.forward.app", text, nil, nil)
         case ActivityController.applicationQuitKind:
-            return ("xmark.app", "Quit \(value["name"] as? String ?? event.identifier ?? "an app")", nil, nil)
+            let text = (value["name"] as? String ?? event.identifier).map { String(localized: "momentInfo.quit.app", defaultValue: "Quit \($0)", comment: "A row of a moment's What Was Done: the app the user quit, by its name.") }
+                ?? String(localized: "Quit an app", comment: "A row of a moment's What Was Done: the user quit an app whose name is not known.")
+            return ("xmark.app", text, nil, nil)
         case AudioOffer.eventKind:
             let name = value["name"] as? String ?? event.identifier ?? "an app"
             let text = switch AudioOffer.Event.Step(rawValue: value["step"] as? String ?? "") {
@@ -578,6 +631,61 @@ struct MomentDescription: Equatable {
             return ("waveform", text, "\(name) was using the microphone", nil)
         default:
             return ("circle.dotted", event.kind, event.value, nil)
+        }
+    }
+
+    /// A click, as a row of What Was Done says it: each kind of click with each kind of
+    /// target is a sentence of its own, so that each language words it whole.
+    private struct Click {
+        enum Target {
+            /// Nothing is known of what was clicked.
+            case nothing
+            /// An element, by its title.
+            case element(String)
+            /// Something without a title, by its app.
+            case app(String)
+        }
+
+        let count: Int
+        let isRight: Bool
+        /// The modifier keys held, as symbols such as ⌘⇧; `nil` when none.
+        let modifiers: String?
+
+        func text(_ target: Target) -> String {
+            switch (target, modifiers) {
+            case (.nothing, nil):
+                if isRight { return String(localized: "Right-clicked", comment: "A row of a moment's What Was Done.") }
+                if count == 2 { return String(localized: "Double-clicked", comment: "A row of a moment's What Was Done.") }
+                if count > 2 { return String(localized: "Clicked \(count) times", comment: "A row of a moment's What Was Done: clicks one after the other, more than two.") }
+                return String(localized: "Clicked", comment: "A row of a moment's What Was Done.")
+            case (.nothing, let keys?):
+                if isRight { return String(localized: "\(keys)-right-clicked", comment: "A row of a moment's What Was Done: a right click with modifier keys held, given as symbols such as ⌘⇧.") }
+                if count == 2 { return String(localized: "\(keys)-double-clicked", comment: "A row of a moment's What Was Done: a double click with modifier keys held, given as symbols such as ⌘⇧.") }
+                if count > 2 { return String(localized: "\(keys)-clicked \(count) times", comment: "A row of a moment's What Was Done: clicks in quick succession with modifier keys held, given as symbols such as ⌘⇧.") }
+                return String(localized: "\(keys)-clicked", comment: "A row of a moment's What Was Done: a click with modifier keys held, given as symbols such as ⌘⇧.")
+            case (.element(let title), nil):
+                let title = LocalizedText.quoted(title)
+                if isRight { return String(localized: "Right-clicked \(title)", comment: "A row of a moment's What Was Done: what was clicked, by its title, quoted.") }
+                if count == 2 { return String(localized: "Double-clicked \(title)", comment: "A row of a moment's What Was Done: what was clicked, by its title, quoted.") }
+                if count > 2 { return String(localized: "Clicked \(title) \(count) times", comment: "A row of a moment's What Was Done: what was clicked in quick succession, by its title, quoted.") }
+                return String(localized: "Clicked \(title)", comment: "A row of a moment's What Was Done: what was clicked, by its title, quoted.")
+            case (.element(let title), let keys?):
+                let title = LocalizedText.quoted(title)
+                if isRight { return String(localized: "\(keys)-right-clicked \(title)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.") }
+                if count == 2 { return String(localized: "\(keys)-double-clicked \(title)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.") }
+                if count > 2 { return String(localized: "\(keys)-clicked \(title) \(count) times", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked in quick succession, by its title, quoted.") }
+                return String(localized: "\(keys)-clicked \(title)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.")
+            case (.app(let app), nil):
+                if isRight { return String(localized: "Right-clicked in \(app)", comment: "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title.") }
+                if count == 2 { return String(localized: "Double-clicked in \(app)", comment: "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title.") }
+                if count > 2 { return String(localized: "Clicked in \(app) \(count) times", comment: "A row of a moment's What Was Done: the app clicked in quick succession, by its name, when what was clicked had no title.") }
+                return String(localized: "Clicked in \(app)", comment: "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title.")
+            case (.app(let app), let keys?):
+                if isRight { return String(localized: "\(keys)-right-clicked in \(app)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.") }
+                if count == 2 { return String(localized: "\(keys)-double-clicked in \(app)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.") }
+                if count > 2 { return String(localized: "\(keys)-clicked in \(app) \(count) times", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in quick succession, by its name.") }
+                return String(localized: "\(keys)-clicked in \(app)", comment: "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.")
+            }
         }
     }
 
@@ -600,15 +708,26 @@ struct MomentDescription: Equatable {
         // Sound in use is named by the app the process worked for, and by the process where it worked for none.
         let name = (value["bundleID"] as? String).map(appName) ?? value["processName"] as? String ?? value["name"] as? String
         switch span.kind {
-        case SessionStateSource.screenLockedKind: return StateLine(symbolName: "lock", text: "Screen locked", isHeadline: true)
+        case SessionStateSource.screenLockedKind:
+            return StateLine(symbolName: "lock", text: String(localized: "Screen locked", comment: "A state of the Mac in a moment's info."), isHeadline: true)
         case SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind:
             return notRecordedLine(for: [span]).map { StateLine(symbolName: $0.symbolName, text: $0.text, isHeadline: true) }
-        case InputIdleSource.kind: return StateLine(symbolName: "hourglass", text: "No input · \(since)")
-        case AudioStateSource.inputUseKind: return StateLine(symbolName: "mic", text: "Microphone in use by \(name ?? span.identifier ?? "an app")")
-        case AudioStateSource.outputUseKind: return StateLine(symbolName: "speaker.wave.2", text: "Sound playing from \(name ?? span.identifier ?? "an app")")
-        case CameraStateSource.kind: return StateLine(symbolName: "web.camera", text: name.map { "Camera in use by \($0)" } ?? "Camera in use")
+        case InputIdleSource.kind:
+            return StateLine(symbolName: "hourglass", text: LocalizedText.facts([String(localized: "No input", comment: "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."), since]))
+        case AudioStateSource.inputUseKind:
+            let text = (name ?? span.identifier).map { String(localized: "Microphone in use by \($0)", comment: "A state of the Mac in a moment's info: the app or process that used a microphone.") }
+                ?? String(localized: "Microphone in use by an app", comment: "A state of the Mac in a moment's info: an app not known by name used a microphone.")
+            return StateLine(symbolName: "mic", text: text)
+        case AudioStateSource.outputUseKind:
+            let text = (name ?? span.identifier).map { String(localized: "Sound playing from \($0)", comment: "A state of the Mac in a moment's info: the app or process that played sound.") }
+                ?? String(localized: "Sound playing from an app", comment: "A state of the Mac in a moment's info: an app not known by name played sound.")
+            return StateLine(symbolName: "speaker.wave.2", text: text)
+        case CameraStateSource.kind:
+            let text = name.map { String(localized: "Camera in use by \($0)", comment: "A state of the Mac in a moment's info: the app that used a camera.") }
+                ?? String(localized: "Camera in use", comment: "A state of the Mac in a moment's info: a camera was in use.")
+            return StateLine(symbolName: "web.camera", text: text)
         case SystemStateSource.powerKind where value["isLowPowerModeEnabled"] as? Bool == true:
-            return StateLine(symbolName: "bolt.badge.automatic", text: "Low Power Mode")
+            return StateLine(symbolName: "bolt.badge.automatic", text: String(localized: "Low Power Mode", comment: "A state of the Mac in a moment's info, by the name System Settings gives the setting."))
         default: return nil
         }
     }
@@ -617,22 +736,35 @@ struct MomentDescription: Equatable {
     private static func detail(for span: SpanRecord, since: String) -> Detail? {
         let value = object(span.value) ?? [:]
         let name = value["name"] as? String
+        let unknown = String(localized: "Unknown", comment: "In a moment's info: a value or a source that is not known.")
         switch span.kind {
-        case SoundStateSource.recordedMicrophoneKind: return Detail(label: "Recorded From", value: name ?? "Unknown", detail: since)
+        case SoundStateSource.recordedMicrophoneKind:
+            return Detail(label: String(localized: "Recorded From", comment: "A label in a moment's details: the microphone sound was recorded from."), value: name ?? unknown, detail: since)
         case AudioStateSource.deviceKind:
-            let isInput = value["role"] as? String == "input"
-            return Detail(label: isInput ? "Sound Input" : "Sound Output", value: name ?? "Unknown")
+            let label = value["role"] as? String == "input"
+                ? String(localized: "Sound Input", comment: "A label in a moment's details: the device sound came in by, as System Settings, Sound, names it.")
+                : String(localized: "Sound Output", comment: "A label in a moment's details: the device sound went out by, as System Settings, Sound, names it.")
+            return Detail(label: label, value: name ?? unknown)
         case SystemStateSource.powerKind:
-            let source = value["source"] as? String
-            let sourceName = source == "Battery Power" ? "Battery" : source == "AC Power" ? "Power Adapter" : source ?? "Unknown"
-            return Detail(label: "Power", value: sourceName)
-        case SystemStateSource.inputSourceKind: return Detail(label: "Input Source", value: name ?? "Unknown")
+            // The power source as macOS names it in its own words, which are not shown.
+            let sourceName = switch value["source"] as? String {
+            case "Battery Power": String(localized: "Battery", comment: "In a moment's details, beside Power: the Mac ran on its battery.")
+            case "AC Power": String(localized: "Power Adapter", comment: "In a moment's details, beside Power: the Mac ran on its power adapter.")
+            case let source?: source
+            case nil: unknown
+            }
+            return Detail(label: String(localized: "Power", comment: "A label in a moment's details: where the Mac's power came from."), value: sourceName)
+        case SystemStateSource.inputSourceKind:
+            return Detail(label: String(localized: "Input Source", comment: "A label in a moment's details: the keyboard input source, as macOS names it."), value: name ?? unknown)
         case SystemStateSource.systemKind:
-            let appearance = (value["appearance"] as? String).map { $0.localizedCaseInsensitiveContains("dark") ? "Dark" : "Light" }
+            let appearance = (value["appearance"] as? String).map {
+                $0.localizedCaseInsensitiveContains("dark")
+                    ? String(localized: "Dark appearance", comment: "In a moment's details, under Computer: the Mac's appearance was dark.")
+                    : String(localized: "Light appearance", comment: "In a moment's details, under Computer: the Mac's appearance was light.")
+            }
             return Detail(
-                label: "Computer", value: value["computerName"] as? String ?? "Unknown",
-                detail: [value["systemVersion"] as? String, appearance.map { "\($0) appearance" }, value["timeZone"] as? String]
-                    .compactMap { $0 }.joined(separator: " · ")
+                label: String(localized: "Computer", comment: "A label in a moment's details: the Mac, by its name."), value: value["computerName"] as? String ?? unknown,
+                detail: LocalizedText.facts([value["systemVersion"] as? String, appearance, value["timeZone"] as? String].compactMap { $0 })
             )
         default: return nil
         }
@@ -656,17 +788,29 @@ struct MomentDescription: Equatable {
         else { return nil }
         let reason = object(span.value)?["reason"] as? String
         switch span.kind {
-        case SessionStateSource.asleepKind: return NotRecordedLine(symbolName: "moon.zzz", text: "Mac asleep")
-        case SessionStateSource.displaysAsleepKind: return NotRecordedLine(symbolName: "display", text: "Displays asleep")
+        case SessionStateSource.asleepKind:
+            return NotRecordedLine(symbolName: "moon.zzz", text: String(localized: "Mac asleep", comment: "Why the screen was not recorded at a moment: the Mac was asleep."))
+        case SessionStateSource.displaysAsleepKind:
+            return NotRecordedLine(symbolName: "display", text: String(localized: "Displays asleep", comment: "Why the screen was not recorded at a moment: the displays were asleep."))
         default:
             let symbolName = sourceSymbol(span.identifier)
             if span.identifier == ActivityRecorder.logIdentifier {
-                return NotRecordedLine(symbolName: symbolName, text: reason == "paused" ? "Recording paused" : reasonText(reason))
+                return NotRecordedLine(
+                    symbolName: symbolName,
+                    text: reason == "paused" ? String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.") : reasonText(reason)
+                )
             }
-            // The source and its reason as one sentence, as the summary of Not Recorded lists
-            // sources: "Screen could not be captured".
-            let text = reasonText(reason)
-            return NotRecordedLine(symbolName: symbolName, text: "\(sourceName(span.identifier)) \(text.prefix(1).lowercased() + text.dropFirst())")
+            return NotRecordedLine(symbolName: symbolName, text: screenReasonText(reason))
+        }
+    }
+
+    /// Why the screen alone was not recorded, as one sentence: "Screen could not be captured".
+    private static func screenReasonText(_ reason: String?) -> String {
+        switch reason {
+        case "permissionMissing":
+            String(localized: "Screen not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why the screen was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
+        case "captureFailed": String(localized: "Screen could not be captured", comment: "Why the screen was not recorded at a moment.")
+        default: LocalizedText.facts([sourceName(Permission.screenRecording.identifier), reasonText(reason)])
         }
     }
 
@@ -674,21 +818,21 @@ struct MomentDescription: Equatable {
     /// picture: when it was taken, which is before the moment, written as the info writes a
     /// time around the moment.
     static func pictureNote(_ picture: Date, beside moment: Date, formatter: MomentFormatter = MomentFormatter()) -> String {
-        "Picture from \(formatter.time(picture, beside: moment))"
+        String(localized: "Picture from \(formatter.time(picture, beside: moment))", comment: "On a picture of the screen shown where the screen was not recorded: when the picture was taken. The time may have its day before it.")
     }
 
     /// What a source that was not available is, by the identifier its span carries.
     private static func sourceName(_ identifier: String?) -> String {
         switch identifier {
-        case Permission.screenRecording.identifier: "Screen"
-        case Permission.accessibility.identifier: "Input and Window Text"
-        case SoundStateSource.soundIdentifier: "Sound"
-        case Permission.microphone.identifier: "Microphone"
-        case Permission.systemAudio.identifier: "System Audio"
-        case ActivityRecorder.logIdentifier: "Recording"
-        case NowPlayingSource.identifier: "Now Playing"
+        case Permission.screenRecording.identifier: String(localized: "Screen", comment: "A source of recording that was not available at a moment: the screen.")
+        case Permission.accessibility.identifier: String(localized: "Input and Window Text", comment: "A source of recording that was not available at a moment: typing, clicks and the text of windows.")
+        case SoundStateSource.soundIdentifier: String(localized: "Sound", comment: "In a moment's info: sound, as a label of the details and as a source of recording that was not available.")
+        case Permission.microphone.identifier: String(localized: "Microphone", comment: "A source of recording that was not available at a moment: the microphone.")
+        case Permission.systemAudio.identifier: String(localized: "System Audio", comment: "A source of recording that was not available at a moment: the sound the Mac played.")
+        case ActivityRecorder.logIdentifier: String(localized: "momentInfo.source.recording", defaultValue: "Recording", comment: "A source of recording that was not available at a moment: all of the app's recording.")
+        case NowPlayingSource.identifier: String(localized: "Now Playing", comment: "A kind of activity that could not be recorded or read for a stretch: what was playing, by the name macOS gives it in Control Center.")
         case let identifier?: reportedSourceName(identifier) ?? identifier
-        case nil: "Unknown"
+        case nil: String(localized: "Unknown", comment: "In a moment's info: a value or a source that is not known.")
         }
     }
 
@@ -708,16 +852,18 @@ struct MomentDescription: Equatable {
 
     private static func reasonText(_ reason: String?) -> String {
         switch reason {
-        case "permissionMissing": "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)"
-        case "paused": "Paused"
-        case "notRunning": "Computer History was not running"
-        case "turnedOff": "Audio was off"
-        case "excludedApp": "An excluded app was using a microphone"
-        case "noInputDevice": "No microphone"
-        case "captureFailed": "Could not be captured"
-        case "formatChanged", NowPlayingSource.notAnsweringReason: "Can’t be read on this version of macOS"
+        case "permissionMissing":
+            String(localized: "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
+        case "paused": String(localized: "Paused", comment: "Why something was not recorded at a moment: the user paused recording.")
+        case "notRunning": String(localized: "Computer History was not running", comment: "Why nothing was recorded at a moment.")
+        case "turnedOff": String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
+        case "excludedApp": String(localized: "An excluded app was using a microphone", comment: "Why the microphone was not recorded at a moment: an app the user excluded from recording used it.")
+        case "noInputDevice": String(localized: "No microphone", comment: "Why the microphone was not recorded at a moment: the Mac had none.")
+        case "captureFailed": String(localized: "Could not be captured", comment: "Why something was not recorded at a moment: recording it failed.")
+        case "formatChanged", NowPlayingSource.notAnsweringReason:
+            String(localized: "Can’t be read on this version of macOS", comment: "Why something macOS reports was not recorded at a moment: this version of macOS keeps it in a way the app cannot read.")
         case let reason?: reason
-        case nil: "Reason unknown"
+        case nil: String(localized: "Reason unknown", comment: "Why something was not recorded at a moment, when it is not known.")
         }
     }
 
@@ -740,6 +886,6 @@ struct MomentDescription: Equatable {
 
     private static func lineCount(_ text: String) -> String {
         let count = text.split(whereSeparator: \.isNewline).count
-        return count == 1 ? "1 line" : "\(count.formatted()) lines"
+        return String(localized: "\(count) lines", comment: "How many lines a text of a moment's info has.")
     }
 }

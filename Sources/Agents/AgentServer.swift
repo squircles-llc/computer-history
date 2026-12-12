@@ -28,7 +28,9 @@ nonisolated final class AgentServer: Sendable {
     }
 
     /// The setting that allows agents, as Settings names it.
-    static let allowTitle = "Allow external agents to use Computer History"
+    static var allowTitle: String {
+        String(localized: "Allow external agents to use Computer History", comment: "A switch in Settings that lets other apps' AI agents search and read what the app recorded.")
+    }
 
     /// The command that starts the app's executable as an agent's server (`AgentRelay`).
     static func command(executable: URL? = Bundle.main.executableURL) -> String {

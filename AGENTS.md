@@ -32,6 +32,23 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 - `[owner]` For user-visible text, "check Apple Style Guide or first party bundles for the copywriting — make this a rule to follow". Note the precedent for each new string in `Documentation/Behavior.md`.
 - `[owner]` "Once you've seen the captures of the UI you can notice issues in spacing, layout, alignment, animation — basic design issues. fix them. make it aesthetic." How to capture the interface is under "Verifying the interface".
 
+## Text and languages
+
+The app is written in English and is ready for other languages: a translator adds a language by editing the string catalogs alone, with no change to code.
+
+- Every word the app shows or speaks (titles, labels, help tags, menus, alerts, notifications, VoiceOver labels and values) is `String(localized:comment:)`. `LocalizationTests.noLiteralReachesTheInterface` fails on a literal passed to the calls that show text.
+- The comment tells the translator where the text is, what it does and what each placeholder holds. One key has one meaning: when the same English means two things ("Window" the menu and "Window" the label), give one of them its own key with `defaultValue:` (`menu.window`).
+- A sentence is one string, with its values as placeholders. Never join fragments, never build a sentence from parts that are translated apart, and never pass a word to put into a sentence (an article, a noun, a model's name): write one whole sentence for each case. Quotation marks, facts side by side and two sentences in a row go through `LocalizedText`, whose formats a language can change.
+- A count is an integer placeholder (`\(count)`, `%lld`) with plural forms in the catalog; English has `one` and `other`. `LocalizationTests` fails on a count without them.
+- Dates, times, durations, numbers, sizes and lists come from Foundation's formatters and format styles in the user's locale (`Date.FormatStyle`, `RelativeDateTimeFormatter`, `ByteCountFormatStyle`, `.formatted(.list(type: .and))`); never a fixed `dateFormat`, never `String(format:)` for text the user reads. Compare, sort and fold text the user typed with the user's locale.
+- Standard words the system already has in the same meaning (Cancel, OK, Search, Settings…, the Edit and Window commands, the name of the Space key) come from AppKit's tables through `SystemString`, and names in System Settings from its own bundles through `SystemSettingsNames`. Each has an English entry of the app's own as the fallback, used when the system lacks the app's language. Add a case to `SystemString` with its table and key, never a fixed path.
+- Layout leaves room for longer words and for languages written from right to left: no width fitted to the English, leading and trailing rather than left and right, and symbols with a direction (`chevron.backward`) rather than fixed ones. The timeline runs left to right in every language, as time does in the system's media controls.
+- `Scripts/strings.sh` builds and writes the sources' strings into `Resources/Localizable.xcstrings`; run it after changing text, then write the plural forms of a new count. Xcode writes the catalog when it builds in the editor, `xcodebuild` does not. The words of `Info.plist` (why each permission is asked for) are in `Resources/InfoPlist.xcstrings`, by key.
+- Look at a change in words twice as long and from right to left on the stage: `STAGE_ARGUMENTS="-NSDoubleLocalizedStrings YES"` and `STAGE_ARGUMENTS="-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES"`, with `Scripts/stage-languages.txt`.
+- Not translated: the log, identifiers, file and database formats, what the app writes for agents (the MCP tools' descriptions and answers, which models read), the names of Apple products and of the app, and test data.
+
+For translators: `xcodebuild -exportLocalizations -project App.xcodeproj -localizationPath <folder> -exportLanguage <language>` writes every string with its comment; import the result with `-importLocalizations`. A placeholder's number (`%1$@`, `%2$lld`) says which value it is, so a language may put them in any order. Translate the plural forms your language has. Words taken from the system need no translation where the system has the language.
+
 ## Code
 
 - Swift 6 language mode with complete concurrency checking, no deprecated calls, and a build free of warnings.

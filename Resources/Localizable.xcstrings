@@ -1,51 +1,44 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "%@ (since %@)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ (since %2$@)"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@\n\n%@" : {
+      "comment" : "Why a download failed, then, as a paragraph of its own, the offer to download again.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@\n\n%2$@"
           }
         }
       }
     },
-    "%@ · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ · %2$@"
+    "%@ %@" : {
+      "comment" : "Two sentences one after the other in one paragraph. The first may itself be several sentences. Leave out the space if your language puts none between sentences.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@"
           }
         }
       }
     },
-    "%@ – %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ – %2$@"
-          }
-        }
-      }
-    },
-    "%lld records": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld record"
+    "%@ %lld times" : {
+      "comment" : "A key press or a click that was repeated, and how many times, as in “⌘W 9 times”.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ %2$lld time"
                 }
               },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld records"
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ %2$lld times"
                 }
               }
             }
@@ -53,178 +46,2074 @@
         }
       }
     },
-    "Add Marker": {},
-    "Agents": {},
-    "Agents on this Mac can search and read what Computer History recorded, except apps you excluded. They can’t change anything.": {},
-    "Allowed": {},
-    "Allow…": {},
-    "Are you sure you want to permanently delete all Computer History recordings?": {},
-    "Audio": {},
-    "Audio Recording Suggestions": {},
-    "Back": {},
-    "Back/Forward": {},
-    "Build %@ · %@ · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Build %1$@ · %2$@ · %3$@"
+    "%@ (since %@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ (since %2$@)"
           }
         }
       }
     },
-    "Cancel": {},
-    "Check the spelling or try a new search.": {},
-    "Computer History keeps working without a permission and records what it can. Each permission is given in %@.": {},
-    "Copy": {},
-    "Delete": {},
-    "Delete All Data": {},
-    "Delete…": {},
-    "Devices": {},
-    "Disk Space Used": {},
-    "Don’t Suggest For": {},
-    "Exclude Apps": {},
-    "External Agents": {},
-    "Follow the laws on recording other people where you and they are.": {},
-    "Forward": {},
-    "General": {},
-    "If you reduce the retention period, you will save more space. This will also limit how far back you can search.": {},
-    "MCP Server Command": {},
-    "MCP, Model Context Protocol, AI, assistant, server, tools": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ Focus on" : {
+      "comment" : "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated."
     },
-    "MCP, Model Context Protocol, server, connect, copy, command": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ and %lld more" : {
+      "comment" : "Under a person's name: their most recent phone number, address or user name, and how many more their contact card holds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ and %2$lld more"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@ and %2$lld more"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "Most used: %@": {},
-    "Most used: none reported": {},
-    "No Apps": {},
-    "No Results": {},
-    "No Results for “%@”": {
-      "comment": "What the list says when a search finds nothing; the words searched for go in your language's quotation marks."
+    "%@ in %@" : {
+      "comment" : "A message, call or request, such as “Message from Anna”, and the app it was in, by its name.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ in %2$@"
+          }
+        }
+      }
     },
-    "No other device’s activity has been reported. It is read with %@ once you allow it.": {},
-    "Not Allowed": {},
-    "Notifications are turned off for Computer History.": {},
-    "Now Playing": {},
-    "Now Playing can’t be read on this version of macOS.": {},
-    "Open %@": {},
-    "Open %@ Settings…": {},
-    "Open %@…": {},
-    "Open at Login": {},
-    "Open with Scroll": {},
-    "Pause Reminder": {},
-    "Permissions": {},
-    "Picture Model": {},
-    "Ranking Model": {},
-    "Remind me after recording has been paused for an hour": {},
-    "Remove": {},
-    "Remove All": {},
-    "Retention Period": {},
-    "Screen": {},
-    "Screen recordings are stored locally and never leave this Mac.": {},
-    "Search": {},
-    "Search Apps": {},
-    "Search Computer History": {},
-    "Search Model": {},
-    "Settings": {},
-    "Shortcuts": {},
-    "Show in Dock": {},
-    "Status": {},
-    "Storage": {},
-    "Suggest recording audio when an app uses the microphone": {},
-    "This cannot be undone.": {},
-    "This will delete all data older than %@. Are you sure you want to proceed?": {},
-    "To connect an agent, add this command to it as an MCP server.": {},
-    "Transcription Model": {},
-    "Turn on the apps you do not want recorded. Their windows are left out of every frame.": {},
-    "Use Control + Option + Scroll to open Computer History": {},
-    "disk, space, library, data": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ in front" : {
+      "comment" : "A row of a moment's Your Devices: the app in front on a device, by its name."
     },
-    "display, recording, capture, privacy, local, cloud, upload": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ · %@" : {
+      "comment" : "Two facts about one thing side by side, such as a time and where it was reported: “2:14:05 PM · Reported by macOS”. The first may itself be facts side by side.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
     },
-    "erase, reset, remove, clear, wipe, trash, recordings": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ × %@ pixels" : {
+      "comment" : "The size of a picture of the screen: its width, then its height.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ × %2$@ pixels"
+          }
+        }
+      }
     },
-    "hotkey, keyboard, bookmark, flag, mark": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@ – %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ – %2$@"
+          }
+        }
+      }
     },
-    "hotkey, keyboard, open, timeline, overlay": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@, %@" : {
+      "comment" : "Names one after the other in a short list without “and”, such as the kinds of recording missing at a moment: “Input and Window Text, Sound”. The first may itself be names one after the other.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
     },
-    "iPhone, iPad, Mac, Apple Watch, name, rename": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@, a system screen, in front" : {
+      "comment" : "A row of a moment's Your Devices: a screen of the system, by the name of its app, was in front on a device."
     },
-    "icon, app switcher, menu bar": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@, marker" : {
+      "comment" : "What VoiceOver says of a moment's time when the user added a marker at it."
     },
-    "indexing, progress, preparing, ready": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked" : {
+      "comment" : "A row of a moment's What Was Done: a click with modifier keys held, given as symbols such as ⌘⇧."
     },
-    "keep, delete old, history, duration, how long, age, expire": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-clicked %2$@"
+          }
+        }
+      }
     },
-    "keyboard, hotkey, key": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked %@ %lld times" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked in quick succession, by its title, quoted.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked %2$@ %3$lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked %2$@ %3$lld times"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.": {},
-    "microphone, call, meeting, offer, suggest, sound, record audio": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked %lld times" : {
+      "comment" : "A row of a moment's What Was Done: clicks in quick succession with modifier keys held, given as symbols such as ⌘⇧.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked %2$lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked %2$lld times"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "model, download, image, photo, visual, AI": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-clicked in %2$@"
+          }
+        }
+      }
     },
-    "model, download, meaning, semantic, similar, AI": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-clicked in %@ %lld times" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in quick succession, by its name.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked in %2$@ %3$lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$@-clicked in %2$@ %3$lld times"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "model, download, order, relevance, best, AI": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-double-clicked" : {
+      "comment" : "A row of a moment's What Was Done: a double click with modifier keys held, given as symbols such as ⌘⇧."
     },
-    "model, download, speech, audio, voice, transcript, said, AI": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-double-clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-double-clicked %2$@"
+          }
+        }
+      }
     },
-    "models, indexing, find": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-double-clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-double-clicked in %2$@"
+          }
+        }
+      }
     },
-    "music, media": {},
-    "notification, pause, resume, alert, reminder": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-right-clicked" : {
+      "comment" : "A row of a moment's What Was Done: a right click with modifier keys held, given as symbols such as ⌘⇧."
     },
-    "privacy, security, access, allow": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-right-clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and what was clicked, by its title, quoted.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-right-clicked %2$@"
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, alerts, banner, reminder": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%@-right-clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the modifier keys held, as symbols such as ⌘⇧, and the app clicked in, by its name.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@-right-clicked in %2$@"
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, capture, screenshot, screen": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld actions" : {
+      "comment" : "How many actions a row of a moment's What Was Done holds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld action"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld actions"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, files, folders, devices": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld actions within %lld seconds" : {
+      "comment" : "The summary of a moment's What Was Done: how many actions that many seconds or less from the moment.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@actions@ within %#@seconds@"
+          },
+          "substitutions" : {
+            "actions" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg action"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg actions"
+                    }
+                  }
+                }
+              }
+            },
+            "seconds" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg second"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg seconds"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, keyboard, typing, clicks, accessibility": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld lines" : {
+      "comment" : "How many lines a text of a moment's info has.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld line"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lines"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, mic, audio, sound, voice": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld more" : {
+      "comment" : "The last item of a list that shows only its first items: how many items are not shown.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, people, names, address book": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld more actions within %lld seconds" : {
+      "comment" : "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that many seconds or less from the moment.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@actions@ within %#@seconds@"
+          },
+          "substitutions" : {
+            "actions" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg more action"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg more actions"
+                    }
+                  }
+                }
+              }
+            },
+            "seconds" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg second"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg seconds"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "privacy, security, access, allow, permission, sound, audio, speaker": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld more quotes within %lld seconds" : {
+      "comment" : "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that many seconds or less from the moment.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@quotes@ within %#@seconds@"
+          },
+          "substitutions" : {
+            "quotes" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg more quote"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg more quotes"
+                    }
+                  }
+                }
+              }
+            },
+            "seconds" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg second"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg seconds"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "startup, start, launch, boot, login items, autostart": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld quotes within %lld seconds" : {
+      "comment" : "The summary of a moment's What Was Said: how many things were said that many seconds or less from the moment.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@quotes@ within %#@seconds@"
+          },
+          "substitutions" : {
+            "quotes" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg quote"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg quotes"
+                    }
+                  }
+                }
+              }
+            },
+            "seconds" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg second"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg seconds"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "storage, size, usage, library, GB": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld records" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld record"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld records"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "trackpad, mouse, gesture, wheel": {
-      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    "%lld seconds after" : {
+      "comment" : "Under the first line of a moment's info: how long after the moment what it says happened.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld second after"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld seconds after"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld seconds before" : {
+      "comment" : "Under the first line of a moment's info: how long before the moment what it says happened.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld second before"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld seconds before"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A Focus on" : {
+      "comment" : "A row of a moment's Your Devices: a Focus the user made was on; macOS does not give its name."
+    },
+    "About %@" : {
+      "comment" : "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name."
+    },
+    "About %lld hours remaining" : {
+      "comment" : "In Settings: about how long preparing for search still takes.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "About %lld hour remaining"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "About %lld hours remaining"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "About %lld minutes remaining" : {
+      "comment" : "In Settings: about how long preparing for search still takes.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "About %lld minute remaining"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "About %lld minutes remaining"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Activity that macOS reports from your devices is not being added." : {
+      "comment" : "What the app cannot do without the Full Disk Access permission."
+    },
+    "Add Marker" : {
+      "comment" : "A command that adds a marker at the moment shown, to find it again."
+    },
+    "Address" : {
+      "comment" : "A label in a moment's details: the address of the web page in front."
+    },
+    "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message." : {
+      "comment" : "In Settings, what the Full Disk Access permission gives the app."
+    },
+    "Agents" : {},
+    "Agents on this Mac can search and read what Computer History recorded, except apps you excluded. They can’t change anything." : {},
+    "All Apps" : {
+      "comment" : "The first row of the list of apps to keep a search to: no app is chosen."
+    },
+    "Allow %@…" : {
+      "comment" : "An item of the app's menu that asks for a permission. The placeholder is the permission's name in System Settings, such as Microphone."
+    },
+    "Allow external agents to use Computer History" : {
+      "comment" : "A switch in Settings that lets other apps' AI agents search and read what the app recorded."
+    },
+    "Allowed" : {},
+    "Allow…" : {},
+    "An excluded app was using a microphone" : {
+      "comment" : "Why the microphone was not recorded at a moment: an app the user excluded from recording used it."
+    },
+    "App" : {
+      "comment" : "A label in a moment's details: the app in front."
+    },
+    "Apps" : {
+      "comment" : "A button of the search panel that keeps the search to chosen apps, and a heading of the suggestions under the search field."
+    },
+    "Apps on Other Devices" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices."
+    },
+    "Are you sure you want to permanently delete all Computer History recordings?" : {},
+    "Asked to play" : {
+      "comment" : "The user asked a device, such as by Siri, to play something not named."
+    },
+    "Asked to play %@" : {
+      "comment" : "The user asked a device, such as by Siri, to play what is quoted."
+    },
+    "At this moment" : {
+      "comment" : "Under the first line of a moment's info: what it says happened at the moment itself."
+    },
+    "Audio" : {
+      "comment" : "A switch of the app's menu that turns the recording of sound on and off."
+    },
+    "Audio Recording Suggestions" : {},
+    "Audio was off" : {
+      "comment" : "Why sound was not recorded at a moment: the user had turned Audio off."
+    },
+    "Back" : {
+      "comment" : "A button that goes back to the view before."
+    },
+    "Back to the End of the Previous Recording" : {
+      "comment" : "A button over a stretch of the timeline with no recording."
+    },
+    "Back/Forward" : {},
+    "Battery" : {
+      "comment" : "In a moment's details, beside Power: the Mac ran on its battery."
+    },
+    "Bring All to Front" : {
+      "comment" : "A command of the Window menu."
+    },
+    "Build %@ · %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Build %1$@ · %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "Call" : {
+      "comment" : "A call, when no one is named."
+    },
+    "Call from %@" : {
+      "comment" : "A call the user received, from the people named, a list."
+    },
+    "Call to %@" : {
+      "comment" : "A call the user made, to the people named, a list."
+    },
+    "Call with %@" : {
+      "comment" : "A call with the people named, a list, when who made it is not known."
+    },
+    "Calls" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: calls made and received."
+    },
+    "Camera in use" : {
+      "comment" : "A state of the Mac in a moment's info: a camera was in use."
+    },
+    "Camera in use by %@" : {
+      "comment" : "A state of the Mac in a moment's info: the app that used a camera."
+    },
+    "Cancel" : {
+      "comment" : "A button that closes a question and does nothing."
+    },
+    "Can’t be read on this version of macOS" : {
+      "comment" : "Why something macOS reports was not recorded at a moment: this version of macOS keeps it in a way the app cannot read."
+    },
+    "Check the spelling or try a new search." : {},
+    "Checking…" : {
+      "comment" : "In Settings, while the app counts what is still to be prepared for search."
+    },
+    "Clicked" : {
+      "comment" : "A row of a moment's What Was Done."
+    },
+    "Clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: what was clicked, by its title, quoted."
+    },
+    "Clicked %@ %lld times" : {
+      "comment" : "A row of a moment's What Was Done: what was clicked in quick succession, by its title, quoted.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked %1$@ %2$lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked %1$@ %2$lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Clicked %lld times" : {
+      "comment" : "A row of a moment's What Was Done: clicks one after the other, more than two.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked %lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked %lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title."
+    },
+    "Clicked in %@ %lld times" : {
+      "comment" : "A row of a moment's What Was Done: the app clicked in quick succession, by its name, when what was clicked had no title.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked in %1$@ %2$lld time"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Clicked in %1$@ %2$lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Close Timeline" : {
+      "comment" : "A command that closes the timeline."
+    },
+    "Close Window" : {
+      "comment" : "A command of the File menu."
+    },
+    "Collapse" : {
+      "comment" : "What VoiceOver says of the button that makes the search panel small again."
+    },
+    "Computer" : {
+      "comment" : "A label in a moment's details: the Mac, by its name."
+    },
+    "Computer History %@" : {
+      "comment" : "The name of a picture of the screen saved as a file, without its extension: the app's name and when the picture was taken, as numbers."
+    },
+    "Computer History cannot send you notifications." : {
+      "comment" : "What the app cannot do without the Notifications permission."
+    },
+    "Computer History can’t open its library." : {
+      "comment" : "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error."
+    },
+    "Computer History has not recorded anything on this Mac for an hour." : {
+      "comment" : "The notification that reminds the user that recording is paused."
+    },
+    "Computer History keeps working without a permission and records what it can. Each permission is given in %@." : {},
+    "Computer History was not running" : {
+      "comment" : "Why nothing was recorded at a moment."
+    },
+    "Copied" : {
+      "comment" : "A row of a moment's What Was Done: the user copied something of no known kind."
+    },
+    "Copied %@" : {
+      "comment" : "A row of a moment's What Was Done: the text or the file the user copied, quoted."
+    },
+    "Copied %@ and %lld more files" : {
+      "comment" : "A row of a moment's What Was Done: the files the user copied, the first by its name, quoted, and how many more.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Copied %1$@ and %2$lld more file"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Copied %1$@ and %2$lld more files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Copied Text" : {
+      "comment" : "The title of a window that shows the whole of a text the user copied."
+    },
+    "Copied a file" : {
+      "comment" : "A row of a moment's What Was Done: the user copied a file whose name is not known."
+    },
+    "Copy" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Copy Image" : {
+      "comment" : "A command that copies the picture of the screen shown."
+    },
+    "Could Not Be Captured" : {
+      "comment" : "The status under the app's name in its menu: recording the screen failed."
+    },
+    "Could not be captured" : {
+      "comment" : "Why something was not recorded at a moment: recording it failed."
+    },
+    "Could not be read" : {
+      "comment" : "Beside In the Picture in a moment's info: the picture's text could not be read."
+    },
+    "Could not be transcribed" : {
+      "comment" : "In a moment's info, for What Was Said: the sound recorded then could not be turned into text."
+    },
+    "Cut" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Dark appearance" : {
+      "comment" : "In a moment's details, under Computer: the Mac's appearance was dark."
+    },
+    "Dates" : {
+      "comment" : "A heading of the suggestions under the search field: days to keep the search to."
+    },
+    "Delete" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Delete All Data" : {},
+    "Delete Marker" : {
+      "comment" : "A command that deletes the marker at the moment shown."
+    },
+    "Delete Picture Model" : {
+      "comment" : "A button that deletes the downloaded picture model."
+    },
+    "Delete Ranking Model" : {
+      "comment" : "A button that deletes the downloaded ranking model."
+    },
+    "Delete Search Model" : {
+      "comment" : "A button that deletes the downloaded search model."
+    },
+    "Delete Transcription Model" : {
+      "comment" : "A button that deletes the downloaded transcription model."
+    },
+    "Deleted %lld characters before" : {
+      "comment" : "Under a text the user typed: how many characters they deleted before typing it.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deleted %lld character before"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deleted %lld characters before"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Delete…" : {},
+    "Details" : {
+      "comment" : "A group of a moment's info: the rest of what was recorded, as labels and values."
+    },
+    "Devices" : {},
+    "Disk Space Used" : {},
+    "Display" : {
+      "comment" : "A label in a moment's details: the display the picture is of."
+    },
+    "Display %@" : {
+      "comment" : "A display the system no longer names, by the number the system gave it."
+    },
+    "Displays Asleep" : {
+      "comment" : "The status under the app's name in its menu: nothing is recorded while the displays sleep."
+    },
+    "Displays asleep" : {
+      "comment" : "Why the screen was not recorded at a moment: the displays were asleep."
+    },
+    "Do Not Disturb on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Do Not Disturb was on, by its name in Control Center."
+    },
+    "Document" : {
+      "comment" : "A label in a moment's details: the file of the document in front."
+    },
+    "Don’t Suggest For" : {},
+    "Double-clicked" : {
+      "comment" : "A row of a moment's What Was Done."
+    },
+    "Double-clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: what was clicked, by its title, quoted."
+    },
+    "Double-clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title."
+    },
+    "Download" : {
+      "comment" : "A button that downloads a model."
+    },
+    "Download Paused" : {
+      "comment" : "The search panel's model button while the download of the search model is paused."
+    },
+    "Downloading %@" : {
+      "comment" : "The search panel's model button while the search model downloads: how much is done, as a percentage."
+    },
+    "Downloading the picture model (%@)…" : {
+      "comment" : "While the picture model downloads. The placeholder is the size of the download."
+    },
+    "Downloading the ranking model (%@)…" : {
+      "comment" : "While the ranking model downloads. The placeholder is the size of the download."
+    },
+    "Downloading the search model (%@)…" : {
+      "comment" : "While the search model downloads. The placeholder is the size of the download."
+    },
+    "Downloading the transcription model (%@)…" : {
+      "comment" : "While the transcription model downloads. The placeholder is the size of the download."
+    },
+    "Dragged" : {
+      "comment" : "A row of a moment's What Was Done: the user dragged with the pointer."
+    },
+    "Driving Focus on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Driving was on, by its name in Control Center."
+    },
+    "Edit" : {
+      "comment" : "The title of the Edit menu."
+    },
+    "Estimating time remaining…" : {
+      "comment" : "In Settings, until the app can tell how long preparing for search takes."
+    },
+    "Everything recorded can be searched." : {
+      "comment" : "In Settings: nothing is left to prepare for search."
+    },
+    "Exclude Apps" : {},
+    "External Agents" : {},
+    "File" : {
+      "comment" : "The title of the File menu."
+    },
+    "Fitness Focus on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Fitness was on, by its name in Control Center."
+    },
+    "Focus" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it."
+    },
+    "Follow the laws on recording other people where you and they are." : {},
+    "Forward" : {},
+    "Forward to the Start of the Next Recording" : {
+      "comment" : "A button over a stretch of the timeline with no recording."
+    },
+    "From %@" : {
+      "comment" : "A row of a moment's Text: the text of the window in front, read from its app. The placeholder is the app's name."
+    },
+    "From the App" : {
+      "comment" : "A row of a moment's Text: the text of the window in front, when the app's name is not known."
+    },
+    "General" : {},
+    "Get Info" : {
+      "comment" : "A button and command of the timeline that shows the info of the moment shown."
+    },
+    "Heard by the microphone" : {
+      "comment" : "Where something said in a moment's info came from."
+    },
+    "Help" : {
+      "comment" : "The title of the Help menu."
+    },
+    "Hide %@" : {
+      "comment" : "A command of the app's menu that hides the app's windows. The placeholder is the app's name."
+    },
+    "Hide Others" : {
+      "comment" : "A command of the app's menu that hides the windows of every other app."
+    },
+    "Highlight Selectable Text" : {
+      "comment" : "The help tag of the timeline's Highlight Text button."
+    },
+    "Highlight Text" : {
+      "comment" : "A button of the timeline: marks the text in the picture of the screen that can be selected."
+    },
+    "Home Accessory" : {
+      "comment" : "A kind of device: an accessory of the Home app, such as a light or a lock."
+    },
+    "If you reduce the retention period, you will save more space. This will also limit how far back you can search." : {},
+    "In the Picture" : {
+      "comment" : "A row of a moment's Text: the text read in the picture of the screen."
+    },
+    "Input Source" : {
+      "comment" : "A label in a moment's details: the keyboard input source, as macOS names it."
+    },
+    "Input and Window Text" : {
+      "comment" : "A source of recording that was not available at a moment: typing, clicks and the text of windows."
+    },
+    "Keep Recording" : {
+      "comment" : "The default button of the question asked when the user quits: the app stays open and records."
+    },
+    "Kept up to a limit" : {
+      "comment" : "Under a text the user copied: it was longer than what was kept."
+    },
+    "Less than a minute remaining" : {
+      "comment" : "In Settings: how long preparing for search still takes."
+    },
+    "Light appearance" : {
+      "comment" : "In a moment's details, under Computer: the Mac's appearance was light."
+    },
+    "Loading…" : {
+      "comment" : "What VoiceOver says of a button while what it does is being prepared."
+    },
+    "Looking at %lld pictures of the screen to find what they show" : {
+      "comment" : "In Settings, a line of what is still being prepared for search: how many pictures of the screen are still to be looked at for what they show.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Looking at %lld picture of the screen to find what it shows"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Looking at %lld pictures of the screen to find what they show"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Low Power Mode" : {
+      "comment" : "A state of the Mac in a moment's info, by the name System Settings gives the setting."
+    },
+    "MCP Server Command" : {},
+    "MCP, Model Context Protocol, AI, assistant, server, tools" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "MCP, Model Context Protocol, server, connect, copy, command" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "Mac and Microphone" : {
+      "comment" : "Under Audio in the app's menu: what is recorded while Audio is on, the sound the Mac plays and the microphone."
+    },
+    "Mac asleep" : {
+      "comment" : "Why the screen was not recorded at a moment: the Mac was asleep."
+    },
+    "Marked" : {
+      "comment" : "A button of the search panel that keeps the results to moments the user added markers at."
+    },
+    "Marker Added" : {
+      "comment" : "Shown briefly after the user added a marker."
+    },
+    "Marker Deleted" : {
+      "comment" : "Shown briefly after the user deleted a marker."
+    },
+    "Media Requests" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: requests to play media, such as to Siri."
+    },
+    "Message" : {
+      "comment" : "A message sent or received, when no one is named."
+    },
+    "Message from %@" : {
+      "comment" : "A message the user received, from the people named, a list."
+    },
+    "Message to %@" : {
+      "comment" : "A message the user sent, to the people named, a list."
+    },
+    "Messages" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: messages sent and received."
+    },
+    "Microphone" : {
+      "comment" : "A source of recording that was not available at a moment: the microphone."
+    },
+    "Microphone in use by %@" : {
+      "comment" : "A state of the Mac in a moment's info: the app or process that used a microphone."
+    },
+    "Microphone in use by an app" : {
+      "comment" : "A state of the Mac in a moment's info: an app not known by name used a microphone."
+    },
+    "Minimize" : {
+      "comment" : "A command of the Window menu."
+    },
+    "More" : {
+      "comment" : "A button of the timeline that opens a menu of more commands."
+    },
+    "More than one person has this name." : {
+      "comment" : "The help tag of a search result about a person whose name another person also has."
+    },
+    "Most used: %@" : {},
+    "Most used: none reported" : {},
+    "Next Month" : {
+      "comment" : "A button of the calendar that goes to the month after."
+    },
+    "No Apps" : {},
+    "No Microphone" : {
+      "comment" : "A line of the app's menu while Audio is on and the Mac has no microphone."
+    },
+    "No Recording" : {
+      "comment" : "Over a stretch of the timeline where nothing was recorded."
+    },
+    "No Results" : {},
+    "No Results for “%@”" : {
+      "comment" : "What the list says when a search finds nothing; the words searched for go in your language's quotation marks."
+    },
+    "No input" : {
+      "comment" : "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."
+    },
+    "No microphone" : {
+      "comment" : "Why the microphone was not recorded at a moment: the Mac had none."
+    },
+    "No other device’s activity has been reported. It is read with %@ once you allow it." : {},
+    "No results" : {
+      "comment" : "Shown in the search panel when nothing was found."
+    },
+    "No title given" : {
+      "comment" : "In place of a window's title, when the window had none."
+    },
+    "No window was recorded at this time" : {
+      "comment" : "Under Unknown Window in a moment's info."
+    },
+    "None recorded" : {
+      "comment" : "In a moment's details, beside Picture: no picture of the screen was recorded."
+    },
+    "Not Allowed" : {},
+    "Not Allowed in %@" : {
+      "comment" : "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings."
+    },
+    "Not Recorded" : {
+      "comment" : "A group of a moment's info: what could not be recorded then, and why."
+    },
+    "Not Recording" : {
+      "comment" : "The status under the app's name in its menu: recording is off or has not started."
+    },
+    "Not allowed in %@" : {
+      "comment" : "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings."
+    },
+    "Not read yet" : {
+      "comment" : "Beside In the Picture in a moment's info: the picture's text is not yet read."
+    },
+    "Not recording" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar."
+    },
+    "Not recording, needs attention" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed."
+    },
+    "Not transcribed yet" : {
+      "comment" : "In a moment's info, for What Was Said: the sound recorded then is not yet turned into text."
+    },
+    "Notification from %@" : {
+      "comment" : "A row of a moment's Your Devices: a notification arrived from an app, by its name."
+    },
+    "Notifications" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: notifications."
+    },
+    "Notifications are turned off for Computer History." : {},
+    "Notifications from Computer History are not shown on the desktop when they arrive." : {
+      "comment" : "In Settings, when the app's notifications are allowed but not shown as they arrive."
+    },
+    "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select %@ for Computer History in %@." : {
+      "comment" : "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select %1$@ for Computer History in %2$@."
+          }
+        }
+      }
+    },
+    "Now" : {
+      "comment" : "The timeline's time button while the present moment is shown."
+    },
+    "Now Playing" : {
+      "comment" : "A kind of activity that could not be recorded or read for a stretch: what was playing, by the name macOS gives it in Control Center."
+    },
+    "Now Playing can’t be read on this version of macOS." : {},
+    "OK" : {
+      "comment" : "A button that accepts what an alert says."
+    },
+    "Open %@" : {},
+    "Open %@ Settings…" : {},
+    "Open %@…" : {
+      "comment" : "An item of the app's menu that opens where a permission is given. The placeholder is the name of that place in System Settings."
+    },
+    "Open at Login" : {},
+    "Open with Scroll" : {},
+    "Opened %@" : {
+      "comment" : "A row of a moment's What Was Done: the app the user opened, by its name."
+    },
+    "Opened an app" : {
+      "comment" : "A row of a moment's What Was Done: the user opened an app whose name is not known."
+    },
+    "Other Activity" : {
+      "comment" : "A kind of activity macOS reports that could not be read for a stretch: everything else."
+    },
+    "Other Results" : {
+      "comment" : "A heading in the search results: the results below it were not judged close to what was searched for."
+    },
+    "Other Windows" : {
+      "comment" : "A group of a moment's info: the windows on screen besides the one in front."
+    },
+    "Paste" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Pause" : {
+      "comment" : "A button of the timeline that stops playing the recording."
+    },
+    "Pause Recording" : {
+      "comment" : "A command that stops recording until the user resumes it."
+    },
+    "Pause Reminder" : {},
+    "Paused" : {
+      "comment" : "Why something was not recorded at a moment: the user paused recording."
+    },
+    "People" : {
+      "comment" : "A heading of the suggestions under the search field: people to keep the search to."
+    },
+    "People are shown by what each message or call named, not by your contacts." : {
+      "comment" : "What the app cannot do without the Contacts permission."
+    },
+    "Permissions" : {},
+    "Personal Focus on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Personal was on, by its name in Control Center."
+    },
+    "Picture" : {
+      "comment" : "A label in a moment's details, and an item of the summary of its Text: the picture of the screen."
+    },
+    "Picture Model" : {},
+    "Picture could not be read" : {
+      "comment" : "The summary of a moment's Text when its only text is that of the picture, which could not be read."
+    },
+    "Picture from %@" : {
+      "comment" : "On a picture of the screen shown where the screen was not recorded: when the picture was taken. The time may have its day before it."
+    },
+    "Picture not read yet" : {
+      "comment" : "The summary of a moment's Text when its only text is that of the picture, which is not yet read."
+    },
+    "Play" : {
+      "comment" : "A button of the timeline that plays the recording from the moment shown."
+    },
+    "Played by the Mac" : {
+      "comment" : "Where something said in a moment's info came from: the sound the Mac played."
+    },
+    "Playing %@" : {
+      "comment" : "What was playing at a moment: the title, quoted."
+    },
+    "Playing %@ by %@" : {
+      "comment" : "What was playing at a moment: the title, quoted, and the artist.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Playing %1$@ by %2$@"
+          }
+        }
+      }
+    },
+    "Playing in %@" : {
+      "comment" : "What was playing at a moment, when only the app that played it is known, by its name."
+    },
+    "Power" : {
+      "comment" : "A label in a moment's details: where the Mac's power came from."
+    },
+    "Power Adapter" : {
+      "comment" : "In a moment's details, beside Power: the Mac ran on its power adapter."
+    },
+    "Preparing %lld pieces of text so search can find similar wording" : {
+      "comment" : "In Settings, a line of what is still being prepared for search: how many pieces of text are still to be prepared for finding text by meaning.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Preparing %lld piece of text so search can find similar wording"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Preparing %lld pieces of text so search can find similar wording"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Preparing recordings for search…" : {
+      "comment" : "In Settings, over the lines of what is still being prepared for search."
+    },
+    "Preparing the picture model…" : {
+      "comment" : "While the downloaded picture model is made ready."
+    },
+    "Preparing the ranking model…" : {
+      "comment" : "While the downloaded ranking model is made ready."
+    },
+    "Preparing the search model…" : {
+      "comment" : "While the downloaded search model is made ready."
+    },
+    "Preparing the transcription model…" : {
+      "comment" : "While the downloaded transcription model is made ready."
+    },
+    "Preparing…" : {
+      "comment" : "The search panel's model button while the downloaded search model is made ready."
+    },
+    "Pressed %@" : {
+      "comment" : "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”."
+    },
+    "Pressed a key" : {
+      "comment" : "A row of a moment's What Was Done: the user pressed a key that was not recorded."
+    },
+    "Previous Month" : {
+      "comment" : "A button of the calendar that goes to the month before."
+    },
+    "Quit" : {
+      "comment" : "A button or a command that quits the app."
+    },
+    "Quit %@" : {
+      "comment" : "A command of the app's menu that quits the app. The placeholder is the app's name."
+    },
+    "Quit Computer History?" : {
+      "comment" : "The question asked when the user quits the app while it records."
+    },
+    "Quit an app" : {
+      "comment" : "A row of a moment's What Was Done: the user quit an app whose name is not known."
+    },
+    "Ranking Model" : {},
+    "Read up to a limit, not to the end" : {
+      "comment" : "Under a text of a moment's info: the app had more text than was read."
+    },
+    "Reading the text in %lld pictures of the screen" : {
+      "comment" : "In Settings, a line of what is still being prepared for search: how many pictures of the screen still have their text read.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Reading the text in %lld picture of the screen"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Reading the text in %lld pictures of the screen"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Reason unknown" : {
+      "comment" : "Why something was not recorded at a moment, when it is not known."
+    },
+    "Recorded From" : {
+      "comment" : "A label in a moment's details: the microphone sound was recorded from."
+    },
+    "Recorded from %@" : {
+      "comment" : "In a moment's details: when a recording of sound began. The time may have its day before it."
+    },
+    "Recording" : {
+      "comment" : "The app records: the status under the app's name in its menu, and what VoiceOver says of its icon in the menu bar."
+    },
+    "Recording Paused" : {
+      "comment" : "The title of the notification that reminds the user that recording is paused."
+    },
+    "Recording could not start, or what was recorded could not be saved." : {
+      "comment" : "The help tag of the app's icon in the menu bar when recording failed."
+    },
+    "Recording paused" : {
+      "comment" : "Why nothing was recorded at a moment: the user paused recording."
+    },
+    "Recording screen and sound" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar."
+    },
+    "Recording screen and sound, needs attention" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed."
+    },
+    "Recording stops until you open it again." : {
+      "comment" : "Under the question asked when the user quits the app."
+    },
+    "Recording, needs attention" : {
+      "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed."
+    },
+    "Records the microphone while Audio is on, so you can search what was said." : {
+      "comment" : "In Settings, what the Microphone permission gives the app."
+    },
+    "Records the sound the Mac plays while Audio is on. macOS lists it apart from %@ because Computer History records sound separately from the screen." : {
+      "comment" : "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed."
+    },
+    "Records what is on the screen and the titles of windows, so you can see them on the timeline and search their text." : {
+      "comment" : "In Settings, what the Screen Recording permission gives the app."
+    },
+    "Records what you type and click, the text of windows, what you select and the address of web pages." : {
+      "comment" : "In Settings, what the Accessibility permission gives the app."
+    },
+    "Redo" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Remind me after recording has been paused for an hour" : {},
+    "Remove" : {},
+    "Remove All" : {},
+    "Reported by macOS" : {
+      "comment" : "Under a row of a moment's Your Devices, after its time: what the row says was not recorded by the app, but reported by macOS."
+    },
+    "Resume" : {
+      "comment" : "A button that goes on with a download paused to save network data."
+    },
+    "Resume Recording" : {
+      "comment" : "A command that starts recording again after a pause."
+    },
+    "Retention Period" : {},
+    "Return to Now" : {
+      "comment" : "A button of the timeline: goes to the present moment."
+    },
+    "Right-clicked" : {
+      "comment" : "A row of a moment's What Was Done."
+    },
+    "Right-clicked %@" : {
+      "comment" : "A row of a moment's What Was Done: what was clicked, by its title, quoted."
+    },
+    "Right-clicked in %@" : {
+      "comment" : "A row of a moment's What Was Done: the app clicked in, by its name, when what was clicked had no title."
+    },
+    "Save Image…" : {
+      "comment" : "A command that saves the picture of the screen shown as a file."
+    },
+    "Screen" : {
+      "comment" : "A source of recording that was not available at a moment: the screen."
+    },
+    "Screen could not be captured" : {
+      "comment" : "Why the screen was not recorded at a moment."
+    },
+    "Screen locked" : {
+      "comment" : "A state of the Mac in a moment's info."
+    },
+    "Screen not allowed in %@" : {
+      "comment" : "Why the screen was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings."
+    },
+    "Screen recordings are stored locally and never leave this Mac." : {},
+    "Search" : {
+      "comment" : "A search field's placeholder, and a button that searches."
+    },
+    "Search %@…" : {
+      "comment" : "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name."
+    },
+    "Search Apps" : {},
+    "Search Computer History" : {},
+    "Search Model" : {
+      "comment" : "A button of the search panel that offers the search model, which finds text by meaning."
+    },
+    "Search doesn’t include similar wording or what pictures show until their models are installed." : {
+      "comment" : "In Settings: what search leaves out until the search and picture models are downloaded."
+    },
+    "Search doesn’t include similar wording until its model is installed." : {
+      "comment" : "In Settings: what search leaves out until the search model is downloaded."
+    },
+    "Search doesn’t include what pictures show until its model is installed." : {
+      "comment" : "In Settings: what search leaves out until the picture model is downloaded."
+    },
+    "Search doesn’t include what was said or similar wording until their models are installed." : {
+      "comment" : "In Settings: what search leaves out until the transcription and search models are downloaded."
+    },
+    "Search doesn’t include what was said or what pictures show until their models are installed." : {
+      "comment" : "In Settings: what search leaves out until the transcription and picture models are downloaded."
+    },
+    "Search doesn’t include what was said until its model is installed." : {
+      "comment" : "In Settings: what search leaves out until the transcription model is downloaded."
+    },
+    "Search doesn’t include what was said, similar wording, or what pictures show until their models are installed." : {
+      "comment" : "In Settings: what search leaves out until the transcription, search and picture models are downloaded."
+    },
+    "Search finds pictures by what they show." : {
+      "comment" : "Says what the picture model does, once it is installed."
+    },
+    "Search finds the words you type and text with a similar meaning." : {
+      "comment" : "Says what the search model does, once it is installed."
+    },
+    "Search finds the words you type. To also find text with a similar meaning, download the search model (%@)." : {
+      "comment" : "Offers the search model. The placeholder is the size of the download, such as 1.2 GB."
+    },
+    "Search finds what was said in recorded audio." : {
+      "comment" : "Says what the transcription model does, once it is installed."
+    },
+    "Search isn’t available right now." : {
+      "comment" : "Shown in the search panel when the search failed."
+    },
+    "Search shows the results that best answer it first." : {
+      "comment" : "Says what the ranking model does, once it is installed."
+    },
+    "Searching…" : {
+      "comment" : "What VoiceOver says of the indicator shown while a search runs."
+    },
+    "Select All" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Selected" : {
+      "comment" : "A row of a moment's Text: the text the user had selected."
+    },
+    "Selected Text" : {
+      "comment" : "The title of a window that shows the whole of the text the user had selected."
+    },
+    "Selection" : {
+      "comment" : "In the summary of a moment's Text, a list: the text the user had selected."
+    },
+    "Sends you notifications, such as a reminder when recording has been paused for an hour." : {
+      "comment" : "In Settings, what the Notifications permission gives the app."
+    },
+    "Services" : {
+      "comment" : "The title of the Services menu, in the app's menu."
+    },
+    "Settings" : {},
+    "Settings…" : {
+      "comment" : "A command that opens the app's settings."
+    },
+    "Shortcuts" : {},
+    "Show All" : {
+      "comment" : "A link under a text that shows only its start: shows the whole text."
+    },
+    "Show in Dock" : {},
+    "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists." : {
+      "comment" : "In Settings, what the Contacts permission gives the app."
+    },
+    "Since %@" : {
+      "comment" : "When a state began. The time may have its day before it."
+    },
+    "Since about %@" : {
+      "comment" : "When a state began, when the time is not exact. The time may have its day before it."
+    },
+    "Sleep Focus on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Sleep was on, by its name in Control Center."
+    },
+    "Some search results may not be available while Computer History is indexing." : {
+      "comment" : "A note at the foot of the search panel while recordings are still being prepared for search."
+    },
+    "Sound" : {
+      "comment" : "In a moment's info: sound, as a label of the details and as a source of recording that was not available."
+    },
+    "Sound Input" : {
+      "comment" : "A label in a moment's details: the device sound came in by, as System Settings, Sound, names it."
+    },
+    "Sound Output" : {
+      "comment" : "A label in a moment's details: the device sound went out by, as System Settings, Sound, names it."
+    },
+    "Sound playing from %@" : {
+      "comment" : "A state of the Mac in a moment's info: the app or process that played sound."
+    },
+    "Sound playing from an app" : {
+      "comment" : "A state of the Mac in a moment's info: an app not known by name played sound."
+    },
+    "Source unknown" : {
+      "comment" : "Where something said in a moment's info came from, when that is not known."
+    },
+    "Space" : {
+      "comment" : "The space bar, as a keyboard shortcut names it, such as Control-Option-Space."
+    },
+    "State of the Mac" : {
+      "comment" : "A group of a moment's info: states of the Mac then, such as the screen locked or a microphone in use."
+    },
+    "Status" : {},
+    "Storage" : {},
+    "Suggest recording audio when an app uses the microphone" : {},
+    "System Audio" : {
+      "comment" : "A source of recording that was not available at a moment: the sound the Mac played."
+    },
+    "Taken at %@" : {
+      "comment" : "In a moment's details: when the picture of the screen shown was taken. The time may have its day before it."
+    },
+    "Text" : {
+      "comment" : "A group of a moment's info: the text there was at the moment."
+    },
+    "Text contains: %@" : {
+      "comment" : "A search result found by a person's name in the text of the screen. The placeholder is the name."
+    },
+    "Text from %@" : {
+      "comment" : "The title of a window that shows the whole text read from an app. The placeholder is the app's name."
+    },
+    "Text from the App" : {
+      "comment" : "The title of a window that shows the whole text read from the app in front, when its name is not known."
+    },
+    "Text in the Picture" : {
+      "comment" : "The title of a window that shows the whole text read in a picture of the screen."
+    },
+    "The download is paused to save cellular data." : {
+      "comment" : "While a download waits because the network is a cellular one."
+    },
+    "The download is paused while in Low Data Mode to reduce network data usage." : {
+      "comment" : "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting."
+    },
+    "The library can’t be read." : {
+      "comment" : "Under Unable to Load Timeline."
+    },
+    "The microphone is not being recorded." : {
+      "comment" : "What the app cannot do without the Microphone permission."
+    },
+    "The picture model could not be downloaded. %@" : {
+      "comment" : "When the picture model could not be downloaded. The placeholder is the system's description of why, a sentence."
+    },
+    "The picture model could not be downloaded. Please try again later." : {
+      "comment" : "When the picture model could not be downloaded."
+    },
+    "The picture model could not be verified. It may be damaged." : {
+      "comment" : "When the downloaded picture model is not the one expected."
+    },
+    "The ranking model could not be downloaded. %@" : {
+      "comment" : "When the ranking model could not be downloaded. The placeholder is the system's description of why, a sentence."
+    },
+    "The ranking model could not be downloaded. Please try again later." : {
+      "comment" : "When the ranking model could not be downloaded."
+    },
+    "The ranking model could not be verified. It may be damaged." : {
+      "comment" : "When the downloaded ranking model is not the one expected."
+    },
+    "The screen and window titles are not being recorded." : {
+      "comment" : "What the app cannot do without the Screen Recording permission."
+    },
+    "The search model could not be downloaded. %@" : {
+      "comment" : "When the search model could not be downloaded. The placeholder is the system's description of why, a sentence."
+    },
+    "The search model could not be downloaded. Please try again later." : {
+      "comment" : "When the search model could not be downloaded."
+    },
+    "The search model could not be verified. It may be damaged." : {
+      "comment" : "When the downloaded search model is not the one expected."
+    },
+    "The sound the Mac plays is not being recorded." : {
+      "comment" : "What the app cannot do without the System Audio Recording permission."
+    },
+    "The transcription model could not be downloaded. %@" : {
+      "comment" : "When the transcription model could not be downloaded. The placeholder is the system's description of why, a sentence."
+    },
+    "The transcription model could not be downloaded. Please try again later." : {
+      "comment" : "When the transcription model could not be downloaded."
+    },
+    "The transcription model could not be verified. It may be damaged." : {
+      "comment" : "When the downloaded transcription model is not the one expected."
+    },
+    "There is not enough disk space available to download the picture model." : {
+      "comment" : "When the picture model could not be downloaded."
+    },
+    "There is not enough disk space available to download the ranking model." : {
+      "comment" : "When the ranking model could not be downloaded."
+    },
+    "There is not enough disk space available to download the search model." : {
+      "comment" : "When the search model could not be downloaded."
+    },
+    "There is not enough disk space available to download the transcription model." : {
+      "comment" : "When the transcription model could not be downloaded."
+    },
+    "This Mac" : {
+      "comment" : "The Mac the app records on, where a device is named."
+    },
+    "This Moment" : {
+      "comment" : "In a moment's What Was Done, at the end of a line between the actions before and after the moment."
+    },
+    "This cannot be undone." : {},
+    "This will delete all data older than %@. Are you sure you want to proceed?" : {},
+    "To allow it, click the Add button (+) below the list in %@, choose Computer History, then turn on %@." : {
+      "comment" : "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "To allow it, click the Add button (+) below the list in %1$@, choose Computer History, then turn on %2$@."
+          }
+        }
+      }
+    },
+    "To allow it, click the Add button (+) below the list, choose Computer History, then turn on %@." : {
+      "comment" : "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings."
+    },
+    "To also find pictures by what they show, download the picture model (%@)." : {
+      "comment" : "Offers the picture model. The placeholder is the size of the download, such as 1.2 GB."
+    },
+    "To also find what was said in recorded audio, download the transcription model (%@)." : {
+      "comment" : "Offers the transcription model. The placeholder is the size of the download, such as 1.2 GB."
+    },
+    "To connect an agent, add this command to it as an MCP server." : {},
+    "To show the results that best answer your search first, download the ranking model (%@)." : {
+      "comment" : "Offers the ranking model. The placeholder is the size of the download, such as 1.2 GB."
+    },
+    "Transcribing %lld audio recordings" : {
+      "comment" : "In Settings, a line of what is still being prepared for search: how many recordings of sound are still to be turned into text.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Transcribing %lld audio recording"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Transcribing %lld audio recordings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Transcription Model" : {},
+    "Turn on the apps you do not want recorded. Their windows are left out of every frame." : {},
+    "Typed %@" : {
+      "comment" : "A row of a moment's What Was Done: the text the user typed, quoted."
+    },
+    "Typed Text" : {
+      "comment" : "The title of a window that shows the whole of a text the user typed."
+    },
+    "Typed text, clicks, window text and web addresses are not being recorded." : {
+      "comment" : "What the app cannot do without the Accessibility permission."
+    },
+    "Unable to Load Recording" : {
+      "comment" : "Shown over the timeline when the recording of the moment shown cannot be read."
+    },
+    "Unable to Load Timeline" : {
+      "comment" : "Shown in place of the timeline when the recordings cannot be read."
+    },
+    "Undo" : {
+      "comment" : "A command of the Edit menu."
+    },
+    "Unknown" : {
+      "comment" : "In a moment's info: a value or a source that is not known."
+    },
+    "Unknown Device" : {
+      "comment" : "A device whose kind and name are not known."
+    },
+    "Unknown Window" : {
+      "comment" : "The title of a moment's info when no window in front was recorded."
+    },
+    "Unknown app" : {
+      "comment" : "What VoiceOver says of the icon shown when no app in front was recorded."
+    },
+    "Updating the search index" : {
+      "comment" : "In Settings, a line of what is still being prepared for search."
+    },
+    "Use Control + Option + Scroll to open Computer History" : {},
+    "Waiting…" : {
+      "comment" : "While a download waits for the network."
+    },
+    "Websites" : {
+      "comment" : "A heading of the suggestions under the search field: websites to keep the search to."
+    },
+    "What Was Done" : {
+      "comment" : "A group of a moment's info: what the user did around the moment, such as clicks and typing."
+    },
+    "What Was Said" : {
+      "comment" : "A group of a moment's info: what was said around the moment."
+    },
+    "Window" : {
+      "comment" : "A label in a moment's details: the window in front, by its title."
+    },
+    "Window title matches: %@" : {
+      "comment" : "A search result found by a person's name in a window's title. The placeholder is the name."
+    },
+    "Work Focus on" : {
+      "comment" : "A row of a moment's Your Devices: the Focus Work was on, by its name in Control Center."
+    },
+    "Your Devices" : {
+      "comment" : "A group of a moment's info: what macOS reported of the user's devices then."
+    },
+    "Zoom" : {
+      "comment" : "A button of the timeline that shows how far the timeline is zoomed in, and changes it."
+    },
+    "Zoom Level" : {
+      "comment" : "What VoiceOver says of the slider that zooms the timeline."
+    },
+    "disk, space, library, data" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "display, recording, capture, privacy, local, cloud, upload" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "erase, reset, remove, clear, wipe, trash, recordings" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "hotkey, keyboard, bookmark, flag, mark" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "hotkey, keyboard, open, timeline, overlay" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "iPhone, iPad, Mac, Apple Watch, name, rename" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "icon, app switcher, menu bar" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "indexing, progress, preparing, ready" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "keep, delete old, history, duration, how long, age, expire" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "keyboard, hotkey, key" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info." : {},
+    "menu.showAll" : {
+      "comment" : "A command of the app's menu that shows the windows of every app that was hidden.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Show All"
+          }
+        }
+      }
+    },
+    "menu.window" : {
+      "comment" : "The title of the Window menu.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Window"
+          }
+        }
+      }
+    },
+    "menu.zoom" : {
+      "comment" : "A command of the Window menu that makes the window fill the screen or returns it to its size.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Zoom"
+          }
+        }
+      }
+    },
+    "microphone, call, meeting, offer, suggest, sound, record audio" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, image, photo, visual, AI" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, meaning, semantic, similar, AI" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, order, relevance, best, AI" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, speech, audio, voice, transcript, said, AI" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "models, indexing, find" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "momentInfo.copied.kind" : {
+      "comment" : "A row of a moment's What Was Done: what the user copied, by the system's name for its kind of content, such as “Copied: PNG image”.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Copied: %@"
+          }
+        }
+      }
+    },
+    "momentInfo.quit.app" : {
+      "comment" : "A row of a moment's What Was Done: the app the user quit, by its name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Quit %@"
+          }
+        }
+      }
+    },
+    "momentInfo.run.label" : {
+      "comment" : "What VoiceOver says of a row of actions of one kind: what they were, then how many, as in “Pressed ⌘W 9 times, 9 actions”.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "momentInfo.source.recording" : {
+      "comment" : "A source of recording that was not available at a moment: all of the app's recording.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Recording"
+          }
+        }
+      }
+    },
+    "momentInfo.text.app" : {
+      "comment" : "In the summary of a moment's Text, a list: the text of the window in front, when the app's name is not known.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "App"
+          }
+        }
+      }
+    },
+    "music, media" : {},
+    "notification, pause, resume, alert, reminder" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, alerts, banner, reminder" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, capture, screenshot, screen" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, files, folders, devices" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, keyboard, typing, clicks, accessibility" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, mic, audio, sound, voice" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, people, names, address book" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, sound, audio, speaker" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "startup, start, launch, boot, login items, autostart" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "storage, size, usage, library, GB" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "toast.copied" : {
+      "comment" : "Shown briefly after the user copied the picture of the screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Copied"
+          }
+        }
+      }
+    },
+    "trackpad, mouse, gesture, wheel" : {
+      "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "“%@”" : {
+      "comment" : "A text that was said, typed, copied or selected, quoted. Use the quotation marks of your language."
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

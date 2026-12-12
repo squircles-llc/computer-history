@@ -1,0 +1,153 @@
+import AppKit
+
+/// Words the app shares with macOS, taken from the system's own bundles in the language the
+/// app runs in, so that a button or a menu item reads as the system's does in every language
+/// the system has. Each has the app's own entry in the string catalog, which stands in where
+/// the system lacks the string or the language.
+///
+/// Each string is named by where the system keeps it (bundle, table and key) and is taken
+/// only where the system uses it in the same sense: a button that cancels, a menu command,
+/// the name of a key. AppKit is asked first, as the framework whose words the app's controls
+/// already use; the bundle is found by a public class, not by a path.
+nonisolated enum SystemString: CaseIterable, Sendable {
+    /// A button that closes a question and does nothing (AppKit, `Common`, `Cancel`).
+    case cancel
+    /// The button that accepts what an alert says (AppKit, `Common`, `OK`).
+    case ok
+    /// The menu command that opens an app's settings (AppKit, `MenuCommands`, `Settings…`).
+    case settings
+    /// A search field's placeholder and a button that searches (AppKit, `Common`, `Search`).
+    case search
+    /// The commands of the Edit menu and the Window menu, and the menus' titles (File, View, Window, Help) (AppKit, `MenuCommands`).
+    case cut, copy, paste, delete, selectAll, minimize, bringAllToFront, closeWindow, file, view, window, help
+    /// The title of the Services menu (AppKit, `Services`, `Services`).
+    case services
+    /// The labels of a calendar's buttons for the month before and after, as the system's date
+    /// picker names them to VoiceOver (AppKit, `Accessibility`).
+    case previousMonth, nextMonth
+    /// The name of the space bar in a keyboard shortcut (AppKit, `FunctionKeyNames`, `Space`).
+    case spaceKey
+
+    /// Where the system keeps a string.
+    struct Source: Sendable, Equatable {
+        /// A bundle of the system's.
+        enum Location: Sendable, Equatable {
+            /// AppKit, found by its public class `NSApplication`.
+            case appKit
+            /// A bundle with no public class, such as an extension of System Settings, by its path.
+            case path(String)
+        }
+
+        let location: Location
+        let table: String
+        let key: String
+
+        /// A string of AppKit's.
+        static func appKit(_ table: String, _ key: String) -> Source { Source(location: .appKit, table: table, key: key) }
+
+        var bundle: Bundle? {
+            switch location {
+            case .appKit: Bundle(for: NSApplication.self)
+            case .path(let path): Bundle(path: path)
+            }
+        }
+
+        /// Where it is, for the log and the documentation.
+        var description: String {
+            switch location {
+            case .appKit: "AppKit, \(table), \(key)"
+            case .path(let path): "\(path), \(table), \(key)"
+            }
+        }
+    }
+
+    var source: Source {
+        switch self {
+        case .cancel: .appKit("Common", "Cancel")
+        case .ok: .appKit("Common", "OK")
+        case .settings: .appKit("MenuCommands", "Settings\\U2026")
+        case .search: .appKit("Common", "Search")
+        case .cut: .appKit("MenuCommands", "Cut")
+        case .copy: .appKit("MenuCommands", "Copy")
+        case .paste: .appKit("MenuCommands", "Paste")
+        case .delete: .appKit("MenuCommands", "Delete")
+        case .selectAll: .appKit("MenuCommands", "Select All")
+        case .minimize: .appKit("MenuCommands", "Minimize")
+        case .bringAllToFront: .appKit("MenuCommands", "Bring All to Front")
+        case .closeWindow: .appKit("MenuCommands", "Close Window")
+        case .file: .appKit("MenuCommands", "File")
+        case .view: .appKit("MenuCommands", "View")
+        case .window: .appKit("MenuCommands", "Window")
+        case .help: .appKit("MenuCommands", "Help")
+        case .services: .appKit("Services", "Services")
+        case .previousMonth: .appKit("Accessibility", "Previous Month")
+        case .nextMonth: .appKit("Accessibility", "Next Month")
+        case .spaceKey: .appKit("FunctionKeyNames", "Space")
+        }
+    }
+
+    /// The app's own words, from its string catalog.
+    var fallback: String {
+        switch self {
+        case .cancel: String(localized: "Cancel", comment: "A button that closes a question and does nothing.")
+        case .ok: String(localized: "OK", comment: "A button that accepts what an alert says.")
+        case .settings: String(localized: "Settings…", comment: "A command that opens the app's settings.")
+        case .search: String(localized: "Search", comment: "A search field's placeholder, and a button that searches.")
+        case .cut: String(localized: "Cut", comment: "A command of the Edit menu.")
+        case .copy: String(localized: "Copy", comment: "A command of the Edit menu.")
+        case .paste: String(localized: "Paste", comment: "A command of the Edit menu.")
+        case .delete: String(localized: "Delete", comment: "A command of the Edit menu.")
+        case .selectAll: String(localized: "Select All", comment: "A command of the Edit menu.")
+        case .minimize: String(localized: "Minimize", comment: "A command of the Window menu.")
+        case .bringAllToFront: String(localized: "Bring All to Front", comment: "A command of the Window menu.")
+        case .closeWindow: String(localized: "Close Window", comment: "A command of the File menu.")
+        case .file: String(localized: "File", comment: "The title of the File menu.")
+        case .view: String(localized: "menu.view", defaultValue: "View", comment: "The title of the View menu.")
+        case .window: String(localized: "menu.window", defaultValue: "Window", comment: "The title of the Window menu.")
+        case .help: String(localized: "Help", comment: "The title of the Help menu.")
+        case .services: String(localized: "Services", comment: "The title of the Services menu, in the app's menu.")
+        case .previousMonth: String(localized: "Previous Month", comment: "A button of the calendar that goes to the month before.")
+        case .nextMonth: String(localized: "Next Month", comment: "A button of the calendar that goes to the month after.")
+        case .spaceKey: String(localized: "Space", comment: "The space bar, as a keyboard shortcut names it, such as Control-Option-Space.")
+        }
+    }
+
+    /// The string in the language the app runs in: the system's, or the app's own where the
+    /// system has none in that language.
+    var text: String { Self.lookUp(source) ?? fallback }
+
+    /// The language the app's interface is in: the first of the user's languages that the
+    /// app has words for.
+    static var appLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
+
+    /// A string of the system's in `language`, or `nil` when the bundle, the table or the key
+    /// is missing, or when the bundle has no localization of that language and script. A
+    /// bundle falls back to its own development language for a language it lacks; that is
+    /// not a translation, so it is refused here.
+    static func lookUp(_ source: Source, language: String = appLanguage) -> String? {
+        guard let bundle = source.bundle,
+              let localization = Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: [language]).first,
+              isSameLanguage(localization, language) else { return nil }
+        // A bundle gives back the key, or the value given, when its table has no such string;
+        // a value no string has tells that apart from a translation equal to its key.
+        let absent = "\u{0}"
+        let value = bundle.localizedString(forKey: source.key, value: absent, table: source.table, localizations: [Locale.Language(identifier: localization)])
+        return value == absent || value.isEmpty ? nil : value
+    }
+
+    /// Whether a bundle's localization is in the language asked for, in the same script:
+    /// French of Canada stands for French and `no` for `nb`, but English does not stand for Serbian, nor
+    /// Traditional Chinese for Simplified.
+    static func isSameLanguage(_ localization: String, _ language: String) -> Bool {
+        let found = Locale.Language(identifier: Locale.Language(identifier: localization).maximalIdentifier)
+        let asked = Locale.Language(identifier: Locale.Language(identifier: language).maximalIdentifier)
+        return code(found) == code(asked) && found.script == asked.script
+    }
+
+    /// The language's code, with the macrolanguage Norwegian (`no`) as Bokmål (`nb`), which
+    /// the system's bundles name `no`.
+    private static func code(_ language: Locale.Language) -> String? {
+        let code = language.languageCode?.identifier
+        return code == "no" ? "nb" : code
+    }
+}

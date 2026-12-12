@@ -47,11 +47,11 @@ import Testing
         let (services, _) = try services { granted.contains($0) }
         let controller = StatusItemController(services: services, statusBar: nil)
         let titles = { controller.menu.items.map(\.title) }
-        #expect(Array(titles().prefix(2)) == ["Computer History", "Audio"])
+        #expect(Array(titles().prefix(2)) == [LocalizedText.appName, "Audio"])
         #expect(controller.menu.items[0].view === controller.header)
         #expect(controller.menu.items[1].view === controller.audioRow)
         #expect(controller.menu.items[2].isSeparatorItem)
-        #expect(titles().contains("Search Computer History…"))
+        #expect(titles().contains("Search \(LocalizedText.appName)…"))
         #expect(titles().last == "Quit")
 
         // An update that changes nothing leaves every item as it is, so that an open menu keeps
@@ -112,7 +112,7 @@ import Testing
         #expect(header.toggleSwitch.state == .off)
         #expect(header.statusLine == "Not Recording")
         #expect(header.toggleSwitch.accessibilityRole() != nil)
-        #expect(header.toggleSwitch.accessibilityLabel() == "Computer History")
+        #expect(header.toggleSwitch.accessibilityLabel() == LocalizedText.appName)
 
         // A click on the row turns it on again, and Return and Space turn it, each once.
         click(header)

@@ -182,8 +182,8 @@ import Testing
         // only the quote the headline shows, so it is left out.
         #expect(details.groups.map(\.kind) == [.done, .text, .windows, .states, .notRecorded, .details])
         #expect(details.groups.map(\.summary).prefix(5) == [
-            "4 actions within 30 seconds", "From Safari, the picture, and a selection", "Mail", "Microphone in use by zoom.us",
-            "Input and window text",
+            "4 actions within 30 seconds", "Safari, Picture, and Selection", "Mail", "Microphone in use by zoom.us",
+            "Input and Window Text",
         ])
         #expect(details.groups.last?.summary.hasPrefix("Picture, Display, App, and ") == true)
         // A group whose summary says all there is does not open.
@@ -252,7 +252,7 @@ import Testing
         try await library.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"turnedOff"}"#))
         let some = MomentDescription(try await library.moment(at: date(100)))
         let group = try #require(some.groups.first { $0.kind == .notRecorded })
-        #expect(group.summary == "Input and window text, sound")
+        #expect(group.summary == "Input and Window Text, Sound")
         #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio was off"])
 
         try await library.insert(span(SpanRecord.unavailableKind, from: 50, to: nil, identifier: "activity", value: #"{"reason":"paused"}"#))

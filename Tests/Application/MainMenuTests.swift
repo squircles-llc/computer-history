@@ -24,11 +24,12 @@ import Testing
     @Test func theMenusAreTheSystemsStandardOnes() throws {
         let target = Target()
         let menu = MainMenu.make(target: target, aboutAction: #selector(Target.about(_:)), settingsAction: #selector(Target.settings(_:)))
-        #expect(menu.items.map(\.title) == ["Computer History", "File", "Edit", "View", "Window", "Help"])
+        let name = LocalizedText.appName
+        #expect(menu.items.map(\.title) == [name, "File", "Edit", "View", "Window", "Help"])
         let app = menu.items[0].submenu
         #expect(Self.items(of: app) == [
-            "About Computer History", "-", "Settings… ⌘,", "-", "Services", "-",
-            "Hide Computer History ⌘h", "Hide Others ⌥⌘h", "Show All", "-", "Quit Computer History ⌘q",
+            "About \(name)", "-", "Settings… ⌘,", "-", "Services", "-",
+            "Hide \(name) ⌘h", "Hide Others ⌥⌘h", "Show All", "-", "Quit \(name) ⌘q",
         ])
         #expect(app?.items[0].target === target && app?.items[2].target === target)
         #expect(Self.items(of: menu.items[1].submenu) == ["Close Window ⌘w"])

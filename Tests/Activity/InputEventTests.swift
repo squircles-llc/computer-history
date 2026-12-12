@@ -134,7 +134,7 @@ import Testing
         let library = log.library
         let description = MomentDescription(try await library.moment(at: start.addingTimeInterval(1)))
         #expect(description.actions.map(\.text).contains("Copied “Report.pdf” and 1 more file"))
-        #expect(description.actions.map(\.text).contains("Copied a PNG image"))
+        #expect(description.actions.map(\.text).contains("Copied: PNG image"))
         #expect(!description.actions.contains { ($0.detail ?? "").contains("public.") || $0.text.contains("public.") })
     }
 

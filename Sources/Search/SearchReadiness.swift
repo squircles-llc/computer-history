@@ -29,63 +29,74 @@ nonisolated struct SearchReadiness: Equatable {
         // Each stage the user can tell apart, by what it means for their searches.
         let text = progress.text
         if let left = left(text) {
-            work.append("Reading the text in \(Self.count(left, "picture", "pictures")) of the screen")
+            work.append(String(localized: "Reading the text in \(left) pictures of the screen", comment: "In Settings, a line of what is still being prepared for search: how many pictures of the screen still have their text read."))
         }
         fractions.append(text.fraction)
-        var missing: [String] = []
+        var missing = Missing()
         if case .counted(let speech) = progress.speech {
-            if let left = left(speech) { work.append("Transcribing \(Self.count(left, "audio recording", "audio recordings"))") }
+            if let left = left(speech) {
+                work.append(String(localized: "Transcribing \(left) audio recordings", comment: "In Settings, a line of what is still being prepared for search: how many recordings of sound are still to be turned into text."))
+            }
             fractions.append(speech.fraction)
         } else if progress.speech == .needsModel {
-            missing.append("what was said")
+            missing.insert(.speech)
         }
         // The index of words lacks text only while it is being made again.
         if let left = left(progress.words), left > 0 {
-            work.append("Updating the search index")
+            work.append(String(localized: "Updating the search index", comment: "In Settings, a line of what is still being prepared for search."))
             fractions.append(progress.words.fraction)
         }
         if case .counted(let meaning) = progress.meaning {
             if let left = left(meaning) {
-                work.append("Preparing \(Self.count(left, "piece", "pieces")) of text so search can find similar wording")
+                work.append(String(localized: "Preparing \(left) pieces of text so search can find similar wording", comment: "In Settings, a line of what is still being prepared for search: how many pieces of text are still to be prepared for finding text by meaning."))
             }
             fractions.append(meaning.fraction)
         } else if progress.meaning == .needsModel {
-            missing.append("similar wording")
+            missing.insert(.meaning)
         }
         if case .counted(let pictures) = progress.pictures {
             if let left = left(pictures) {
-                work.append("Looking at \(Self.count(left, "picture", "pictures")) of the screen to find what they show")
+                work.append(String(localized: "Looking at \(left) pictures of the screen to find what they show", comment: "In Settings, a line of what is still being prepared for search: how many pictures of the screen are still to be looked at for what they show."))
             }
             fractions.append(pictures.fraction)
         } else if progress.pictures == .needsModel {
-            missing.append("what pictures show")
+            missing.insert(.pictures)
         }
 
         self.work = work
         if work.isEmpty {
-            headline = "Everything recorded can be searched."
+            headline = String(localized: "Everything recorded can be searched.", comment: "In Settings: nothing is left to prepare for search.")
             fraction = nil
             timeRemaining = nil
         } else {
-            headline = "Preparing recordings for search…"
+            headline = String(localized: "Preparing recordings for search…", comment: "In Settings, over the lines of what is still being prepared for search.")
             fraction = fractions.reduce(0, +) / Double(fractions.count)
-            timeRemaining = secondsRemaining.map(Self.duration) ?? (isEstimating ? "Estimating time remaining…" : nil)
+            timeRemaining = secondsRemaining.map(Self.duration)
+                ?? (isEstimating ? String(localized: "Estimating time remaining…", comment: "In Settings, until the app can tell how long preparing for search takes.") : nil)
         }
-        needsDownload = missing.isEmpty ? nil
-            : "Search doesn’t include \(Self.list(missing)) until \(missing.count == 1 ? "its model is" : "their models are") installed."
+        needsDownload = Self.sentence(missing)
     }
 
-    private static func count(_ value: Int, _ one: String, _ many: String) -> String {
-        value == 1 ? "1 \(one)" : "\(value.formatted()) \(many)"
+    /// What search leaves out until a model is installed.
+    private struct Missing: OptionSet {
+        let rawValue: Int
+        static let speech = Missing(rawValue: 1)
+        static let meaning = Missing(rawValue: 2)
+        static let pictures = Missing(rawValue: 4)
     }
 
-    /// "a", "a or b", "a, b, or c", as the Apple Style Guide writes a series.
-    private static func list(_ items: [String]) -> String {
-        switch items.count {
-        case 0: ""
-        case 1: items[0]
-        case 2: "\(items[0]) or \(items[1])"
-        default: items.dropLast().joined(separator: ", ") + ", or " + items[items.count - 1]
+    /// What search leaves out until its models are installed, each combination a sentence of
+    /// its own, so that each language words it whole.
+    private static func sentence(_ missing: Missing) -> String? {
+        switch missing {
+        case []: nil
+        case .speech: String(localized: "Search doesn’t include what was said until its model is installed.", comment: "In Settings: what search leaves out until the transcription model is downloaded.")
+        case .meaning: String(localized: "Search doesn’t include similar wording until its model is installed.", comment: "In Settings: what search leaves out until the search model is downloaded.")
+        case .pictures: String(localized: "Search doesn’t include what pictures show until its model is installed.", comment: "In Settings: what search leaves out until the picture model is downloaded.")
+        case [.speech, .meaning]: String(localized: "Search doesn’t include what was said or similar wording until their models are installed.", comment: "In Settings: what search leaves out until the transcription and search models are downloaded.")
+        case [.speech, .pictures]: String(localized: "Search doesn’t include what was said or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the transcription and picture models are downloaded.")
+        case [.meaning, .pictures]: String(localized: "Search doesn’t include similar wording or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the search and picture models are downloaded.")
+        default: String(localized: "Search doesn’t include what was said, similar wording, or what pictures show until their models are installed.", comment: "In Settings: what search leaves out until the transcription, search and picture models are downloaded.")
         }
     }
 
@@ -93,11 +104,10 @@ nonisolated struct SearchReadiness: Equatable {
     /// the way the Finder says how long a copy takes.
     static func duration(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded())
-        if minutes < 1 { return "Less than a minute remaining" }
-        if minutes == 1 { return "About 1 minute remaining" }
-        if minutes < 90 { return "About \(minutes) minutes remaining" }
+        if minutes < 1 { return String(localized: "Less than a minute remaining", comment: "In Settings: how long preparing for search still takes.") }
+        if minutes < 90 { return String(localized: "About \(minutes) minutes remaining", comment: "In Settings: about how long preparing for search still takes.") }
         let hours = Int((seconds / 3600).rounded())
-        return hours == 1 ? "About 1 hour remaining" : "About \(hours) hours remaining"
+        return String(localized: "About \(hours) hours remaining", comment: "In Settings: about how long preparing for search still takes.")
     }
 }
 

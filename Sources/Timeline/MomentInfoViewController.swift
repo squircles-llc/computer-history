@@ -338,7 +338,7 @@ final class MomentInfoViewController: NSViewController {
         text.isSelectable = true
         text.preferredMaxLayoutWidth = Metrics.groupWidth - 13
         let source = NSTextField(labelWithAttributedString: Self.symbolText(
-            quote.symbolName, "\(quote.source) · \(quote.time)", color: .secondaryLabelColor
+            quote.symbolName, LocalizedText.facts([quote.source, quote.time]), color: .secondaryLabelColor
         ))
         var lines: [NSView] = [text, source]
         if let fullText = quote.fullText { lines.append(makeShowAll(fullText)) }
@@ -358,7 +358,7 @@ final class MomentInfoViewController: NSViewController {
     /// the list, with "This Moment" at its end. It is not a control, so it is drawn in the
     /// quiet colours of text, never in the accent colour.
     private func makeMomentMark(time: String) -> NSView {
-        let label = NSTextField(labelWithString: "This Moment")
+        let label = NSTextField(labelWithString: String(localized: "This Moment", comment: "In a moment's What Was Done, at the end of a line between the actions before and after the moment."))
         label.font = Metrics.small
         label.textColor = .secondaryLabelColor
         label.alignment = .right
@@ -398,7 +398,7 @@ final class MomentInfoViewController: NSViewController {
         whole.alignment = .leading
         whole.spacing = 0
         var contents: RevealView?
-        whole.addArrangedSubview(RunRow(row, label: "\(run.text), \(run.extent)") { [weak self, weak whole] isOpen in
+        whole.addArrangedSubview(RunRow(row, label: String(localized: "momentInfo.run.label", defaultValue: "\(run.text), \(run.extent)", comment: "What VoiceOver says of a row of actions of one kind: what they were, then how many, as in “Pressed ⌘W 9 times, 9 actions”.")) { [weak self, weak whole] isOpen in
             guard let self, let whole else { return }
             let part = contents ?? {
                 let actions = NSStackView(views: run.actions.map { self.makeActionRow($0, isInRun: true) })
@@ -541,7 +541,7 @@ final class MomentInfoViewController: NSViewController {
         let button = ShowTextButton(title: "", target: self, action: #selector(showText(_:)))
         button.fullText = fullText
         button.isBordered = false
-        button.attributedTitle = NSAttributedString(string: "Show All", attributes: [.font: Metrics.small, .foregroundColor: NSColor.linkColor])
+        button.attributedTitle = NSAttributedString(string: String(localized: "Show All", comment: "A link under a text that shows only its start: shows the whole text."), attributes: [.font: Metrics.small, .foregroundColor: NSColor.linkColor])
         return button
     }
 
@@ -722,7 +722,7 @@ private final class HeaderView: NSStackView {
         if let bundleID = header.bundleID {
             icon.image = AppCatalog.shared.icon(for: bundleID)
         } else {
-            icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: "Unknown app")?
+            icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: String(localized: "Unknown app", comment: "What VoiceOver says of the icon shown when no app in front was recorded."))?
                 .withSymbolConfiguration(.init(pointSize: 28, weight: .light))
             icon.contentTintColor = .tertiaryLabelColor
         }
@@ -778,7 +778,9 @@ private final class HeaderView: NSStackView {
 
 private extension MomentDescription.Header {
     /// The time as VoiceOver reads it, with the marker that stands after it.
-    var spokenTime: String { hasMarker ? "\(time), marker" : time }
+    var spokenTime: String {
+        hasMarker ? String(localized: "\(time), marker", comment: "What VoiceOver says of a moment's time when the user added a marker at it.") : time
+    }
 
     /// Whether two headers say the same of everything but the time.
     func isSameButForTime(as other: Self) -> Bool {
@@ -855,7 +857,7 @@ private final class TextPage: NSView {
         // backward chevron at 20 points, regular, in a glass circle of the toolbar item's
         // 36 points. The chevron is centred by its optical centre, not by its image, whose
         // glyph stands to the left. ⌘[ is its shortcut.
-        let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!
+        let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: String(localized: "Back", comment: "A button that goes back to the view before."))!
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 20, weight: .regular, scale: .medium))!
         let backButton = NSButton(image: symbol.opticallyCentred(), target: target, action: back)
         backButton.bezelStyle = .glass
@@ -863,7 +865,7 @@ private final class TextPage: NSView {
         backButton.imagePosition = .imageOnly
         backButton.keyEquivalent = "["
         backButton.keyEquivalentModifierMask = .command
-        backButton.toolTip = "Back"
+        backButton.toolTip = String(localized: "Back", comment: "A button that goes back to the view before.")
         self.backButton = backButton
         let title = NSTextField(labelWithString: fullText.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)

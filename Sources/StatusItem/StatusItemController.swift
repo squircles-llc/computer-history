@@ -9,15 +9,16 @@ final class StatusItemController: NSObject {
     var onToggleMarker: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
+    private static var audioTitle: String { String(localized: "Audio", comment: "A switch of the app's menu that turns the recording of sound on and off.") }
     private let services: AppServices
     private let statusItem: NSStatusItem?
     /// The menu as it is now; tests read it.
     let menu = NSMenu()
     /// The first item: the app's name, its status line and the switch for recording.
-    private(set) lazy var header = StatusMenuHeaderView(title: "Computer History", target: self, action: #selector(toggleRecording))
+    private(set) lazy var header = StatusMenuHeaderView(title: LocalizedText.appName, target: self, action: #selector(toggleRecording))
     /// The second: whether sound is recorded.
     private(set) lazy var audioRow = CircleToggleRowView(
-        symbolName: "waveform", title: "Audio", subtitle: Self.audioSubtitle(.off), target: self, action: #selector(toggleAudioRecording)
+        symbolName: "waveform", title: Self.audioTitle, subtitle: Self.audioSubtitle(.off), target: self, action: #selector(toggleAudioRecording)
     )
 
     /// What Audio's row says under its title: what is recorded, and, while Audio is on for one
@@ -27,7 +28,7 @@ final class StatusItemController: NSObject {
     }
     // The two rows that turn things on and off are made once and change in place, so that the
     // open menu they are clicked in stays as it is around them.
-    private lazy var toggleItems: [NSMenuItem] = ([(header, "Computer History"), (audioRow, "Audio")] as [(MenuToggleRowView, String)]).map { view, title in
+    private lazy var toggleItems: [NSMenuItem] = ([(header, LocalizedText.appName), (audioRow, Self.audioTitle)] as [(MenuToggleRowView, String)]).map { view, title in
         let item = NSMenuItem(title: title, action: view.action, keyEquivalent: "")
         item.target = self
         item.view = view
@@ -94,8 +95,8 @@ final class StatusItemController: NSObject {
         statusItem?.button?.setAccessibilityLabel(icon.accessibilityDescription)
         // What needs the user, said in words.
         var problems = missingPermissions.map(\.consequence)
-        if services.capture.state == .failed { problems.insert("Recording could not start, or what was recorded could not be saved.", at: 0) }
-        statusItem?.button?.toolTip = problems.isEmpty ? nil : problems.joined(separator: " ")
+        if services.capture.state == .failed { problems.insert(String(localized: "Recording could not start, or what was recorded could not be saved.", comment: "The help tag of the app's icon in the menu bar when recording failed."), at: 0) }
+        statusItem?.button?.toolTip = problems.isEmpty ? nil : LocalizedText.sentences(problems)
     }
 
     private func updateMenu() {
@@ -143,28 +144,29 @@ final class StatusItemController: NSObject {
         let preferences = services.preferences
         let sound = services.audio.status.current
         if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
-            add("No Microphone", nil).isEnabled = false
+            add(String(localized: "No Microphone", comment: "A line of the app's menu while Audio is on and the Mac has no microphone."), nil).isEnabled = false
         }
         items.append(.separator())
         // What is not being recorded for want of a permission, each with the way to allow it.
         let missing = missingPermissions
         for permission in missing {
             let item = add(
-                permission.settingsName.map { "Allow \($0)…" } ?? "Open \(permission.settingsPlace)…", #selector(allowPermission(_:))
+                permission.settingsName.map { String(localized: "Allow \($0)…", comment: "An item of the app's menu that asks for a permission. The placeholder is the permission's name in System Settings, such as Microphone.") }
+                    ?? String(localized: "Open \(permission.settingsPlace)…", comment: "An item of the app's menu that opens where a permission is given. The placeholder is the name of that place in System Settings."), #selector(allowPermission(_:))
             )
             item.subtitle = permission.consequence
             item.representedObject = permission.rawValue
         }
         if !missing.isEmpty { items.append(.separator()) }
-        add("Search Computer History…", #selector(openTimeline), shortcut: preferences.timelineShortcut)
-        let addMarker = add("Add Marker", #selector(toggleMarker), shortcut: preferences.markerShortcut)
+        add(String(localized: "Search \(LocalizedText.appName)…", comment: "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name."), #selector(openTimeline), shortcut: preferences.timelineShortcut)
+        let addMarker = add(String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker), shortcut: preferences.markerShortcut)
         addMarker.image = MarkerSymbol.add
         // AppKit hides an item's image unless the item asks for it.
         addMarker.preferredImageVisibility = .visible
         items.append(.separator())
-        add("Settings…", #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
+        add(SystemString.settings.text, #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         items.append(.separator())
-        let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: String(localized: "Quit", comment: "A button or a command that quits the app."), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         items.append(quit)
         return items
     }
@@ -176,14 +178,15 @@ final class StatusItemController: NSObject {
     }
 
     static func statusLine(isRecordingEnabled: Bool, state: CaptureController.State) -> String {
-        guard isRecordingEnabled else { return "Not Recording" }
+        let notRecording = String(localized: "Not Recording", comment: "The status under the app's name in its menu: recording is off or has not started.")
+        guard isRecordingEnabled else { return notRecording }
         return switch state {
-        case .capturing: "Recording"
+        case .capturing: String(localized: "Recording", comment: "The app records: the status under the app's name in its menu, and what VoiceOver says of its icon in the menu bar.")
         // Recording is on and starting.
-        case .paused: "Not Recording"
-        case .displaysAsleep: "Displays Asleep"
-        case .needsPermission: "Not Allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)"
-        case .failed: "Could Not Be Captured"
+        case .paused: notRecording
+        case .displaysAsleep: String(localized: "Displays Asleep", comment: "The status under the app's name in its menu: nothing is recorded while the displays sleep.")
+        case .needsPermission: String(localized: "Not Allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
+        case .failed: String(localized: "Could Not Be Captured", comment: "The status under the app's name in its menu: recording the screen failed.")
         }
     }
 

@@ -3,48 +3,91 @@ import AppKit
 /// Says what a model adds and whether it is on this Mac, and offers to download, cancel,
 /// resume or delete it. Shown in the search panel's popover and in Settings.
 final class ModelStatusView: NSView {
-    /// The words for one model.
-    struct Wording {
-        /// The model as it is named inside a sentence: "search model".
-        let name: String
-        /// What the app does without the model and what downloading it adds. `%@` stands for the size.
-        let offer: String
-        /// What the app does with the model.
-        let installed: String
-        let deleteTitle: String
+    /// The words for one model, each a whole sentence so that each language words it whole.
+    enum Wording {
+        case search, pictures, ranking, transcription
 
-        static let search = Wording(
-            name: "search model",
-            offer: "Search finds the words you type. To also find text with a similar meaning, download the search model (%@).",
-            installed: "Search finds the words you type and text with a similar meaning.",
-            deleteTitle: "Delete Search Model"
-        )
-        static let pictures = Wording(
-            name: "picture model",
-            offer: "To also find pictures by what they show, download the picture model (%@).",
-            installed: "Search finds pictures by what they show.",
-            deleteTitle: "Delete Picture Model"
-        )
-        static let ranking = Wording(
-            name: "ranking model",
-            offer: "To show the results that best answer your search first, download the ranking model (%@).",
-            installed: "Search shows the results that best answer it first.",
-            deleteTitle: "Delete Ranking Model"
-        )
-        static let transcription = Wording(
-            name: "transcription model",
-            offer: "To also find what was said in recorded audio, download the transcription model (%@).",
-            installed: "Search finds what was said in recorded audio.",
-            deleteTitle: "Delete Transcription Model"
-        )
+        /// What the app does without the model and what downloading it adds, with the size of the download.
+        func offer(size: String) -> String {
+            switch self {
+            case .search: String(localized: "Search finds the words you type. To also find text with a similar meaning, download the search model (\(size)).", comment: "Offers the search model. The placeholder is the size of the download, such as 1.2 GB.")
+            case .pictures: String(localized: "To also find pictures by what they show, download the picture model (\(size)).", comment: "Offers the picture model. The placeholder is the size of the download, such as 1.2 GB.")
+            case .ranking: String(localized: "To show the results that best answer your search first, download the ranking model (\(size)).", comment: "Offers the ranking model. The placeholder is the size of the download, such as 1.2 GB.")
+            case .transcription: String(localized: "To also find what was said in recorded audio, download the transcription model (\(size)).", comment: "Offers the transcription model. The placeholder is the size of the download, such as 1.2 GB.")
+            }
+        }
+
+        /// What the app does with the model.
+        var installed: String {
+            switch self {
+            case .search: String(localized: "Search finds the words you type and text with a similar meaning.", comment: "Says what the search model does, once it is installed.")
+            case .pictures: String(localized: "Search finds pictures by what they show.", comment: "Says what the picture model does, once it is installed.")
+            case .ranking: String(localized: "Search shows the results that best answer it first.", comment: "Says what the ranking model does, once it is installed.")
+            case .transcription: String(localized: "Search finds what was said in recorded audio.", comment: "Says what the transcription model does, once it is installed.")
+            }
+        }
+
+        var deleteTitle: String {
+            switch self {
+            case .search: String(localized: "Delete Search Model", comment: "A button that deletes the downloaded search model.")
+            case .pictures: String(localized: "Delete Picture Model", comment: "A button that deletes the downloaded picture model.")
+            case .ranking: String(localized: "Delete Ranking Model", comment: "A button that deletes the downloaded ranking model.")
+            case .transcription: String(localized: "Delete Transcription Model", comment: "A button that deletes the downloaded transcription model.")
+            }
+        }
+
+        /// While the model downloads, with the size of the download.
+        func downloading(size: String) -> String {
+            switch self {
+            case .search: String(localized: "Downloading the search model (\(size))…", comment: "While the search model downloads. The placeholder is the size of the download.")
+            case .pictures: String(localized: "Downloading the picture model (\(size))…", comment: "While the picture model downloads. The placeholder is the size of the download.")
+            case .ranking: String(localized: "Downloading the ranking model (\(size))…", comment: "While the ranking model downloads. The placeholder is the size of the download.")
+            case .transcription: String(localized: "Downloading the transcription model (\(size))…", comment: "While the transcription model downloads. The placeholder is the size of the download.")
+            }
+        }
+
+        /// While the downloaded model is made ready.
+        var preparing: String {
+            switch self {
+            case .search: String(localized: "Preparing the search model…", comment: "While the downloaded search model is made ready.")
+            case .pictures: String(localized: "Preparing the picture model…", comment: "While the downloaded picture model is made ready.")
+            case .ranking: String(localized: "Preparing the ranking model…", comment: "While the downloaded ranking model is made ready.")
+            case .transcription: String(localized: "Preparing the transcription model…", comment: "While the downloaded transcription model is made ready.")
+            }
+        }
 
         /// What the user is told when a download ended without the model.
         func message(for error: ModelDownloadError) -> String {
             switch error {
-            case .insufficientSpace: "There is not enough disk space available to download the \(name)."
-            case .unavailable: "The \(name) could not be downloaded. Please try again later."
-            case .damaged: "The \(name) could not be verified. It may be damaged."
-            case .failed(let description): "The \(name) could not be downloaded. \(description)"
+            case .insufficientSpace:
+                switch self {
+                case .search: String(localized: "There is not enough disk space available to download the search model.", comment: "When the search model could not be downloaded.")
+                case .pictures: String(localized: "There is not enough disk space available to download the picture model.", comment: "When the picture model could not be downloaded.")
+                case .ranking: String(localized: "There is not enough disk space available to download the ranking model.", comment: "When the ranking model could not be downloaded.")
+                case .transcription: String(localized: "There is not enough disk space available to download the transcription model.", comment: "When the transcription model could not be downloaded.")
+                }
+            case .unavailable:
+                switch self {
+                case .search: String(localized: "The search model could not be downloaded. Please try again later.", comment: "When the search model could not be downloaded.")
+                case .pictures: String(localized: "The picture model could not be downloaded. Please try again later.", comment: "When the picture model could not be downloaded.")
+                case .ranking: String(localized: "The ranking model could not be downloaded. Please try again later.", comment: "When the ranking model could not be downloaded.")
+                case .transcription: String(localized: "The transcription model could not be downloaded. Please try again later.", comment: "When the transcription model could not be downloaded.")
+                }
+            case .damaged:
+                switch self {
+                case .search: String(localized: "The search model could not be verified. It may be damaged.", comment: "When the downloaded search model is not the one expected.")
+                case .pictures: String(localized: "The picture model could not be verified. It may be damaged.", comment: "When the downloaded picture model is not the one expected.")
+                case .ranking: String(localized: "The ranking model could not be verified. It may be damaged.", comment: "When the downloaded ranking model is not the one expected.")
+                case .transcription: String(localized: "The transcription model could not be verified. It may be damaged.", comment: "When the downloaded transcription model is not the one expected.")
+                }
+            case .failed(let description):
+                // The system's description of the failure, in the user's language.
+                switch self {
+                case .search: String(localized: "The search model could not be downloaded. \(description)", comment: "When the search model could not be downloaded. The placeholder is the system's description of why, a sentence.")
+                case .pictures: String(localized: "The picture model could not be downloaded. \(description)", comment: "When the picture model could not be downloaded. The placeholder is the system's description of why, a sentence.")
+                case .ranking: String(localized: "The ranking model could not be downloaded. \(description)", comment: "When the ranking model could not be downloaded. The placeholder is the system's description of why, a sentence.")
+                case .transcription: String(localized: "The transcription model could not be downloaded. \(description)", comment: "When the transcription model could not be downloaded. The placeholder is the system's description of why, a sentence.")
+                }
             }
         }
     }
@@ -55,7 +98,7 @@ final class ModelStatusView: NSView {
     private let progress = NSProgressIndicator()
     private let button = NSButton(title: "", target: nil, action: nil)
     /// Lets a download paused for the network's limits go on over it.
-    private let resumeButton = NSButton(title: "Resume", target: nil, action: nil)
+    private let resumeButton = NSButton(title: String(localized: "Resume", comment: "A button that goes on with a download paused to save network data."), target: nil, action: nil)
     /// Whether an installed model can be deleted from here.
     private let offersDeletion: Bool
 
@@ -113,29 +156,29 @@ final class ModelStatusView: NSView {
         resumeButton.isHidden = true
         switch store.state {
         case .notDownloaded:
-            var text = String(format: wording.offer, size)
-            if let error = store.lastError { text = wording.message(for: error) + "\n\n" + text }
+            var text = wording.offer(size: size)
+            if let error = store.lastError { text = String(localized: "\(wording.message(for: error))\n\n\(text)", comment: "Why a download failed, then, as a paragraph of its own, the offer to download again.") }
             note.stringValue = text
-            button.title = "Download"
+            button.title = String(localized: "Download", comment: "A button that downloads a model.")
         case .downloading(let fraction), .waiting(let fraction, _):
             switch store.state {
             case .waiting(_, .constrainedNetwork):
-                note.stringValue = "The download is paused while in Low Data Mode to reduce network data usage."
+                note.stringValue = String(localized: "The download is paused while in Low Data Mode to reduce network data usage.", comment: "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting.")
                 resumeButton.isHidden = false
             case .waiting(_, .expensiveNetwork):
-                note.stringValue = "The download is paused to save cellular data."
+                note.stringValue = String(localized: "The download is paused to save cellular data.", comment: "While a download waits because the network is a cellular one.")
                 resumeButton.isHidden = false
             case .waiting:
-                note.stringValue = "Waiting…"
+                note.stringValue = String(localized: "Waiting…", comment: "While a download waits for the network.")
             default:
-                note.stringValue = "Downloading the \(wording.name) (\(size))…"
+                note.stringValue = wording.downloading(size: size)
             }
             progress.isHidden = false
             progress.isIndeterminate = false
             progress.doubleValue = fraction
-            button.title = "Cancel"
+            button.title = SystemString.cancel.text
         case .installing:
-            note.stringValue = "Preparing the \(wording.name)…"
+            note.stringValue = wording.preparing
             progress.isHidden = false
             progress.isIndeterminate = true
             progress.startAnimation(nil)

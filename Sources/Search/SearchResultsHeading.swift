@@ -5,7 +5,7 @@ import AppKit
 /// heading's title under it. VoiceOver reads it as a heading.
 final class SearchResultsHeading: NSView, NSCollectionViewElement {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultsHeading")
-    static let title = "Other Results"
+    static var title: String { String(localized: "Other Results", comment: "A heading in the search results: the results below it were not judged close to what was searched for.") }
     /// The heading's height: the panel's padding above the title, then the title.
     static let height: CGFloat = 30
 

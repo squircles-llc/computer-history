@@ -110,7 +110,7 @@ final class AppFilterViewController: NSViewController, NSTableViewDataSource, NS
         }()
         if row == 0 {
             cell.configure(
-                title: "All Apps", icon: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil),
+                title: String(localized: "All Apps", comment: "The first row of the list of apps to keep a search to: no app is chosen."), icon: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil),
                 isOn: selection.isEmpty
             )
         } else {

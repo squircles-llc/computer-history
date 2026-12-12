@@ -1,0 +1,183 @@
+import Foundation
+import Testing
+@testable import App
+
+/// The app is ready for other languages: every word it shows comes from a string catalog,
+/// each with one meaning, a note for the translator and its plural forms; no literal reaches
+/// the interface; and the words taken from the system come in the app's language or not at
+/// all.
+struct LocalizationTests {
+    /// The folder of the sources, beside this file's folder.
+    private static let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private struct Extracted: Decodable {
+        struct Entry: Decodable {
+            let key: String
+            let comment: String?
+        }
+
+        let tables: [String: [Entry]]
+    }
+
+    /// The strings the compiler extracted from the sources of the build that made this test
+    /// host: the `.stringsdata` files beside its object files.
+    private static func extracted() throws -> [Extracted.Entry] {
+        // …/Build/Products/<configuration>/<app>.app
+        let app = Bundle.main.bundleURL
+        let configuration = app.deletingLastPathComponent().lastPathComponent
+        let build = app.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let objects = build.appending(path: "Intermediates.noindex/App.build/\(configuration)/App.build/Objects-normal")
+        let architectures = try FileManager.default.contentsOfDirectory(at: objects, includingPropertiesForKeys: nil)
+        let folder = try #require(architectures.first)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "stringsdata" }
+        #expect(files.count > 100)
+        return try files.flatMap { file in
+            let data = try JSONDecoder().decode(Extracted.self, from: Data(contentsOf: file))
+            #expect(Set(data.tables.keys).isSubset(of: ["Localizable"]), "\(file.lastPathComponent) uses another table")
+            return data.tables["Localizable"] ?? []
+        }
+    }
+
+    private static func catalog(_ name: String) throws -> [String: [String: Any]] {
+        let file = repository.appending(path: "Resources/\(name).xcstrings")
+        let catalog = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect(catalog["sourceLanguage"] as? String == "en")
+        return try #require(catalog["strings"] as? [String: [String: Any]])
+    }
+
+    /// The format specifiers of a format, by type, in the order of their arguments.
+    private static func specifiers(_ format: String) -> [String] {
+        var found: [(position: Int, type: String)] = []
+        var next = 1
+        for match in format.matches(of: /%(?:(\d+)\$)?(l{0,2}[du]|@|f)/) {
+            let position = match.output.1.flatMap { Int($0) } ?? next
+            next += 1
+            found.append((position, String(match.output.2)))
+        }
+        return found.sorted { $0.position < $1.position }.map(\.type)
+    }
+
+    @Test func theCatalogHoldsEveryStringOfTheSourcesWithOneMeaningAndANote() throws {
+        let extracted = try Self.extracted()
+        let table = try Self.catalog("Localizable")
+        // One key is one meaning: a key used in two places has the same note in both.
+        let comments = Dictionary(grouping: extracted, by: \.key).mapValues { Set($0.map { $0.comment ?? "" }) }
+        for (key, notes) in comments {
+            #expect(notes.count == 1, "“\(key)” has \(notes.count) notes: give each meaning its own key")
+            #expect(notes.allSatisfy { !$0.isEmpty }, "“\(key)” has no note for the translator")
+        }
+        // The catalog is in step with the sources (Scripts/strings.sh).
+        #expect(Set(table.keys) == Set(comments.keys), """
+            Not in the catalog: \(Set(comments.keys).subtracting(table.keys).sorted()). \
+            No longer used: \(Set(table.keys).subtracting(comments.keys).sorted())
+            """)
+        for (key, entry) in table {
+            #expect(entry["comment"] as? String == comments[key]?.first, "“\(key)”: the catalog's note is not the source's")
+            #expect(entry["extractionState"] as? String != "stale", "“\(key)” is stale")
+            // A count has its plural forms, in English as in every language.
+            let english = (entry["localizations"] as? [String: Any])?["en"] as? [String: Any]
+            if Self.specifiers(key).contains(where: { $0.hasSuffix("d") || $0.hasSuffix("u") }) || entry["extractionState"] as? String == "extracted_with_value"
+                && Self.specifiers((english?["stringUnit"] as? [String: Any])?["value"] as? String ?? "").contains(where: { $0.hasSuffix("d") }) {
+                #expect(english?["variations"] != nil || english?["substitutions"] != nil, "“\(key)” counts something and has no plural forms")
+            }
+        }
+    }
+
+    @Test func everyEnglishValueTakesTheArgumentsOfItsKey() throws {
+        for (key, entry) in try Self.catalog("Localizable") {
+            guard let english = (entry["localizations"] as? [String: Any])?["en"] as? [String: Any] else { continue }
+            // A key that names a string (`menu.zoom`) has its own words as its value.
+            let format = entry["extractionState"] as? String == "extracted_with_value" ? nil : key
+            var values: [String] = []
+            if let value = (english["stringUnit"] as? [String: Any])?["value"] as? String { values.append(value) }
+            let plural = (english["variations"] as? [String: Any])?["plural"] as? [String: [String: Any]] ?? [:]
+            values += plural.values.compactMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+            for value in values where !value.contains("%#@") {
+                #expect(!value.isEmpty, "“\(key)” is empty")
+                if let format { #expect(Self.specifiers(value) == Self.specifiers(format), "“\(key)”: “\(value)”") }
+            }
+        }
+    }
+
+    /// Text that reaches the interface is never a literal: every label, title, help tag, menu
+    /// item, alert, notification and accessibility text takes a value from the catalog or
+    /// the system. The patterns are those of the calls that show text; a literal empty string
+    /// (a control whose text is set later) is allowed.
+    @Test func noLiteralReachesTheInterface() throws {
+        let calls = [
+            "labelWithString:", "wrappingLabelWithString:", "NSTextField(string:", "checkboxWithTitle:", "radioButtonWithTitle:",
+            "NSMenuItem(title:", "NSMenu(title:", "addItem(withTitle:", "addButton(withTitle:", "NSButton(title:",
+            "accessibilityDescription:", "setAccessibilityLabel(", "setAccessibilityHelp(",
+            "setAccessibilityValueDescription(", "setAccessibilityTitle(",
+            ".title =", ".subtitle =", ".toolTip =", "toolTip =", ".stringValue =", "stringValue =", "placeholderString =",
+            "messageText =", "informativeText =", ".body =", "nameFieldStringValue =", "attributedTitle = NSAttributedString(string:",
+        ]
+        // A bare argument label stands after a call's parenthesis or comma, never after a dot
+        // (`case .title:`) or as a queue's or a thread's name.
+        let words = ["title:", "label:", "subtitle:"].map { #"(?<![\w.])(?<!Queue\()(?<!Executor\()(?<!Input\()"# + NSRegularExpression.escapedPattern(for: $0) }
+        let pattern = try NSRegularExpression(
+            pattern: "(" + (calls.map { NSRegularExpression.escapedPattern(for: $0) } + words).joined(separator: "|") + #")\s*"[^"]"#
+        )
+        let sources = Self.repository.appending(path: "Sources")
+        var found: [String] = []
+        for case let file as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where file.pathExtension == "swift" {
+            // The stage is in Debug builds alone, for agents.
+            guard !file.path.contains("/Sources/Stage/") else { continue }
+            for (number, line) in try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                let text = String(line)
+                guard !code.hasPrefix("//"), pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { continue }
+                found.append("\(file.lastPathComponent):\(number + 1): \(code)")
+            }
+        }
+        #expect(found.isEmpty, "Literals shown in the interface:\n\(found.joined(separator: "\n"))")
+    }
+
+    /// The Info.plist's words for the system (why a permission is asked for) are in their
+    /// catalog, with the same English.
+    @Test func theInfoPlistsWordsAreInTheirCatalog() throws {
+        let table = try Self.catalog("InfoPlist")
+        let keys = Bundle.main.infoDictionary!.keys.filter { $0.hasSuffix("UsageDescription") }
+        #expect(Set(table.keys) == Set(keys))
+        for (key, entry) in table {
+            let english = (((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+            #expect(english == Bundle.main.object(forInfoDictionaryKey: key) as? String, "\(key)")
+            #expect((entry["comment"] as? String)?.isEmpty == false, "\(key)")
+        }
+    }
+
+    /// Every word taken from the system is where it was found, in English the app's own.
+    @Test(arguments: SystemString.allCases) func aSystemStringIsWhereItWasFound(_ string: SystemString) throws {
+        let english = try #require(SystemString.lookUp(string.source, language: "en"), "\(string.source.description)")
+        #expect(english == string.fallback)
+        // AppKit has German, Hebrew and Simplified Chinese.
+        for language in ["de", "he", "zh-Hans"] {
+            let value = try #require(SystemString.lookUp(string.source, language: language), "\(string.source.description) in \(language)")
+            #expect(value != english || ["OK", "Space"].contains(english), "\(string.source.description) in \(language) is the English")
+        }
+    }
+
+    @Test func aLanguageTheSystemLacksIsNotTakenFromItsEnglish() {
+        // AppKit has no Irish, nor Welsh: the bundle's answer would be its own English.
+        for language in ["ga", "cy"] { #expect(SystemString.lookUp(SystemString.cancel.source, language: language) == nil) }
+        #expect(SystemString.lookUp(SystemString.Source.appKit("Common", "No Such Key"), language: "en") == nil)
+        #expect(SystemString.lookUp(SystemString.Source(location: .path("/No/Such/Bundle"), table: "Common", key: "Cancel"), language: "en") == nil)
+    }
+
+    @Test func aRegionOrAnAliasOfALanguageFindsIt() {
+        #expect(SystemString.lookUp(SystemString.cancel.source, language: "fr-CA") == "Annuler")
+        #expect(SystemString.lookUp(SystemString.cancel.source, language: "de-AT") == "Abbrechen")
+        #expect(SystemString.lookUp(SystemString.cancel.source, language: "nb") == "Avbryt")
+        #expect(SystemString.isSameLanguage("no", "nb"))
+        #expect(SystemString.isSameLanguage("zh_CN", "zh-Hans"))
+        #expect(!SystemString.isSameLanguage("zh_TW", "zh-Hans"))
+        #expect(SystemString.isSameLanguage("zh_HK", "zh-HK"))
+        #expect(!SystemString.isSameLanguage("en", "sr"))
+        #expect(!SystemString.isSameLanguage("sr-Latn", "sr-Cyrl"))
+    }
+
+    /// A string equal to its key is a translation, not a missing one.
+    @Test func aStringEqualToItsKeyIsTaken() {
+        #expect(SystemString.lookUp(SystemString.Source.appKit("Common", "Show All"), language: "en") == "Show All")
+    }
+}

@@ -34,7 +34,7 @@ final class SearchReadinessView: NSStackView, SettingsRowContent {
             label.textColor = .secondaryLabelColor
         }
         for label in [headline, work, download] { label.preferredMaxLayoutWidth = width }
-        headline.stringValue = "Checking…"
+        headline.stringValue = String(localized: "Checking…", comment: "In Settings, while the app counts what is still to be prepared for search.")
         for view in [headline, bar, work, time, download] { addArrangedSubview(view) }
         setCustomSpacing(10, after: time)
         for view in [bar, work, time, download] { view.isHidden = true }

@@ -1,0 +1,50 @@
+# The main surfaces with the most text, for a look in another language, in words twice as
+# long or from right to left (see STAGE_ARGUMENTS in stage.sh). Names given to `press` are
+# also found when every string is shown twice, so the same lines work then. Give a library
+# with recordings.
+menu
+wait 1
+shot menu
+key escape
+wait 0.5
+timeline
+wait 2.5
+shot overlay-now
+press Back to the End of the Previous Recording
+wait 2
+shot overlay-recording
+press Get Info
+wait 1.5
+shot overlay-info
+tree
+press Get Info
+wait 0.8
+press More
+wait 1
+shot overlay-more
+key escape
+wait 0.5
+press Search
+wait 2.5
+type a
+wait 2
+shot search-suggestions
+key escape
+wait 0.5
+type meeting
+key return
+wait 4
+shot search-results
+key escape
+wait 1
+key escape
+wait 1
+settings
+wait 1.5
+shot settings
+press Permissions
+wait 1
+shot settings-permissions
+press Search
+wait 1
+shot settings-search

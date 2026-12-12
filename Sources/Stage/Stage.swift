@@ -495,6 +495,12 @@ final class Stage {
 
     /// What an element is called. A control's cell is the element, and the control holds
     /// the label the app gave it, so a cell is asked through its control.
+    /// Whether a name shown is the one a script gives, also while the app shows every
+    /// string twice (`-NSDoubleLocalizedStrings YES`), so that one script runs in both.
+    private static func isNamed(_ name: String, _ wanted: String) -> Bool {
+        name == wanted || UserDefaults.standard.bool(forKey: "NSDoubleLocalizedStrings") && name == "\(wanted) \(wanted)"
+    }
+
     private func name(of element: any NSAccessibilityProtocol) -> [String] {
         let named: any NSAccessibilityProtocol = (element as? NSCell)?.controlView ?? element
         var names: [String] = []
@@ -521,7 +527,7 @@ final class Stage {
 
     private func find(_ wanted: String, in element: any NSAccessibilityProtocol, depth: Int) -> (any NSAccessibilityProtocol)? {
         guard depth < 40 else { return nil }
-        if name(of: element).contains(wanted), !(element is NSWindow) { return element }
+        if name(of: element).contains(where: { Self.isNamed($0, wanted) }), !(element is NSWindow) { return element }
         for child in element.accessibilityChildren() ?? [] {
             if let child = child as? any NSAccessibilityProtocol, let found = find(wanted, in: child, depth: depth + 1) { return found }
         }

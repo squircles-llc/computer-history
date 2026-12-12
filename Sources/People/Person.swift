@@ -36,21 +36,23 @@ nonisolated struct Person: Sendable, Hashable {
     /// Mail writes a list of addresses ("and 2 more").
     func detail(appName: (String) -> String) -> String {
         let first = Self.text(of: handles[0].handle, appName: appName)
-        return handles.count > 1 ? "\(first) and \(handles.count - 1) more" : first
+        return handles.count > 1
+            ? String(localized: "\(first) and \(handles.count - 1) more", comment: "Under a person's name: their most recent phone number, address or user name, and how many more their contact card holds.")
+            : first
     }
 
     /// The words of a token: the name of a card, or a name with what tells this handle
     /// apart, since the token is all that shows of it once chosen.
     func tokenTitle(appName: (String) -> String) -> String {
         guard card == nil, let name else { return title(appName: appName) }
-        return "\(name) · \(Self.text(of: handles[0].handle, appName: appName))"
+        return LocalizedText.facts([name, Self.text(of: handles[0].handle, appName: appName)])
     }
 
     /// A handle as it is shown: a phone number in the international format, otherwise as the
     /// system gave it, with the app's name when it is the app's own identifier.
     static func text(of handle: PersonHandle, appName: (String) -> String) -> String {
         let shown = PhoneNumberText.formatted(handle.identifier) ?? handle.identifier
-        return handle.app.map { "\(shown) · \(appName($0))" } ?? shown
+        return handle.app.map { LocalizedText.facts([shown, appName($0)]) } ?? shown
     }
 
     /// The people of the handles: the handles of one card together, each other handle alone,

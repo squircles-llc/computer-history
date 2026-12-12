@@ -5,7 +5,9 @@ import Foundation
 /// recorded by the app.
 extension MomentDescription {
     /// The words after the time of every reported row.
-    static let reportedSource = "Reported by macOS"
+    static var reportedSource: String {
+        String(localized: "Reported by macOS", comment: "Under a row of a moment's Your Devices, after its time: what the row says was not recorded by the app, but reported by macOS.")
+    }
 
     /// The states that held at the moment, then what happened within the reach, in order.
     /// - Parameter appName: The name of an app by its bundle identifier.
@@ -16,12 +18,12 @@ extension MomentDescription {
         for span in moment.spans where span.isImported {
             guard let text = text(ofSpan: span, appName: appName) else { continue }
             let when = span.kind == SpanRecord.interactionKind ? time(span.startDate) : since(span)
-            rows.append(Detail(label: deviceName(moment.devices[span.deviceID]), value: text, detail: "\(when) · \(reportedSource)"))
+            rows.append(Detail(label: deviceName(moment.devices[span.deviceID]), value: text, detail: LocalizedText.facts([when, reportedSource])))
         }
         for event in moment.events where event.isImported {
             guard let text = text(ofEvent: event, appName: appName) else { continue }
             rows.append(Detail(
-                label: deviceName(moment.devices[event.deviceID]), value: text, detail: "\(time(event.date)) · \(reportedSource)"
+                label: deviceName(moment.devices[event.deviceID]), value: text, detail: LocalizedText.facts([time(event.date), reportedSource])
             ))
         }
         return rows
@@ -30,14 +32,15 @@ extension MomentDescription {
     /// The device as the user knows it: the name they gave it, this Mac, or what the system
     /// says it is.
     static func deviceName(_ device: DeviceRecord?) -> String {
-        guard let device else { return "Unknown Device" }
+        guard let device else { return unknownDevice }
         if let label = device.label { return label }
         // The Mac the app records on is the one with a hardware identifier.
-        if device.identifier != nil { return "This Mac" }
+        if device.identifier != nil { return String(localized: "This Mac", comment: "The Mac the app records on, where a device is named.") }
         return platformName(device.platform)
     }
 
-    /// The kind of device, in the words Apple uses for it.
+    /// The kind of device, in the words Apple uses for it. Product names are Apple's and stay
+    /// as they are in every language.
     static func platformName(_ platform: String?) -> String {
         switch platform {
         case "iPhone": "iPhone"
@@ -47,9 +50,13 @@ extension MomentDescription {
         case "Watch": "Apple Watch"
         case "HomePod": "HomePod"
         case "Vision": "Apple Vision Pro"
-        case "HomeAccessory": "Home Accessory"
-        default: "Unknown Device"
+        case "HomeAccessory": String(localized: "Home Accessory", comment: "A kind of device: an accessory of the Home app, such as a light or a lock.")
+        default: unknownDevice
         }
+    }
+
+    private static var unknownDevice: String {
+        String(localized: "Unknown Device", comment: "A device whose kind and name are not known.")
     }
 
     static func decode<T: Decodable>(_ type: T.Type, _ value: String) -> T? {
@@ -60,17 +67,23 @@ extension MomentDescription {
         switch span.kind {
         case SpanRecord.appFocusKind:
             guard let value = decode(AppFocusValue.self, span.value) else { return nil }
-            return value.focusType == "SystemUI" ? "\(appName(value.bundleID)), a system screen, in front" : "\(appName(value.bundleID)) in front"
+            return value.focusType == "SystemUI"
+                ? String(localized: "\(appName(value.bundleID)), a system screen, in front", comment: "A row of a moment's Your Devices: a screen of the system, by the name of its app, was in front on a device.")
+                : String(localized: "\(appName(value.bundleID)) in front", comment: "A row of a moment's Your Devices: the app in front on a device, by its name.")
         case SpanRecord.nowPlayingKind:
             return decode(NowPlayingValue.self, span.value).map { $0.summary(appName: appName) }
         case SpanRecord.focusKind:
             guard let value = decode(FocusValue.self, span.value) else { return nil }
             // The system gives the kind of a Focus and not its name.
             return switch value.semanticType {
-            case "Default": "Do Not Disturb on"
-            case "Custom": "A Focus on"
-            case "PersonalTime": "Personal Focus on"
-            default: "\(value.semanticType) Focus on"
+            case "Default": String(localized: "Do Not Disturb on", comment: "A row of a moment's Your Devices: the Focus Do Not Disturb was on, by its name in Control Center.")
+            case "Custom": String(localized: "A Focus on", comment: "A row of a moment's Your Devices: a Focus the user made was on; macOS does not give its name.")
+            case "PersonalTime": String(localized: "Personal Focus on", comment: "A row of a moment's Your Devices: the Focus Personal was on, by its name in Control Center.")
+            case "Sleep": String(localized: "Sleep Focus on", comment: "A row of a moment's Your Devices: the Focus Sleep was on, by its name in Control Center.")
+            case "Work": String(localized: "Work Focus on", comment: "A row of a moment's Your Devices: the Focus Work was on, by its name in Control Center.")
+            case "Driving": String(localized: "Driving Focus on", comment: "A row of a moment's Your Devices: the Focus Driving was on, by its name in Control Center.")
+            case "Exercise": String(localized: "Fitness Focus on", comment: "A row of a moment's Your Devices: the Focus Fitness was on, by its name in Control Center.")
+            default: String(localized: "\(value.semanticType) Focus on", comment: "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated.")
             }
         case SpanRecord.interactionKind:
             return decode(InteractionValue.self, span.value).map { $0.summary(appName: appName) }
@@ -81,7 +94,9 @@ extension MomentDescription {
 
     private static func text(ofEvent event: EventRecord, appName: (String) -> String) -> String? {
         switch event.kind {
-        case EventRecord.notificationKind: decode(NotificationValue.self, event.value).map { "Notification from \(appName($0.bundleID))" }
+        case EventRecord.notificationKind: decode(NotificationValue.self, event.value).map {
+            String(localized: "Notification from \(appName($0.bundleID))", comment: "A row of a moment's Your Devices: a notification arrived from an app, by its name.")
+        }
         case SpanRecord.interactionKind: decode(InteractionValue.self, event.value).map { $0.summary(appName: appName) }
         default: nil
         }
@@ -90,14 +105,14 @@ extension MomentDescription {
     /// What a source of reported activity is, for a stretch in which it could not be read.
     static func reportedSourceName(_ identifier: String) -> String? {
         switch identifier {
-        case BiomeStream.appInFocus.source: "Apps on Other Devices"
-        case BiomeStream.nowPlaying.source: "Now Playing"
-        case BiomeStream.focusMode.source: "Focus"
-        case BiomeStream.notificationUsage.source: "Notifications"
-        case BiomeStream.messageHistory.source: "Messages"
-        case BiomeStream.callHistory.source: "Calls"
-        case BiomeStream.audioHistory.source: "Media Requests"
-        case BiomeStream.interactionHistory.source: "Other Activity"
+        case BiomeStream.appInFocus.source: String(localized: "Apps on Other Devices", comment: "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices.")
+        case BiomeStream.nowPlaying.source: String(localized: "Now Playing", comment: "A kind of activity that could not be recorded or read for a stretch: what was playing, by the name macOS gives it in Control Center.")
+        case BiomeStream.focusMode.source: String(localized: "Focus", comment: "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it.")
+        case BiomeStream.notificationUsage.source: String(localized: "Notifications", comment: "A kind of activity macOS reports that could not be read for a stretch: notifications.")
+        case BiomeStream.messageHistory.source: String(localized: "Messages", comment: "A kind of activity macOS reports that could not be read for a stretch: messages sent and received.")
+        case BiomeStream.callHistory.source: String(localized: "Calls", comment: "A kind of activity macOS reports that could not be read for a stretch: calls made and received.")
+        case BiomeStream.audioHistory.source: String(localized: "Media Requests", comment: "A kind of activity macOS reports that could not be read for a stretch: requests to play media, such as to Siri.")
+        case BiomeStream.interactionHistory.source: String(localized: "Other Activity", comment: "A kind of activity macOS reports that could not be read for a stretch: everything else.")
         default: nil
         }
     }

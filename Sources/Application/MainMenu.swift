@@ -8,51 +8,51 @@ enum MainMenu {
     static func make(target: AnyObject, aboutAction: Selector, settingsAction: Selector) -> NSMenu {
         let mainMenu = NSMenu()
 
-        let appMenu = NSMenu(title: "Computer History")
-        appMenu.addItem(withTitle: "About Computer History", action: aboutAction, keyEquivalent: "").target = target
+        let appMenu = NSMenu(title: LocalizedText.appName)
+        appMenu.addItem(withTitle: String(localized: "About \(LocalizedText.appName)", comment: "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name."), action: aboutAction, keyEquivalent: "").target = target
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Settings…", action: settingsAction, keyEquivalent: ",").target = target
+        appMenu.addItem(withTitle: SystemString.settings.text, action: settingsAction, keyEquivalent: ",").target = target
         appMenu.addItem(.separator())
-        let servicesMenu = NSMenu(title: "Services")
-        appMenu.addItem(withTitle: "Services", action: nil, keyEquivalent: "").submenu = servicesMenu
+        let servicesMenu = NSMenu(title: SystemString.services.text)
+        appMenu.addItem(withTitle: SystemString.services.text, action: nil, keyEquivalent: "").submenu = servicesMenu
         NSApp.servicesMenu = servicesMenu
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Computer History", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: String(localized: "Hide \(LocalizedText.appName)", comment: "A command of the app's menu that hides the app's windows. The placeholder is the app's name."), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: String(localized: "Hide Others", comment: "A command of the app's menu that hides the windows of every other app."), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: String(localized: "menu.showAll", defaultValue: "Show All", comment: "A command of the app's menu that shows the windows of every app that was hidden."), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Computer History", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: String(localized: "Quit \(LocalizedText.appName)", comment: "A command of the app's menu that quits the app. The placeholder is the app's name."), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let fileMenu = NSMenu(title: SystemString.file.text)
+        fileMenu.addItem(withTitle: SystemString.closeWindow.text, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: String(localized: "Edit", comment: "The title of the Edit menu."))
+        editMenu.addItem(withTitle: String(localized: "Undo", comment: "A command of the Edit menu."), action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: String(localized: "Redo", comment: "A command of the Edit menu."), action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: SystemString.cut.text, action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: SystemString.copy.text, action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: SystemString.paste.text, action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: SystemString.delete.text, action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        editMenu.addItem(withTitle: SystemString.selectAll.text, action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
         // Settings answers these while it is the key window.
-        let viewMenu = NSMenu(title: "View")
-        viewMenu.addItem(withTitle: "Back", action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
-        viewMenu.addItem(withTitle: "Forward", action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
+        let viewMenu = NSMenu(title: SystemString.view.text)
+        viewMenu.addItem(withTitle: String(localized: "Back", comment: "A command of the View menu: goes back to the Settings pane shown before."), action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
+        viewMenu.addItem(withTitle: String(localized: "Forward", comment: "A command of the View menu: goes forward to the Settings pane shown after."), action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
         viewMenu.addItem(.separator())
-        viewMenu.addItem(withTitle: "Search", action: #selector(SettingsWindowController.focusSearch(_:)), keyEquivalent: "f")
+        viewMenu.addItem(withTitle: SystemString.search.text, action: #selector(SettingsWindowController.focusSearch(_:)), keyEquivalent: "f")
 
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let windowMenu = NSMenu(title: SystemString.window.text)
+        windowMenu.addItem(withTitle: SystemString.minimize.text, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: String(localized: "menu.zoom", defaultValue: "Zoom", comment: "A command of the Window menu that makes the window fill the screen or returns it to its size."), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: SystemString.bringAllToFront.text, action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         // The system lists the open windows here.
         NSApp.windowsMenu = windowMenu
 
         // The system puts its search of the menus here.
-        let helpMenu = NSMenu(title: "Help")
+        let helpMenu = NSMenu(title: SystemString.help.text)
         NSApp.helpMenu = helpMenu
 
         for menu in [appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu] {

@@ -15,12 +15,14 @@ nonisolated struct StatusIcon: Equatable, Sendable {
 
     /// What the icon says, for VoiceOver.
     var accessibilityDescription: String {
-        let state = switch (isRecording, isRecordingAudio) {
-        case (true, true): "Recording screen and audio"
-        case (true, false): "Recording"
-        case (false, _): "Not recording"
+        switch (isRecording, isRecordingAudio, needsAttention) {
+        case (true, true, false): String(localized: "Recording screen and audio", comment: "What VoiceOver says of the app's icon in the menu bar.")
+        case (true, false, false): String(localized: "Recording", comment: "The app records: the status under the app's name in its menu, and what VoiceOver says of its icon in the menu bar.")
+        case (false, _, false): String(localized: "Not recording", comment: "What VoiceOver says of the app's icon in the menu bar.")
+        case (true, true, true): String(localized: "Recording screen and audio, needs attention", comment: "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed.")
+        case (true, false, true): String(localized: "Recording, needs attention", comment: "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed.")
+        case (false, _, true): String(localized: "Not recording, needs attention", comment: "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed.")
         }
-        return needsAttention ? "\(state), needs attention" : state
     }
 
     /// The symbol of this state, from the app's asset catalog. Sound is recorded only while

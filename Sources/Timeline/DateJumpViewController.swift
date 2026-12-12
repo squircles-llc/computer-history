@@ -18,8 +18,8 @@ final class DateJumpViewController: NSViewController {
     private var loadTask: Task<Void, Never>?
 
     private let monthLabel = NSTextField(labelWithString: "")
-    private lazy var previousButton = Self.makeChevron("chevron.left", label: "Previous Month", target: self, action: #selector(showPreviousMonth))
-    private lazy var nextButton = Self.makeChevron("chevron.right", label: "Next Month", target: self, action: #selector(showNextMonth))
+    private lazy var previousButton = Self.makeChevron("chevron.backward", label: SystemString.previousMonth.text, target: self, action: #selector(showPreviousMonth))
+    private lazy var nextButton = Self.makeChevron("chevron.forward", label: SystemString.nextMonth.text, target: self, action: #selector(showNextMonth))
     private var dayButtons: [SelectableButton] = []
     private var hourButtons: [SelectableButton] = []
     private let hourScrollView = NSScrollView()
@@ -129,6 +129,13 @@ final class DateJumpViewController: NSViewController {
         divider.boxType = .separator
         root.addSubview(divider)
 
+        // The places above are for a language written from left to right; in one written from
+        // right to left the popover is their mirror image, as Calendar's is: the week runs
+        // from the right and the hours stand at the left.
+        if root.userInterfaceLayoutDirection == .rightToLeft {
+            for subview in root.subviews { subview.frame.origin.x = size.width - subview.frame.maxX }
+        }
+
         view = root
         preferredContentSize = size
     }
@@ -200,7 +207,7 @@ final class DateJumpViewController: NSViewController {
         for (index, button) in dayButtons.enumerated() {
             let day = day(at: index)
             let isInMonth = calendar.isDate(day, equalTo: visibleMonth, toGranularity: .month)
-            button.title = "\(calendar.component(.day, from: day))"
+            button.title = day.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).day())
             // Days of neighboring months are left out, so each month reads as its own page.
             button.isHidden = !isInMonth
             button.isEnabled = hasRecordings(onDay: day)

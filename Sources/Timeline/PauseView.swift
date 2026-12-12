@@ -16,7 +16,7 @@ final class PauseView: NSView {
     private let dimmingLayer = CALayer()
     /// Holds the layers, under the caption.
     private let pictureView = NSView()
-    private let titleLabel = NSTextField(labelWithString: "No Recording")
+    private let titleLabel = NSTextField(labelWithString: String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded."))
     private let durationLabel = NSTextField(labelWithString: "")
 
     /// The dimming in the middle of the pause, from its length.

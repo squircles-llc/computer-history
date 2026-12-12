@@ -135,8 +135,9 @@ nonisolated struct SearchSuggestions: Sendable {
         return words.split(whereSeparator: { !$0.isLetter }).contains { names.contains(folded(String($0))) }
     }
 
-    /// A string as names are compared: without case or accents.
+    /// A string as names are compared: without case or accents, by the rules of the user's
+    /// language (in Turkish, “I” folds to “ı”, not “i”).
     static func folded(_ string: String) -> String {
-        string.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        string.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
     }
 }

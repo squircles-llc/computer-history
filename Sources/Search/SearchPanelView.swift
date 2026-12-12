@@ -7,6 +7,14 @@ import QuartzCore
 /// The panel is compact while the query is empty and grows when there are results. It can
 /// be dragged; `anchor` is the point at the middle of its top edge, in the superview.
 final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
+    nonisolated private static var searchModelTitle: String {
+        String(localized: "Search Model", comment: "A button of the search panel that offers the search model, which finds text by meaning.")
+    }
+    nonisolated private static var appsTitle: String {
+        String(localized: "Apps", comment: "A button of the search panel that keeps the search to chosen apps, and a heading of the suggestions under the search field.")
+    }
+    nonisolated private static var noResults: String { String(localized: "No results", comment: "Shown in the search panel when nothing was found.") }
+
     var onSelectResult: ((SearchResult) -> Void)?
     /// Called when the user presses the collapse button: the panel should shrink to its pill.
     var onCollapse: (() -> Void)?
@@ -59,19 +67,19 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let recentIndexing: RecentIndexing
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
-    private let modelButton = TitledButton(title: "Search Model", target: nil, action: nil)
+    private let modelButton = TitledButton(title: SearchPanelView.searchModelTitle, target: nil, action: nil)
     private let modelPopover = PopoverPlace()
     private let field = NSTextField()
     private let glass = NSGlassEffectView()
     private let content = NSView()
-    private let appsButton = TitledButton(title: "Apps", target: nil, action: nil)
+    private let appsButton = TitledButton(title: SearchPanelView.appsTitle, target: nil, action: nil)
     private let appFilterPopover = PopoverPlace()
     /// Where the panel shows popovers, for the overlay to close them with itself.
     var popoverPlaces: [PopoverPlace] { [modelPopover, appFilterPopover] }
-    private let markedButton = NSButton(title: "Marked", target: nil, action: nil)
+    private let markedButton = NSButton(title: String(localized: "Marked", comment: "A button of the search panel that keeps the results to moments the user added markers at."), target: nil, action: nil)
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
-    private let emptyLabel = NSTextField(labelWithString: "No results")
+    private let emptyLabel = NSTextField(labelWithString: SearchPanelView.noResults)
     /// Spins from the moment the query changes until the results shown are final.
     private let searchIndicator = NSProgressIndicator()
     /// Shown along the panel's bottom edge while a search is answered without part of what
@@ -168,7 +176,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchIcon.contentTintColor = .secondaryLabelColor
         searchIcon.setContentHuggingPriority(.required, for: .horizontal)
 
-        field.placeholderString = "Search"
+        field.placeholderString = SystemString.search.text
         field.font = .systemFont(ofSize: 20, weight: .regular)
         field.isBordered = false
         field.drawsBackground = false
@@ -179,7 +187,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         if TextFieldTokens.isAvailable { field.suggestionsDelegate = self }
 
         let collapseButton = NSButton(
-            image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: "Collapse"),
+            image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: String(localized: "Collapse", comment: "What VoiceOver says of the button that makes the search panel small again.")),
             target: self, action: #selector(collapseButtonPressed)
         )
         collapseButton.isBordered = false
@@ -206,7 +214,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchIndicator.controlSize = .small
         searchIndicator.isIndeterminate = true
         searchIndicator.isDisplayedWhenStopped = false
-        searchIndicator.setAccessibilityLabel("Searching…")
+        searchIndicator.setAccessibilityLabel(String(localized: "Searching…", comment: "What VoiceOver says of the indicator shown while a search runs."))
         searchIndicator.setContentHuggingPriority(.required, for: .horizontal)
 
         fieldRow.setViews([searchIcon, field], in: .leading)
@@ -247,7 +255,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
-        let indexingLabel = NSTextField(labelWithString: "Some search results may not be available while Computer History is indexing.")
+        let indexingLabel = NSTextField(labelWithString: String(localized: "Some search results may not be available while Computer History is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search."))
         indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         indexingLabel.textColor = .secondaryLabelColor
         indexingLabel.lineBreakMode = .byTruncatingTail
@@ -680,16 +688,16 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func searchModelDidChange() {
         switch searchModel.state {
         case .notDownloaded:
-            modelButton.title = "Search Model"
+            modelButton.title = Self.searchModelTitle
             modelButton.isHidden = false
         case .waiting(_, .constrainedNetwork), .waiting(_, .expensiveNetwork):
-            modelButton.title = "Download Paused"
+            modelButton.title = String(localized: "Download Paused", comment: "The search panel's model button while the download of the search model is paused.")
             modelButton.isHidden = false
         case .downloading(let fraction), .waiting(let fraction, _):
-            modelButton.title = "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))"
+            modelButton.title = String(localized: "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))", comment: "The search panel's model button while the search model downloads: how much is done, as a percentage.")
             modelButton.isHidden = false
         case .installing:
-            modelButton.title = "Preparing…"
+            modelButton.title = String(localized: "Preparing…", comment: "The search panel's model button while the downloaded search model is made ready.")
             modelButton.isHidden = false
         case .installed:
             modelButton.isHidden = true
@@ -753,7 +761,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             }
             guard !Task.isCancelled else { return }
             setSearching(false)
-            emptyLabel.stringValue = found == nil ? "Search isn’t available right now." : "No results"
+            emptyLabel.stringValue = found == nil ? String(localized: "Search isn’t available right now.", comment: "Shown in the search panel when the search failed.") : Self.noResults
             emptyLabel.isHidden = !results.isEmpty || query.isEmpty
             followIndexing(wasIncomplete: lacksRecentFrames)
         }
@@ -992,10 +1000,10 @@ extension SearchPanelView: NSTextSuggestionsDelegate {
     /// The heading of the suggestions of a kind.
     nonisolated static func title(of kind: SearchToken.Kind) -> String {
         switch kind {
-        case .period: "Dates"
-        case .app: "Apps"
-        case .site: "Websites"
-        case .person: "People"
+        case .period: String(localized: "Dates", comment: "A heading of the suggestions under the search field: days to keep the search to.")
+        case .app: Self.appsTitle
+        case .site: String(localized: "Websites", comment: "A heading of the suggestions under the search field: websites to keep the search to.")
+        case .person: String(localized: "People", comment: "A heading of the suggestions under the search field: people to keep the search to.")
         }
     }
 }

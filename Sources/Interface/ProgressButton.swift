@@ -60,6 +60,6 @@ final class ProgressButton: NSButton {
             indicator.stopAnimation(nil)
         }
         // VoiceOver reads this in place of the button's value while it holds.
-        setAccessibilityValueDescription(isShowingProgress ? "Loading…" : nil)
+        setAccessibilityValueDescription(isShowingProgress ? String(localized: "Loading…", comment: "What VoiceOver says of a button while what it does is being prepared.") : nil)
     }
 }
