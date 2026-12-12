@@ -12,9 +12,9 @@ extension PermissionSystem {
 
 extension SystemSources {
     /// A Mac with nothing on it, for services made in a test: no display, no sound, no
-    /// window, no input and no network, and announcements only from the test. Nothing of
-    /// the Mac that runs the test is read or asked.
-    @MainActor static func test(isGranted: @escaping (Permission) -> Bool = { _ in true }) -> SystemSources {
+    /// window, no input and no network, announcements only from the test, and a clock that
+    /// moves only when the test moves it. Nothing of the Mac that runs the test is read or asked.
+    @MainActor static func test(isGranted: @escaping (Permission) -> Bool = { _ in true }, clock: TestClock = TestClock()) -> SystemSources {
         SystemSources(
             permissions: .test(isGranted: isGranted),
             announcements: SystemAnnouncements(application: NotificationCenter(), workspace: NotificationCenter(), distributed: NotificationCenter()),
@@ -37,7 +37,8 @@ extension SystemSources {
             biomeStore: BiomeStore(directory: nil),
             contacts: .empty,
             applications: .none,
-            modelDownloads: .test(network: .none)
+            modelDownloads: .test(network: .none),
+            clock: clock
         )
     }
 }

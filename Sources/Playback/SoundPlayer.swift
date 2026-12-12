@@ -68,6 +68,8 @@ actor SoundPlayer {
 
     private let source: any PlaybackSource
     private let output: any SoundOutput
+    /// What the player's turns wait on.
+    private let clock: any Clock<Duration>
     private var place: Place?
     /// The sound the output is given; `nil` while it is given none. Kept apart from the
     /// actor's own state so that the moment heard can be read at any time, from anywhere.
@@ -84,9 +86,12 @@ actor SoundPlayer {
     private let commands = OrderedTasks(priority: .userInitiated)
     private let logger = Logger(subsystem: "Playback", category: "SoundPlayer")
 
-    init(source: any PlaybackSource, output: any SoundOutput) {
+    /// - Parameter clock: The clock the player waits on between its turns, which make
+    ///   sound for the output as it hears what waits.
+    init(source: any PlaybackSource, output: any SoundOutput, clock: any Clock<Duration>) {
         self.source = source
         self.output = output
+        self.clock = clock
     }
 
     deinit {
@@ -97,6 +102,11 @@ actor SoundPlayer {
     /// Has a command performed after those sent before.
     nonisolated func send(_ command: Command) {
         commands.add { [weak self] in await self?.perform(command) }
+    }
+
+    /// Returns once every command sent before has been performed.
+    nonisolated func performed() async {
+        await commands.add {}.value
     }
 
     func perform(_ command: Command) {
@@ -142,10 +152,10 @@ actor SoundPlayer {
         place = Place(position: position, limit: limit, turn: turn)
         course.withLock { $0 = Course(start: position, limit: limit, turn: turn) }
         if loop == nil {
-            loop = Task(priority: .userInitiated) { [weak self] in
+            loop = Task(priority: .userInitiated) { [weak self, clock] in
                 while !Task.isCancelled {
                     await self?.fill()
-                    try? await Task.sleep(for: .milliseconds(10))
+                    try? await clock.sleep(for: .milliseconds(10))
                 }
             }
         }

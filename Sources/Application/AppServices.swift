@@ -22,6 +22,8 @@ final class AppServices {
     let transcriptionModel: ModelStore
     /// Plays the recorded sound under the timeline's playhead.
     let playback: SoundPlayer
+    /// The clock that playback waits on; the timeline waits on it too while sound plays.
+    let clock: any Clock<Duration>
     let permissions: PermissionMonitor
     /// Whether the displays sleep, and where the system says that they sleep and wake,
     /// for what runs only while someone can look.
@@ -74,8 +76,9 @@ final class AppServices {
         )
         playback = SoundPlayer(
             source: LibrarySound(library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }),
-            output: system.sound.makeSoundOutput()
+            output: system.sound.makeSoundOutput(), clock: system.clock
         )
+        clock = system.clock
         // Sound read for playback before an app was excluded is read again without it.
         var excludedBundleIDs = preferences.excludedBundleIDs
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in

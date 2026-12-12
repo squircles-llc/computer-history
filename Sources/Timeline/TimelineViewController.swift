@@ -901,8 +901,8 @@ final class TimelineViewController: NSViewController {
             updatePlaybackFollowing()
         }
         unannouncedRest?.cancel()
-        unannouncedRest = restIsAnnounced ? nil : Task { [weak self] in
-            guard (try? await Task.sleep(for: Self.unannouncedRestDelay)) != nil else { return }
+        unannouncedRest = restIsAnnounced ? nil : Task { [weak self, clock = services.clock] in
+            guard (try? await clock.sleep(for: Self.unannouncedRestDelay)) != nil else { return }
             self?.timelineDidRest()
         }
     }

@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 /// A clock whose time passes only when a test moves it, so that whether a time limit is
@@ -27,6 +28,9 @@ nonisolated final class TestClock: Clock, Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     var now: Instant { state.withLock { $0.now } }
+    /// The time moved on since the clock was made, in seconds: the host's clock of a test,
+    /// as `CACurrentMediaTime` is the Mac's.
+    var hostTime: TimeInterval { state.withLock { $0.now.offset / .seconds(1) } }
     var minimumResolution: Duration { .zero }
 
     func sleep(until deadline: Instant, tolerance: Duration?) async throws {

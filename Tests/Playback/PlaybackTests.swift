@@ -33,8 +33,8 @@ import Testing
         }
     }
 
-    /// A source that takes a while to read each block, as a file does, ends a reading
-    /// that is cancelled, and counts the readings under way.
+    /// A source that takes a while of a clock to read each block, as a file does, ends a
+    /// reading that is cancelled, and counts the readings under way.
     private final class SlowSource: PlaybackSource {
         struct Counts {
             var underWay = 0
@@ -43,13 +43,22 @@ import Testing
             var cancelled = 0
         }
 
+        /// The counts, apart from the source, so that they can be read after it has gone.
+        final class Tally: Sendable {
+            private let counts = Mutex(Counts())
+
+            func withLock<Result: Sendable>(_ body: (inout Counts) -> Result) -> Result { counts.withLock { body(&$0) } }
+        }
+
         let source: MemorySource
         let delay: Duration
-        let counts = Mutex(Counts())
+        let clock: any Clock<Duration>
+        let counts = Tally()
 
-        init(source: MemorySource, delay: Duration) {
+        init(source: MemorySource, delay: Duration, clock: any Clock<Duration>) {
             self.source = source
             self.delay = delay
+            self.clock = clock
         }
 
         func block(_ index: Int) async -> [Float]? {
@@ -60,7 +69,7 @@ import Testing
             }
             defer { counts.withLock { $0.underWay -= 1 } }
             do {
-                try await Task.sleep(for: delay)
+                try await clock.sleep(for: delay)
             } catch {
                 counts.withLock { $0.cancelled += 1 }
                 return nil
@@ -124,7 +133,8 @@ import Testing
         for index in Self.rate..<(2 * Self.rate) { samples[index] = 0 }
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
-        let player = SoundPlayer(source: MemorySource(first: first, samples: samples), output: output)
+        // The player's clock never moves: the test makes the sound.
+        let player = SoundPlayer(source: MemorySource(first: first, samples: samples), output: output, clock: TestClock())
         #expect(player.playing(at: 0) == nil)
         await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(2.5), turn: 1))
         #expect(output.isStarted)
@@ -160,8 +170,8 @@ import Testing
         let samples = (0..<(40 * Self.rate)).map { _ in Float.random(in: -0.5...0.5, using: &generator) }
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
-        let source = SlowSource(source: MemorySource(first: first, samples: samples), delay: .milliseconds(milliseconds))
-        let player = SoundPlayer(source: source, output: output)
+        let source = SlowSource(source: MemorySource(first: first, samples: samples), delay: .milliseconds(milliseconds), clock: ContinuousClock())
+        let player = SoundPlayer(source: source, output: output, clock: ContinuousClock())
         await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(40), turn: 1))
         await Self.play(player, into: output, seconds: 39)
         let heard = output.samples
@@ -176,7 +186,7 @@ import Testing
         let tone = Self.tone(sampleCount: 20 * Self.rate)
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
-        let player = SoundPlayer(source: MemorySource(first: first, samples: tone), output: output)
+        let player = SoundPlayer(source: MemorySource(first: first, samples: tone), output: output, clock: TestClock())
         let limit = Self.start.addingTimeInterval(20)
         await player.perform(.play(from: Self.start, until: limit, turn: 1))
         await Self.play(player, into: output, seconds: 0.5)
@@ -245,17 +255,17 @@ import Testing
         let tone = Self.tone(sampleCount: 4 * Self.rate)
         let first = Int(PlaybackTime.sample(at: Self.start))
         let output = HeldOutput()
-        let source = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(150))
-        let player = SoundPlayer(source: source, output: output)
+        let clock = TestClock()
+        let source = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(150), clock: clock)
+        let player = SoundPlayer(source: source, output: output, clock: TestClock())
         await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(4), turn: 7))
         // The block is not read yet: nothing was given, and the moment is where the sound begins.
         #expect(output.samples.isEmpty)
         output.hearAll()
         #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start, turn: 7))
-        while output.samples.isEmpty {
-            await player.fill()
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        // The block is read, and the player gives its sound at once.
+        await clock.advance(by: .milliseconds(150))
+        while output.samples.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
         // Of what was given, the output has heard 480 samples: 30 ms.
         output.hear(480)
         #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(0.03), turn: 7))
@@ -272,8 +282,9 @@ import Testing
         let tone = Self.tone(sampleCount: 2 * Self.rate)
         let first = Int(PlaybackTime.sample(at: Self.start))
         var output: HeldOutput? = HeldOutput()
-        var source: SlowSource? = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(4))
-        var player: SoundPlayer? = SoundPlayer(source: try #require(source), output: try #require(output))
+        var source: SlowSource? = SlowSource(source: MemorySource(first: first, samples: tone), delay: .milliseconds(4), clock: ContinuousClock())
+        var player: SoundPlayer? = SoundPlayer(source: try #require(source), output: try #require(output), clock: ContinuousClock())
+        let counts = try #require(source).counts
         weak let weakOutput = output, weakSource = source, weakPlayer = player
         let limit = Self.start.addingTimeInterval(7200)
         var generator = SystemRandomNumberGenerator()
@@ -296,31 +307,24 @@ import Testing
         // The commands are performed in their order; the last one stops the output.
         while output?.isStarted == true || (source?.counts.withLock { $0.underWay } ?? 0) > 0 { try await Task.sleep(for: .milliseconds(2)) }
         #expect(player?.playing(at: 0) == nil)
-        let seen = try #require(source).counts.withLock { $0 }
+        let seen = counts.withLock { $0 }
         #expect(seen.mostAtOnce == 1)
         #expect(seen.begun > 1)
         #expect(seen.underWay == 0)
-        // Nothing more is read once the player has stopped.
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(source?.counts.withLock { $0.begun } == seen.begun)
 
         player = nil
         source = nil
         output = nil
-        // The player's tasks let go of it when they find it stopped.
-        let waited = ContinuousClock.now
-        while weakPlayer != nil || weakSource != nil || weakOutput != nil, ContinuousClock.now - waited < .seconds(5) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(weakPlayer == nil)
-        #expect(weakSource == nil)
-        #expect(weakOutput == nil)
+        // The player's tasks let go of it when they find it stopped; the test's time limit
+        // ends a wait for one that never does.
+        while weakPlayer != nil || weakSource != nil || weakOutput != nil { try await Task.sleep(for: .milliseconds(5)) }
+        // Nothing more was read once the player had stopped, and nothing is left that could read.
+        #expect(counts.withLock { $0.begun } == seen.begun)
     }
 
     /// The reader of sound files waits for each piece of sound inside a call. Many
-    /// readings at once, more than the Mac has cores, all end, and the tasks' own
-    /// threads stay free meanwhile.
-    @Test(.timeLimit(.minutes(2))) func manyReadingsOfASoundFileAtOnceAllEndAndHoldNoTasksUp() async throws {
+    /// readings at once, more than the Mac has cores, all end.
+    @Test(.timeLimit(.minutes(2))) func manyReadingsOfASoundFileAtOnceAllEnd() async throws {
         let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
         let writer = try SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
@@ -336,13 +340,40 @@ import Testing
                     ).count
                 }
             }
-            // A task of the same priority gets its turn while the readers wait.
-            let began = ContinuousClock.now
-            await Task.detached(priority: .userInitiated) {}.value
-            #expect(ContinuousClock.now - began < .seconds(5))
             return try await group.reduce(into: []) { $0.append($1) }
         }
         #expect(lengths == [Int](repeating: 16 * Self.rate, count: count))
+    }
+
+    /// Waits that hold their thread, as an asset reader's do, more of them than the Mac has
+    /// cores, all held at once inside `AssetReading.run`: the tasks' own threads stay free,
+    /// so a task of the same priority runs to its end meanwhile. Were the waits on the
+    /// tasks' threads, it would never run, and the test's time limit would end it.
+    @Test(.timeLimit(.minutes(1))) func waitsInsideAssetReadingHoldNoTasksUp() async {
+        final class Gate: Sendable {
+            private let semaphore = DispatchSemaphore(value: 0)
+            let entered = Mutex(0)
+
+            /// Holds the thread it is called on until `open` lets it go.
+            func pass() { semaphore.wait() }
+            func open(_ count: Int) { for _ in 0..<count { semaphore.signal() } }
+        }
+        let gate = Gate()
+        let count = 3 * ProcessInfo.processInfo.activeProcessorCount
+        let held = Task.detached(priority: .userInitiated) {
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<count {
+                    group.addTask(priority: .userInitiated) {
+                        gate.entered.withLock { $0 += 1 }
+                        await AssetReading.run { gate.pass() }
+                    }
+                }
+            }
+        }
+        while gate.entered.withLock({ $0 }) < count { await Task.yield() }
+        await Task.detached(priority: .userInitiated) {}.value
+        gate.open(count)
+        await held.value
     }
 
     @Test(.timeLimit(.minutes(1))) func aReadingOfASoundFileThatIsCancelledEnds() async throws {
@@ -504,7 +535,7 @@ import Testing
             guard let end = sound.endDate, end.timeIntervalSince(sound.startDate) >= 2 else { continue }
             let length = end.timeIntervalSince(sound.startDate)
             let output = HeldOutput()
-            let player = SoundPlayer(source: source, output: output)
+            let player = SoundPlayer(source: source, output: output, clock: ContinuousClock())
             await player.perform(.play(from: sound.startDate, until: end, turn: 1))
             func isPlaying(_ player: SoundPlayer) -> Bool { player.playing(at: 0)?.hasEnded == false }
             while isPlaying(player) {
@@ -518,7 +549,7 @@ import Testing
                 // The same sound through the engine, at a device's rate.
                 isFirst = false
                 let engine = EngineSoundOutput(destination: .rendering(sampleRate: 48_000))
-                let player = SoundPlayer(source: source, output: engine)
+                let player = SoundPlayer(source: source, output: engine, clock: ContinuousClock())
                 await player.perform(.play(from: sound.startDate, until: end, turn: 1))
                 var rendered: [Float] = []
                 while Double(rendered.count) / 48_000 < length {
