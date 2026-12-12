@@ -91,6 +91,9 @@ actor ScreenRecorder {
         }
     }
 
+    /// The displays images are taken of.
+    var displayIDs: Set<CGDirectDisplayID> { Set(targets.keys) }
+
     func stop() {
         round += 1
         timer?.cancel()

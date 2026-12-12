@@ -267,6 +267,8 @@ final class CaptureController {
                 interval: preferences.captureInterval, excludedBundleIDs: preferences.excludedBundleIDs
             )
             try await recorder.start(configuration)
+            // A display that is no longer there leaves its chunk to be finished here.
+            await pipeline.sealChunks(except: await recorder.displayIDs)
             isTakingImages = true
             state = .capturing
         } catch {

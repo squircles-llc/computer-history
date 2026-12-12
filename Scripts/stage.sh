@@ -112,21 +112,23 @@ if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
     arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 fi
 arguments+=(-isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
-# What the copy holds before the app opens it: a run that adds to it recorded something.
+# What the copy holds, one line for each recording file and each frame, sound and event, by
+# identity and date: a line after the run that was not there before is something the app
+# recorded. Lines can go: a copy of a library in use holds the chunks the recorder had open,
+# and the app finishes them at launch, keeping only the frames that reached the file.
 recorded() {
-    local database=$work/Library/Library.sqlite table count files
-    files=$(find "$work/Library/Chunks" "$work/Library/Sounds" -type f 2>/dev/null | sort | shasum)
-    print -n "$files"
-    for table in frame sound event; do
+    local database=$work/Library/Library.sqlite
+    {
+        find "$work/Library/Chunks" "$work/Library/Sounds" -type f 2>/dev/null | sed "s|^$work/Library/|file |"
         # Read only while the app is not running; a library not yet made is left unmade.
-        count=0
         if [[ -f $database ]] && [[ -n $(sqlite3 "$database" "SELECT 1 FROM sqlite_master WHERE name = 'frame'") ]]; then
-            count=$(sqlite3 "$database" "SELECT coalesce(max(rowid), 0) FROM $table") || { print -u2 "The copy of the library could not be read."; exit 1 }
+            sqlite3 "$database" "SELECT 'frame ' || id || ' ' || date FROM frame; SELECT 'sound ' || id || ' ' || startDate FROM sound; SELECT 'event ' || id || ' ' || date FROM event" \
+                || { print -u2 "The copy of the library could not be read."; exit 1 }
         fi
-        print -n " $table:${count:-0}"
-    done
+    } > "$1.lines"
+    LC_ALL=C sort "$1.lines" > "$1"
 }
-before=$(recorded)
+recorded "$work/before"
 started=$(date "+%Y-%m-%d %H:%M:%S")
 # Metal adds a record of Core Image's shader archives to a database of the Debug build's that
 # nothing empties while it is in use; the stage is not a use of the app, so it adds none
@@ -178,9 +180,13 @@ if [[ -n $asked ]]; then
     print -u2 -r -- "$asked"
     exit 1
 fi
-after=$(recorded)
-if [[ $after != $before ]]; then
-    print -u2 "The stage recorded something real: the copy of the library changed from \"$before\" to \"$after\"."
+recorded "$work/after"
+added=$(LC_ALL=C comm -13 "$work/before" "$work/after")
+if [[ -n $added ]]; then
+    print -u2 "The stage recorded something real: the copy of the library gained $(print -r -- "$added" | wc -l | tr -d ' ') lines, among them:"
+    print -u2 -r -- "${(F)${(@f)added}[1,10]}"
     exit 1
 fi
+removed=$(LC_ALL=C comm -23 "$work/before" "$work/after" | cut -d' ' -f1 | sort | uniq -c | awk '{printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2}')
+[[ -z $removed ]] || print "The app finished the recordings the copied library had left open, and kept only what reached their files (removed: $removed)."
 (( failed == 0 )) || exit 1

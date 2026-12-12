@@ -95,8 +95,15 @@ actor CapturePipeline {
         }
     }
 
-    private func sealOpenChunks() async {
-        for displayID in Array(openChunks.keys) {
+    /// Finishes the open chunks of the displays that are not among `displayIDs`. A display
+    /// that went away gives no more frames, so nothing else would finish its chunk until
+    /// capture stops. The samples submitted before it are stored first.
+    nonisolated func sealChunks(except displayIDs: Set<CGDirectDisplayID>) async {
+        await work.add { await self.sealOpenChunks(except: displayIDs) }.value
+    }
+
+    private func sealOpenChunks(except kept: Set<CGDirectDisplayID> = []) async {
+        for displayID in Array(openChunks.keys) where !kept.contains(displayID) {
             await sealChunk(of: displayID)
         }
     }
