@@ -67,7 +67,7 @@ final class TimelineBarGlass: NSView {
     // The bars as SwiftUI shapes.
     private(set) var shapes: TimelineBarShapes?
 
-    /// The tints the glass holds, from the lowest layer up.
+    /// The tints the glass holds, in the order they came.
     var elementTints: [NSColor] { layers?.tints.map(\.color) ?? [] }
     /// The tints the render server draws, from the lowest layer up.
     var shownElementTints: [NSColor] { layers?.shownTints ?? [] }
@@ -198,7 +198,13 @@ final class TimelineBarGlass: NSView {
                 layer.cornerRadius = radius
             }
         }
-        layers.show(tints: Set(bars.lazy.map(\.tint)))
+        // The tints from the lowest layer up, in the order the bars first show them, as
+        // SwiftUI stacks one shape for each tint: the same bars give the same picture
+        // whatever was shown before.
+        var order: [NSColor] = []
+        var seen: Set<NSColor> = []
+        for bar in bars where seen.insert(bar.tint).inserted { order.append(bar.tint) }
+        layers.show(tints: order)
     }
 
     private var pixelsPerPoint: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }

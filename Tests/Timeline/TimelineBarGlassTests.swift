@@ -6,7 +6,6 @@ import Testing
 /// The timeline's glass bars: as elements of the system's glass layers, and as SwiftUI
 /// shapes when those layers are not as expected.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct TimelineBarGlassTests {
-    /// In the order of their layers, the lowest first.
     private static let tints: [NSColor] = [.systemBlue, .systemGreen, .systemOrange]
 
     private func makeGlass(usesElements: Bool? = nil) -> (TimelineBarGlass, NSWindow) {
@@ -58,8 +57,8 @@ import Testing
         glass.show(bars(6))
         #expect(glass.elementTints.count == 2)
         try await awaitTints(3, in: glass)
-        // The tint that came last is the lowest: the order follows from the colors alone.
-        #expect(glass.elementTints == Self.tints)
+        #expect(glass.elementTints == Array(Self.tints.suffix(2)) + [Self.tints[0]])
+        #expect(glass.shownElementTints == Self.tints)
         #expect(glass.elementCounts.shapes == 6)
         #expect(glass.elementCounts.tints == [2, 2, 2])
         // A tint that no bar has is not drawn, and is drawn again when a bar has it.
@@ -69,15 +68,17 @@ import Testing
         #expect(glass.shownElementTints == Self.tints)
     }
 
-    /// The tints' layers are drawn in an order that follows from their colors alone, not
-    /// in the order SwiftUI made them, so the same bars give the same picture.
-    @Test func theTintsAreDrawnInTheOrderOfTheirColors() async throws {
+    /// The tints' layers are drawn in the order the bars first show them, the first lowest,
+    /// whatever order the glass got them in, so the same bars give the same picture.
+    @Test func theTintsAreDrawnInTheOrderTheBarsShowThem() async throws {
         let (glass, window) = makeGlass()
         defer { window.close() }
-        glass.show(bars(6, tints: Self.tints.reversed()))
+        glass.show(bars(6))
         try await awaitTints(3, in: glass)
         try #require(glass.usesElements)
         #expect(glass.shownElementTints == Self.tints)
+        glass.show(bars(6, tints: Self.tints.reversed()))
+        #expect(glass.shownElementTints == Self.tints.reversed())
     }
 
     /// A bar whose tint changes to one the glass does not hold yet is not shown in its old
@@ -95,7 +96,7 @@ import Testing
         #expect(glass.elementCounts.tints == [1, 2])
         try await awaitTints(3, in: glass)
         #expect(glass.elementCounts.shapes == 4)
-        #expect(glass.elementCounts.tints == [1, 1, 2])
+        #expect(glass.elementCounts.tints == [1, 2, 1])
     }
 
     /// Without the system's layers the bars are one SwiftUI glass shape for each tint.

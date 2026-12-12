@@ -134,7 +134,7 @@ struct GlassElementLayers {
         self.sized = sized
         self.prototype = prototype
         tintHasOrigin = tintLayers[0]?.layer.bounds.origin == origin
-        self.tints = colors.indices.compactMap { index in tintLayers[index].map { Tint(color: colors[index], layer: $0.layer, elements: $0.elements) } }.sorted(by: Self.isUnder)
+        self.tints = colors.indices.compactMap { index in tintLayers[index].map { Tint(color: colors[index], layer: $0.layer, elements: $0.elements) } }
     }
 
     /// Takes the tint layers of another copy into this one. The other copy is of no use after.
@@ -143,26 +143,14 @@ struct GlassElementLayers {
             tint.layer.removeFromSuperlayer()
             tints.append(tint)
         }
-        tints.sort(by: Self.isUnder)
     }
 
-    /// The order of the tints' layers. Where two bars of different tints touch, the upper
-    /// tint's edge is over the other's, so the order is part of the picture. It follows
-    /// from the two colors alone, so the same bars give the same picture whatever was
-    /// shown before.
-    private static func isUnder(_ one: Tint, _ other: Tint) -> Bool {
-        func components(_ color: NSColor) -> [CGFloat] {
-            let color = color.usingColorSpace(.sRGB) ?? color
-            return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent]
-        }
-        return components(one.color).lexicographicallyPrecedes(components(other.color))
-    }
-
-    /// Has the render server draw only the tints in use: each tint is a layer as large as
-    /// the glass, and one that no bar has costs as much as one that many have. The layers
-    /// keep the order of `tints`.
-    func show(tints shown: Set<NSColor>) {
-        let layers = tints.filter { shown.contains($0.color) }.map(\.layer)
+    /// Has the render server draw only these tints, the first lowest: each tint is a layer as
+    /// large as the glass, and one that no bar has costs as much as one that many have.
+    /// Where two bars of different tints touch, the upper tint's edge is over the other's,
+    /// so the order is part of the picture.
+    func show(tints shown: [NSColor]) {
+        let layers = shown.compactMap { color in tints.first { $0.color == color }?.layer }
         // In the order the render server draws them, which for a copy is SwiftUI's.
         let attached = (tintGroup.sublayers ?? []).filter { layer in tints.contains { $0.layer === layer } }
         guard attached.count != layers.count || zip(attached, layers).contains(where: { $0 !== $1 }) else { return }
