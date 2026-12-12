@@ -26,13 +26,15 @@ final class DateJumpViewController: NSViewController {
     private var loadTask: Task<Void, Never>?
 
     private let monthLabel = NSTextField(labelWithString: "")
+    /// The selected day, over its hours, so that it is plain whose hours they are.
+    private let dayLabel = NSTextField(labelWithString: "")
     private lazy var previousButton = Self.makeChevron("chevron.backward", label: SystemString.previousMonth.text, target: self, action: #selector(showPreviousMonth))
     private lazy var nextButton = Self.makeChevron("chevron.forward", label: SystemString.nextMonth.text, target: self, action: #selector(showNextMonth))
     private var dayButtons: [SelectableButton] = []
     private var hourButtons: [SelectableButton] = []
     private let hourList = FlippedView()
     private let hourScrollView = NSScrollView()
-    private var metrics = Metrics(dayWidth: 0, hourWidth: 0, monthWidth: 0)
+    private var metrics = Metrics(dayWidth: 0, hourWidth: 0, monthWidth: 0, dayTitleWidth: 0)
 
     /// The sizes of the popover's parts. Those across are measured from the widest text they
     /// hold in the user's language, so a longer day, hour or month still fits.
@@ -50,6 +52,8 @@ final class DateJumpViewController: NSViewController {
         static let daySpacing: CGFloat = 6
         /// The space around an hour inside the list's column.
         static let hourPadding: CGFloat = 36
+        /// The space between an hour's button and the list's edge, which the day's title keeps too.
+        static let hourInset: CGFloat = 4
 
         /// The diameter of a day's circle.
         let daySize: CGFloat
@@ -57,12 +61,13 @@ final class DateJumpViewController: NSViewController {
         let cell: CGFloat
         let hourWidth: CGFloat
 
-        init(dayWidth: CGFloat, hourWidth: CGFloat, monthWidth: CGFloat) {
+        init(dayWidth: CGFloat, hourWidth: CGFloat, monthWidth: CGFloat, dayTitleWidth: CGFloat) {
             daySize = (dayWidth + Self.dayPadding).rounded(.up)
             // The month's title stands between the chevrons, over the seven columns.
             let header = monthWidth + 2 * (Self.chevronWidth + Self.chevronInset + 1)
             cell = max(daySize + Self.daySpacing, (header / 7).rounded(.up))
-            self.hourWidth = (hourWidth + Self.hourPadding).rounded(.up)
+            // The column also holds the selected day's title over the hours.
+            self.hourWidth = max(hourWidth + Self.hourPadding, dayTitleWidth + 2 * Self.hourInset).rounded(.up)
         }
 
         var gridWidth: CGFloat { cell * 7 }
@@ -102,7 +107,14 @@ final class DateJumpViewController: NSViewController {
             x: Metrics.padding + metrics.gridWidth - Metrics.chevronInset - Metrics.chevronWidth, y: Metrics.padding,
             width: Metrics.chevronWidth, height: Metrics.headerHeight
         )
-        root.subviews = [monthLabel, previousButton, nextButton]
+        // Over the hours, on the month's line: the day they are of.
+        dayLabel.font = Self.monthFont
+        dayLabel.alignment = .center
+        dayLabel.frame = NSRect(
+            x: Metrics.padding + metrics.gridWidth + Metrics.columnSpacing + Metrics.hourInset, y: Metrics.padding + 5,
+            width: metrics.hourWidth - 2 * Metrics.hourInset, height: 18
+        )
+        root.subviews = [monthLabel, previousButton, nextButton, dayLabel]
 
         // Weekday initials, starting on the calendar's first weekday.
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
@@ -139,14 +151,15 @@ final class DateJumpViewController: NSViewController {
         hourScrollView.drawsBackground = false
         hourScrollView.hasVerticalScroller = true
         hourScrollView.scrollerStyle = .overlay
-        // The list runs the full height of the popover, so hours scroll out of sight at the
-        // popover's own edge instead of being cut off in mid-air. Insets keep the first and
-        // last hours clear of that edge at rest.
+        // The list runs from under the day's title to the popover's bottom edge, so hours
+        // scroll out of sight at the title's line and at the popover's own edge instead of
+        // being cut off in mid-air. An inset keeps the last hour clear of the edge at rest.
         hourScrollView.automaticallyAdjustsContentInsets = false
-        hourScrollView.contentInsets = NSEdgeInsets(top: Metrics.padding, left: 0, bottom: Metrics.padding, right: 0)
+        hourScrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: Metrics.padding, right: 0)
+        let listTop = Metrics.padding + Metrics.headerHeight
         hourScrollView.frame = NSRect(
-            x: Metrics.padding + metrics.gridWidth + Metrics.columnSpacing, y: 0,
-            width: metrics.hourWidth + Metrics.padding, height: size.height
+            x: Metrics.padding + metrics.gridWidth + Metrics.columnSpacing, y: listTop,
+            width: metrics.hourWidth + Metrics.padding, height: size.height - listTop
         )
         root.addSubview(hourScrollView)
 
@@ -208,7 +221,9 @@ final class DateJumpViewController: NSViewController {
         return Metrics(
             dayWidth: days.map { width(dayTitle($0), titleFont) }.max() ?? 0,
             hourWidth: hours(ofDayOf: now).map { width(hourTitle($0), titleFont) }.max() ?? 0,
-            monthWidth: months.map { width(monthTitle($0), Self.monthFont) }.max() ?? 0
+            monthWidth: months.map { width(monthTitle($0), Self.monthFont) }.max() ?? 0,
+            // With its year, the longest form the title takes.
+            dayTitleWidth: days.map { width($0.formatted(format.month(.abbreviated).day().year()), Self.monthFont) }.max() ?? 0
         )
     }
 
@@ -221,6 +236,12 @@ final class DateJumpViewController: NSViewController {
     private func dayTitle(_ day: Date) -> String { day.formatted(format.day()) }
     private func hourTitle(_ hour: Date) -> String { hour.formatted(format.hour()) }
     private func monthTitle(_ month: Date) -> String { month.formatted(format.month(.wide).year()) }
+    /// The selected day over its hours, as the system writes a date in short: "Dec 11", with
+    /// the year once it is not this year's.
+    private func selectedDayTitle(_ day: Date) -> String {
+        let style = format.month(.abbreviated).day()
+        return day.formatted(calendar.isDate(day, equalTo: now, toGranularity: .year) ? style : style.year())
+    }
 
     /// The first day shown in the grid: the start of the week containing the first of the month.
     private var gridStart: Date {
@@ -296,7 +317,7 @@ final class DateJumpViewController: NSViewController {
             button.title = hourTitle(start)
             button.onArrowKey = { [weak self] in self?.moveFocus(from: $0, by: $1) }
             button.frame = NSRect(
-                x: 4, y: CGFloat(index) * Metrics.hourHeight + 2, width: metrics.hourWidth - 8, height: Metrics.hourHeight - 4
+                x: Metrics.hourInset, y: CGFloat(index) * Metrics.hourHeight + 2, width: metrics.hourWidth - 2 * Metrics.hourInset, height: Metrics.hourHeight - 4
             )
             button.layer?.cornerRadius = (Metrics.hourHeight - 4) / 2
             hourList.addSubview(button)
@@ -324,6 +345,7 @@ final class DateJumpViewController: NSViewController {
             button.isEmphasized = calendar.isDate(day, inSameDayAs: now)
         }
         showHours(ofDayOf: selectedDate)
+        dayLabel.stringValue = selectedDayTitle(selectedDate)
         let selectedHour = selectedHourIndex
         for (index, button) in hourButtons.enumerated() {
             button.isEnabled = activeHours.contains(hourStarts[index])
@@ -337,7 +359,7 @@ final class DateJumpViewController: NSViewController {
         // bottom inset, less what is visible.
         let visibleHeight = hourScrollView.contentSize.height
         let y = CGFloat(index) * Metrics.hourHeight - (visibleHeight - Metrics.hourHeight) / 2
-        let minimum = -Metrics.padding
+        let minimum: CGFloat = 0
         let maximum = max(Metrics.hourHeight * CGFloat(hourStarts.count) + Metrics.padding - visibleHeight, minimum)
         hourScrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, minimum), maximum)))
         hourScrollView.reflectScrolledClipView(hourScrollView.contentView)

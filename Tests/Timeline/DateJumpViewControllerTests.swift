@@ -161,4 +161,25 @@ import Testing
         let month = try #require(picker.descendants(of: picker.controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == Self.date(12, 1, 0).formatted(format.month(.wide).year()) })
         #expect(month.attributedStringValue.size().width <= month.frame.width)
     }
+
+    /// The selected day stands over its hours, in the system's short form, and follows the
+    /// day chosen; it fits its column in the language.
+    @Test(.timeLimit(.minutes(1)), arguments: ["en_US", "ja_JP", "de_DE"])
+    func theHoursSayWhichDayTheyAreOf(locale: String) async throws {
+        let library = try await makeLibrary(frames: [Self.date(3, 7, 16, 10), Self.date(3, 8, 16, 40)])
+        let picker = makePicker(library: library, date: Self.date(3, 7, 16, 10), now: Self.date(3, 20, 12), locale: locale)
+        try await waitForRecordings(picker)
+        let calendar = Self.calendar(locale)
+        let format = Date.FormatStyle(locale: calendar.locale!, calendar: calendar, timeZone: Self.zone).month(.abbreviated).day()
+        func label(_ day: Date) -> NSTextField? {
+            picker.descendants(of: picker.controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == day.formatted(format) }
+        }
+        let seventh = try #require(label(Self.date(3, 7, 0)))
+        let list = try #require(picker.descendants(of: picker.controller.view).compactMap { $0 as? NSScrollView }.first)
+        #expect(seventh.frame.maxY <= list.frame.minY && seventh.frame.minX >= list.frame.minX)
+        #expect(seventh.attributedStringValue.size().width <= seventh.frame.width)
+        let eighth = try #require(picker.dayButtons.first { $0.title == Self.date(3, 8, 0).formatted(Date.FormatStyle(locale: calendar.locale!, calendar: calendar, timeZone: Self.zone).day()) })
+        eighth.sendAction(eighth.action, to: eighth.target)
+        #expect(seventh.stringValue == Self.date(3, 8, 0).formatted(format))
+    }
 }
