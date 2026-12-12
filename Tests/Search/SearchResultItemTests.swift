@@ -82,8 +82,7 @@ import Testing
         var found = result(bundleID: "com.example", appName: "Example")
         found.reasons = [.similarWording, .speech]
         item.configure(with: found, person: nil, imageProvider: services.imageProvider)
-        let date = try #require(item.view.descendants(ofType: NSTextField.self).first { $0.font?.pointSize == 9 }).stringValue
-        #expect(date.hasSuffix(" · Similar Wording · Speech"))
+        #expect(item.view.descendants(ofType: NSTextField.self).contains { $0.stringValue == "Similar Wording · Speech" })
         #expect(SearchResultReason.content(of: found.reasons) == PictureLabel.Content(symbolName: "text.magnifyingglass", text: "Similar Wording · Speech"))
         #expect(SearchResultReason.content(of: []) == nil)
         await item.thumbnailSettled()

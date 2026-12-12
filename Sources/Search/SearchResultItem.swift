@@ -3,7 +3,7 @@ import AppKit
 /// One cell of the search results grid: a thumbnail, the app or the interaction, and when it was seen.
 final class SearchResultItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultItem")
-    static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 34)
+    static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 46)
 
     private static let iconSide: CGFloat = 20
 
@@ -11,6 +11,9 @@ final class SearchResultItem: NSCollectionViewItem {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let dateLabel = NSTextField(labelWithString: "")
+    /// Why the result was found, on a line of its own under the time; empty where the picture
+    /// shows why.
+    private let reasonLabel = NSTextField(labelWithString: "")
     /// Said in the tile, under the symbol of a message or call that this Mac did not record.
     private let tileNote = NSTextField(labelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
     private var thumbnailTask: Task<Void, Never>?
@@ -46,8 +49,10 @@ final class SearchResultItem: NSCollectionViewItem {
         updateSelection()
         nameLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
-        dateLabel.font = .systemFont(ofSize: 9)
-        dateLabel.textColor = .secondaryLabelColor
+        for label in [dateLabel, reasonLabel] {
+            label.font = .systemFont(ofSize: 9)
+            label.textColor = .secondaryLabelColor
+        }
         // By leading and trailing edges, so that the icon comes first in a language written
         // from right to left too.
         tileNote.font = .systemFont(ofSize: 10)
@@ -55,11 +60,11 @@ final class SearchResultItem: NSCollectionViewItem {
         tileNote.alignment = .center
         tileNote.lineBreakMode = .byTruncatingTail
         tileNote.isHidden = true
-        for subview in [thumbnailView, tileNote, iconView, nameLabel, dateLabel] {
+        for subview in [thumbnailView, tileNote, iconView, nameLabel, dateLabel, reasonLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
-        for label in [nameLabel, dateLabel, tileNote] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for label in [nameLabel, dateLabel, reasonLabel, tileNote] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         NSLayoutConstraint.activate([
             thumbnailView.topAnchor.constraint(equalTo: view.topAnchor),
             thumbnailView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -70,17 +75,21 @@ final class SearchResultItem: NSCollectionViewItem {
             tileNote.leadingAnchor.constraint(greaterThanOrEqualTo: thumbnailView.leadingAnchor, constant: 6),
             tileNote.topAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 20),
             iconView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            iconView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
+            iconView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
             iconView.heightAnchor.constraint(equalToConstant: Self.iconSide),
             nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
             nameLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
             nameLabel.heightAnchor.constraint(equalToConstant: 14),
             dateLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
+            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
             dateLabel.heightAnchor.constraint(equalToConstant: 12),
+            reasonLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            reasonLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            reasonLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
+            reasonLabel.heightAnchor.constraint(equalToConstant: 12),
         ])
     }
 
@@ -100,8 +109,9 @@ final class SearchResultItem: NSCollectionViewItem {
         }
         nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
-        // When, and why it was found where the picture does not mark the words.
-        dateLabel.stringValue = LocalizedText.facts([MomentFormatter().string(for: result.date)] + result.reasons.map(SearchResultReason.text(of:)))
+        dateLabel.stringValue = MomentFormatter().string(for: result.date)
+        // Why it was found, where the picture does not mark the words.
+        reasonLabel.stringValue = SearchResultReason.text(of: result.reasons) ?? ""
         thumbnailTask?.cancel()
         tileNote.isHidden = result.frame != nil
         guard let frame = result.frame else {
