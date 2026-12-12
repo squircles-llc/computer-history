@@ -33,4 +33,18 @@ import Testing
         }
         _ = try await writer.finish()
     }
+
+    /// The encoder gives frames later than they are handed over, as late as the Mac is busy;
+    /// each goes to the file once it is given, without waiting for a later frame or the end.
+    @Test(.timeLimit(.minutes(1))) func encodedFramesReachTheFileWithoutALaterCall() async throws {
+        let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+        let writer = try await ChunkWriter(url: url, width: 1920, height: 1080)
+        for index in 0..<12 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"])) }
+        // The movie's fragments hold 5 frames each; the last frames wait for the next fragment.
+        while await ChunkRecovery.measure(url).frameCount < 10 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try await writer.finish() > 0)
+        #expect(await ChunkRecovery.measure(url).frameCount == 12)
+    }
 }
