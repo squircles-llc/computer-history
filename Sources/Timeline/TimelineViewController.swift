@@ -58,10 +58,14 @@ final class TimelineViewController: NSViewController {
     /// The glass controls in the row above the timeline.
     private var glassControls: [NSView] { [searchPill, playButton, timePill, nowButton, zoomControl, textButton, infoButton, moreButton] }
     /// Everything that floats over the picture and takes its own light or dark side from it.
-    private var adaptiveControls: [NSView] { glassControls + [notRecordedLabel] }
+    private var adaptiveControls: [NSView] { glassControls + [notRecordedLabel, recordingNotice] }
     /// Says, over the picture, why it is older than the moment shown, in a stretch without
     /// recording too short to be a pause.
     private let notRecordedLabel = NotRecordedLabel()
+    /// Says at "Now" why the screen is not being recorded, with the action that changes it.
+    private let recordingNotice = RecordingNotice()
+    /// Observers of what decides whether the screen is being recorded.
+    private var recordingObservers: [any NSObjectProtocol] = []
     private let controlsContainer = NSGlassEffectContainerView()
     private lazy var searchPill = NSButton.glass(title: Self.searchTitle, symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
     private lazy var timePill = TitledButton.glass(title: Self.nowTitle, target: self, action: #selector(showDatePicker))
@@ -188,6 +192,7 @@ final class TimelineViewController: NSViewController {
         playbackLink?.invalidate()
         for observer in displaySleepObservers { services.announcements.workspace.removeObserver(observer) }
         if let appCatalogObserver { NotificationCenter.default.removeObserver(appCatalogObserver) }
+        recordingObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     override func loadView() {
@@ -242,6 +247,13 @@ final class TimelineViewController: NSViewController {
                 MainActor.assumeIsolated { self?.updatePlaybackFollowing() }
             })
         }
+        // The notice at "Now" follows the recording switch and the state of capture.
+        for (name, object) in [(Notification.Name.preferencesDidChange, services.preferences as AnyObject), (.captureStateDidChange, services.capture)] {
+            recordingObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateRecordingNotice() }
+            })
+        }
+        recordingNotice.onAction = { [weak self] in self?.act(on: $0) }
         // The info names the apps of what macOS reported once their names are known.
         appCatalogObserver = NotificationCenter.default.addObserver(
             forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main
@@ -292,6 +304,8 @@ final class TimelineViewController: NSViewController {
         // for: above the row of controls, under the search panel.
         notRecordedLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(notRecordedLabel)
+        recordingNotice.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(recordingNotice)
         // Play, the time and the way back to the present, which stand together in the middle.
         let transport = NSLayoutGuide()
         controls.addLayoutGuide(transport)
@@ -342,6 +356,10 @@ final class TimelineViewController: NSViewController {
             zoomControl.leadingAnchor.constraint(greaterThanOrEqualTo: transport.trailingAnchor, constant: Self.controlSpacing),
             notRecordedLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
             notRecordedLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
+            // In the label's place, which is empty at "Now".
+            recordingNotice.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
+            recordingNotice.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
+            recordingNotice.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -4 * Self.controlSpacing),
         ])
         // Round buttons take the height the system gives the titled ones, so the row is even.
         // The zoom control is as tall as its own glass button, which matches these.
@@ -610,10 +628,12 @@ final class TimelineViewController: NSViewController {
             setFrameVisible(false)
             pauseView.alphaValue = 0
             notRecordedLabel.show(nil, note: nil)
+            updateRecordingNotice()
             setTimeTitle(Self.nowTitle)
             updateStripAccessibility()
             return
         }
+        recordingNotice.show(nil)
         let date = layout.date(at: playheadOffset)
         var pictureDate = date
         let pause = layout.gap(containing: playheadOffset)
@@ -666,6 +686,25 @@ final class TimelineViewController: NSViewController {
         updateNotRecordedLabel()
         followWithInfo(isStepOfPlayback: request.isStepOfPlayback)
         updateStripAccessibility()
+    }
+
+    /// Shows at "Now" why the screen is not being recorded, if the user can change it.
+    private func updateRecordingNotice() {
+        guard isAtNow else { return recordingNotice.show(nil) }
+        recordingNotice.show(RecordingNotice.Reason(isRecordingEnabled: services.preferences.isRecordingEnabled, state: services.capture.state))
+    }
+
+    /// The notice's action: recording turned on, as the menu's switch turns it on, or the
+    /// permission asked for as every Allow… asks. System Settings opens behind the overlay,
+    /// so the overlay closes first.
+    private func act(on reason: RecordingNotice.Reason) {
+        switch reason {
+        case .paused:
+            services.preferences.isRecordingEnabled = true
+        case .notAllowed:
+            onClose?()
+            services.permissions.allow(.screenRecording)
+        }
     }
 
     /// Writes the time button's title when it says something else.

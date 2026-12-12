@@ -22,6 +22,10 @@ final class Stage {
     static let appearanceArgument = "stageAppearance"
     /// The launch argument that names the process the stage belongs to: the stage ends with it.
     static let ownerArgument = "stageOwner"
+    /// The launch argument that reads permissions in states from the start, as the
+    /// `permission` command reads them later: `screen=refused contacts=notDecided`. What the
+    /// app does at launch, such as starting to record, then sees them already.
+    static let permissionsArgument = "stagePermissions"
 
     /// What the stage opens, given by the app once it has launched.
     struct Actions {
@@ -79,6 +83,14 @@ final class Stage {
         // that names it (`-AppleInterfaceStyle Dark` left the windows light on macOS 27.3).
         if let name = UserDefaults.standard.string(forKey: Self.appearanceArgument) {
             NSApp.appearance = NSAppearance(named: name == "Dark" ? .darkAqua : .aqua)
+        }
+        for pair in (UserDefaults.standard.string(forKey: Self.permissionsArgument) ?? "").split(separator: " ") {
+            let parts = pair.split(separator: "=").map(String.init)
+            guard parts.count == 2, let permission = Permission(rawValue: parts[0]), let state = PermissionState(rawValue: parts[1]) else {
+                logger.error("Not a permission and a state: \(pair, privacy: .public)")
+                continue
+            }
+            permissionStates[permission] = state
         }
         do {
             let listener = try UnixSocket.listen(at: socketPath)

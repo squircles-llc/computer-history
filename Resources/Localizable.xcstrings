@@ -26503,7 +26503,7 @@
       }
     },
     "Allow %@…" : {
-      "comment" : "An item of the app's menu that asks for a permission. The placeholder is the permission's name in System Settings, such as Microphone.",
+      "comment" : "A command that asks for a permission: an item of the app's menu, or a button of the timeline while the screen is not being recorded. The placeholder is the permission's name in System Settings, such as Microphone.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

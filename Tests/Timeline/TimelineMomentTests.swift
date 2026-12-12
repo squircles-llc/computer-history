@@ -12,6 +12,7 @@ import Testing
         let window: NSWindow
         let library: Library
         let pipeline: CapturePipeline
+        let preferences: Preferences
         /// The time the frames are counted back from.
         let recordedAt: Date
 
@@ -80,7 +81,7 @@ import Testing
         window.contentViewController = controller
         window.setContentSize(NSSize(width: width, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
-        return Overlay(controller: controller, window: window, library: library, pipeline: pipeline, recordedAt: now)
+        return Overlay(controller: controller, window: window, library: library, pipeline: pipeline, preferences: preferences, recordedAt: now)
     }
 
     /// The time button's title for a moment, at the default zoom, where it names the second.
@@ -272,4 +273,40 @@ import Testing
             #expect(button.toolTip?.isEmpty == false, "\(button.accessibilityLabel() ?? "")")
         }
     }
+
+    /// At "Now" the live desktop shows whatever is recorded; while recording is paused a
+    /// notice says so with the action that resumes it, and nowhere else is it shown.
+    @Test(.timeLimit(.minutes(1))) func atNowAPauseOfRecordingIsSaidWithTheWayToResume() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        overlay.preferences.isRecordingEnabled = false
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let notice = try #require(overlay.views.compactMap { $0 as? RecordingNotice }.first)
+        #expect(!notice.isHidden && notice.reason == .paused)
+        let resume = try #require(notice.subviewsDeep.compactMap { $0 as? NSButton }.first)
+        #expect(resume.title == "Resume Recording")
+        // Away from "Now" the notice gives way to what the moment shows.
+        overlay.controller.show(overlay.date(secondsAgo: 590))
+        await overlay.controller.settle()
+        #expect(notice.isHidden)
+        try #require(overlay.button("Return to Now")).performClick(nil)
+        await overlay.controller.settle()
+        #expect(!notice.isHidden)
+        resume.performClick(nil)
+        #expect(overlay.preferences.isRecordingEnabled)
+    }
+
+    /// One reason at a time, in the order capture meets them: the switch before the
+    /// permission, which capture asks for only while recording is on.
+    @Test func theNoticeSaysTheFirstThingInTheWay() {
+        #expect(RecordingNotice.Reason(isRecordingEnabled: false, state: .needsPermission) == .paused)
+        #expect(RecordingNotice.Reason(isRecordingEnabled: false, state: .paused) == .paused)
+        #expect(RecordingNotice.Reason(isRecordingEnabled: true, state: .needsPermission) == .notAllowed)
+        #expect(RecordingNotice.Reason(isRecordingEnabled: true, state: .capturing) == nil)
+        #expect(RecordingNotice.Reason(isRecordingEnabled: true, state: .displaysAsleep) == nil)
+    }
+}
+
+private extension NSView {
+    var subviewsDeep: [NSView] { subviews.flatMap { [$0] + $0.subviewsDeep } }
 }
