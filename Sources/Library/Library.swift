@@ -3223,8 +3223,7 @@ actor Library {
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
         let uses = try database.query(
             """
-            SELECT hit.key AS place, use.readingID AS readingID, use.isBehind AS isBehind
-            FROM json_each(?1) AS hit JOIN \(EntryUseIndex.uses) AS use ON use.entryID = hit.value
+            \(EntryUseIndex.eachPart { "SELECT hit.key AS place, use.readingID AS readingID, use.isBehind AS isBehind FROM json_each(?1) AS hit JOIN \($0) AS use ON use.entryID = hit.value" })
             UNION ALL
             SELECT hit.key, entry.descriptionID, 0 FROM json_each(?1) AS hit JOIN entry ON entry.id = hit.value
             WHERE entry.passageID IS NULL
@@ -4879,7 +4878,7 @@ actor Library {
         // The readings that hold it: through its entries, and as a part of a window's description.
         let readings = try database.query(
             """
-            SELECT use.readingID FROM entry JOIN \(EntryUseIndex.uses) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1
+            \(EntryUseIndex.eachPart { "SELECT use.readingID FROM entry JOIN \($0) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1" })
             UNION
             SELECT readingID FROM readingPassage WHERE passageID = ?1 AND entryID IS NULL
             """,

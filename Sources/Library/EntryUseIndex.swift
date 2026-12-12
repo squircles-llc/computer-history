@@ -73,8 +73,15 @@ nonisolated final class EntryUseIndex {
         )
     }
 
-    /// The uses of both parts, in SQL: a table of `entryID`, `isBehind`, `readingID` and `position`.
-    static let uses = "(SELECT * FROM main.entryUse UNION ALL SELECT * FROM temp.recentEntryUse)"
+    /// The two tables that hold the uses, each of `entryID`, `isBehind`, `readingID` and
+    /// `position`. A query joins each on its own, as one arm of a `UNION ALL`: joined to a
+    /// view of both, SQLite cannot take the entry into the view and reads every use.
+    static let parts = ["main.entryUse", "temp.recentEntryUse"]
+
+    /// One `SELECT` for each part, joined by `UNION ALL`; `select` names the part `use`.
+    static func eachPart(_ select: (_ part: String) -> String) -> String {
+        parts.map(select).joined(separator: "\nUNION ALL\n")
+    }
 
     /// Moves the uses in memory into the table, once they are a tenth as many as it holds.
     /// The caller's transaction holds the change.
