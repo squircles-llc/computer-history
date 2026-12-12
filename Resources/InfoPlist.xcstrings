@@ -11,6 +11,12 @@
             "value" : "Historial de l’Ordinador"
           }
         },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historie počítače"
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -53,6 +59,12 @@
             "value" : "Historique de l’ordinateur"
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Povijest računala"
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -77,6 +89,12 @@
             "value" : "Computer­geschiedenis"
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historia komputera"
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -87,6 +105,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Histórico do Computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "История компьютера"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "História počítača"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zgodovina računalnika"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Історія компʼютера"
           }
         },
         "zh-Hans" : {
@@ -119,6 +161,12 @@
             "value" : "Historial de l’Ordinador"
           }
         },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historie počítače"
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -161,6 +209,12 @@
             "value" : "Historique de l’ordinateur"
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Povijest računala"
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -185,6 +239,12 @@
             "value" : "Computer­geschiedenis"
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historia komputera"
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -195,6 +255,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Histórico do Computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "История компьютера"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "História počítača"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zgodovina računalnika"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Історія компʼютера"
           }
         },
         "zh-Hans" : {
@@ -225,6 +309,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Mentre “Àudio” està activat, l’app Historial de l’Ordinador grava i transcriu el so que reprodueix el Mac."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Když je zapnutý Zvuk, aplikace Historie počítače nahrává a přepisuje zvuk, který přehrává váš Mac."
           }
         },
         "de" : {
@@ -269,6 +359,12 @@
             "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit le son que votre Mac diffuse."
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dok je Audio uključen, Povijest računala snima i transkribira zvuk koji reproducira vaš Mac."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -293,6 +389,12 @@
             "value" : "Terwijl Audio aan staat, neemt Computer­geschiedenis het geluid op dat je Mac afspeelt en zet het om in tekst."
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gdy opcja Dźwięk jest włączona, aplikacja Historia komputera nagrywa dźwięk odtwarzany przez Maca i tworzy jego transkrypcję."
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -303,6 +405,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o som reproduzido pelo Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Когда функция «Аудио» включена, История компьютера записывает и расшифровывает звук, воспроизводимый на Mac."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keď je zapnuté Audio, História počítača nahráva a prepisuje zvuk, ktorý Mac prehráva."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ko je Zvok vklopljen, Zgodovina računalnika snema in transkribira zvok, ki ga predvaja vaš Mac."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Поки ввімкнено «Аудіо», програма «Історія компʼютера» записує й транскрибує звук, який відтворює Mac."
           }
         },
         "zh-Hans" : {
@@ -332,6 +458,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "L’app Historial de l’Ordinador fa servir els contactes per mostrar els noms i les fotos de les persones a qui has enviat missatges o has trucat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikace Historie počítače používá Kontakty k zobrazení jmen a fotek lidí, se kterými jste si psali nebo telefonovali."
           }
         },
         "de" : {
@@ -376,6 +508,12 @@
             "value" : "L’app Historique de l’ordinateur utilise Contacts pour afficher le nom et la photo des personnes avec qui vous avez échangé des messages ou des appels."
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Povijest računala upotrebljava Kontakte za prikaz imena i slika osoba s kojima ste razmjenjivali poruke ili razgovarali."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -400,6 +538,12 @@
             "value" : "Computer­geschiedenis gebruikt Contacten om de namen en afbeeldingen te tonen van de personen aan wie je een bericht hebt gestuurd of die je hebt gebeld."
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikacja Historia komputera korzysta z Kontaktów, aby pokazywać nazwy i zdjęcia osób, do których piszesz lub dzwonisz."
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -410,6 +554,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "O Histórico do Computador usa os Contactos para mostrar os nomes e as imagens das pessoas a quem enviou mensagens ou ligou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "История компьютера использует Контакты, чтобы показывать имена и фото людей, с которыми Вы переписывались или созванивались."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "História počítača používa Kontakty na zobrazenie mien a obrázkov ľudí, ktorým ste písali alebo volali."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zgodovina računalnika uporablja Stike za prikaz imen in slik oseb, ki ste jim pisali ali jih klicali."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Програма «Історія компʼютера» використовує контакти, щоб показувати імена та фото людей, з якими ви листувалися чи розмовляли."
           }
         },
         "zh-Hans" : {
@@ -441,6 +609,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Tots els drets reservats."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Všechna práva vyhrazena."
           }
         },
         "de" : {
@@ -485,6 +659,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Tous droits réservés."
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Sva prava pridržana."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -509,6 +689,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Alle rechten voorbehouden."
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Wszystkie prawa zastrzeżone."
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -519,6 +705,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Todos os direitos reservados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Все права защищены."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Všetky práva vyhradené."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Vse pravice pridržane."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Усі права захищено."
           }
         },
         "zh-Hans" : {
@@ -548,6 +758,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Mentre “Àudio” està activat, l’app Historial de l’Ordinador grava i transcriu el que capta el micròfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Když je zapnutý Zvuk, aplikace Historie počítače nahrává a přepisuje, co slyší váš mikrofon."
           }
         },
         "de" : {
@@ -592,6 +808,12 @@
             "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit ce que votre micro capte."
           }
         },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dok je Audio uključen, Povijest računala snima i transkribira ono što čuje vaš mikrofon."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -616,6 +838,12 @@
             "value" : "Terwijl Audio aan staat, neemt Computer­geschiedenis op wat je microfoon hoort en zet het om in tekst."
           }
         },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gdy opcja Dźwięk jest włączona, aplikacja Historia komputera nagrywa to, co słyszy mikrofon, i tworzy transkrypcję."
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -626,6 +854,30 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o que o microfone capta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Когда функция «Аудио» включена, История компьютера записывает и расшифровывает то, что слышит микрофон."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keď je zapnuté Audio, História počítača nahráva a prepisuje, čo zachytí mikrofón."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ko je Zvok vklopljen, Zgodovina računalnika snema in transkribira, kar sliši vaš mikrofon."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Поки ввімкнено «Аудіо», програма «Історія компʼютера» записує й транскрибує те, що чує мікрофон."
           }
         },
         "zh-Hans" : {
