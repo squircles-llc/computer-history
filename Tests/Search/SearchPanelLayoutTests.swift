@@ -320,6 +320,26 @@ import Testing
         grid.pointerDidExit()
     }
 
+    /// The grid and each result made follow the pointer as soon as they are in the window,
+    /// before the pointer first moves: a pointer already resting over a result shows it.
+    @Test func theGridAndItsResultsFollowThePointerFromTheStart() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
+        _ = library
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        panel.showAtRest()
+        // The panel grows with a query, and the grid makes the items it shows.
+        await type("budget", in: field, of: panel)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        grid.layoutSubtreeIfNeeded()
+        #expect(grid.trackingAreas.contains { $0.owner === grid })
+        let items = grid.visibleItems()
+        #expect(!items.isEmpty)
+        #expect(items.allSatisfy { item in item.view.trackingAreas.contains { $0.owner === item.view } })
+    }
+
     /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
     /// results with the first selected, the arrow keys move the selection, Return opens the
     /// result selected, and Up Arrow from the first row gives the keyboard back to the field.

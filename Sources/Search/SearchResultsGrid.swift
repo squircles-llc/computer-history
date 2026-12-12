@@ -21,9 +21,12 @@ final class SearchResultsGrid: NSCollectionView {
         return area
     }()
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        _ = pointerArea
+    // The area follows the visible part, so it is added once, as the view enters a window:
+    // AppKit asks for tracking areas again only once the pointer moves, and a view the
+    // pointer already rests over must know it at once.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { _ = pointerArea }
     }
 
     override func mouseEntered(with event: NSEvent) {
