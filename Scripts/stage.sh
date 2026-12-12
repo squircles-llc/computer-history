@@ -107,7 +107,7 @@ arguments=(-stage "$socket" -stageOwner $$)
 if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
     for word in ${(Q)${(z)STAGE_ARGUMENTS}}; do
         (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage never records. A scene turns the switch with \`recording on\`."; exit 64 }
-        [[ $word == -stage* ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
+        [[ $word == (-stage|-stageOwner|-stageAppearance) ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
     done
     arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 fi
