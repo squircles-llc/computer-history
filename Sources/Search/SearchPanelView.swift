@@ -28,10 +28,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private(set) var query = SearchQuery()
     /// The tokens in the field, in their order: the apps, sites and period the search is kept
     /// to. The Apps popover adds and removes app tokens; the field removes any.
-    private var tokens: [SearchToken] = []
+    private(set) var tokens: [SearchToken] = []
     /// What the field offers as tokens while a query is typed, read from the library each time
     /// the field gets the keyboard.
     private var catalog = SearchSuggestions()
+    /// The reading of `catalog` in progress. A new one replaces it, so that an older reading
+    /// that ends later is never kept.
+    private var catalogTask: Task<Void, Never>?
     /// The people of `catalog`, by each of their handles.
     private var peopleByHandle: [PersonHandle: Person] = [:]
     /// The icons the library holds of the sites in `catalog`, by host.
@@ -171,6 +174,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         NotificationCenter.default.addObserver(forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main) { [weak self] notification in
             let changed = notification.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []
             MainActor.assumeIsolated { self?.appsDidChange(Set(changed)) }
+        }
+        // People are offered only while the app may read the contacts; the field follows a
+        // change of the permission at once.
+        NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.peopleAccessDidChange() }
         }
         searchModelDidChange()
     }
@@ -541,7 +549,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     func focusQuery() {
         window?.makeFirstResponder(field)
-        Task { await loadCatalog() }
+        loadCatalog()
         // The models for queries are loaded before a query is typed, so that the first search
         // does not wait for them.
         Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.prepareForQueries() }
@@ -606,15 +614,31 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     /// Reads what the field offers as tokens: the apps and sites recorded, and the people the
-    /// user had interactions with.
-    private func loadCatalog() async {
+    /// user had interactions with, while the app may read the contacts. Without them a person
+    /// is only a handle, which the search does not offer. Only the latest reading is kept.
+    private func loadCatalog() {
+        catalogTask?.cancel()
+        catalogTask = Task { await readCatalog() }
+    }
+
+    private func readCatalog() async {
         let apps = ((try? await library.applications()) ?? []).filter { !$0.bundleID.isEmpty }
             .map { (bundleID: $0.bundleID, name: AppCatalog.shared.name(for: $0.bundleID)) }
         let sites = (try? await library.sites()) ?? []
-        let people = (try? await people.people()) ?? []
+        let people = self.people.mayReadContacts() ? ((try? await self.people.people()) ?? []) : []
+        guard !Task.isCancelled else { return }
         catalog = SearchSuggestions(apps: apps, sites: sites.map(\.host), people: people)
         peopleByHandle = Dictionary(people.flatMap { person in person.personHandles.map { ($0, person) } }) { first, _ in first }
         siteIcons = Dictionary(uniqueKeysWithValues: sites.compactMap { site in site.icon.flatMap(NSImage.init(data:)).map { (site.host, $0) } })
+    }
+
+    /// The contacts were allowed or refused: people are offered again or no more, and a person
+    /// in the field goes with the permission.
+    private func peopleAccessDidChange() {
+        if !people.mayReadContacts(), tokens.contains(where: { $0.kind == .person }) {
+            setTokens(tokens.filter { $0.kind != .person })
+        }
+        loadCatalog()
     }
 
     /// Shows `tokens` in the field, with the text typed after them kept.
@@ -906,10 +930,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         return (deleted, inserted, moved)
     }
 
-    /// Returns once the panel is at rest: the search in progress has shown its results, the
-    /// line about the index of words has caught up with it, and every animation has ended;
-    /// or once the task that waits is cancelled.
+    /// Returns once the panel is at rest: what the field offers as tokens is read, the search
+    /// in progress has shown its results, the line about the index of words has caught up with
+    /// it, and every animation has ended; or once the task that waits is cancelled.
     func settled() async {
+        await catalogTask?.value
         await searchTask?.value
         await indexingTask?.value
         guard runningAnimationCount > 0 else { return }

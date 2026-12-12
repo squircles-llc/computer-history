@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 import Testing
 @testable import App
 
@@ -33,13 +34,13 @@ import Testing
         return (panel, window)
     }
 
-    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool) async throws -> (SearchPanelView, NSWindow, AppServices) {
+    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool, people: PeopleDirectory? = nil) async throws -> (SearchPanelView, NSWindow, AppServices) {
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
         )
         let panel = SearchPanelView(
-            library: library, people: services.people, imageProvider: services.imageProvider,
+            library: library, people: people ?? services.people, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
             reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
             offersTokens: offersTokens, motion: services.motion, clock: services.clock
@@ -116,6 +117,51 @@ import Testing
         #expect(apps.isHidden)
         let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
         #expect(field.suggestionsDelegate == nil)
+    }
+
+    /// The people offered as tokens while the contacts may be read, none while they may not,
+    /// and the field follows a change of the permission without being opened again.
+    @Test func peopleAreOfferedOnlyWhileTheContactsMayBeRead() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")))
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let value = InteractionValue(type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: "received", entities: [
+            InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "+15550001", name: "Sam Rivera", handleType: "phone"),
+        ])
+        try await library.insert(EventRecord(
+            kind: SpanRecord.interactionKind, deviceID: device, date: Date(timeIntervalSinceReferenceDate: 800_000_000), identifier: UUID().uuidString,
+            value: StateReading.encoded(value), source: "test"
+        ))
+        let allowed = Mutex(false)
+        let people = PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { allowed.withLock { $0 } })
+        let (panel, window, _) = try await makePanel(library: library, pictureEncoder: nil, offersTokens: true, people: people)
+        defer { close(window) }
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        func offered() -> [SearchPanelView.Item] {
+            var people: [SearchPanelView.Item] = []
+            panel.textField(field, provideUpdatedSuggestions: { response in
+                people = response.itemSections.flatMap(\.items).filter { $0.representedValue.token.kind == .person }
+            })
+            return people
+        }
+        panel.showAtRest()
+        panel.focus()
+        TextFieldTokens.setText("Sam", in: field)
+        await panel.settled()
+        #expect(offered().isEmpty)
+
+        allowed.withLock { $0 = true }
+        NotificationCenter.default.post(name: .permissionsDidChange, object: nil)
+        await panel.settled()
+        let person = try #require(offered().first)
+        #expect(person.title == "Sam Rivera")
+        panel.textField(field, didSelect: person)
+        #expect(panel.tokens.contains { $0.kind == .person })
+
+        allowed.withLock { $0 = false }
+        NotificationCenter.default.post(name: .permissionsDidChange, object: nil)
+        await panel.settled()
+        #expect(offered().isEmpty)
+        #expect(!panel.tokens.contains { $0.kind == .person })
     }
 
     /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
