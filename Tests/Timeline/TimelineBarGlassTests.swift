@@ -99,27 +99,30 @@ import Testing
         #expect(glass.elementCounts.tints == [1, 2, 1])
     }
 
-    /// Without the system's layers the bars are one SwiftUI glass shape for each tint.
     /// After a change of appearance the glass shown stays until the glass made for the new
     /// appearance holds every tint of the bars, even when a tint comes while it is made.
     @Test func theGlassOfAnotherAppearanceComesWithEveryTint() async throws {
         let (glass, window) = makeGlass()
         defer { window.close() }
         window.appearance = NSAppearance(named: .aqua)
-        glass.show(bars(2, tints: [Self.tints[0]]))
-        try await awaitTints(1, in: glass)
+        let both = Array(Self.tints.prefix(2))
+        glass.show(bars(4, tints: both))
+        try await awaitTints(2, in: glass)
         try #require(glass.usesElements)
+        glass.show(bars(2, tints: [Self.tints[0]]))
         window.appearance = NSAppearance(named: .darkAqua)
-        // A tint that comes while the glass of the new appearance is made.
-        glass.show(bars(4, tints: Array(Self.tints.prefix(2))))
-        #expect(glass.elementCounts.tints == [2])
-        _ = glass.takeTemplate()
-        #expect(glass.elementCounts.shapes > 0)
+        // The glass of the new appearance is made for the first tint alone, and the second
+        // comes back before it is taken.
+        glass.show(bars(4, tints: both))
+        try #require(glass.takeTemplate())
+        // The old glass holds both tints and stays until the new one does.
+        #expect(glass.elementCounts.tints == [2, 2])
         try await awaitTints(2, in: glass)
         #expect(glass.elementCounts.shapes == 4)
         #expect(glass.elementCounts.tints == [2, 2])
     }
 
+    /// Without the system's layers the bars are one SwiftUI glass shape for each tint.
     @Test func withoutTheSystemsLayersTheBarsAreSwiftUIShapes() async throws {
         let (glass, window) = makeGlass(usesElements: false)
         defer { window.close() }

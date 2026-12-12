@@ -93,8 +93,9 @@ struct GlassElementLayers {
         guard let classes = Self.classes else { throw Mismatch(description: "the glass's layer classes are missing") }
         guard let root = Self.archivedCopy(of: glass) else { throw Mismatch(description: "the glass's layers could not be copied") }
         guard let backdrop = Self.first(in: root, where: { $0.isKind(of: classes.backdrop) }) else { throw Mismatch(description: "no backdrop layer") }
-        // The backdrop's filters are what make it glass.
-        guard backdrop.filters?.isEmpty == false else { throw Mismatch(description: "the backdrop layer has no filters") }
+        // The backdrop's filter is what makes it glass.
+        guard (backdrop.filters ?? []).contains(where: { ($0 as? NSObject)?.value(forKey: "type") as? String == "glassBackground" })
+        else { throw Mismatch(description: "the backdrop layer has no glassBackground filter") }
         let size = backdrop.bounds.size, origin = backdrop.frame.origin
 
         var shapes: CALayer?

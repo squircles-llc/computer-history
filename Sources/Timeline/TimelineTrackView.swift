@@ -170,8 +170,8 @@ final class TimelineTrackView: NSView {
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
-    /// The icons in use, by the offset of the session each stands for.
-    private var iconViews: [TimelineLayout.Span.ID: NSImageView] = [:]
+    /// The icons in use, by the session each stands for, with the app each shows.
+    private var iconViews: [TimelineLayout.Span.ID: (view: NSImageView, bundleID: String)] = [:]
     private var spareIconViews: [NSImageView] = []
     /// Whether the ticks the playhead passes settle behind it or are put down at once.
     private let motion: Motion
@@ -300,8 +300,11 @@ final class TimelineTrackView: NSView {
     /// Lays the content out if needed and returns once its bars are drawn as they will be
     /// seen, for a window that is not yet on screen.
     func barsMade() async {
-        layoutContentIfNeeded()
-        await barView.glassMade()
+        // Recordings that come while the glass is made lay the content out again.
+        repeat {
+            layoutContentIfNeeded()
+            await barView.glassMade()
+        } while !isContentValid
     }
 
     /// Lays the content out around the scroll position, and, while the drawing glides, around
@@ -355,7 +358,8 @@ final class TimelineTrackView: NSView {
             let after = pauses.first { $0.lowerBound >= end - 0.001 }
             let low = before.map { tickX(at: $0.upperBound) } ?? -.infinity
             let high = after.map { tickX(at: $0.lowerBound) } ?? .infinity
-            let isFirst = before.map { span.offset - $0.upperBound < 0.001 } ?? false
+            // Of spans that begin together, only the first begins the recording.
+            let isFirst = span.ordinal == 0 && before.map { span.offset - $0.upperBound < 0.001 } ?? false
             let isLast = after.map { $0.lowerBound - end < 0.001 } ?? false
             let startX = isFirst ? low : min(max(contentX(for: span.offset), low), high)
             let endX = isLast ? high : min(max(contentX(for: end), low), high)
@@ -395,18 +399,20 @@ final class TimelineTrackView: NSView {
             let rect = rect(of: bar, from: 0, to: content.frame.width)
             return TimelineBarGlass.Bar(id: bar.span.id, tint: catalog.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
         })
-        let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.id))
-        for (id, view) in iconViews where !withIcons.contains(id) {
-            view.isHidden = true
-            spareIconViews.append(view)
+        // A span's identity is its place in the layout, which recordings loaded before it
+        // move: an icon whose session is gone or is of another app now is put aside.
+        let withIcons = Dictionary(bars.lazy.filter(\.hasIcon).map { ($0.span.id, $0.span.bundleID) }) { first, _ in first }
+        for (id, icon) in iconViews where withIcons[id] != icon.bundleID {
+            icon.view.isHidden = true
+            spareIconViews.append(icon.view)
             iconViews[id] = nil
         }
         for bar in bars {
             guard bar.hasIcon, iconViews[bar.span.id] == nil else { continue }
-            let icon = spareIconViews.popLast() ?? makeIconView()
-            iconViews[bar.span.id] = icon
-            icon.image = catalog.icon(for: bar.span.bundleID)
-            icon.isHidden = false
+            let view = spareIconViews.popLast() ?? makeIconView()
+            iconViews[bar.span.id] = (view, bar.span.bundleID)
+            view.image = catalog.icon(for: bar.span.bundleID)
+            view.isHidden = false
         }
     }
 
@@ -423,7 +429,7 @@ final class TimelineTrackView: NSView {
     private func placeIcons() {
         let visible = visibleMinX
         for bar in bars where bar.hasIcon {
-            guard let view = iconViews[bar.span.id] else { continue }
+            guard let view = iconViews[bar.span.id]?.view else { continue }
             let part = rect(of: bar, from: visible, to: visible + bounds.width)
             let centerX = min(
                 max(contentX(for: bar.span.offset + bar.span.duration / 2), part.minX + Self.iconSize / 2 + 2),

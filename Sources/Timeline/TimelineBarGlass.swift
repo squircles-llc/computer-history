@@ -306,7 +306,7 @@ final class TimelineBarGlass: NSView {
     /// shapes: what the overlay waits for before it is ordered in, when no display drives
     /// the display link. SwiftUI makes a template's layers in a window off screen as well,
     /// within a turn or two of the run loop. If it has not after as many turns as the
-    /// display link waits refreshes, the bars come with the display link once on screen.
+    /// display link waits refreshes, the bars are drawn as SwiftUI shapes from then on.
     func glassMade() async {
         var turns = 0
         while usesElements, template != nil, turns <= Self.refreshesToWaitForTemplate {
@@ -316,6 +316,9 @@ final class TimelineBarGlass: NSView {
                 RunLoop.main.perform { turn.resume() }
             }
         }
+        // SwiftUI makes a template's layers in a window off screen within a turn or two:
+        // none after so many is a fault, and the overlay comes with the bars as shapes.
+        if usesElements, template != nil { useShapes(because: "SwiftUI made no glass layers for a template") }
     }
 
     /// Takes the copy of the template in work, if SwiftUI has made its layers and given
