@@ -320,6 +320,32 @@ import Testing
         #expect(cell.imageView?.image?.isTemplate == true)
     }
 
+    /// The selected row's symbol differs from the template only in colour: each pixel's coverage, which
+    /// holds the opacity of each layer, is the template's.
+    @Test(arguments: ["gearshape", "eye.slash", "display", "waveform", "externaldrive", "magnifyingglass", "laptopcomputer.and.iphone", "hand.raised", "keyboard"])
+    func aSelectedSymbolKeepsItsLayers(name: String) throws {
+        let template = try #require(NSImage(systemSymbolName: name, accessibilityDescription: nil))
+        let tinted = SettingsSidebarCellView.symbol(template, in: .black)
+        #expect(!tinted.isTemplate)
+        #expect(tinted.alignmentRect == template.alignmentRect)
+        func coverage(_ image: NSImage) throws -> [UInt8] {
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(template.size.width * 2), pixelsHigh: Int(template.size.height * 2), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.size = template.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            image.draw(in: NSRect(origin: .zero, size: template.size))
+            NSGraphicsContext.restoreGraphicsState()
+            let data = try #require(bitmap.bitmapData)
+            return stride(from: 3, to: bitmap.bytesPerRow * bitmap.pixelsHigh, by: 4).map { data[$0] }
+        }
+        let layers = try coverage(template)
+        #expect(Set(layers).count > 2, "the symbol is drawn")
+        #expect(try coverage(tinted) == layers)
+    }
+
     @Test func aSwitchWritesItsPreferenceAndFollowsIt() async throws {
         let services = try await makeServices()
         let shortcuts = settingsPane(.shortcuts, services: services)

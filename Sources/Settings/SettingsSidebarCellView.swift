@@ -8,6 +8,7 @@ import AppKit
 /// and the row is as high as they are.
 final class SettingsSidebarCellView: NSTableCellView {
     /// The room for a symbol, so that titles begin on one line whatever their symbols' widths.
+    /// A symbol is centred in it at its own size, never scaled: a wider one reaches past it.
     private static let symbolWidth: CGFloat = 20
     /// The space over and under a row's text, besides what the list gives every row.
     private static let edge: CGFloat = 6
@@ -20,6 +21,9 @@ final class SettingsSidebarCellView: NSTableCellView {
         super.init(frame: .zero)
         self.identifier = identifier
         let symbol = NSImageView()
+        symbol.imageScaling = .scaleNone
+        let room = NSLayoutGuide()
+        addLayoutGuide(room)
         let title = NSTextField(labelWithString: "")
         place.font = .preferredFont(forTextStyle: .subheadline)
         // A title is shown whole, on as many lines as it needs; the place is one line.
@@ -39,9 +43,9 @@ final class SettingsSidebarCellView: NSTableCellView {
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            symbol.widthAnchor.constraint(equalToConstant: Self.symbolWidth),
-            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
-            text.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8), text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            room.widthAnchor.constraint(equalToConstant: Self.symbolWidth), room.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            symbol.centerXAnchor.constraint(equalTo: room.centerXAnchor), symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: room.trailingAnchor, constant: 8), text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             text.topAnchor.constraint(equalTo: topAnchor, constant: Self.edge), text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.edge),
         ])
         imageView = symbol
@@ -82,19 +86,37 @@ final class SettingsSidebarCellView: NSTableCellView {
     /// draws a row's text and symbol white whatever the accent, while its controls on the
     /// accent (a checkbox's mark, a selected segment, a highlighted menu item) turn black on
     /// a light one. The row takes the colour those controls take (`AccentContent`). The text
-    /// takes it as the field's colour, which the selection keeps; the symbol in its own
-    /// colour, as the selection draws a template symbol white whatever its tint. Elsewhere
-    /// the list's own colours hold: the label colour, and the template symbol the list tints.
+    /// takes it as the field's colour, which the selection keeps. The selection draws a
+    /// template symbol white whatever its tint, so the symbol is given in the colour itself
+    /// (`symbol(_:in:)`). Elsewhere the list's own colours hold: the label colour, and the
+    /// template symbol the list tints.
     private func showColors() {
         let content: NSColor? = backgroundStyle == .emphasized ? AccentContent.color(in: effectiveAppearance) : nil
         textField?.attributedStringValue = title
         textField?.textColor = content ?? .labelColor
-        imageView?.image = content.flatMap { symbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [$0])) } ?? symbol
+        imageView?.image = content.flatMap { color in symbol.map { Self.symbol($0, in: color) } } ?? symbol
         place.attributedStringValue = Self.placeLine(
             parts, font: place.font ?? .preferredFont(forTextStyle: .subheadline), layoutDirection: userInterfaceLayoutDirection,
             textColor: content?.withAlphaComponent(0.8) ?? .secondaryLabelColor,
             chevronColor: content?.withAlphaComponent(0.6) ?? .tertiaryLabelColor
         )
+    }
+
+    /// A template symbol drawn in one colour, as the selection draws it in white: the
+    /// template's own coverage, which holds the opacity of each layer in the symbol's own
+    /// rendering mode, filled with the colour. A symbol configuration cannot give this: a
+    /// hierarchical colour makes layers lighter in a symbol that the selection draws in one
+    /// opacity (`eye.slash`), and a palette colour draws every layer at full opacity.
+    static func symbol(_ template: NSImage, in color: NSColor) -> NSImage {
+        let image = NSImage(size: template.size, flipped: false) { rect in
+            template.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        image.alignmentRect = template.alignmentRect
+        image.accessibilityDescription = template.accessibilityDescription
+        return image
     }
 
     /// The parts of a place on one line, the outermost first in reading order, with a chevron
