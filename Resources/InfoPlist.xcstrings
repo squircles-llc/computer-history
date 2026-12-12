@@ -59,6 +59,18 @@
             "value" : "Cronologia Computer"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "コンピュータの履歴"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "컴퓨터 기록"
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -75,6 +87,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Histórico do Computador"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "电脑历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "電腦記錄"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "電腦記錄"
           }
         }
       }
@@ -137,6 +167,18 @@
             "value" : "Cronologia Computer"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "コンピュータの履歴"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "컴퓨터 기록"
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -153,6 +195,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Histórico do Computador"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "电脑历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "電腦記錄"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "電腦記錄"
           }
         }
       }
@@ -215,6 +275,18 @@
             "value" : "Mentre Audio è attivo, Cronologia Computer registra e trascrive il suono riprodotto dal Mac."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“オーディオ”がオンのとき、“コンピュータの履歴”はMacで再生されるサウンドを録音して文字起こしします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 Mac에서 재생되는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -231,6 +303,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o som reproduzido pelo Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "音频开启时，“电脑历史记录”会录制并转写Mac播放的声音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「音訊」開啟時，「電腦記錄」會錄製並轉錄Mac播放的聲音。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在「音訊」開啟時，「電腦記錄」會錄製並轉寫Mac播放的聲音。"
           }
         }
       }
@@ -292,6 +382,18 @@
             "value" : "Cronologia Computer usa Contatti per mostrare i nomi e le foto delle persone che hai contattato con messaggi o chiamate."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“コンピュータの履歴”は、メッセージや通話の相手の名前と写真を表示するために連絡先を使用します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "컴퓨터 기록은 연락처를 사용하여 메시지를 주고받거나 통화한 사람의 이름과 사진을 표시합니다."
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -308,6 +410,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "O Histórico do Computador usa os Contactos para mostrar os nomes e as imagens das pessoas a quem enviou mensagens ou ligou."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“电脑历史记录”使用联系人来显示你发过信息或通过电话的人的姓名和照片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「電腦記錄」會使用「聯絡人」來顯示你傳送訊息或通話對象的名稱和照片。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「電腦記錄」會使用通訊錄來顯示你傳送訊息或通話對象的名稱和相片。"
           }
         }
       },
@@ -371,6 +491,18 @@
             "value" : "Copyright © 2026 Squircles LLC. Tutti i diritti riservati."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. 모든 권리 보유."
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -387,6 +519,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Todos os direitos reservados."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. 保留一切权利。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. 保留一切權利。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. 保留一切權利。"
           }
         }
       }
@@ -448,6 +598,18 @@
             "value" : "Mentre Audio è attivo, Cronologia Computer registra e trascrive ciò che sente il microfono."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“オーディオ”がオンのとき、“コンピュータの履歴”はマイクの音声を録音して文字起こしします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 마이크에 들리는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -464,6 +626,24 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o que o microfone capta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "音频开启时，“电脑历史记录”会录制并转写麦克风听到的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「音訊」開啟時，「電腦記錄」會錄製並轉錄麥克風收錄的聲音。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在「音訊」開啟時，「電腦記錄」會錄製並轉寫咪高風收錄的聲音。"
           }
         }
       },
