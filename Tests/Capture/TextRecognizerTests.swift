@@ -6,10 +6,11 @@ import Testing
 
 /// Vision's reading of captured frames. The other tests of text use `TestReader`.
 ///
-/// While other work keeps the Neural Engine busy, Vision's models fail at times; the app then
+/// Vision's models are the Mac's own, and while other work keeps the Neural Engine busy they
+/// fail at times or take many seconds, so these tests run only when asked for. The app then
 /// leaves the frame unfinished and reads it again later, and these tests do the same, every
 /// 5 s for up to a minute, saying why each try failed.
-@Suite(.temporaryFolder) struct TextRecognizerTests {
+@Suite(.temporaryFolder, .liveSystem) struct TextRecognizerTests {
     private let recognizer = TextRecognizer()
 
     /// Runs `body` until it does not throw, for up to a minute.

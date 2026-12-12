@@ -32,6 +32,13 @@ import Testing
         return frames
     }
 
+    /// Lays the window out and commits what it changed, as the run loop's next turn does. A
+    /// table makes the views of its rows after a reload only at that commit, not at a layout.
+    private func update(_ window: NSWindow) {
+        window.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.flush()
+    }
+
     @Test func aRowKeepsItsLayoutWhenItsIconArrives() async throws {
         let names = (0..<60).map { String(format: "App %02d", $0) }
         let draws = Mutex<(count: [String: Int], onMain: Int)>(([:], 0))
@@ -65,7 +72,7 @@ import Testing
         #expect(table.numberOfRows == names.count)
 
         // At its first layout, before any icon is drawn, a row has its icon's box at its size.
-        window.contentView?.layoutSubtreeIfNeeded()
+        update(window)
         let first = layout(of: table)
         #expect(first.count >= 5)
         let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? ExcludedAppCellView)
@@ -73,21 +80,19 @@ import Testing
 
         // Every app's icon is drawn ahead of the scroll, once, and none on the main thread.
         let style = AppCatalog.IconStyle(points: ScreenSettingsViewController.iconPoints, in: table)
-        for _ in 0..<500 where !names.allSatisfy({ catalog.drawnIcon(for: "com.example.\($0)", style: style) != nil }) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await catalog.settled()
         let drawn = try #require(catalog.drawnIcon(for: "com.example.App 59", style: style))
         #expect(drawn.size == NSSize(width: ScreenSettingsViewController.iconPoints, height: ScreenSettingsViewController.iconPoints))
         #expect(drawn.representations.first?.pixelsWide == style.pixels)
         #expect(draws.withLock { $0.count.count == names.count && $0.count.values.allSatisfy { $0 == 1 } && $0.onMain == 0 })
 
-        window.contentView?.layoutSubtreeIfNeeded()
+        update(window)
         #expect(layout(of: table) == first)
         #expect(cell.imageView?.image != nil)
 
         // Rows scrolled into view come with their icons.
         table.scrollRowToVisible(names.count - 1)
-        window.contentView?.layoutSubtreeIfNeeded()
+        update(window)
         let last = try #require(table.view(atColumn: 0, row: names.count - 1, makeIfNecessary: false) as? ExcludedAppCellView)
         #expect(last.imageView?.image != nil)
     }

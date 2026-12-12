@@ -57,12 +57,8 @@ import UserNotifications
         categories.first { $0.identifier == identifier }?.actions.map(\.title) ?? []
     }
 
-    /// Waits until the alerts opened so far have run.
+    /// Waits until the alerts opened so far have run and been answered.
     func settle() async {
-        // An alert runs in a turn of the main run loop, which turns while the test sleeps.
-        for _ in 0..<5 {
-            for _ in 0..<10 { await Task.yield() }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        await notices.settled()
     }
 }

@@ -4,7 +4,7 @@ import VisionKit
 /// Every part of the Mac that the app's services read, listen to or ask: the permissions,
 /// the system's announcements, the screen, sound, what the activity log reads, the web
 /// sites asked for their icons, the socket for agents, the system's Biome store, the user's
-/// contacts, the user's languages, the apps on this Mac and the user's other devices and Apple's lookup of them, the disk and network that models are downloaded over, the system's reading of the text of a picture shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
+/// contacts, the user's languages, the apps on this Mac and the user's other devices and Apple's lookup of them, the disk and network that models are downloaded over, the reading of the text of the frames recorded, the system's reading of the text of a picture shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
 /// `real`. A test gives its own, so that nothing it makes reaches the Mac itself.
 struct SystemSources {
     var permissions: PermissionSystem
@@ -28,6 +28,8 @@ struct SystemSources {
     /// The clock that every wait of the services is measured on: their time limits, the
     /// intervals between their turns and how long they keep what is not used.
     var clock: any Clock<Duration>
+    /// Reads the text of the frames recorded: Vision's text recognition.
+    var textReader: any TextReader
     /// Reads the text of a picture shown, so that it can be selected: the system's image analysis.
     var readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
     /// How the interface shows its changes: AppKit's animations, which step with the displays.
@@ -38,7 +40,7 @@ struct SystemSources {
             permissions: .real, announcements: .real, screen: .real, sound: .real,
             activity: { .real }, siteIcons: { SiteIcons(library: $0, isOnline: nil, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: .real, contacts: .real,
-            applications: .real, modelDownloads: .real, clock: ContinuousClock(),
+            applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real
         )
     }

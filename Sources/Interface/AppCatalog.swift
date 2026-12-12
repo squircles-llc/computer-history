@@ -197,7 +197,8 @@ final class AppCatalog {
     private var drawnIcons: [DrawnIconKey: NSImage] = [:]
     /// Icons to draw, the most needed first, each with its bundle identifier as asked.
     private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
-    private var isDrawingIcons = false
+    /// The drawing of the icons to draw, while there are any.
+    private var drawing: Task<Void, Never>?
     /// What reads apps and their icons from the system waits on the system's services, so it
     /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
     private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
@@ -252,9 +253,9 @@ final class AppCatalog {
     }
 
     /// Returns once the work begun apart from the lookups has ended, and the work it began:
-    /// the look up after a restore, asking Apple's lookup and saving looks.
+    /// the look up after a restore, asking Apple's lookup, saving looks and drawing icons.
     func settled() async {
-        while let task = restoring ?? asking ?? saving { await task.value }
+        while let task = restoring ?? asking ?? saving ?? drawing { await task.value }
     }
 
     /// The app's name: never empty, the bundle identifier when nothing else is known.
@@ -346,9 +347,8 @@ final class AppCatalog {
             let waiting = Set(iconsToDraw.map(\.key))
             iconsToDraw += wanted.filter { !waiting.contains($0.key) }
         }
-        guard !isDrawingIcons, !iconsToDraw.isEmpty else { return }
-        isDrawingIcons = true
-        Task(priority: .userInitiated) {
+        guard drawing == nil, !iconsToDraw.isEmpty else { return }
+        drawing = Task(priority: .userInitiated) {
             while !iconsToDraw.isEmpty {
                 let (key, bundleID) = iconsToDraw.removeFirst()
                 guard drawnIcons[key] == nil else { continue }
@@ -359,7 +359,7 @@ final class AppCatalog {
                     name: Self.didDrawIconNotification, object: self, userInfo: [Self.bundleIDKey: bundleID, Self.styleKey: key.style]
                 )
             }
-            isDrawingIcons = false
+            drawing = nil
         }
     }
 

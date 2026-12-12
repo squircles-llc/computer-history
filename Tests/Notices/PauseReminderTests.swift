@@ -18,19 +18,19 @@ import UserNotifications
         let reminder = PauseReminder(preferences: preferences, permissions: permissions(), notices: log.notices, pausedSince: { nil })
         _ = reminder
         // Recording at launch: nothing is set.
-        await log.settle()
+        await reminder.settled()
         #expect(log.entries == ["remove pauseReminder"])
         log.entries = []
 
         preferences.isRecordingEnabled = false
-        await log.settle()
+        await reminder.settled()
         #expect(log.entries == ["set pauseReminder 3600 replacing"])
         // Another change while paused does not set it again.
         preferences.recordsClipboard = false
-        await log.settle()
+        await reminder.settled()
         #expect(log.entries == ["set pauseReminder 3600 replacing"])
         preferences.isRecordingEnabled = true
-        await log.settle()
+        await reminder.settled()
         #expect(log.entries == ["set pauseReminder 3600 replacing", "remove pauseReminder"])
 
         // Turned off, a pause sets nothing.
@@ -62,19 +62,19 @@ import UserNotifications
         let reminder = PauseReminder(preferences: preferences, permissions: monitor, notices: notices.notices, pausedSince: { nil })
         _ = reminder
         // Nothing is asked before a pause.
-        for _ in 0..<50 { await Task.yield() }
+        await reminder.settled()
         #expect(log.asked.isEmpty)
 
         // The first pause asks; the user refuses, and nothing is set.
         preferences.isRecordingEnabled = false
-        while log.asked.isEmpty { await Task.yield() }
-        while monitor.state(of: .notifications) != .refused { await Task.yield() }
+        await reminder.settled()
+        #expect(monitor.state(of: .notifications) == .refused)
         #expect(log.asked == [.notifications] && !notices.entries.contains { $0.hasPrefix("set ") })
 
         // Refused, a later pause neither asks nor sets.
         preferences.isRecordingEnabled = true
         preferences.isRecordingEnabled = false
-        for _ in 0..<50 { await Task.yield() }
+        await reminder.settled()
         #expect(log.asked == [.notifications] && !notices.entries.contains { $0.hasPrefix("set ") })
 
         // Allowed in System Settings while paused: the reminder is set then, once.
@@ -82,8 +82,7 @@ import UserNotifications
         monitor.check()
         monitor.check()
         while !notices.entries.contains(where: { $0.hasPrefix("set ") }) { await Task.yield() }
-        for _ in 0..<50 { await Task.yield() }
-        await notices.settle()
+        await reminder.settled()
         #expect(notices.entries.filter { $0.hasPrefix("set ") } == ["set pauseReminder 3600 keeping"])
 
         // Delivered without being shown is allowed too.
@@ -92,7 +91,7 @@ import UserNotifications
         monitor.check()
         notices.entries = []
         preferences.isRecordingEnabled = false
-        await notices.settle()
+        await reminder.settled()
         #expect(notices.entries == ["set pauseReminder 3600 replacing"])
 
         // Not decided, and allowed at the request: set once the user answered.
@@ -137,7 +136,7 @@ extension PauseReminderTests {
         test.answerAlert = { _ in 1 }
         test.notices.respond(to: PauseReminder.identifier, action: UNNotificationDefaultActionIdentifier)
         await test.settle()
-        while test.entries.count < 2 { await Task.yield() }
+        await reminder.settled()
         #expect(test.entries == ["alert Resume recording?", "set pauseReminder 3600 replacing"])
         test.answerAlert = { _ in 2 }
         test.notices.respond(to: PauseReminder.identifier, action: UNNotificationDefaultActionIdentifier)

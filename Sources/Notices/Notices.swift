@@ -45,6 +45,9 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     private var waitingClicks: [String] = []
     /// The alert that runs, with its notice's identifier.
     private var openAlert: (identifier: String, alert: NSAlert)?
+    /// The alerts being opened, from the click to the answer, by the order they were asked for.
+    private var openings: [Int: Task<Void, Never>] = [:]
+    private var nextOpening = 0
     private var lastClick: Date?
     private var lastReopen: Date?
     private let logger = Logger(subsystem: "Notices", category: "Notices")
@@ -110,7 +113,10 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// opens none, unless `whenEnded` (the stage, which shows every alert).
     func openAlert(for notice: Notice, whenEnded: Bool = false) {
         guard openAlert == nil else { return }
-        Task {
+        let key = nextOpening
+        nextOpening += 1
+        openings[key] = Task {
+            defer { openings[key] = nil }
             let content = await notice.alert()
             // The notice may have ended while the alert was made.
             guard openAlert == nil, whenEnded || notice.holds() else { return }
@@ -119,16 +125,24 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
             // The alert's session runs the main run loop until it is answered. Run from a turn
             // of the run loop, not from this task's turn of the main queue, the main queue goes
             // on meanwhile: what the log reads, and the taking back that closes the alert.
-            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-                MainActor.assumeIsolated {
-                    let response = self.alerts.run(alert)
-                    self.openAlert = nil
-                    guard let choice = Self.choice(of: response, in: content, isChecked: alert.suppressionButton?.state == .on) else { return }
-                    notice.answer(choice, .alert)
+            await withCheckedContinuation { (answered: CheckedContinuation<Void, Never>) in
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated {
+                        defer { answered.resume() }
+                        let response = self.alerts.run(alert)
+                        self.openAlert = nil
+                        guard let choice = Self.choice(of: response, in: content, isChecked: alert.suppressionButton?.state == .on) else { return }
+                        notice.answer(choice, .alert)
+                    }
                 }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
             }
-            CFRunLoopWakeUp(CFRunLoopGetMain())
         }
+    }
+
+    /// Returns once every alert opened so far has been made, run and answered, or not opened.
+    func settled() async {
+        while let opening = openings.values.first { await opening.value }
     }
 
     /// The alert for what a notice says.

@@ -45,6 +45,8 @@ final class CaptureController {
     private let library: Library
     private var recorder: ScreenRecorder!
     private var restartTask: Task<Void, Never>?
+    /// What the waits before a restart are measured on.
+    private let clock: any Clock<Duration>
     /// Whether images of the screen are being taken, whatever becomes of them.
     private var isTakingImages = false
     /// How long after capture could not start it is tried again.
@@ -70,6 +72,7 @@ final class CaptureController {
         self.screen = screen
         self.onStateChange = onStateChange
         self.library = library
+        self.clock = clock
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
@@ -158,8 +161,8 @@ final class CaptureController {
     /// Brings capture in line with the preferences. Called at launch and whenever they change.
     func restart(after delay: Duration) {
         restartTask?.cancel()
-        restartTask = Task {
-            try? await Task.sleep(for: delay)
+        restartTask = Task { [clock] in
+            try? await clock.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await synchronize()
         }

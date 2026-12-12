@@ -695,8 +695,10 @@ import Testing
         func thumbnails() -> [NSImageView] {
             descendants(of: collectionView).compactMap { $0 as? NSImageView }.filter { $0.frame.size == SearchThumbnail.pointSize }
         }
-        // The query model loads and the thumbnails are decoded in the background.
-        for _ in 0..<150 where collectionView.numberOfItems(inSection: 0) < screens.count || thumbnails().contains(where: { $0.image == nil }) {
+        // The query model loads and the thumbnails are decoded in the background, as long as
+        // that takes; the test's time limit ends a wait for what never comes.
+        await panel.settled()
+        while collectionView.numberOfItems(inSection: 0) < screens.count || thumbnails().contains(where: { $0.image == nil }) {
             try await Task.sleep(for: .milliseconds(200))
             window.contentView?.layoutSubtreeIfNeeded()
         }

@@ -13,7 +13,7 @@ extension PermissionSystem {
 
 extension SystemSources {
     /// A Mac with nothing on it, for services made in a test: no display, no sound, no
-    /// window, no input and no network, announcements only from the test, a clock that
+    /// window, no input and no network, text read without Vision, announcements only from the test, a clock that
     /// moves only when the test moves it, and changes of the interface that do not wait on
     /// the displays. Nothing of the Mac that runs the test is read or asked.
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool = { _ in true }, clock: TestClock = TestClock()) -> SystemSources {
@@ -43,6 +43,7 @@ extension SystemSources {
             applications: .none,
             modelDownloads: .test(network: .none),
             clock: clock,
+            textReader: TestReader(),
             readPictureText: { _ in nil },
             motion: .test
         )

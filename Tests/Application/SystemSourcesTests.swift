@@ -15,7 +15,8 @@ import Testing
         var requestCount = 0
         let listCount = Mutex(0)
         let areDisplaysAsleep = Mutex(false)
-        var system = SystemSources.test { _ in isGranted }
+        let clock = TestClock()
+        var system = SystemSources.test(isGranted: { _ in isGranted }, clock: clock)
         system.permissions.state = { _ in isGranted ? .allowed : .notDecided }
         system.permissions.ask = { _ in requestCount += 1 }
         system.screen = ScreenSource(
@@ -50,7 +51,10 @@ import Testing
 
         // The displays sleep, as the given workspace announces and the given screen says.
         areDisplaysAsleep.withLock { $0 = true }
-        try await state(.displaysAsleep) { system.announcements.workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }
+        system.announcements.workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        // Capture looks again a second after the announcement, on the given clock.
+        await clock.advance(by: .seconds(1))
+        try await state(.displaysAsleep) {}
         #expect(listCount.withLock { $0 } == 2)
         await services.capture.shutDown()
     }

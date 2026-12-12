@@ -27,6 +27,9 @@ final class PauseReminder {
     /// Whether notifications were allowed when last looked at.
     private var wasAllowed = false
     private var observers: [any NSObjectProtocol] = []
+    /// The newest piece of work begun (a setting of the reminder, a request to the user),
+    /// which waits for the one before it.
+    private var work: Task<Void, Never>?
 
     /// - Parameters:
     ///   - permissions: Asked whether notifications are allowed, and to ask the user.
@@ -87,6 +90,24 @@ final class PauseReminder {
         )
     }
 
+    /// Returns once every setting of the reminder and every request to the user begun so far
+    /// has ended.
+    func settled() async {
+        while let task = work {
+            await task.value
+            if work == task { work = nil }
+        }
+    }
+
+    /// Begins `body` once the work begun before it has ended.
+    private func perform(_ body: @escaping () async -> Void) {
+        let previous = work
+        work = Task {
+            await previous?.value
+            await body()
+        }
+    }
+
     private func answer(_ choice: String?) {
         switch choice {
         case Self.resumeChoice: preferences.isRecordingEnabled = true
@@ -98,7 +119,7 @@ final class PauseReminder {
     /// Sets the reminder an hour from now, saying since when recording has been paused: the
     /// start of the open pause in the log, or now for a pause the log does not hold yet.
     private func set(replacing: Bool) {
-        Task {
+        perform { [self] in
             let present = formatter().now
             let start = await pausedSince() ?? present
             guard !preferences.isRecordingEnabled, preferences.remindsWhenPaused, permissions.isGranted(.notifications) else { return }
@@ -125,7 +146,7 @@ final class PauseReminder {
             } else {
                 // Shown only while the user has not decided. The answer comes back here as a
                 // change of the permissions.
-                Task { [permissions] in await permissions.ask(.notifications) }
+                perform { [permissions] in await permissions.ask(.notifications) }
             }
         } else if isAllowed, !wasAllowed {
             set(replacing: false)
