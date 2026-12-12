@@ -184,7 +184,8 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
             MainActor.assumeIsolated { self?.updateReminder() }
         }
         return makeForm([
-            [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminderStack], [makeLabel("Agents:"), agentsStack],
+            [makeLabel("Login:"), login], [makeLabel("Application:"), dock], [makeLabel("Pause:"), reminderStack],
+            [makeLabel("Audio:"), AudioSuggestionSettingsView(preferences: services.preferences)], [makeLabel("Agents:"), agentsStack],
         ])
     }
 

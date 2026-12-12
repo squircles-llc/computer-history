@@ -50,6 +50,8 @@ actor ActivityRecorder {
     private let displaysAreAsleep: @Sendable () -> Bool
     /// What the reads of the sources every `pollingInterval` wait on.
     private let clock: any Clock<Duration>
+    /// Told what holds after each read of every source.
+    private let onRead: @Sendable ([StateReading]) -> Void
     private let work = OrderedTasks(priority: .utility)
     private let logger = Logger(subsystem: "Activity", category: "ActivityRecorder")
 
@@ -68,11 +70,14 @@ actor ActivityRecorder {
     ///   - clock: What the reads of the sources every `pollingInterval` wait on.
     ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture
     ///     also waits on.
+    ///   - onRead: Told what holds after each read of every source, as the log keeps it: none
+    ///     of the excluded apps, and only the pause while recording is paused.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
         clock: any Clock<Duration>,
-        displaysAreAsleep: @escaping @Sendable () -> Bool
+        displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in }
     ) {
+        self.onRead = onRead
         self.library = library
         self.sources = sources
         self.device = device
@@ -229,6 +234,7 @@ actor ActivityRecorder {
             readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: Self.pausedReason))]
         }
         try await record(readings, of: kinds, announcedKinds: announcedKinds, at: date)
+        onRead(readings.filter { !isExcluded($0) })
         if date.timeIntervalSince(lastCheckpoint) >= Self.checkpointInterval {
             lastCheckpoint = date
             try await library.setActivityCheckpoint(ActivityCheckpoint(date: date, resolution: Self.checkpointInterval))
@@ -238,7 +244,7 @@ actor ActivityRecorder {
     /// Writes the difference between what held for `kinds` and what holds now.
     private func record(_ readings: [StateReading], of kinds: Set<String>, announcedKinds: Set<String>, at date: Date) async throws {
         guard let deviceID else { return }
-        let readings = readings.filter { !($0.bundleID.map(excludedBundleIDs.contains) ?? false) }
+        let readings = readings.filter { !isExcluded($0) }
         for change in tracker.update(to: readings, kinds: kinds) {
             switch change {
             case .end(let reading):
@@ -255,6 +261,10 @@ actor ActivityRecorder {
                 ), text: reading.text, artwork: reading.artwork)
             }
         }
+    }
+
+    private func isExcluded(_ reading: StateReading) -> Bool {
+        reading.bundleID.map(excludedBundleIDs.contains) ?? false
     }
 
     private func resolution(of kind: String, _ announcedKinds: Set<String>) -> TimeInterval {

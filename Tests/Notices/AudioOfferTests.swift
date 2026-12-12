@@ -1,0 +1,267 @@
+import AppKit
+import Testing
+import UserNotifications
+@testable import App
+
+/// The offer to record audio: when it is made and taken back, what its choices do, and when
+/// Audio on for one use of the microphone ends.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct AudioOfferTests {
+    @MainActor private final class Mac {
+        let test = TestNotices()
+        let preferences: Preferences
+        let permissions: PermissionMonitor
+        var states: [Permission: PermissionState] = [:] {
+            didSet { permissions.check() }
+        }
+        var asked: [Permission] = []
+        /// The apps that run, by bundle identifier; the others are system services.
+        var apps: Set<String> = ["com.google.Chrome", "us.zoom.xos"]
+        var events: [AudioOffer.Event] = []
+        var timers: [(at: Date, action: @MainActor () -> Void)] = []
+        var reads = 0
+        lazy var offer = AudioOffer(preferences: preferences, permissions: permissions, notices: test.notices, system: AudioOffer.System(
+            app: { bundleID in
+                self.apps.contains(bundleID) ? AudioOffer.App(bundleID: bundleID, name: bundleID == "us.zoom.xos" ? "zoom.us" : "Google Chrome", icon: NSImage()) : nil
+            },
+            clock: { self.test.clock },
+            after: { seconds, action in self.timers.append((self.test.clock + seconds, action)) },
+            readNow: { self.reads += 1 },
+            record: { self.events.append($0) }
+        ))
+
+        init() throws {
+            preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioOfferTests-\(UUID().uuidString)")))
+            var system = PermissionSystem.test { _ in true }
+            let box = Box()
+            system.state = { box.mac?.states[$0] ?? .allowed }
+            system.ask = { permission in
+                box.mac?.asked.append(permission)
+                box.mac?.states[permission] = .allowed
+            }
+            permissions = PermissionMonitor(system: system, workspace: NotificationCenter())
+            box.mac = self
+        }
+
+        @MainActor final class Box { weak var mac: Mac? }
+
+        /// The log read: these processes hold a microphone, for these apps (`nil` for none).
+        func read(_ holders: [(process: String, app: String?)], locked: Bool = false) {
+            var readings = holders.map { StateReading(kind: AudioStateSource.inputUseKind, identifier: $0.process, value: ["processName": $0.process], bundleID: $0.app) }
+            if locked { readings.append(StateReading(kind: SessionStateSource.screenLockedKind)) }
+            offer.update(readings)
+        }
+
+        /// Moves the clock on, calling the timers that come due.
+        func pass(_ seconds: TimeInterval) {
+            test.clock += seconds
+            let due = timers.filter { $0.at <= test.clock }
+            timers.removeAll { $0.at <= test.clock }
+            due.forEach { $0.action() }
+        }
+
+        var steps: [AudioOffer.Event.Step] { events.map(\.step) }
+    }
+
+    private static let chrome = (process: "com.google.Chrome.helper", app: Optional("com.google.Chrome"))
+
+    /// An app that holds a microphone for 5 s gets one offer, named by the app its helper works for.
+    @Test func anAppHoldingTheMicrophoneFor5SecondsIsOfferedOnce() throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        #expect(mac.events.isEmpty && mac.timers.count == 1)
+        // The log is read again when the wait ends.
+        mac.pass(5)
+        #expect(mac.reads == 1)
+        mac.read([Self.chrome])
+        let request = try #require(mac.test.set[AudioOffer.identifier])
+        #expect(request.content.title == "Record Audio with Computer History?")
+        #expect(request.content.body == "Google Chrome is using the microphone.")
+        #expect(mac.test.actionTitles(of: AudioOffer.identifier) == ["Record This Time Only", "Keep Audio Recording On", "Don’t Suggest for Google Chrome"])
+        #expect(mac.events == [AudioOffer.Event(step: .offered, bundleID: "com.google.Chrome", name: "Google Chrome", process: "com.google.Chrome.helper")])
+
+        // Not again for the same use, nor when the app takes the microphone again within 30 s.
+        mac.pass(5)
+        mac.read([Self.chrome])
+        mac.read([])
+        #expect(mac.steps == [.offered, .withdrawn])
+        #expect(mac.test.entries.last == "remove audioOffer")
+        mac.pass(20)
+        mac.read([])
+        mac.read([Self.chrome])
+        mac.pass(10)
+        mac.read([Self.chrome])
+        #expect(mac.steps == [.offered, .withdrawn])
+        // A new use, after the microphone was free for 30 s, is offered again.
+        mac.read([])
+        mac.pass(31)
+        mac.read([])
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        #expect(mac.steps == [.offered, .withdrawn, .offered])
+    }
+
+    /// No offer for a short hold, a system service, an excluded app, an app answered "Don’t
+    /// Suggest", while Audio is on, recording is paused, the screen is locked or offers are off.
+    @Test func noOfferWhereTheRuleSaysNone() throws {
+        func noOffer(_ change: (Mac) -> Void, holders: [(process: String, app: String?)] = [Self.chrome], locked: Bool = false) throws {
+            let mac = try Mac()
+            change(mac)
+            mac.read(holders, locked: locked)
+            mac.pass(6)
+            mac.read(holders, locked: locked)
+            #expect(mac.events.isEmpty && mac.test.set.isEmpty)
+        }
+        let shortHold = try Mac()
+        shortHold.read([Self.chrome])
+        shortHold.pass(3)
+        shortHold.read([])
+        shortHold.pass(3)
+        shortHold.read([])
+        #expect(shortHold.events.isEmpty)
+        try noOffer({ _ in }, holders: [(process: "com.apple.avconferenced", app: nil)])
+        try noOffer({ $0.apps = [] })
+        try noOffer({ $0.preferences.excludedBundleIDs = ["com.google.Chrome"] })
+        try noOffer({ $0.preferences.audioNotSuggestedBundleIDs = ["com.google.Chrome"] })
+        try noOffer({ $0.preferences.audioRecording = .on })
+        try noOffer({ $0.preferences.isRecordingEnabled = false })
+        try noOffer({ $0.preferences.suggestsAudioRecording = false })
+        try noOffer({ _ in }, locked: true)
+        try noOffer({ $0.states = [.notifications: .refused] })
+        // Accepting would record nothing.
+        try noOffer({ $0.states = [.microphone: .refused, .systemAudio: .refused] })
+    }
+
+    /// Notifications not decided are asked for at the first use that would make an offer.
+    @Test func notificationsAreAskedForAtTheFirstOffer() async throws {
+        let mac = try Mac()
+        mac.states = [.notifications: .notDecided]
+        mac.read([Self.chrome])
+        #expect(mac.asked.isEmpty)
+        mac.pass(5)
+        mac.read([Self.chrome])
+        while mac.events.isEmpty { await Task.yield() }
+        #expect(mac.asked == [.notifications] && mac.steps == [.offered])
+    }
+
+    /// "Record This Time Only" turns Audio on until no app has held a microphone for 30 s, any app.
+    @Test func recordThisTimeOnlyEndsWhenNoAppHoldsTheMicrophone() throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        mac.test.notices.respond(to: AudioOffer.identifier, action: AudioOffer.recordThisTimeOnly)
+        #expect(mac.preferences.audioRecording == .thisTimeOnly)
+        #expect(mac.steps == [.offered, .recordThisTimeOnly])
+        #expect(mac.events.last?.place == "notification")
+        // Chrome lets go and another app holds on: Audio stays on.
+        mac.pass(5)
+        mac.read([(process: "us.zoom.xos", app: "us.zoom.xos")])
+        mac.pass(40)
+        mac.read([(process: "us.zoom.xos", app: "us.zoom.xos")])
+        #expect(mac.preferences.audioRecording == .thisTimeOnly)
+        // Free for less than 30 s: still on. Then off.
+        mac.read([])
+        mac.pass(25)
+        mac.read([])
+        #expect(mac.preferences.audioRecording == .thisTimeOnly)
+        mac.pass(5)
+        mac.read([])
+        #expect(mac.preferences.audioRecording == .off)
+        // No withdrawal was logged for the answered offer.
+        #expect(!mac.steps.contains(.withdrawn))
+    }
+
+    /// Turned off or on by hand, Audio is the user's: the timed end is dropped.
+    @Test func audioTurnedByHandDropsTheTimedEnd() throws {
+        let mac = try Mac()
+        mac.preferences.audioRecording = .thisTimeOnly
+        mac.read([Self.chrome])
+        mac.preferences.audioRecording = .on
+        mac.read([])
+        mac.pass(60)
+        mac.read([])
+        #expect(mac.preferences.audioRecording == .on)
+    }
+
+    /// "Keep Audio Recording On" turns Audio plainly on; "Don’t Suggest" adds the app to
+    /// the list and takes the offer back.
+    @Test func theOtherChoices() throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        mac.test.notices.respond(to: AudioOffer.identifier, action: AudioOffer.keepRecordingOn)
+        #expect(mac.preferences.audioRecording == .on)
+
+        let other = try Mac()
+        other.read([Self.chrome])
+        other.pass(5)
+        other.read([Self.chrome])
+        other.test.notices.respond(to: AudioOffer.identifier, action: AudioOffer.dontSuggest)
+        #expect(other.preferences.audioNotSuggestedBundleIDs == ["com.google.Chrome"])
+        #expect(other.preferences.audioRecording == .off)
+        #expect(other.steps == [.offered, .dontSuggest])
+        #expect(other.test.entries.last == "remove audioOffer")
+    }
+
+    /// The alert: its words, its buttons with Not Now last, the checkbox for the length, and its
+    /// closing by itself when the microphone is let go.
+    @Test func theAlertOffersTheSameChoices() async throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        let content = await mac.offer.notice(for: AudioOffer.App(bundleID: "com.google.Chrome", name: "Google Chrome", icon: NSImage())).alert()
+        #expect(content.message == "Record audio with Computer History?")
+        #expect(content.informativeText == "Google Chrome is using the microphone. Recording stops when the microphone is no longer in use.")
+        #expect(content.checkbox == "Keep audio recording on afterward")
+        #expect(content.buttons.map(\.title) == ["Record", "Don’t Suggest for Google Chrome", "Not Now"])
+        #expect(content.buttons.map(\.role) == [.default, .other, .cancel])
+
+        // Not Now changes nothing; the offer stands until the use ends.
+        mac.test.answerAlert = { _ in 2 }
+        mac.test.notices.respond(to: AudioOffer.identifier, action: UNNotificationDefaultActionIdentifier)
+        await mac.test.settle()
+        #expect(mac.steps == [.offered, .notNow] && mac.preferences.audioRecording == .off)
+
+        // Record with the checkbox: on until turned off.
+        mac.test.answerAlert = { alert in
+            alert.suppressionButton?.state = .on
+            return 0
+        }
+        mac.test.notices.respond(to: AudioOffer.identifier, action: UNNotificationDefaultActionIdentifier)
+        await mac.test.settle()
+        #expect(mac.preferences.audioRecording == .on && mac.events.last?.step == .keepRecordingOn && mac.events.last?.place == "alert")
+
+        // The microphone let go while the alert is open: it closes, and nothing changes.
+        let third = try Mac()
+        third.read([Self.chrome])
+        third.pass(5)
+        third.read([Self.chrome])
+        third.test.whileAlertRuns = { _ in third.read([]) }
+        third.test.answerAlert = { _ in 0 }
+        third.test.notices.respond(to: AudioOffer.identifier, action: UNNotificationDefaultActionIdentifier)
+        await third.test.settle()
+        #expect(third.test.entries.contains("abort"))
+        #expect(third.steps == [.offered, .withdrawn] && third.preferences.audioRecording == .off)
+        // Closing the notification is kept.
+        let fourth = try Mac()
+        fourth.read([Self.chrome])
+        fourth.pass(5)
+        fourth.read([Self.chrome])
+        fourth.test.notices.respond(to: AudioOffer.identifier, action: UNNotificationDismissActionIdentifier)
+        #expect(fourth.steps == [.offered, .closed])
+    }
+
+    /// Audio turned on another way takes the offer back.
+    @Test func audioTurnedOnTakesTheOfferBack() throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        mac.preferences.audioRecording = .on
+        #expect(mac.steps == [.offered, .withdrawn])
+        #expect(mac.test.set[AudioOffer.identifier] == nil)
+    }
+}

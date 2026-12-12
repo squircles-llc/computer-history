@@ -17,8 +17,14 @@ final class StatusItemController: NSObject {
     private(set) lazy var header = StatusMenuHeaderView(title: "Computer History", target: self, action: #selector(toggleRecording))
     /// The second: whether sound is recorded.
     private(set) lazy var audioRow = CircleToggleRowView(
-        symbolName: "waveform", title: "Audio", subtitle: "Mac and Microphone", target: self, action: #selector(toggleAudioRecording)
+        symbolName: "waveform", title: "Audio", subtitle: Self.audioSubtitle(.off), target: self, action: #selector(toggleAudioRecording)
     )
+
+    /// What Audio's row says under its title: what is recorded, and, while Audio is on for one
+    /// use of the microphone, that it turns itself off.
+    static func audioSubtitle(_ audio: AudioRecording) -> String {
+        audio == .thisTimeOnly ? "Mac and Microphone, This Time Only" : "Mac and Microphone"
+    }
     // The two rows that turn things on and off are made once and change in place, so that the
     // open menu they are clicked in stays as it is around them.
     private lazy var toggleItems: [NSMenuItem] = ([(header, "Computer History"), (audioRow, "Audio")] as [(MenuToggleRowView, String)]).map { view, title in
@@ -103,7 +109,7 @@ final class StatusItemController: NSObject {
         // Sound is recorded only while recording is on. While it is off, Audio is dimmed and
         // keeps the user's choice, which applies again when recording is on.
         toggleItems[1].isEnabled = preferences.isRecordingEnabled
-        audioRow.update(isOn: preferences.isAudioRecordingEnabled)
+        audioRow.update(isOn: preferences.audioRecording.isOn, subtitle: Self.audioSubtitle(preferences.audioRecording))
 
         // The items under them are replaced only when they differ, and never while the menu is
         // open: AppKit's open menu keeps a row for each item it opened with, and an item put in
@@ -185,8 +191,9 @@ final class StatusItemController: NSObject {
         services.preferences.isRecordingEnabled.toggle()
     }
 
+    /// Turned by hand, Audio is plainly on or off: a use of the microphone no longer ends it.
     @objc private func toggleAudioRecording() {
-        services.preferences.isAudioRecordingEnabled.toggle()
+        services.preferences.audioRecording = services.preferences.audioRecording.isOn ? .off : .on
     }
 
     @objc private func openTimeline() { onOpenTimeline?() }

@@ -30,6 +30,7 @@ import Testing
             pointerScreen: { nil },
             orderIn: { self.calls.append("order in \($0.title)") },
             runModal: { _ in self.calls.append("run"); return self.modalResponse },
+            abortModal: { _ in self.calls.append("abort") },
             beginSavePanel: { _, completion in self.calls.append("begin"); self.answerSavePanel = completion },
             orderInAboutPanel: { _ in self.calls.append("about"); return self.aboutPanel },
             activate: { self.calls.append("give back to \($0.localizedName ?? "")") }

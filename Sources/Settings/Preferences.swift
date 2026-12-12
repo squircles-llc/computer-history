@@ -33,6 +33,18 @@ enum RetentionPeriod: String, CaseIterable {
     }
 }
 
+/// When sound is recorded, while recording is on: the Audio switch.
+enum AudioRecording: String, CaseIterable {
+    case off
+    /// On until the user turns it off.
+    case on
+    /// On until no app holds a microphone, then off again (`AudioOffer`).
+    case thisTimeOnly
+
+    /// Whether sound is recorded while recording is on.
+    var isOn: Bool { self != .off }
+}
+
 /// The user's settings, stored in the user defaults. Posts `preferencesDidChange` on every change.
 final class Preferences {
     private let defaults: UserDefaults
@@ -42,6 +54,12 @@ final class Preferences {
         // A setting stored under a former name keeps its value under the present one. A value
         // is under a former name only if a build that knew no other wrote it, so it is the
         // user's latest choice.
+        // Audio was a yes or no before it could be on for one use of the microphone.
+        for former in Key.formerAudioNames {
+            guard let value = defaults.object(forKey: former) as? Bool else { continue }
+            defaults.set((value ? AudioRecording.on : .off).rawValue, forKey: Key.audioRecording)
+            defaults.removeObject(forKey: former)
+        }
         for (former, present) in Key.formerNames {
             guard let value = defaults.object(forKey: former) else { continue }
             defaults.set(value, forKey: present)
@@ -55,6 +73,7 @@ final class Preferences {
             Key.recordsTypedText: true,
             Key.recordsClipboard: true,
             Key.remindsWhenPaused: true,
+            Key.suggestsAudioRecording: true,
             Key.timelineShortcut: Shortcut.defaultTimeline.storedValue,
             Key.markerShortcut: Shortcut.defaultMarker.storedValue,
         ])
@@ -62,7 +81,7 @@ final class Preferences {
 
     private enum Key {
         static let isRecordingEnabled = "isRecordingEnabled"
-        static let isAudioRecordingEnabled = "isAudioRecordingEnabled"
+        static let audioRecording = "audioRecording"
         static let captureInterval = "captureInterval"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let retentionPeriod = "retentionPeriod"
@@ -78,10 +97,14 @@ final class Preferences {
         static let openMomentInfoGroups = "openMomentInfoGroups"
         static let allowsAgents = "allowsAgents"
         static let stoppedModels = "stoppedModels"
+        static let suggestsAudioRecording = "suggestsAudioRecording"
+        static let audioNotSuggestedBundleIDs = "audioNotSuggestedBundleIDs"
         /// Each setting that was stored under another name, with that name.
         static let formerNames = [
-            ("isCaptureEnabled", isRecordingEnabled), ("isAudioCaptureEnabled", isAudioRecordingEnabled), ("starShortcut", markerShortcut),
+            ("isCaptureEnabled", isRecordingEnabled), ("starShortcut", markerShortcut),
         ]
+        /// The names Audio was stored under as a yes or no.
+        static let formerAudioNames = ["isAudioCaptureEnabled", "isAudioRecordingEnabled"]
     }
 
     /// Whether the app records what happens on this Mac: the screen, sound, and the
@@ -92,10 +115,24 @@ final class Preferences {
     }
 
     /// Whether what the Mac plays and what its microphones hear is recorded, while recording
-    /// is on. Off until the user turns it on.
-    var isAudioRecordingEnabled: Bool {
-        get { defaults.bool(forKey: Key.isAudioRecordingEnabled) }
-        set { set(newValue, for: Key.isAudioRecordingEnabled) }
+    /// is on, and until when. Off until the user turns it on.
+    var audioRecording: AudioRecording {
+        get { defaults.string(forKey: Key.audioRecording).flatMap(AudioRecording.init) ?? .off }
+        set { set(newValue.rawValue, for: Key.audioRecording) }
+    }
+
+    /// Whether a notification offers to record audio when an app uses a microphone while
+    /// Audio is off (`AudioOffer`). On at first.
+    var suggestsAudioRecording: Bool {
+        get { defaults.bool(forKey: Key.suggestsAudioRecording) }
+        set { set(newValue, for: Key.suggestsAudioRecording) }
+    }
+
+    /// The apps, by bundle identifier, the user answered "Don’t Suggest" for: no offer to
+    /// record audio is made when they use a microphone.
+    var audioNotSuggestedBundleIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.audioNotSuggestedBundleIDs) ?? []) }
+        set { set(newValue.sorted(), for: Key.audioNotSuggestedBundleIDs) }
     }
 
     /// Seconds between frames while the screen keeps changing.

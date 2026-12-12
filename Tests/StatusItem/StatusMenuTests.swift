@@ -180,7 +180,7 @@ import Testing
         #expect(!opened.contains { $0.title == allowMicrophone })
         // Audio on needs the microphone, which is not allowed: a row to allow it is due.
         controller.audioRow.toggle()
-        #expect(preferences.isAudioRecordingEnabled)
+        #expect(preferences.audioRecording.isOn)
         #expect(controller.audioRow.isOn)
         #expect(holds(menu, opened))
         controller.header.toggle()
@@ -234,7 +234,7 @@ import Testing
         preferences.isRecordingEnabled = false
         #expect(!item.isEnabled)
         #expect(!row.isEnabled)
-        preferences.isAudioRecordingEnabled = true
+        preferences.audioRecording = .on
         #expect(row.isOn)
         #expect(row.accessibilityValue() as? NSNumber == true)
 
@@ -243,22 +243,22 @@ import Testing
         press("\r", on: row)
         #expect(!row.accessibilityPerformPress())
         controller.menu.performActionForItem(at: 1)
-        #expect(preferences.isAudioRecordingEnabled)
+        #expect(preferences.audioRecording.isOn)
 
         // Recording on: Audio turns on and off. The test's Mac has no sound.
-        preferences.isAudioRecordingEnabled = false
+        preferences.audioRecording = .off
         preferences.isRecordingEnabled = true
         #expect(item.isEnabled)
         click(row)
-        #expect(preferences.isAudioRecordingEnabled)
+        #expect(preferences.audioRecording.isOn)
         #expect(row.isOn)
         #expect(row.accessibilityValue() as? NSNumber == true)
         press(" ", on: row)
-        #expect(!preferences.isAudioRecordingEnabled)
+        #expect(!preferences.audioRecording.isOn)
         press("\r", on: row)
-        #expect(preferences.isAudioRecordingEnabled)
+        #expect(preferences.audioRecording.isOn)
         #expect(row.accessibilityPerformPress())
-        #expect(!preferences.isAudioRecordingEnabled)
+        #expect(!preferences.audioRecording.isOn)
         #expect(row.accessibilityValue() as? NSNumber == false)
         // The header and Audio stayed in place; the rows under them follow what sound needs.
         #expect(controller.menu.items[0] === items[0] && controller.menu.items[1] === items[1])

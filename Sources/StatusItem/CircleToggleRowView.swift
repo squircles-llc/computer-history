@@ -20,7 +20,7 @@ final class CircleToggleRowView: MenuToggleRowView {
     private let circle = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let title: String
-    private let subtitle: String
+    private(set) var subtitle: String
     private(set) var isOn = false
 
     init(symbolName: String, title: String, subtitle: String, target: AnyObject, action: Selector) {
@@ -54,15 +54,20 @@ final class CircleToggleRowView: MenuToggleRowView {
         setAccessibilityHelp(subtitle)
     }
 
-    /// Shows whether the row is on, and whether its item can be chosen now.
-    func update(isOn: Bool) {
+    /// Shows whether the row is on, what it says under its title, and whether its item can be
+    /// chosen now.
+    func update(isOn: Bool, subtitle: String? = nil) {
         self.isOn = isOn
+        if let subtitle {
+            self.subtitle = subtitle
+            setAccessibilityHelp(subtitle)
+        }
         circle.image = CircleSymbol.image(symbolName: symbolName, isOn: isOn)
         // Dimmed with the text, in the colours of text that cannot be chosen.
         circle.alphaValue = isEnabled ? 1 : 0.5
         let titleColor: NSColor = isEnabled ? .labelColor : .tertiaryLabelColor
         let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: titleColor])
-        text.append(NSAttributedString(string: "\n" + subtitle, attributes: [
+        text.append(NSAttributedString(string: "\n" + self.subtitle, attributes: [
             .font: NSFont.menuFont(ofSize: 11), .foregroundColor: isEnabled ? NSColor.secondaryLabelColor : .tertiaryLabelColor,
         ]))
         label.attributedStringValue = text

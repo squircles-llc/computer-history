@@ -1,5 +1,6 @@
 import CoreAudio
 import Foundation
+import Synchronization
 
 /// Reports which apps are using a microphone or playing sound, and which sound devices
 /// are the current input and output. It reads state only; it never opens a device.
@@ -11,7 +12,12 @@ import Foundation
 ///
 /// Sound that an app sends to an AirPlay receiver does not pass through a local device and
 /// is not reported here.
-nonisolated struct AudioStateSource: StateSource {
+///
+/// That a microphone begins or stops to be used is announced: Core Audio says when an input
+/// device begins or stops running for any process (`kAudioDevicePropertyDeviceIsRunningSomewhere`),
+/// within about 10 ms. A second app on a device that already runs is not announced, and is
+/// found by the log's regular reads.
+nonisolated final class AudioStateSource: StateSource {
     static let inputUseKind = "audioInputInUse"
     static let outputUseKind = "audioOutputInUse"
     static let deviceKind = "audioDevice"
@@ -28,6 +34,70 @@ nonisolated struct AudioStateSource: StateSource {
         let processName: String
         /// The app the process works for.
         let bundleID: String?
+    }
+
+    /// The ways to stop listening: to the list of devices, and to each input device.
+    private struct Listeners {
+        var devices: (@Sendable () -> Void)?
+        var inputs: [@Sendable () -> Void] = []
+        var isListening = false
+    }
+
+    private let listeners = Mutex(Listeners())
+    private let queue = DispatchQueue(label: "AudioStateSource")
+
+    func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void) {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        let stop = Self.listen(to: system, kAudioHardwarePropertyDevices, on: queue) { [weak self] in
+            self?.listenToInputDevices(announcing: announce)
+            announce([Self.inputUseKind])
+        }
+        listeners.withLock {
+            $0.devices = stop
+            $0.isListening = true
+        }
+        listenToInputDevices(announcing: announce)
+    }
+
+    func stopListening() {
+        let stops = listeners.withLock { listeners in
+            defer { listeners = Listeners() }
+            return [listeners.devices].compactMap { $0 } + listeners.inputs
+        }
+        for stop in stops { stop() }
+    }
+
+    /// Listens to whether each input device runs, in place of the devices listened to before.
+    private func listenToInputDevices(announcing announce: @escaping @Sendable (Set<String>) -> Void) {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        let inputs = AudioObjectProperty.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self).filter {
+            !AudioObjectProperty.values(of: $0, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput, as: AudioStreamID.self).isEmpty
+        }
+        var stops = inputs.compactMap { Self.listen(to: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, on: queue) { announce([Self.inputUseKind]) } }
+        // Stopped meanwhile: the new listeners go at once.
+        stops = listeners.withLock { listeners in
+            guard listeners.isListening else { return stops }
+            defer { listeners.inputs = stops }
+            return listeners.inputs
+        }
+        for stop in stops { stop() }
+    }
+
+    /// Calls `action` on `queue` whenever a property of an object changes. Returns the way to
+    /// stop, or `nil` when it cannot be listened to.
+    private static func listen(
+        to object: AudioObjectID, _ selector: AudioObjectPropertySelector, on queue: DispatchQueue, action: @escaping @Sendable () -> Void
+    ) -> (@Sendable () -> Void)? {
+        var address = AudioObjectProperty.address(selector)
+        let block: @Sendable (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void = { _, _ in action() }
+        let listener: AudioObjectPropertyListenerBlock = block
+        guard AudioObjectAddPropertyListenerBlock(object, &address, queue, listener) == noErr else { return nil }
+        // Removing takes the same block that was added.
+        nonisolated(unsafe) let added = listener
+        return {
+            var address = AudioObjectProperty.address(selector)
+            AudioObjectRemovePropertyListenerBlock(object, &address, queue, added)
+        }
     }
 
     func read() async -> [StateReading] {

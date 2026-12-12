@@ -28,6 +28,9 @@ final class Stage {
         var statusMenu: () -> NSMenu
         /// Has the permission monitor ask about every permission again.
         var checkPermissions: () -> Void
+        /// Opens one of the alerts a click on a notification opens, by name; answers with
+        /// what went wrong, or "ok".
+        var openAlert: (String) -> String
     }
 
     var actions: Actions?
@@ -72,6 +75,12 @@ final class Stage {
 
     var screen: NSScreen? { display.screen }
 
+    /// The stage sets and takes back no notification: the system would deliver one set for
+    /// later after the stage has quit.
+    var noticeCenter: Notices.Center {
+        Notices.Center(setDelegate: { _ in }, setCategories: { _ in }, add: { _, _ in }, remove: { _ in })
+    }
+
     // MARK: - Windows
 
     /// How the app's windows come in on the stage: on its display, in front, with the look
@@ -83,12 +92,16 @@ final class Stage {
         system.setActivationPolicy = { _ in }
         system.pointerScreen = { [self] in screen }
         system.orderIn = { [self] in bringIn($0) }
-        // An alert, the save panel and the About panel are placed by AppKit, on the user's
-        // screen. The stage does not show them; each is answered as if it were cancelled.
-        system.runModal = { [logger] _ in
-            logger.error("The stage does not show alerts")
-            return .cancel
+        // An alert runs as AppKit runs it, as the modal window of the app, but on the stage's
+        // display: it is laid out and put there before its session begins, so that AppKit does
+        // not place it on the user's screen. Its buttons are pressed with `press`.
+        system.runModal = { [self] alert in
+            alert.layout()
+            bringIn(alert.window)
+            return NSApp.runModal(for: alert.window)
         }
+        // The save panel and the About panel are placed by AppKit, on the user's screen. The
+        // stage does not show them; each is answered as if it were cancelled.
         system.beginSavePanel = { [logger] _, completion in
             logger.error("The stage does not show the save panel")
             completion(.cancel)
@@ -210,6 +223,7 @@ final class Stage {
     timeline              open the overlay
     settings              open Settings
     menu                  open the menu bar item's menu on the stage
+    alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
     windows               the app's windows on the stage
     tree                  the accessibility elements of those windows
     press <name>          press the element with this label, title or identifier
@@ -233,6 +247,12 @@ final class Stage {
             actions?.openTimeline()
         case "settings":
             actions?.openSettings()
+        case "alert":
+            // The alert's modal loop runs until it is answered; the answer does not wait for it.
+            later { [self] in
+                let answer = actions?.openAlert(rest) ?? "no app"
+                if answer != "ok" { logger.error("alert \(rest, privacy: .public): \(answer, privacy: .public)") }
+            }
         case "menu":
             guard let menu = actions?.statusMenu(), let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
             // The menu's loop runs until the menu closes; the answer does not wait for it.

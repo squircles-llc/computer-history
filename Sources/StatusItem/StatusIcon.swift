@@ -16,7 +16,7 @@ nonisolated struct StatusIcon: Equatable, Sendable {
     /// What the icon says, for VoiceOver.
     var accessibilityDescription: String {
         let state = switch (isRecording, isRecordingAudio) {
-        case (true, true): "Recording screen and sound"
+        case (true, true): "Recording screen and audio"
         case (true, false): "Recording"
         case (false, _): "Not recording"
         }

@@ -18,7 +18,7 @@ import Testing
 
     @Test func theDescriptionSaysTheState() {
         #expect(StatusIcon(isRecording: true, isRecordingAudio: false, needsAttention: false).accessibilityDescription == "Recording")
-        #expect(StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: false).accessibilityDescription == "Recording screen and sound")
+        #expect(StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: false).accessibilityDescription == "Recording screen and audio")
         #expect(StatusIcon(isRecording: false, isRecordingAudio: false, needsAttention: true).accessibilityDescription == "Not recording, needs attention")
     }
 

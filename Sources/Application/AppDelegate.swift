@@ -17,7 +17,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #else
     private let foreground = Foreground(system: .real)
     #endif
+    /// The app's notifications and the alerts their clicks open. It is the notification
+    /// centre's delegate from launch, so that a click that started the app is answered.
+    #if DEBUG
+    private lazy var notices = Notices(center: stage?.noticeCenter ?? .system, alerts: .through(foreground))
+    #else
+    private lazy var notices = Notices(center: .system, alerts: .through(foreground))
+    #endif
     private var pauseReminder: PauseReminder?
+    private var audioOffer: AudioOffer?
+    /// When a reopen of the app last showed the timeline, which a click on a notification
+    /// that belongs to it closes again.
+    private var timelineShownByReopen: Date?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
     /// The link that opened the app, opened once the app has launched.
@@ -30,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings))
+        notices.onReopenTakenByClick = { [weak self] in self?.closeTimelineShownByReopen() }
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
         Task.detached(priority: .utility) { SystemSettingsNames.load() }
@@ -70,7 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openTimeline: { [weak self] in self?.timelineWindowController.show() },
             openSettings: { [weak self] in self?.openSettings() },
             statusMenu: { [statusItemController] in statusItemController!.menu },
-            checkPermissions: { [services] in services!.permissions.check() }
+            checkPermissions: { [services] in services!.permissions.check() },
+            openAlert: { [weak self] name in self?.openAlertOnStage(name) ?? "no app" }
         )
         #endif
 
@@ -78,8 +91,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         applyPreferences()
-        pauseReminder = PauseReminder(preferences: preferences, permissions: services.permissions, scheduler: .system)
-        pauseReminder?.onResume = { [preferences] in preferences.isRecordingEnabled = true }
+        let library = services.library
+        pauseReminder = PauseReminder(
+            preferences: preferences, permissions: services.permissions, notices: notices,
+            pausedSince: {
+                let device = DeviceIdentity.current
+                guard let deviceID = try? await library.deviceID(identifier: device.identifier, model: device.model) else { return nil }
+                return try? await library.recordingPauses(deviceID: deviceID).ongoingSince
+            }
+        )
+        let audioOffer = AudioOffer(
+            preferences: preferences, permissions: services.permissions, notices: notices, system: .real(activity: services.activity)
+        )
+        self.audioOffer = audioOffer
+        services.activity.onRead = { readings, _ in audioOffer.update(readings) }
         // The log starts first, so the first frame finds the window in front on record.
         services.activity.start()
         services.capture.restart(after: .zero)
@@ -198,12 +223,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A click on the Dock icon, or opening the app again, opens the overlay; while one of
-    /// the app's windows is open, it only brings the app forward with its windows.
+    /// the app's windows is open, it only brings the app forward with its windows. A reopen
+    /// that belongs to a click on a notification opens nothing: the click opens its alert.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if notices.reopened() { return false }
         guard !foreground.hasOpenWindow else { return true }
-        timelineWindowController?.show()
+        guard let timelineWindowController else { return false }
+        timelineWindowController.show()
+        timelineShownByReopen = Date()
         return false
     }
+
+    /// Closes the timeline that a reopen just showed, when the reopen turned out to belong to
+    /// a click on a notification.
+    private func closeTimelineShownByReopen() {
+        guard let shown = timelineShownByReopen, Date().timeIntervalSince(shown) < Notices.pairing else { return }
+        timelineShownByReopen = nil
+        timelineWindowController?.close(animated: false)
+    }
+
+    #if DEBUG
+    /// Opens an alert of the app's notifications on the stage, as a click on the notification
+    /// opens it: `pause`, or `offer` and the bundle identifier of a running app.
+    private func openAlertOnStage(_ name: String) -> String {
+        let words = name.split(separator: " ").map(String.init)
+        switch words.first {
+        case "pause":
+            guard let pauseReminder else { return "no reminder" }
+            notices.openAlert(for: pauseReminder.notice())
+        case "offer":
+            guard words.count == 2, let audioOffer, let app = AudioOffer.System.real(activity: services.activity).app(words[1]) else {
+                return "offer <bundle identifier of a running app>"
+            }
+            notices.openAlert(for: audioOffer.notice(for: app), whenEnded: true)
+        default:
+            return "alert pause, or alert offer <bundle identifier>"
+        }
+        return "ok"
+    }
+    #endif
 
     /// Tells the system, once, that the app may exit.
     private func replyToTermination() {

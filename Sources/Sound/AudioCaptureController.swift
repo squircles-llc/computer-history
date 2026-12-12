@@ -76,7 +76,7 @@ final class AudioCaptureController {
     }
 
     /// Whether sound is wanted: Audio is on and recording is not paused.
-    private var isWanted: Bool { preferences.isRecordingEnabled && preferences.isAudioRecordingEnabled }
+    private var isWanted: Bool { preferences.isRecordingEnabled && preferences.audioRecording.isOn }
 
     /// Brings the recording of sound in line with the preferences. Called at launch and
     /// whenever they change.

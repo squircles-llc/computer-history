@@ -36,6 +36,8 @@ final class ActivityController {
     private let inputSource: any InputEventSource
     private let onPauseRecorded: @Sendable () -> Void
     private var isPaused: Bool?
+    /// Told what holds after each read of every source, as the log keeps it.
+    var onRead: (([StateReading], Date) -> Void)?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     /// - Parameters:
@@ -59,15 +61,38 @@ final class ActivityController {
         windows = sources.windows
         let device = DeviceIdentity.current
         nowPlaying = NowPlayingSource(methods: sources.nowPlaying { (try? await library.playingApplications(onDevice: device.identifier)) ?? [] })
+        let readings = ReadingsRelay()
         recorder = ActivityRecorder(
             library: library,
             sources: [session, windows, nowPlaying] + sources.others + [
                 PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ],
-            clock: clock, displaysAreAsleep: displaysAreAsleep
+            clock: clock, displaysAreAsleep: displaysAreAsleep,
+            onRead: { [readings] in readings.send($0) }
         )
         input = InputEventRecorder(log: recorder, context: sources.inputContext)
         inputSource = sources.input
+        readings.controller = self
+    }
+
+    /// Takes the recorder's readings to the main actor.
+    private nonisolated final class ReadingsRelay: Sendable {
+        @MainActor weak var controller: ActivityController?
+
+        func send(_ readings: [StateReading]) {
+            let date = Date()
+            Task { @MainActor in controller?.onRead?(readings, date) }
+        }
+    }
+
+    /// Has the log read every source now.
+    func readNow() {
+        recorder.refresh()
+    }
+
+    /// Records something that happened now.
+    func record<Value: Encodable>(event kind: String, identifier: String?, value: Value, bundleID: String?) {
+        recorder.record(event: kind, identifier: identifier, value: value, bundleID: bundleID)
     }
 
     isolated deinit {

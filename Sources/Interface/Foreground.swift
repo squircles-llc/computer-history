@@ -44,6 +44,9 @@ final class Foreground {
         /// Orders a window in as the key window.
         var orderIn: (NSWindow) -> Void
         var runModal: (NSAlert) -> NSApplication.ModalResponse
+        /// Ends a running alert's modal session without an answer, so that `runModal` returns
+        /// `.abort`.
+        var abortModal: (NSAlert) -> Void
         var beginSavePanel: (NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void
         /// Orders the standard About panel in and gives its window.
         var orderInAboutPanel: ([NSApplication.AboutPanelOptionKey: Any]) -> NSWindow?
@@ -69,6 +72,11 @@ final class Foreground {
                 pointerScreen: { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main },
                 orderIn: { $0.makeKeyAndOrderFront(nil) },
                 runModal: { $0.runModal() },
+                abortModal: { alert in
+                    // Only the alert's own session: another may run above it.
+                    guard NSApp.modalWindow === alert.window else { return }
+                    NSApp.abortModal()
+                },
                 beginSavePanel: { panel, completion in panel.begin(completionHandler: completion) },
                 orderInAboutPanel: { options in
                     NSApp.orderFrontStandardAboutPanel(options: options)
@@ -178,6 +186,11 @@ final class Foreground {
         let response = system.runModal(alert)
         giveBackIfNothingShown()
         return response
+    }
+
+    /// Closes `alert` while it runs, changing nothing: its `runModal` returns `.abort`.
+    func abort(_ alert: NSAlert) {
+        system.abortModal(alert)
     }
 
     /// Shows `panel` in front, and gives the keyboard back once it has been answered.

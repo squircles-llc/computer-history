@@ -4,8 +4,9 @@ import Foundation
 /// in a moment's info. A time says its day only when the day is not the one the reader already
 /// has in view, and then in the words the system's apps use for a day: "Today" and
 /// "Yesterday", the weekday within the last week, the month and day before that, and the year
-/// when it is not this year. "Today" and "Yesterday" count from the present, as everywhere else
-/// on the Mac. Days are counted in the formatter's calendar and its time zone.
+/// when it is not this year. Every day is counted from `now`: the present, as everywhere else on
+/// the Mac, except for a text written ahead for the moment it will be read. Days are counted in
+/// the formatter's calendar and its time zone.
 nonisolated struct MomentFormatter: Sendable {
     /// The present, which "ago", "Today" and "Yesterday" count from.
     var now: Date
@@ -39,6 +40,16 @@ nonisolated struct MomentFormatter: Sendable {
         calendar.isDate(date, inSameDayAs: moment) ? date.formatted(style.hour().minute().second()) : dayAndTime(date, toTheSecond: true)
     }
 
+    /// A time inside a sentence, to the minute: the time alone today ("2:14 PM"), and with its
+    /// day on any other ("yesterday at 9:05 PM"), the day's word as the middle of a sentence
+    /// writes it.
+    func timeInSentence(_ date: Date) -> String {
+        guard !calendar.isDate(date, inSameDayAs: now) else { return date.formatted(style.hour().minute()) }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
+        guard days == 1 else { return dayAndTime(date, toTheSecond: false) }
+        return relative(date, time: .short, context: .middleOfSentence)
+    }
+
     /// The moment in full, weekday, date and time to the second, as the info's header writes it.
     func fullString(for date: Date) -> String {
         date.formatted(style.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute().second())
@@ -61,21 +72,31 @@ nonisolated struct MomentFormatter: Sendable {
     func day(_ date: Date) -> String {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
         switch days {
-        case 0, 1:
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.calendar = calendar
-            formatter.timeZone = calendar.timeZone
-            formatter.doesRelativeDateFormatting = true
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            return formatter.string(from: date)
+        case 0, 1: return relative(date, time: .none)
         case 2...6: return date.formatted(style.weekday(.wide))
         default:
             let isThisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
             let day = style.month(.abbreviated).day()
             return date.formatted(isThisYear ? day : day.year())
         }
+    }
+
+    /// A date of today or yesterday, as counted from `now`, in the locale's words for them and
+    /// its way of joining them to a time. Only relative date formatting has those words, and it
+    /// counts from the system's present; so the date is moved by the whole days between `now`
+    /// and the present, keeping its time of day, and written from there. A text written now for
+    /// a notification delivered tomorrow then says "yesterday" for today.
+    private func relative(_ date: Date, time: DateFormatter.Style, context: Formatter.Context? = nil) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.doesRelativeDateFormatting = true
+        if let context { formatter.formattingContext = context }
+        formatter.dateStyle = .medium
+        formatter.timeStyle = time
+        let shift = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: Date())).day ?? 0
+        return formatter.string(from: calendar.date(byAdding: .day, value: shift, to: date) ?? date)
     }
 
     private var style: Date.FormatStyle {
@@ -89,18 +110,7 @@ nonisolated struct MomentFormatter: Sendable {
         let time = toTheSecond ? style.hour().minute().second() : style.hour().minute()
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
         switch days {
-        case 0, 1:
-            // Only relative date formatting has the locale's words for today and yesterday and
-            // its way of joining them to a time. It counts from the system's present, which is
-            // `now` wherever the app writes a time.
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.calendar = calendar
-            formatter.timeZone = calendar.timeZone
-            formatter.doesRelativeDateFormatting = true
-            formatter.dateStyle = .medium
-            formatter.timeStyle = toTheSecond ? .medium : .short
-            return formatter.string(from: date)
+        case 0, 1: return relative(date, time: toTheSecond ? .medium : .short)
         case 2...6: return date.formatted(time.weekday(.wide))
         default:
             let isThisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)

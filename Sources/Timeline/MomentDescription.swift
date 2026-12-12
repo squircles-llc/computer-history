@@ -563,6 +563,19 @@ struct MomentDescription: Equatable {
             return ("arrow.up.forward.app", "Opened \(value["name"] as? String ?? event.identifier ?? "an app")", nil, nil)
         case ActivityController.applicationQuitKind:
             return ("xmark.app", "Quit \(value["name"] as? String ?? event.identifier ?? "an app")", nil, nil)
+        case AudioOffer.eventKind:
+            let name = value["name"] as? String ?? event.identifier ?? "an app"
+            let text = switch AudioOffer.Event.Step(rawValue: value["step"] as? String ?? "") {
+            case .offered: "Offered to record audio"
+            case .recordThisTimeOnly: "Chose “Record This Time Only”"
+            case .keepRecordingOn: "Chose “Keep Audio Recording On”"
+            case .dontSuggest: "Chose “Don’t Suggest for \(name)”"
+            case .notNow: "Chose “Not Now”"
+            case .closed: "Closed the offer to record audio"
+            case .withdrawn: "Offer to record audio taken back"
+            case nil: "Offer to record audio"
+            }
+            return ("waveform", text, "\(name) was using the microphone", nil)
         default:
             return ("circle.dotted", event.kind, event.value, nil)
         }

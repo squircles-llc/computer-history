@@ -299,7 +299,7 @@ import UserNotifications
         let allowItems = { controller.menu.items.map(\.title).filter { $0.hasPrefix("Allow") } }
 
         // Audio is off, as at a first launch.
-        #expect(!preferences.isAudioRecordingEnabled)
+        #expect(!preferences.audioRecording.isOn)
         services.audio.synchronize()
         for _ in 0..<100 { await Task.yield() }
         #expect(record.asked.isEmpty)
@@ -323,14 +323,14 @@ import UserNotifications
 
         // Audio on: the microphone is asked for, and what is missing is said.
         record.asked = []
-        preferences.isAudioRecordingEnabled = true
+        preferences.audioRecording = .on
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.microphone])
         #expect(allowItems() == [Permission.microphone, .systemAudio].map { "Allow \($0.settingsPlace)…" })
         #expect(controller.icon.needsAttention)
 
         // Audio off again: nothing is said to be missing.
-        preferences.isAudioRecordingEnabled = false
+        preferences.audioRecording = .off
         while services.audio.status.current.isOn { await Task.yield() }
         #expect(allowItems().isEmpty && !controller.icon.needsAttention)
         await services.audio.stop()
