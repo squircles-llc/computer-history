@@ -247,7 +247,7 @@ struct MomentDescription: Equatable {
                 label: String(localized: "Display", comment: "A label in a moment's details: the display the picture is of."),
                 value: displayNames[frame.displayID]
                     ?? String(localized: "Display \(String(frame.displayID))", comment: "A display the system no longer names, by the number the system gave it."),
-                detail: String(localized: "\(frame.pixelWidth.formatted()) × \(frame.pixelHeight.formatted()) pixels", comment: "The size of a picture of the screen: its width, then its height.")
+                detail: String(localized: "\(frame.pixelWidth.formatted()) × \(frame.pixelHeight.formatted())", comment: "The size of a picture of the screen in pixels, as the Displays settings write a resolution: its width, then its height.")
             ))
         } else {
             details.append(Detail(label: Self.pictureLabel, value: String(localized: "None recorded", comment: "In a moment's details, beside Picture: no picture of the screen was recorded.")))

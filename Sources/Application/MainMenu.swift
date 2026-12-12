@@ -9,7 +9,7 @@ enum MainMenu {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu(title: LocalizedText.appName)
-        appMenu.addItem(withTitle: String(localized: "About \(LocalizedText.appName)", comment: "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name."), action: aboutAction, keyEquivalent: "").target = target
+        appMenu.addItem(withTitle: String(localized: "About \(LocalizedText.appName)", comment: "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), action: aboutAction, keyEquivalent: "").target = target
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: SystemString.settings.text, action: settingsAction, keyEquivalent: ",").target = target
         appMenu.addItem(.separator())
@@ -17,11 +17,11 @@ enum MainMenu {
         appMenu.addItem(withTitle: SystemString.services.text, action: nil, keyEquivalent: "").submenu = servicesMenu
         NSApp.servicesMenu = servicesMenu
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: String(localized: "Hide \(LocalizedText.appName)", comment: "A command of the app's menu that hides the app's windows. The placeholder is the app's name."), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: String(localized: "Hide \(LocalizedText.appName)", comment: "A command of the app's menu that hides the app's windows. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: String(localized: "Hide Others", comment: "A command of the app's menu that hides the windows of every other app."), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: String(localized: "menu.showAll", defaultValue: "Show All", comment: "A command of the app's menu that shows the windows of every app that was hidden."), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: String(localized: "Quit \(LocalizedText.appName)", comment: "A command of the app's menu that quits the app. The placeholder is the app's name."), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: String(localized: "Quit \(LocalizedText.appName)", comment: "A command of the app's menu that quits the app. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let fileMenu = NSMenu(title: SystemString.file.text)
         fileMenu.addItem(withTitle: SystemString.closeWindow.text, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

@@ -108,6 +108,49 @@ struct LocalizationTests {
         }
     }
 
+    /// Every translation is whole, has the plural forms its language has, and takes the
+    /// English's arguments by position and type. Only the app's name may be written out in
+    /// place of its placeholder, where the note allows it.
+    @Test func everyTranslationTakesTheArgumentsOfItsEnglish() throws {
+        for (key, entry) in try Self.catalog("Localizable") {
+            guard let localizations = entry["localizations"] as? [String: [String: Any]], let english = localizations["en"] ?? (entry["extractionState"] as? String == "extracted_with_value" ? nil : ["stringUnit": ["value": key]]) else { continue }
+            let englishFormat = ((english["variations"] as? [String: Any])?["plural"] as? [String: [String: Any]])?["other"].flatMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+                ?? (english["stringUnit"] as? [String: Any])?["value"] as? String ?? key
+            let arguments = Self.arguments(englishFormat)
+            let nameMayBeWritten = (entry["comment"] as? String)?.contains("instead of the placeholder") == true
+            for (language, translation) in localizations where language != "en" {
+                var values: [String] = []
+                if let plural = (translation["variations"] as? [String: Any])?["plural"] as? [String: [String: Any]] {
+                    let categories = Set(plural.keys)
+                    let needed = Set(PluralRules.categories(of: language))
+                    #expect(categories == needed, "“\(key)” in \(language) has the plural forms \(categories.sorted()), not \(needed.sorted())")
+                    values = plural.values.compactMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+                } else if let value = (translation["stringUnit"] as? [String: Any])?["value"] as? String {
+                    values = [value]
+                }
+                #expect(!values.isEmpty && values.allSatisfy { !$0.isEmpty }, "“\(key)” in \(language) is empty")
+                for value in values {
+                    let found = Self.arguments(value)
+                    let missing = arguments.filter { found[$0.key] == nil }
+                    #expect(found.allSatisfy { arguments[$0.key] == $0.value }, "“\(key)” in \(language): “\(value)”")
+                    #expect(missing.isEmpty || (nameMayBeWritten && missing.values.allSatisfy { $0 == "@" }), "“\(key)” in \(language) leaves out an argument: “\(value)”")
+                }
+            }
+        }
+    }
+
+    /// The format specifiers of a format, by the position of their argument.
+    private static func arguments(_ format: String) -> [Int: String] {
+        var found: [Int: String] = [:]
+        var next = 1
+        for match in format.matches(of: /%(?:(\d+)\$)?(l{0,2}[du]|@|f)/) {
+            let position = match.output.1.flatMap { Int($0) } ?? next
+            next += 1
+            found[position] = String(match.output.2)
+        }
+        return found
+    }
+
     /// Text that reaches the interface is never a literal: every label, title, help tag, menu
     /// item, alert, notification and accessibility text takes a value from the catalog or
     /// the system. The patterns are those of the calls that show text; a literal empty string

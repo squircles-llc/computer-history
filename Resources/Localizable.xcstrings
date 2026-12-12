@@ -71,13 +71,13 @@
         }
       }
     },
-    "%@ × %@ pixels" : {
-      "comment" : "The size of a picture of the screen: its width, then its height.",
+    "%@ × %@" : {
+      "comment" : "The size of a picture of the screen in pixels, as the Displays settings write a resolution: its width, then its height.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ × %2$@ pixels"
+            "value" : "%1$@ × %2$@"
           }
         }
       }
@@ -618,7 +618,7 @@
       "comment" : "A row of a moment's Your Devices: a Focus the user made was on; macOS does not give its name."
     },
     "About %@" : {
-      "comment" : "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name."
+      "comment" : "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."
     },
     "About %@ remaining" : {
       "comment" : "In Settings: about how long preparing for search still takes. The placeholder is a length of time, such as 12 minutes or 3 hours."
@@ -1126,7 +1126,7 @@
       "comment" : "The title of the Help menu."
     },
     "Hide %@" : {
-      "comment" : "A command of the app's menu that hides the app's windows. The placeholder is the app's name."
+      "comment" : "A command of the app's menu that hides the app's windows. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."
     },
     "Hide Others" : {
       "comment" : "A command of the app's menu that hides the windows of every other app."
@@ -1700,7 +1700,7 @@
       "comment" : "A button or a command that quits the app."
     },
     "Quit %@" : {
-      "comment" : "A command of the app's menu that quits the app. The placeholder is the app's name."
+      "comment" : "A command of the app's menu that quits the app. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."
     },
     "Quit %@?" : {
       "comment" : "The question asked when the user quits the app while it records. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
@@ -1847,7 +1847,7 @@
       "comment" : "In Settings, Shortcuts: the label of the keyboard shortcut that opens the app’s timeline and search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "Search %@…" : {
-      "comment" : "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name."
+      "comment" : "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."
     },
     "Search finds pictures by what they show." : {
       "comment" : "Says what the picture model does, once it is installed."
