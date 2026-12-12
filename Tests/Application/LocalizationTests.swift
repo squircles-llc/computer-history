@@ -110,7 +110,8 @@ struct LocalizationTests {
 
     /// Every translation is whole, has the plural forms its language has, and takes the
     /// English's arguments by position and type. Only the app's name may be written out in
-    /// place of its placeholder, where the note allows it.
+    /// place of its placeholder, where the note allows it, and a form for one or two may say its
+    /// count in words and leave out the count's placeholder, as Hebrew and Arabic do.
     @Test func everyTranslationTakesTheArgumentsOfItsEnglish() throws {
         for (key, entry) in try Self.catalog("Localizable") {
             guard let localizations = entry["localizations"] as? [String: [String: Any]], let english = localizations["en"] ?? (entry["extractionState"] as? String == "extracted_with_value" ? nil : ["stringUnit": ["value": key]]) else { continue }
@@ -119,19 +120,22 @@ struct LocalizationTests {
             let arguments = Self.arguments(englishFormat)
             let nameMayBeWritten = (entry["comment"] as? String)?.contains("instead of the placeholder") == true
             for (language, translation) in localizations where language != "en" {
-                var values: [String] = []
+                var values: [(category: String?, value: String)] = []
                 if let plural = (translation["variations"] as? [String: Any])?["plural"] as? [String: [String: Any]] {
                     let categories = Set(plural.keys)
                     let needed = Set(PluralRules.categories(of: language))
                     #expect(categories == needed, "“\(key)” in \(language) has the plural forms \(categories.sorted()), not \(needed.sorted())")
-                    values = plural.values.compactMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+                    values = plural.compactMap { category, form in ((form["stringUnit"] as? [String: Any])?["value"] as? String).map { (category, $0) } }
                 } else if let value = (translation["stringUnit"] as? [String: Any])?["value"] as? String {
-                    values = [value]
+                    values = [(nil, value)]
                 }
-                #expect(!values.isEmpty && values.allSatisfy { !$0.isEmpty }, "“\(key)” in \(language) is empty")
-                for value in values {
+                #expect(!values.isEmpty && values.allSatisfy { !$0.value.isEmpty }, "“\(key)” in \(language) is empty")
+                for (category, value) in values {
                     let found = Self.arguments(value)
-                    let missing = arguments.filter { found[$0.key] == nil }
+                    var missing = arguments.filter { found[$0.key] == nil }
+                    if category == "one" || category == "two" {
+                        missing = missing.filter { !["d", "ld", "lld", "u", "lu", "llu"].contains($0.value) }
+                    }
                     #expect(found.allSatisfy { arguments[$0.key] == $0.value }, "“\(key)” in \(language): “\(value)”")
                     #expect(missing.isEmpty || (nameMayBeWritten && missing.values.allSatisfy { $0 == "@" }), "“\(key)” in \(language) leaves out an argument: “\(value)”")
                 }
