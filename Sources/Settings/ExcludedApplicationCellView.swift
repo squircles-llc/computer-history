@@ -1,72 +1,51 @@
 import AppKit
 
-/// A row of the list of apps to exclude: the app's icon, its name and a switch, laid out as
-/// a row of a group is.
-final class ExcludedApplicationCellView: NSTableCellView {
+/// The control of a row that excludes its app, and the side of the row it is on. This is
+/// the one place that chooses them.
+@MainActor
+private struct ExclusionControl {
+    let view: NSControl
+    let isLeading: Bool
+    let isOn: () -> Bool
+    let setOn: (Bool) -> Void
+
+    static func make() -> ExclusionControl {
+        let toggle = NSSwitch()
+        toggle.controlSize = .mini
+        return ExclusionControl(view: toggle, isLeading: false, isOn: { toggle.state == .on }, setOn: { toggle.state = $0 ? .on : .off })
+    }
+}
+
+/// A row of the list of apps to exclude: the app's icon, its name and the control that
+/// excludes it.
+final class ExcludedApplicationCellView: SettingsListCellView {
     static let identifier = NSUserInterfaceItemIdentifier("excludedApplication")
 
-    let toggle = NSSwitch()
-    private let iconView = NSImageView()
-    private let label = NSTextField(labelWithString: "")
-    private let separator = SettingsGroupView.makeSeparator()
-    private let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
+    /// Called with the new state when the user turns the control.
+    var onChange: (Bool) -> Void = { _ in }
+    private let control = ExclusionControl.make()
 
     init(iconPoints: CGFloat) {
-        super.init(frame: .zero)
-        identifier = Self.identifier
-        mark.alphaValue = 0
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        toggle.controlSize = .mini
-        for view in [mark, iconView, label, toggle, separator] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-        }
-        let inset = SettingsRowView.inset
-        NSLayoutConstraint.activate([
-            mark.topAnchor.constraint(equalTo: topAnchor), mark.bottomAnchor.constraint(equalTo: bottomAnchor),
-            mark.leadingAnchor.constraint(equalTo: leadingAnchor), mark.trailingAnchor.constraint(equalTo: trailingAnchor),
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: iconPoints), iconView.heightAnchor.constraint(equalToConstant: iconPoints),
-            label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            toggle.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
-            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor), separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        imageView = iconView
-        textField = label
+        super.init(
+            identifier: Self.identifier, iconPoints: iconPoints, leading: control.isLeading ? control.view : nil, trailing: control.isLeading ? nil : control.view
+        )
+        control.view.target = self
+        control.view.action = #selector(controlDidChange)
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    var name: String { label.stringValue }
-
-    /// Shows the app's name, the parts that a search matched set heavier.
-    func show(name: String, matches: [Range<String.Index>]) {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let text = NSMutableAttributedString(string: name, attributes: [.font: font])
-        for range in matches { text.addAttribute(.font, value: NSFont.systemFont(ofSize: font.pointSize, weight: .bold), range: NSRange(range, in: name)) }
-        label.attributedStringValue = text
-        toggle.setAccessibilityLabel(name)
+    /// Whether the row shows its app as excluded.
+    var isExcluded: Bool {
+        get { control.isOn() }
+        set { control.setOn(newValue) }
     }
 
-    var icon: NSImage? {
-        get { iconView.image }
-        set { iconView.image = newValue }
+    /// The control that excludes the app.
+    var exclusionControl: NSControl { control.view }
+
+    override func show(name: String, matches: [Range<String.Index>] = []) {
+        super.show(name: name, matches: matches)
+        control.view.setAccessibilityLabel(name)
     }
 
-    /// Whether a line parts the row from the next one; the last row has none.
-    var showsSeparator: Bool {
-        get { !separator.isHidden }
-        set { separator.isHidden = !newValue }
-    }
-
-    /// Marks the row as the one that was looked for.
-    func flash() { mark.flash() }
+    @objc private func controlDidChange() { onChange(isExcluded) }
 }

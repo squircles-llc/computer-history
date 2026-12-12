@@ -79,13 +79,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.symbol.setContentHuggingPriority(.required, for: .horizontal)
             leading.append(self.symbol)
         }
-        if let icon = row.icon {
-            let side = ExcludedApplicationsList.iconPoints
-            symbol.image = icon()
-            symbol.imageScaling = .scaleProportionallyUpOrDown
-            NSLayoutConstraint.activate([symbol.widthAnchor.constraint(equalToConstant: side), symbol.heightAnchor.constraint(equalToConstant: side)])
-            leading.append(symbol)
-        }
         var below: NSView?
         switch row.control {
         case .none:
@@ -111,7 +104,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         case .button(let title, let isDestructive, _):
             let button = NSButton(title: title, target: self, action: #selector(buttonPressed))
             button.hasDestructiveAction = isDestructive
-            button.setAccessibilityLabel(row.isCode || row.title.isEmpty ? title : "\(row.title), \(title)")
+            button.setAccessibilityLabel(row.isCode ? title : "\(row.title), \(title)")
             self.button = button
             trailing.append(button)
         case .shortcut(let get, let set, _):

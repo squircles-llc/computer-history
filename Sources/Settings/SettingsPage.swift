@@ -63,8 +63,6 @@ struct SettingsPage {
         var isCode = false
         /// A symbol in front of the title, with its colour, that is not a state's.
         var symbol: (name: String, color: NSColor)?
-        /// A picture in front of the title, as an app's icon for a row that stands for an app.
-        var icon: (() -> NSImage)?
         /// What the title's help tag says.
         var toolTip: String?
         /// Whether the note comes and goes while the row is shown. A note that is always
@@ -107,6 +105,30 @@ struct SettingsPage {
         var strings: SettingsStrings
     }
 
+    /// Things on a list that the user takes off it: rows that are selected, several at
+    /// once, and removed.
+    struct RemovableList {
+        struct Item {
+            /// The identifier of the item's row, unique among all rows of Settings.
+            let id: String
+            let title: String
+            /// Other words the item is found by.
+            var keywords: [String] = []
+            var icon: (() -> NSImage)?
+        }
+
+        /// The items now, in the order shown.
+        var items: () -> [Item]
+        /// Takes the items of these rows off the list.
+        var remove: ([String]) -> Void
+        /// Whether the list can be changed now. It keeps its items while it cannot.
+        var isEnabled: () -> Bool
+        /// What the list says while it has no items.
+        var empty: String
+        /// The words of the list's own buttons.
+        var strings: SettingsStrings
+    }
+
     enum Content {
         case rows([Row])
         /// Rows read when the pane is shown. `empty` is said when there are none; without it
@@ -114,6 +136,8 @@ struct SettingsPage {
         case loaded(() async -> [Row], empty: String?)
         /// The list of apps to exclude, one row each, in a table that reuses its rows.
         case applications(ApplicationList)
+        /// A list whose rows are selected and removed.
+        case removable(RemovableList)
     }
 
     struct Group {

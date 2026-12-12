@@ -344,7 +344,7 @@ import Testing
         // A switch that is turned keeps its row where it is.
         let row = try #require(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")))
         let cell = try #require(list.tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? ExcludedApplicationCellView)
-        cell.toggle.performClick(nil)
+        cell.exclusionControl.performClick(nil)
         #expect(services.preferences.excludedBundleIDs.contains("com.example.app-07"))
         #expect(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")) == row)
     }

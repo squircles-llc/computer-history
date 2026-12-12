@@ -10,6 +10,7 @@ final class SettingsGroupView: NSView {
     var onCommit: () -> Void = {}
     private(set) var rowViews: [SettingsRowView] = []
     private(set) var applications: ExcludedApplicationsList?
+    private(set) var removable: SettingsRemovableList?
     private let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: SettingsGroupView.cornerRadius)
     private let rows = NSStackView()
 
@@ -62,6 +63,10 @@ final class SettingsGroupView: NSView {
             let applications = ExcludedApplicationsList(list: list, page: page)
             self.applications = applications
             content = applications.view
+        case .removable(let list):
+            let removable = SettingsRemovableList(list: list, title: group.title)
+            self.removable = removable
+            content = removable.view
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         plate.addSubview(content)
@@ -79,12 +84,13 @@ final class SettingsGroupView: NSView {
     func refresh() {
         rowViews.forEach { $0.refresh() }
         applications?.refresh()
+        removable?.refresh()
     }
 
     /// Reads the rows of a group whose rows come from data.
     func load() async {
         switch group.content {
-        case .rows:
+        case .rows, .removable:
             break
         case .loaded(let read, let empty):
             var loaded = await read()

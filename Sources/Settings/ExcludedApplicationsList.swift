@@ -177,7 +177,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
     func refresh() {
         tableView.enumerateAvailableRowViews { rowView, row in
             guard let cell = rowView.view(atColumn: 0) as? ExcludedApplicationCellView, applications.indices.contains(row) else { return }
-            cell.toggle.state = list.isExcluded(applications[row].bundleID) ? .on : .off
+            cell.isExcluded = list.isExcluded(applications[row].bundleID)
         }
     }
 
@@ -198,13 +198,17 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         let application = applications[row]
         let cell = tableView.makeView(withIdentifier: ExcludedApplicationCellView.identifier, owner: self) as? ExcludedApplicationCellView ?? {
             let cell = ExcludedApplicationCellView(iconPoints: Self.iconPoints)
-            cell.toggle.target = self
-            cell.toggle.action = #selector(exclusionDidChange(_:))
+            cell.onChange = { [weak self, weak cell] isExcluded in
+                guard let self, let cell else { return }
+                let row = self.tableView.row(for: cell)
+                guard self.applications.indices.contains(row) else { return }
+                self.list.setExcluded(self.applications[row].bundleID, isExcluded)
+            }
             return cell
         }()
         cell.show(name: application.name, matches: matches[SettingsPage.applicationRowID(application.bundleID)] ?? [])
-        cell.toggle.state = list.isExcluded(application.bundleID) ? .on : .off
-        cell.toggle.setAccessibilityIdentifier(SettingsPage.applicationRowID(application.bundleID))
+        cell.isExcluded = list.isExcluded(application.bundleID)
+        cell.exclusionControl.setAccessibilityIdentifier(SettingsPage.applicationRowID(application.bundleID))
         let style = iconStyle
         shownStyle = style
         cell.icon = style.flatMap { list.icons.drawnIcon(for: application.bundleID, style: $0) }
@@ -213,11 +217,6 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         return cell
     }
 
-    @objc private func exclusionDidChange(_ sender: NSSwitch) {
-        let row = tableView.row(for: sender)
-        guard applications.indices.contains(row) else { return }
-        list.setExcluded(applications[row].bundleID, sender.state == .on)
-    }
 }
 
 /// The list's table, which says when the window, the display or the appearance it is shown

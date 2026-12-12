@@ -85,6 +85,7 @@
     "Don’t Suggest For": {},
     "Exclude Apps": {},
     "External Agents": {},
+    "Follow the laws on recording other people where you and they are.": {},
     "Forward": {},
     "General": {},
     "If you reduce the retention period, you will save more space. This will also limit how far back you can search.": {},
@@ -95,7 +96,6 @@
     "MCP, Model Context Protocol, server, connect, copy, command": {
       "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
     },
-    "Make sure you follow the laws on recording other people that apply where you and they are.": {},
     "Most used: %@": {},
     "Most used: none reported": {},
     "No Apps": {},
