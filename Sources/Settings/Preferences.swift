@@ -74,17 +74,18 @@ final class Preferences {
             defaults.removeObject(forKey: former)
         }
         GlobalShortcut.migrate(from: defaults)
-        defaults.register(defaults: [
+        var registered: [String: Any] = [
             Key.isRecordingEnabled: true,
             Key.captureInterval: 2.0,
             Key.retentionPeriod: RetentionPeriod.forever.rawValue,
             Key.opensWithScrollGesture: true,
-            Key.recordsTypedText: true,
-            Key.recordsClipboard: true,
             Key.remindsWhenPaused: true,
             Key.suggestsAudioRecording: true,
             Key.leavesOutPrivateWindows: true,
-        ])
+        ]
+        // Every source is recorded until the user turns it off.
+        for source in RecordingSwitch.allCases { registered[Key.records(source)] = true }
+        defaults.register(defaults: registered)
     }
 
     private enum Key {
@@ -97,8 +98,10 @@ final class Preferences {
         static let opensWithScrollGesture = "opensWithScrollGesture"
         static let searchPanelOrigin = "searchPanelOrigin"
         static let timelineZoom = "timelineZoom"
-        static let recordsTypedText = "recordsTypedText"
-        static let recordsClipboard = "recordsClipboard"
+        /// Whether a source is recorded: `recordsScreen`, `recordsTypedText` and so on.
+        static func records(_ source: RecordingSwitch) -> String {
+            "records" + source.rawValue.prefix(1).uppercased() + source.rawValue.dropFirst()
+        }
         static let remindsWhenPaused = "remindsWhenPaused"
         static let leavesOutPrivateWindows = "leavesOutPrivateWindows"
         static let openMomentInfoGroups = "openMomentInfoGroups"
@@ -180,16 +183,19 @@ final class Preferences {
         set { set(newValue, for: Key.opensWithScrollGesture) }
     }
 
-    /// Whether what the user types is kept in the activity log.
-    var recordsTypedText: Bool {
-        get { defaults.bool(forKey: Key.recordsTypedText) }
-        set { set(newValue, for: Key.recordsTypedText) }
+    /// Whether a source is recorded while recording is on. Each is on until the user turns
+    /// it off.
+    func records(_ source: RecordingSwitch) -> Bool {
+        defaults.bool(forKey: Key.records(source))
     }
 
-    /// Whether what the user copies is kept in the activity log.
-    var recordsClipboard: Bool {
-        get { defaults.bool(forKey: Key.recordsClipboard) }
-        set { set(newValue, for: Key.recordsClipboard) }
+    func setRecords(_ source: RecordingSwitch, _ isOn: Bool) {
+        set(isOn, for: Key.records(source))
+    }
+
+    /// The sources the user turned off.
+    var turnedOffSources: Set<RecordingSwitch> {
+        Set(RecordingSwitch.allCases.filter { !records($0) })
     }
 
     /// Whether agents on this Mac may read the library through the agent server. Off until

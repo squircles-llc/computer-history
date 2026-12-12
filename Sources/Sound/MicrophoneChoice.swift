@@ -43,12 +43,13 @@ nonisolated enum MicrophoneChoice {
 
     /// The processes other than this app that are taking sound from inputs.
     static func listeners(excluding excludedBundleIDs: Set<String>) -> [Listener] {
-        AudioProcess.all.filter(AudioProcess.isListening).compactMap { process in
+        let apps = ExcludedApps(excludedBundleIDs, counterparts: { _ in [] })
+        return AudioProcess.all.filter(AudioProcess.isListening).compactMap { process in
             let owner = AudioProcess.owner(of: process)
             guard !AudioProcess.isOwn(owner) else { return nil }
             return Listener(
                 devices: AudioProcess.inputDevices(of: process).compactMap(MicrophoneDevice.init(id:)),
-                isExcluded: AudioProcess.belongs(owner, toAnyOf: excludedBundleIDs)
+                isExcluded: AudioProcess.belongs(owner, toAnyOf: apps)
             )
         }
     }

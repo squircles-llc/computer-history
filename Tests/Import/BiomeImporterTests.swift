@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -131,6 +132,348 @@ import Testing
         let onMac = try #require(playing.first { $0.deviceID != phoneID })
         #expect(onMac.endDate == nil)
         #expect(try await setup.library.devices().first { $0.id == onMac.deviceID }?.identifier == mac.identifier)
+    }
+
+    private func startLog(_ library: Library, at date: Date, turnedOff: Set<RecordingSwitch> = []) -> ActivityRecorder {
+        let log = ActivityRecorder(library: library, sources: [], device: mac, clock: TestClock()) { false }
+        log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: turnedOff, at: date)
+        log.start(at: date)
+        return log
+    }
+
+    @Test func whatTheUserTurnedOffIsNotRead() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        func configure(_ turnedOff: Set<RecordingSwitch>, at date: Date) {
+            setup.importer.configure(turnedOff: turnedOff) {
+                log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: turnedOff, at: date)
+                return log.submitted()
+            }
+        }
+        try setup.fixture.write([
+            Fixture.nowPlaying("Import off", state: 1, storeIdentifier: "0", at: at(0)),
+            Fixture.nowPlaying("On the Phone", state: 1, storeIdentifier: "1", at: at(5)),
+        ], to: .nowPlaying, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, storeIdentifier: "2", at: at(10))], to: .nowPlaying)
+        configure([.reportedActivity], at: at(0))
+        #expect(await setup.importer.read().isEmpty)
+        #expect(try await setup.library.importedRecordCounts(source: BiomeStream.nowPlaying.source).isEmpty)
+
+        configure([.nowPlaying], at: at(5))
+        let report = await setup.importer.read()[.nowPlaying]
+        #expect(report?.turnedOffCount == 2)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.identifier) == ["1"])
+
+        // A play dated before Now Playing is on again is left out too.
+        try setup.fixture.write([
+            Fixture.nowPlaying("On the Mac", state: 1, storeIdentifier: "2", at: at(10)),
+            Fixture.nowPlaying("While Off", state: 1, storeIdentifier: "3", at: at(20)),
+        ], to: .nowPlaying)
+        configure([], at: at(30))
+        #expect(await setup.importer.read()[.nowPlaying]?.turnedOffCount == 1)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.identifier) == ["1"])
+        await log.stop()
+    }
+
+    @Test func turningOffTheImportInvalidatesAPassBeforeItsFirstBatch() async throws {
+        let setup = try makeSetup()
+        let suspended = TestSuspension()
+        let importer = BiomeImporter(
+            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true }, excludedApps: { .none },
+            cutoff: { await suspended.suspendOnce(); return nil }, now: { [now] in now }
+        )
+        let count = BiomeImporter.batchSize + 1
+        try setup.fixture.write((0..<count).map {
+            Fixture.notification(from: "com.example", identifier: String($0), at: at(Double($0)))
+        }, to: .notificationUsage, device: phone)
+        let pass = Task { await importer.read() }
+        defer { suspended.release() }
+        try await suspended.waitForArrival(during: pass)
+        importer.configure(turnedOff: [.reportedActivity])
+        suspended.release()
+        _ = await pass.value
+        let source = BiomeStream.notificationUsage.source
+        #expect(try await setup.library.importedRecordCounts(source: source).isEmpty)
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+        importer.configure(turnedOff: [])
+        #expect(await importer.read()[.notificationUsage]?.rowCount == count)
+    }
+
+    @Test(arguments: [false, true], [0, 1])
+    func aChangeInsideTheBatchRollsBackBothRowsAndCursor(excludeApp: Bool, committedBatches: Int) async throws {
+        let setup = try makeSetup()
+        let settings = setup.settings
+        let batches = Mutex(0)
+        let importer = BiomeImporter(
+            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
+            excludedApps: { settings.excluded }, cutoff: { nil }, now: { [now] in now },
+            beforeBatchCommit: { importer in
+                // The library cannot yield its actor with a savepoint open. Interrupt
+                // the commit synchronously, after even the cursor has moved.
+                let batch = batches.withLock { count in
+                    defer { count += 1 }
+                    return count
+                }
+                guard batch == committedBatches else { return }
+                if excludeApp {
+                    settings.excluded = ExcludedApps(["com.example.Secret"], counterparts: { _ in [] })
+                    importer.configure(turnedOff: [])
+                } else {
+                    importer.configure(turnedOff: [.reportedActivity])
+                }
+            }
+        )
+        let committed = committedBatches * BiomeImporter.batchSize
+        let earlier = (0..<committed).map {
+            Fixture.notification(from: "com.example.news", identifier: String($0), at: at(Double($0)))
+        }
+        try setup.fixture.write(earlier + [
+            Fixture.notification(from: "com.example.secret", identifier: "private", at: at(Double(committed))),
+            Fixture.notification(from: "com.example.mail", identifier: "mail", at: at(Double(committed + 1))),
+        ], to: .notificationUsage, device: phone)
+
+        _ = await importer.read()
+        #expect(batches.withLock { $0 } == committedBatches + 1)
+        let source = BiomeStream.notificationUsage.source
+        let interrupted = try await setup.library.importedRecordCounts(source: source)
+        #expect(interrupted.values.flatMap { $0.values } == (committed == 0 ? [] : [committed]))
+        let expected = (0..<committed).map { String($0) }
+        #expect(try await events(setup.library, EventRecord.notificationKind).compactMap(\.identifier) == expected)
+
+        if !excludeApp { importer.configure(turnedOff: []) }
+        let report = await importer.read()[.notificationUsage]
+        #expect(report?.rowCount == (excludeApp ? 1 : 2))
+        let saved = try await events(setup.library, EventRecord.notificationKind)
+        #expect(saved.compactMap(\.identifier) == expected + (excludeApp ? ["mail"] : ["private", "mail"]))
+        let counts = try await setup.library.importedRecordCounts(source: source)
+        #expect(counts.values.flatMap { $0.values } == [committed + 2])
+    }
+
+    @Test func aBatchQueuedBeforeDeletionCannotAdvanceTheCursorOrRestoreRows() async throws {
+        let setup = try makeSetup()
+        let library = setup.library
+        let revision = library.importRevision.current
+        let id = try await library.deviceID(identifier: mac.identifier, model: mac.model)
+        let source = BiomeStream.notificationUsage.source
+        let fact = ImportedFact(change: .event(kind: EventRecord.notificationKind, identifier: nil, value: "{}"), date: at(0))
+        let batch = ImportBatch(
+            source: source, folder: "local", segment: "1", deviceID: id, recordCount: 1,
+            records: [.init(offset: 0, length: 1, fact: fact)]
+        )
+        try await library.deleteAll()
+        await #expect(throws: CancellationError.self) { try await library.store(batch, revision: revision) }
+        #expect(try await library.importedRecordCounts(source: source).isEmpty)
+        #expect(try await events(library, EventRecord.notificationKind).isEmpty)
+    }
+
+    @Test func switchesClipOpenPlaysAndFilterLateReportsAcrossLaunches() async throws {
+        let setup = try makeSetup()
+        let first = startLog(setup.library, at: at(-1))
+        await first.drain()
+        try setup.fixture.write([Fixture.nowPlaying("Open", state: 1, storeIdentifier: "1", at: at(0))], to: .nowPlaying)
+        _ = await setup.importer.read()
+
+        // The log writes even when the importer has no permission to read the store.
+        setup.settings.isOn = false
+        first.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.reportedActivity], at: at(100))
+        await first.drain()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
+        first.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.reportedActivity, .nowPlaying], at: at(110))
+        first.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.reportedActivity], at: at(120))
+        await first.stop(at: at(150))
+        #expect(await setup.importer.read().isEmpty)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
+        try await setup.library.close()
+
+        let reopened = try Library(location: setup.library.location, device: mac)
+        let second = startLog(reopened, at: at(195), turnedOff: [.reportedActivity])
+        second.configure(isPaused: false, excludedBundleIDs: [], at: at(200))
+        second.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.nowPlaying], at: at(300))
+        second.configure(isPaused: false, excludedBundleIDs: [], at: at(400))
+        await second.stop(at: at(450))
+        try await reopened.close()
+
+        let library = try Library(location: setup.library.location, device: mac)
+        let later = BiomeImporter(
+            library: library, store: setup.fixture.store, device: mac, isOn: { true },
+            excludedApps: { .none }, cutoff: { nil }, now: { [now] in now }
+        )
+        #expect(try await spans(library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
+        _ = await later.read()
+        #expect(try await spans(library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
+        try setup.fixture.write([
+            Fixture.nowPlaying("Import off", state: 1, storeIdentifier: "2", at: at(100)),
+            Fixture.nowPlaying("Both off", state: 1, storeIdentifier: "3", at: at(115)),
+            Fixture.nowPlaying("Before launch", state: 1, storeIdentifier: "4", at: at(190)),
+            Fixture.nowPlaying("Between", state: 1, storeIdentifier: "5", at: at(200)),
+            Fixture.nowPlaying("Stopped", state: 2, storeIdentifier: "5", at: at(320)),
+            Fixture.nowPlaying("Playback off", state: 1, storeIdentifier: "6", at: at(330)),
+            Fixture.nowPlaying("After", state: 1, storeIdentifier: "7", at: at(400)),
+        ], to: .nowPlaying, segment: "700000000000001")
+        try setup.fixture.write([Fixture.nowPlaying("Phone", state: 1, storeIdentifier: "8", at: at(330))], to: .nowPlaying, device: phone)
+        let report = await later.read()[.nowPlaying]
+        #expect(report?.turnedOffCount == 5)
+        let thisMac = try await library.deviceID(identifier: mac.identifier, model: mac.model)
+        let plays = try await spans(library, SpanRecord.nowPlayingKind)
+        let local = plays.filter { $0.deviceID == thisMac }
+        #expect(local.map(\.identifier) == ["1", "5", "7"])
+        #expect(local.map(\.endDate) == [at(100), at(300), nil])
+        #expect(plays.filter { $0.deviceID != thisMac }.map(\.identifier) == ["8"])
+    }
+
+    @Test func turningOffOtherDevicesCutsReportsFromEveryDevice() async throws {
+        let setup = try makeSetup()
+        let library = setup.library
+        let log = startLog(library, at: at(-1))
+        await log.drain()
+        let app = Fixture.appInFocus("com.example.reader", starting: true, at: at(0))
+        try setup.fixture.write([app], to: .appInFocus, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("Before", state: 1, at: at(10))], to: .nowPlaying, device: tablet)
+        _ = await setup.importer.read()
+
+        log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.reportedActivity], at: at(100))
+        await log.drain()
+        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind] {
+            #expect(try await spans(library, kind).map(\.endDate) == [at(100)])
+        }
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(200))
+        await log.stop(at: at(300))
+        try setup.fixture.write([
+            app,
+            Fixture.appInFocus("com.example.hidden", starting: true, at: at(150)),
+            Fixture.appInFocus("com.example.reader", starting: false, at: at(220)),
+        ], to: .appInFocus, device: phone)
+        try setup.fixture.write([
+            Fixture.focus("first", starting: true, at: at(70)),
+            Fixture.focus("second", starting: true, at: at(110)),
+            Fixture.focus("first", starting: false, at: at(230)),
+        ], to: .focusMode)
+        try setup.fixture.write([
+            Fixture.notification(from: "com.example", identifier: "AT-OFF", at: at(100)),
+            Fixture.notification(from: "com.example", identifier: "AT-ON", at: at(200)),
+        ], to: .notificationUsage, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example", at: at(130))], to: .notificationUsage)
+        try setup.fixture.write([
+            Fixture.interaction(type: "INStartCallIntent", contentHash: 1, duration: 200, at: at(80)),
+            Fixture.interaction(type: "INStartCallIntent", contentHash: 2, duration: 20, at: at(160)),
+        ], to: .callHistory, device: tablet)
+
+        let reports = await setup.importer.read()
+        #expect(reports[.notificationUsage]?.turnedOffCount == 2)
+        #expect(try await events(library, EventRecord.notificationKind).map(\.identifier) == ["AT-ON"])
+        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind, SpanRecord.focusKind, SpanRecord.interactionKind] {
+            #expect(try await spans(library, kind).map(\.endDate) == [at(100)])
+        }
+        let again = await setup.importer.read()
+        #expect(again.values.allSatisfy { $0.isEmpty })
+    }
+
+    @Test func onlyThisMacsSwitchesLimitItsImports() async throws {
+        let setup = try makeSetup()
+        let library = setup.library
+        let elsewhere = try await library.deviceID(identifier: "OTHER-MAC", model: mac.model)
+        for source in [RecordingSwitch.nowPlaying, .reportedActivity] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.unavailableKind, deviceID: elsewhere, startDate: at(0), endDate: nil, resolution: 0,
+                identifier: source.logIdentifier, value: #"{"reason":"turnedOff"}"#, source: "ActivityRecorder"
+            ))
+        }
+        let log = startLog(library, at: at(100), turnedOff: [.nowPlaying])
+        await log.drain()
+        try setup.fixture.writePeers([.init(identifier: "THIS-MAC-SYNC", isThisDevice: true, platform: 4, build: "26A100")])
+        try setup.fixture.write([
+            Fixture.nowPlaying("Before", state: 1, storeIdentifier: "1", at: at(90)),
+            Fixture.nowPlaying("At switch", state: 1, storeIdentifier: "2", at: at(100)),
+            Fixture.nowPlaying("Later", state: 1, storeIdentifier: "3", at: at(300)),
+        ], to: .nowPlaying)
+        try setup.fixture.write([Fixture.nowPlaying("Same Mac", state: 1, at: at(120))], to: .nowPlaying, device: "THIS-MAC-SYNC")
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "LOCAL", at: at(200))], to: .notificationUsage)
+        let reports = await setup.importer.read()
+        #expect(reports[.nowPlaying]?.turnedOffCount == 3)
+        #expect(try await spans(library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
+        #expect(try await events(library, EventRecord.notificationKind).map(\.identifier) == ["LOCAL"])
+        await log.stop()
+    }
+
+    @Test func turningOffNowPlayingEndsOnlyTheLocalPlayWithoutPermission() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.nowPlaying("Local", state: 1, at: at(0))], to: .nowPlaying)
+        try setup.fixture.write([Fixture.nowPlaying("Remote", state: 1, at: at(1))], to: .nowPlaying, device: phone)
+        _ = await setup.importer.read()
+        setup.settings.isOn = false
+        log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: [.nowPlaying], at: at(30))
+        await log.drain()
+
+        let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        let plays = try await spans(setup.library, SpanRecord.nowPlayingKind)
+        #expect(plays.filter { $0.deviceID == thisMac }.map(\.endDate) == [at(30)])
+        #expect(plays.filter { $0.deviceID != thisMac }.map(\.endDate) == [nil])
+        await log.stop(at: at(60))
+    }
+
+    @Test func aQuickPauseCutsOnlyThisMacWithoutAnImportPass() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.focus("local", starting: true, at: at(0))], to: .focusMode)
+        try setup.fixture.write([Fixture.focus("remote", starting: true, at: at(1))], to: .focusMode, device: phone)
+        _ = await setup.importer.read()
+        setup.settings.isOn = false
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(30))
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(50))
+        await log.drain()
+
+        let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        let states = try await spans(setup.library, SpanRecord.focusKind)
+        let local = states.filter { $0.deviceID == thisMac }
+        #expect(local.map(\.startDate) == [at(0), at(50)])
+        #expect(local.map(\.endDate) == [at(30), nil])
+        let remote = states.filter { $0.deviceID != thisMac }
+        #expect(remote.map(\.startDate) == [at(1)])
+        #expect(remote.map(\.endDate) == [nil])
+        await log.stop(at: at(60))
+    }
+
+    @Test func aDelayedEndCanShortenAPlayClippedAtTheSwitch() async throws {
+        let setup = try makeSetup()
+        let first = Fixture.nowPlaying("Before", state: 1, at: at(0))
+        try setup.fixture.write([first], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let log = startLog(setup.library, at: at(50), turnedOff: [.nowPlaying])
+        await log.drain()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(50)])
+
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(70))
+        await log.stop(at: at(80))
+        try setup.fixture.write([
+            first, Fixture.nowPlaying("Before", state: 2, at: at(30)), Fixture.nowPlaying("Before", state: 2, at: at(80)),
+        ], to: .nowPlaying)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(30)])
+    }
+
+    @Test(arguments: [RecordingSwitch.nowPlaying, .reportedActivity])
+    func turningOffASourceWhilePausedDoesNotReopenTheEarlierPlay(_ source: RecordingSwitch) async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.nowPlaying("Before", state: 1, at: at(0))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(20))
+        await log.drain()
+        _ = await setup.importer.read()
+        log.configure(isPaused: true, excludedBundleIDs: [], turnedOff: [source], at: at(30))
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(40))
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(50))
+        await log.stop(at: at(60))
+        let off = try await spans(setup.library, SpanRecord.unavailableKind).filter { $0.identifier == source.logIdentifier }
+        #expect(off.map(\.startDate) == [at(30)])
+        #expect(off.map(\.endDate) == [at(40)])
+        #expect(off.map(\.value) == [#"{"reason":"turnedOff"}"#])
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(20)])
     }
 
     /// Stores what the app read playing on this Mac, as the log stores it.
@@ -358,7 +701,7 @@ import Testing
             records: [ImportBatch.Record(
                 offset: 0, length: 60, fact: ImportedFact(change: .event(kind: EventRecord.notificationKind, identifier: "N1", value: "{}"), date: at(1))
             )]
-        ))
+        ), revision: setup.library.importRevision.current)
         #expect(again == ImportBatch.Outcome())
         #expect(try await events(setup.library, EventRecord.notificationKind).count == 1)
     }

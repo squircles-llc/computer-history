@@ -1,9 +1,20 @@
 import AppKit
+import Testing
 @testable import App
 
 /// A pane of Settings as the window shows it, in a window of its own that is never shown.
 @MainActor func settingsPane(_ id: SettingsPage.ID, services: AppServices, apps: AppCatalog = .shared) -> (pane: SettingsPageViewController, window: NSWindow) {
     let pane = SettingsPageViewController(page: SettingsCatalog(services: services, apps: apps).page(id), preferences: services.preferences, motion: services.motion, clock: services.clock)
+    let window = NSWindow(contentViewController: pane)
+    window.isReleasedWhenClosed = false
+    window.setContentSize(NSSize(width: SettingsWindowController.detailWidth, height: 600))
+    return (pane, window)
+}
+
+/// A page of Settings that a row opens, as the window shows it, in a window of its own that is never shown.
+@MainActor func settingsSubpage(_ subpage: SettingsSubpage, services: AppServices, apps: AppCatalog = .shared) throws -> (pane: SettingsPageViewController, window: NSWindow) {
+    let page = try #require(SettingsCatalog(services: services, apps: apps).page(subpage))
+    let pane = SettingsPageViewController(page: page, preferences: services.preferences, motion: services.motion, clock: services.clock)
     let window = NSWindow(contentViewController: pane)
     window.isReleasedWhenClosed = false
     window.setContentSize(NSSize(width: SettingsWindowController.detailWidth, height: 600))

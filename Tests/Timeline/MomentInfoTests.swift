@@ -307,6 +307,21 @@ import Testing
         #expect(!none.groups.contains { $0.kind == .notRecorded })
     }
 
+    @Test func otherDevicesTurnedOffDoesNotMeanRecordingWasPaused() async throws {
+        let library = try makeLibrary()
+        let off = span(
+            SpanRecord.unavailableKind, from: 0, to: nil, identifier: RecordingSwitch.reportedActivity.logIdentifier,
+            value: #"{"reason":"turnedOff"}"#
+        )
+        try await library.insert(off)
+        #expect(!ActivityController.isUnrecorded(off))
+        #expect(MomentDescription.notRecordedLine(for: [off]) == nil)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.headline?.saysNothingWasRecorded != true)
+        #expect(details.missing.map(\.source) == ["Other Devices"])
+        #expect(details.missing.map(\.reason) == ["Turned off in Settings"])
+    }
+
     /// What macOS reported is a group of its own, each row with its device and its source,
     /// and none of it reads as a state of the Mac or as something done; a source that could
     /// not be read is said by name.

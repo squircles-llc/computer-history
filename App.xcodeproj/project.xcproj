@@ -72,8 +72,7 @@
           "input-paths": [
             "$(SRCROOT)/Scripts/Acknowledgments/build.sh",
             "$(SRCROOT)/Scripts/Acknowledgments/about.toml",
-            "$(SRCROOT)/Scripts/Acknowledgments/Acknowledgments.jq",
-            "$(SRCROOT)/Scripts/Acknowledgments/listed-licenses.sh",
+            "$(SRCROOT)/Scripts/Acknowledgments/MakeAcknowledgments.swift",
             "$(SRCROOT)/bom.json",
             "$(SRCROOT)/Packages/FluidAudioCohere/LICENSE",
             "$(SRCROOT)/Scripts/Acknowledgments/ModelLicenses/Apache-2.0.txt",
@@ -83,7 +82,7 @@
             "$(SRCROOT)/Packages/WordIndex/Cargo.lock"
           ],
           "output-paths": [
-            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.html"
+            "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Acknowledgments.json"
           ]
         }
       ]

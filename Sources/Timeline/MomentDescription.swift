@@ -444,7 +444,7 @@ struct MomentDescription: Equatable {
         missing = moment.unavailableSources.map { span in
             let reason = Self.object(span.value)?["reason"] as? String
             return Missing(
-                source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason),
+                source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason, of: span.identifier),
                 since: since(span)
             )
         }
@@ -871,7 +871,7 @@ struct MomentDescription: Equatable {
             if span.identifier == ActivityRecorder.logIdentifier {
                 return NotRecordedLine(
                     symbolName: symbolName,
-                    text: reason == "paused" ? String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.") : reasonText(reason)
+                    text: reason == "paused" ? String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.") : reasonText(reason, of: span.identifier)
                 )
             }
             return NotRecordedLine(symbolName: symbolName, text: screenReasonText(reason))
@@ -884,7 +884,8 @@ struct MomentDescription: Equatable {
         case "permissionMissing":
             String(localized: "Screen not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why the screen was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "captureFailed": String(localized: "Screen could not be captured", comment: "Why the screen was not recorded at a moment.")
-        default: LocalizedText.facts([sourceName(Permission.screenRecording.identifier), reasonText(reason)])
+        case RecordingSwitch.turnedOffReason: String(localized: "Screen turned off in Settings", comment: "Why the screen was not recorded at a moment: the user had turned off recording the screen in the app's Settings.")
+        default: LocalizedText.facts([sourceName(Permission.screenRecording.identifier), reasonText(reason, of: Permission.screenRecording.identifier)])
         }
     }
 
@@ -904,7 +905,10 @@ struct MomentDescription: Equatable {
         case Permission.microphone.identifier: String(localized: "Microphone", comment: "A source of recording that was not available at a moment: the microphone.")
         case Permission.systemAudio.identifier: String(localized: "System Audio", comment: "A source of recording that was not available at a moment: the sound the Mac played.")
         case ActivityRecorder.logIdentifier: String(localized: "momentInfo.source.recording", defaultValue: "Recording", comment: "A source of recording that was not available at a moment: all of the app's recording.")
-        case NowPlayingSource.identifier: String(localized: "Now Playing", comment: "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, or a warning in Settings that it can’t be read.")
+        case NowPlayingSource.identifier: String(localized: "Now Playing", comment: "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, and the name of the pane of Settings that holds its switch.")
+        case RecordingSwitch.windowText.logIdentifier: String(localized: "Window Text", comment: "A source of recording: the text of the window in front and what is selected in it. A switch in Settings, and in a moment's info a source that was not recorded at a moment.")
+        case RecordingSwitch.typedText.logIdentifier: String(localized: "recording.source.typedText", defaultValue: "Typed Text", comment: "A source of recording: what the user typed. A switch in Settings, and in a moment's info a source that was not recorded at a moment.")
+        case RecordingSwitch.clipboard.logIdentifier: String(localized: "Clipboard", comment: "A source of recording: what the user copied. A page and a switch in Settings, and in a moment's info a source that was not recorded at a moment.")
         case let identifier?: reportedSourceName(identifier) ?? identifier
         case nil: String(localized: "Unknown", comment: "In a moment's info: a value or a source that is not known.")
         }
@@ -919,6 +923,9 @@ struct MomentDescription: Equatable {
         case Permission.systemAudio.identifier: "speaker.wave.2"
         case ActivityRecorder.logIdentifier: "pause.circle"
         case NowPlayingSource.identifier: "music.note"
+        case RecordingSwitch.windowText.logIdentifier: "text.alignleft"
+        case RecordingSwitch.typedText.logIdentifier: "keyboard"
+        case RecordingSwitch.clipboard.logIdentifier: "list.clipboard"
         case let identifier? where reportedSourceName(identifier) != nil: "laptopcomputer.and.iphone"
         default: "questionmark.circle"
         }
@@ -934,13 +941,16 @@ struct MomentDescription: Equatable {
         window.isPrivate == true ? privateWindowTitle : window.title ?? noTitle
     }
 
-    private static func reasonText(_ reason: String?) -> String {
+    /// Why a source was not recorded, as a few words; `identifier` names the source.
+    private static func reasonText(_ reason: String?, of identifier: String?) -> String {
         switch reason {
         case "permissionMissing":
             String(localized: "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "paused": String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.")
         case "notRunning": String(localized: "\(LocalizedText.appName) was not running", comment: "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-        case "turnedOff": String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
+        case RecordingSwitch.turnedOffReason where identifier == SoundStateSource.soundIdentifier:
+            String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
+        case RecordingSwitch.turnedOffReason: String(localized: "Turned off in Settings", comment: "Why something was not recorded at a moment: the user had turned it off in the app's Settings.")
         case "excludedApp": String(localized: "An excluded app was using a microphone", comment: "Why the microphone was not recorded at a moment: an app the user excluded from recording used it.")
         case "noInputDevice": String(localized: "No microphone", comment: "Why the microphone was not recorded at a moment: the Mac had none.")
         case "captureFailed": String(localized: "Could not be captured", comment: "Why something was not recorded at a moment: recording it failed.")

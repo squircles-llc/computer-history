@@ -26,9 +26,8 @@ import Testing
         #expect(catalog.pages.map(\.id) == SettingsPage.ID.allCases)
         let entries = catalog.entries + (await catalog.loadedEntries())
         let destinations = entries.map(\.destination)
-        // Each row is one place. The list of excluded apps is one, and the apps that are not excluded all lead to it.
-        let rows = destinations.filter { $0 != SettingsDestination(.general, row: "general.excludedApps") }
-        #expect(Set(rows).count == rows.count && rows.count == destinations.count - 3)
+        // Each row is one place, and each app that is not excluded is the command that excludes it.
+        #expect(Set(destinations).count == destinations.count)
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
         for entry in entries {
             #expect(index.results(for: entry.title, limit: .max).contains { $0.destination == entry.destination }, "\(entry.title)")
@@ -49,8 +48,8 @@ import Testing
         await controller.indexed()
         let index = controller.sidebar.index
         // An app that is not excluded leads to the list it can be added to.
-        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps")])
-        #expect(index.results(for: "microphone").first?.destination == SettingsDestination(.permissions, row: "permissions.\(Permission.microphone.rawValue)"))
+        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps.add:com.example.cafe")])
+        #expect(index.results(for: "microphone").first?.destination == SettingsDestination(.audio, row: "audio.permissions.\(Permission.microphone.rawValue)"))
         #expect(index.results(for: "shortcut").first?.destination == SettingsDestination(.shortcuts))
     }
 
@@ -59,10 +58,10 @@ import Testing
         defer { controller.close() }
         #expect(controller.madePages == [.general])
         #expect(controller.window?.title == "General")
-        controller.open(SettingsDestination(.storage))
-        #expect(controller.madePages == [.general, .storage])
-        #expect(controller.window?.title == "Storage")
-        #expect(controller.sidebar.currentPage == .storage)
+        controller.open(SettingsDestination(.audio))
+        #expect(controller.madePages == [.general, .audio])
+        #expect(controller.window?.title == "Audio")
+        #expect(controller.sidebar.currentPage == .audio)
     }
 
     @Test func backAndForwardLeadThroughThePlacesOpened() async throws {
@@ -71,15 +70,20 @@ import Testing
         let back = NSMenuItem(title: "Back", action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
         let forward = NSMenuItem(title: "Forward", action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
         #expect(!controller.validateUserInterfaceItem(back) && !controller.validateUserInterfaceItem(forward))
-        controller.open(SettingsDestination(.storage, row: "storage.retention"), title: "Retention Period")
+        controller.open(SettingsDestination(.general, row: "general.storage.retention"), title: "Retention Period")
+        // The command that adds an app opens its sheet once: Back and Forward lead to its list.
+        controller.open(SettingsDestination(.general, row: "general.excludedApps.add:com.example.notes"))
         controller.open(SettingsDestination(.shortcuts))
         #expect(controller.validateUserInterfaceItem(back) && !controller.validateUserInterfaceItem(forward))
         controller.goBack(nil)
-        #expect(controller.destination == SettingsDestination(.storage, row: "storage.retention"))
-        #expect(controller.window?.title == "Storage")
+        #expect(controller.destination == SettingsDestination(.general, row: "general.excludedApps"))
+        controller.goBack(nil)
+        #expect(controller.destination == SettingsDestination(.general, row: "general.storage.retention"))
+        #expect(controller.window?.title == "General")
         controller.goBack(nil)
         #expect(controller.destination == SettingsDestination(.general))
         #expect(!controller.validateUserInterfaceItem(back) && controller.validateUserInterfaceItem(forward))
+        controller.goForward(nil)
         controller.goForward(nil)
         controller.goForward(nil)
         #expect(controller.destination == SettingsDestination(.shortcuts))
@@ -87,10 +91,26 @@ import Testing
         #expect(controller.window?.nextResponder === controller || controller.window?.windowController === controller)
     }
 
+    /// Search follows a change of what it finds: an app put on a list is found as its row,
+    /// no longer as the command that adds it.
+    @Test func searchFollowsTheRowsThatComeFromData() async throws {
+        let services = try await makeServices()
+        let controller = SettingsWindowController(services: services, apps: apps)
+        defer { controller.close() }
+        await controller.indexed()
+        let add = SettingsDestination(.general, row: "general.excludedApps.add:com.example.notes")
+        #expect(controller.sidebar.index.results(for: "notes").map(\.destination) == [add])
+        services.preferences.excludedBundleIDs = ["com.example.notes"]
+        await controller.indexed()
+        #expect(controller.sidebar.index.results(for: "notes").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps.com.example.notes")])
+    }
+
     @Test func theWordsTypedListWhatTheyFindAndReturnOpensIt() async throws {
         let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }
         await controller.indexed()
+        // Return opens the result's pane from another one.
+        controller.open(SettingsDestination(.shortcuts))
         let sidebar = controller.sidebar
         sidebar.loadViewIfNeeded()
         #expect(sidebar.results == nil)
@@ -98,7 +118,7 @@ import Testing
         #expect(sidebar.results?.map(\.title) == ["Retention Period"])
         let editor = NSTextView()
         #expect(sidebar.control(sidebar.searchField, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        #expect(controller.destination == SettingsDestination(.storage, row: "storage.retention"))
+        #expect(controller.destination == SettingsDestination(.general, row: "general.storage.retention") && controller.window?.title == "General")
 
         type("zzz", into: sidebar)
         #expect(sidebar.results?.isEmpty == true)
@@ -231,7 +251,7 @@ import Testing
     func theSearchFieldIsAsWideAsTheSelection(width: CGFloat, direction: NSUserInterfaceLayoutDirection) async throws {
         let catalog = SettingsCatalog(services: try await makeServices(), apps: apps)
         let sidebar = SettingsSidebarViewController(
-            pages: catalog.pages, strings: catalog.strings, index: SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale), currentPage: .general
+            pages: catalog.pages, headings: catalog.headings, strings: catalog.strings, index: SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale), currentPage: .general
         )
         let split = NSSplitViewController()
         let item = NSSplitViewItem(sidebarWithViewController: sidebar)

@@ -62,7 +62,7 @@ struct ScreenRecorderTests {
                     let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
                     state.withLock { $0.samples.append((sample.displayID, width, height, sample.scale)) }
                 },
-                onInterruption: { [state] in state.withLock { $0.interruptionCount += 1 } }
+                onInterruption: { [state] _ in state.withLock { $0.interruptionCount += 1 } }
             )
         }
 
@@ -97,6 +97,26 @@ struct ScreenRecorderTests {
 
     /// The interval is long: the tests take the turns themselves.
     private let configuration = CaptureConfiguration(interval: 3600)
+
+    @Test(.timeLimit(.minutes(1))) func onlyTheCurrentRoundCanSubmitImagesOrStopCapture() async throws {
+        let screens = Screens()
+        let recorder = screens.recorder()
+        screens.state.withLock { $0.holding = [1] }
+        let old = recorder.newRound()
+        let starting = Task { try await recorder.start(configuration, in: old) }
+        await screens.requestHeld(1)
+        let next = recorder.newRound()
+        screens.release(1)
+        await #expect(throws: CancellationError.self) { try await starting.value }
+        #expect(screens.sampleDisplays.isEmpty)
+
+        try await recorder.start(configuration, in: next)
+        await recorder.stop(in: old)
+        screens.state.withLock { $0.marks[1] = 1 }
+        await turn(recorder)
+        #expect(screens.sampleDisplays == [1, 1])
+        await recorder.stop()
+    }
 
     @Test(.timeLimit(.minutes(1))) func everyDisplayGivesItsOwnFramesAndOnlyWhenItChanged() async throws {
         let screens = Screens()

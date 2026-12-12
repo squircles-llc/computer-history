@@ -7,9 +7,10 @@ import AppKit
 final class StatusItemController: NSObject {
     var onOpenTimeline: (() -> Void)?
     var onToggleMarker: (() -> Void)?
-    var onOpenSettings: (() -> Void)?
+    /// Opens Settings, at a place of it when one is given.
+    var onOpenSettings: ((SettingsDestination?) -> Void)?
 
-    private static var audioTitle: String { String(localized: "Audio", comment: "A switch of the app's menu that turns the recording of sound on and off.") }
+    private static var audioTitle: String { String(localized: "menu.audioRecording", defaultValue: "Audio Recording", comment: "A switch of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in Settings.") }
     private let services: AppServices
     private let statusItem: NSStatusItem?
     /// The menu as it is now; tests read it.
@@ -194,6 +195,7 @@ final class StatusItemController: NSObject {
         case .capturing: isRecording
         // The screen's recording is starting; the rest may already record.
         case .paused: recording.recordsAnything ? isRecording : notRecording
+        case .turnedOff: recording.recordsAnything ? String(localized: "Recording Without Screen", comment: "The status under the app's name in its menu: the app records, but the user turned off recording the screen in Settings.") : notRecording
         case .displaysAsleep: String(localized: "Displays Asleep", comment: "The status under the app's name in its menu: nothing is recorded while the displays sleep.")
         case .needsPermission: String(localized: "Not Allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case .couldNotStart: String(localized: "Can’t Record the Screen", comment: "The status under the app's name in its menu: recording the screen could not start, and is tried again.")
@@ -229,11 +231,14 @@ final class StatusItemController: NSObject {
 
     @objc private func openTimeline() { onOpenTimeline?() }
     @objc private func toggleMarker() { onToggleMarker?() }
-    @objc private func openSettings() { onOpenSettings?() }
+    @objc private func openSettings() { onOpenSettings?(nil) }
     @objc private func openStorage() { services.openSystemSettings(SystemSettingsNames.storageURL) }
 
+    /// Opens the permission's row in Settings, on the page of what needs it, where it is
+    /// asked for and where what it gives is said.
     @objc private func allowPermission(_ sender: NSMenuItem) {
-        (sender.representedObject as? String).flatMap(Permission.init(rawValue:)).map(services.permissions.allow)
+        guard let permission = (sender.representedObject as? String).flatMap(Permission.init(rawValue:)) else { return }
+        onOpenSettings?(SettingsCatalog.destination(of: permission))
     }
 }
 

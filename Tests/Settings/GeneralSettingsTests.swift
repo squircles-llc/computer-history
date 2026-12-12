@@ -4,12 +4,11 @@ import Testing
 
 /// Settings, General.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct GeneralSettingsTests {
-    /// The reminder's switch is dimmed while notifications are turned off, with a note
-    /// and a button to the app's page in Notifications under it; the note says what the
-    /// user does not see while they are not shown on the desktop; and both go when
-    /// notifications are allowed, while the pane is shown.
-    @Test func theReminderSaysWhenNotificationsAreOffOrNotShown() async throws {
-        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission?] = [] }
+    /// The reminder's switch is dimmed while notifications are turned off, keeping its value;
+    /// the Notifications row under it, in the same group, says the state and has the button
+    /// that allows them.
+    @Test func theReminderIsDimmedWhileNotificationsAreOff() async throws {
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
         var notifications = PermissionState.notDecided
         var system = SystemSources.test()
@@ -24,44 +23,29 @@ import Testing
         defer { window.close() }
         let row = try #require(pane.rowView("general.reminder"))
         let toggle = try #require(row.toggle)
-        let button = try #require(row.noteButton)
-        func set(_ state: PermissionState) {
-            notifications = state
-            services.permissions.check()
-        }
-        func height() -> CGFloat {
-            pane.view.layoutSubtreeIfNeeded()
-            return row.frame.height
-        }
+        let place = try #require(SettingsCatalog.destination(of: .notifications).row)
+        let group = try #require(pane.groupViews.first { $0.rowViews.contains { $0 === row } })
+        let permission = try #require(group.rowViews.first { $0.row.id == place })
+        let button = try #require(permission.actionButtons.first)
 
         // Not decided: the request comes at the first pause, so the switch can be used.
         pane.viewWillAppear()
-        #expect(toggle.isEnabled && toggle.state == .on && row.noteText.isEmpty && button.isHidden)
-        let heightWithoutNote = height()
-        #expect(heightWithoutNote > 0)
+        #expect(toggle.isEnabled && toggle.state == .on)
+        #expect(permission.valueText == "Not Asked" && !button.isHidden)
 
-        // Turned off: dimmed, keeping its value, with the note and the button.
-        set(.refused)
-        #expect(!toggle.isEnabled && toggle.state == .on)
-        #expect(row.noteText == "Notifications are turned off for \(LocalizedText.appName).")
-        #expect(button.title == SettingsCatalog.reminderButtonTitle() && !button.isHidden)
-        #expect(height() > heightWithoutNote)
+        // Turned off: dimmed, keeping its value; the button opens the app's page in Notifications.
+        notifications = .refused
+        services.permissions.check()
+        #expect(!toggle.isEnabled && toggle.state == .on && permission.valueText == "Not Allowed")
         button.sendAction(button.action, to: button.target)
         #expect(record.opened == [.notifications] && record.asked.isEmpty)
 
-        // Not shown on the desktop: reminders still reach Notification Center.
-        set(.limited)
-        #expect(toggle.isEnabled && row.noteText == "Notifications from \(LocalizedText.appName) aren’t shown on the desktop.")
-        button.sendAction(button.action, to: button.target)
-        #expect(record.opened == [.notifications, .notifications])
-
-        // Allowed: the note goes, and the row is as high as before.
-        set(.allowed)
-        #expect(toggle.isEnabled && row.noteText.isEmpty && button.isHidden)
-        #expect(height() == heightWithoutNote)
-
-        // The button is named after the pane it opens, as Date & Time's "Open Privacy Settings…".
-        #expect(SettingsCatalog.reminderButtonTitle() == "Open Notifications Settings…" || Permission.notifications.settingsPlace == SystemSettingsNames.systemSettings)
+        // Allowed, shown or not on the desktop: the switch can be used.
+        for state: PermissionState in [.limited, .allowed] {
+            notifications = state
+            services.permissions.check()
+            #expect(toggle.isEnabled && permission.valueText == "Allowed")
+        }
     }
 
     /// In every pane, a row's note is under its title and ends before the row's control,
@@ -98,6 +82,6 @@ import Testing
                 #expect(gap >= 0 && gap <= 4, "\(row.row.id)")
             }
         }
-        #expect(Set(["storage.retention", "general.agents", "general.agentCommand", "general.reminder", "permissions.microphone", "audio.microphone"]).isSubset(of: Set(checked)), "\(checked)")
+        #expect(Set(["general.storage.retention", "general.agents", "general.agentCommand", "audio.permissions.microphone"]).isSubset(of: Set(checked)), "\(checked)")
     }
 }

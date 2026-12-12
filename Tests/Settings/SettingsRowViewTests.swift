@@ -10,21 +10,25 @@ import Testing
     /// Settings draws it: the value, then the buttons, hugging the edge; no column is shared
     /// across rows, and the title and the note take the rest of the width.
     @Test func eachStateHugsItsRowsTrailingEdgeAndNeverWraps() async throws {
-        @MainActor final class Record { var opened: [Permission?] = [] }
-        let record = Record()
         var system = SystemSources.test()
         let states: [Permission: PermissionState] = [.accessibility: .refused, .microphone: .notDecided, .fullDiskAccess: .refused, .notifications: .limited]
         system.permissions.state = { states[$0] ?? .allowed }
-        system.permissions.openSettings = { record.opened.append($0) }
         let directory = TemporaryFolder.current.appending(path: "SettingsRowViewTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsRowViewTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
-        let (pane, window) = settingsPane(.permissions, services: services)
-        defer { window.close() }
-        pane.viewWillAppear()
-        pane.view.layoutSubtreeIfNeeded()
-        let rows = try #require(pane.groupViews.first).rowViews
+        // Each permission's row, on the page of what needs it.
+        var rows: [SettingsRowView] = []
+        var windows: [NSWindow] = []
+        defer { windows.forEach { $0.close() } }
+        for permission in Permission.allCases {
+            let place = SettingsCatalog.destination(of: permission)
+            let (pane, window) = settingsPane(place.page, services: services)
+            windows.append(window)
+            pane.viewWillAppear()
+            pane.view.layoutSubtreeIfNeeded()
+            rows.append(try #require(pane.rowView(place.row ?? "")))
+        }
         #expect(rows.map(\.valueText) == ["Allowed", "Not Allowed", "Not Asked", "Allowed", "Not Allowed", "Allowed", "Allowed"])
         // A button only where it does something: what is not allowed is allowed with it.
         #expect(rows.map { $0.actionButtons.filter { !$0.isHidden }.map(\.title) } == [[], ["Allow…"], ["Allow…"], [], ["Allow…"], [], ["Options…"]])
@@ -52,11 +56,6 @@ import Testing
         let noteLine = NSLayoutManager().defaultLineHeight(for: .preferredFont(forTextStyle: .subheadline))
         for row in rows { #expect(row.noteFrame.height <= 2 * noteLine + 1, "\(row.row.id)") }
 
-        // The pane's one button opens where a permission that is given is taken away.
-        let settings = try #require(pane.rowView("permissions.settings"))
-        #expect(settings.button?.title == "Open \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)…")
-        settings.button?.performClick(nil)
-        #expect(record.opened == [nil])
     }
 
     /// A text the user gives stands at the trailing edge as a value does, without a box, as
@@ -68,7 +67,7 @@ import Testing
         let row = SettingsRowView(row: declared)
         let holder = Self.hold(row)
         let field = try #require(row.field)
-        #expect(!field.isBordered && !field.isBezeled && !field.drawsBackground && field.isEditable && field.alignment == .right && field.focusRingType == .none)
+        #expect(!field.isBordered && !field.isBezeled && !field.drawsBackground && field.isEditable && field.alignment == .right && field.focusRingType == .exterior)
         #expect(field.textColor == .controlTextColor && field.font == .systemFont(ofSize: NSFont.systemFontSize))
         // The field's frame in the row.
         var frame: NSRect { row.convert(field.alignmentRect(forFrame: field.frame), from: field.superview) }
@@ -101,6 +100,32 @@ import Testing
         _ = Self.hold(empty)
         let emptyField = try #require(empty.field)
         #expect(emptyField.stringValue.isEmpty && emptyField.placeholderString == "Name" && emptyField.frame.width >= 40 && emptyField.frame.width < 60)
+    }
+
+    /// Every state keeps the system form's gap between its status and its first button, and
+    /// between buttons; only a symbol and the value it qualifies stand closer.
+    @Test func everyStateKeepsTheFormsGapBeforeItsButtons() throws {
+        let action = SettingsPage.Action(title: "Resume") { _ in }, cancel = SettingsPage.Action(title: "Cancel") { _ in }
+        let reason = SettingsPage.Reason(label: "Download Paused", text: "Waiting for the network.")
+        let states: [(String, SettingsPage.State, [CGFloat])] = [
+            ("size", SettingsPage.State(value: "2.1 GB", actions: [action]), [SettingsRowView.controlGap]),
+            ("ring", SettingsPage.State(progress: .circle(0.4), actions: [cancel]), [SettingsRowView.controlGap]),
+            ("paused", SettingsPage.State(progress: .paused(0.4), reason: reason, actions: [action, cancel]), [SettingsRowView.controlGap, SettingsRowView.controlGap]),
+            ("failed", SettingsPage.State(symbol: ("exclamationmark.triangle.fill", nil), reason: reason, actions: [action]), [SettingsRowView.controlGap]),
+            ("symbolValue", SettingsPage.State(symbol: ("exclamationmark.triangle.fill", nil), value: "Not Allowed", actions: [action]), [SettingsRowView.symbolGap, SettingsRowView.controlGap]),
+            ("spinner", SettingsPage.State(progress: .spinning(label: "Preparing"), actions: [SettingsPage.Action(title: "Delete…", isEnabled: false) { _ in }]), [SettingsRowView.controlGap]),
+        ]
+        for (name, state, gaps) in states {
+            let row = SettingsRowView(row: SettingsPage.Row("search.\(name)", "Model", control: .state { state }))
+            let holder = Self.hold(row)
+            row.refresh()
+            holder.layoutSubtreeIfNeeded()
+            let controls = try #require(row.controls)
+            // By what each control draws (its alignment rectangle): a label's frame has room around its text.
+            let shown = controls.arrangedSubviews.filter { !$0.isHidden }.map { $0.alignmentRect(forFrame: $0.frame) }.sorted { $0.minX < $1.minX }
+            let measured = zip(shown, shown.dropFirst()).map { $1.minX - $0.maxX }
+            #expect(measured.count == gaps.count && zip(measured, gaps).allSatisfy { abs($0 - $1) <= 0.5 }, "\(name): \(measured)")
+        }
     }
 
     /// Lays a row out 500 points wide, as a group holds it.

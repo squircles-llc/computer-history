@@ -116,4 +116,25 @@ import Testing
         #expect(store.state == .installed)
         paused.cancelDownload()
     }
+
+    /// Work whose end cannot be told is a spinner where the ring stands, with the button
+    /// that comes next already in place: Cancel while a download starts, and Delete…
+    /// dimmed while the model is made ready, so that nothing moves when it is.
+    @Test func aSpinnerKeepsTheButtonsThatComeNext() throws {
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelStatusViewTests-\(UUID().uuidString)")))
+        let store = ModelStore(
+            package: PictureModel.standard.package, location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "spinner-\(UUID().uuidString)")),
+            conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
+        )
+        let row = SettingsRowView(row: SettingsCatalog.modelRow("search.pictureModel", "Picture Model", store: store, wording: .pictures))
+        for (state, label, button, isEnabled) in [(ModelStore.State.downloading(0), "Starting Download", "Cancel", true), (.installing, "Preparing", "Delete…", false)] {
+            store.show(state)
+            row.refresh()
+            #expect(row.progress?.isHidden == false && row.progress?.accessibilityLabel() == label && row.status.isHidden && row.valueText.isEmpty)
+            #expect(buttons(of: row) == [button] && row.actionButtons[0].isEnabled == isEnabled)
+        }
+        store.show(.downloading(0.2))
+        row.refresh()
+        #expect(row.progress?.isHidden == true && !row.status.isHidden && buttons(of: row) == ["Cancel"])
+    }
 }

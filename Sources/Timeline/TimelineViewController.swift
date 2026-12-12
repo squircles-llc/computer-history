@@ -717,15 +717,15 @@ final class TimelineViewController: NSViewController {
     }
 
     /// The notice's action: recording turned on, as the menu's switch turns it on, or the
-    /// permission asked for as every Allow… asks. System Settings opens behind the overlay,
-    /// so the overlay closes first.
+    /// permission's row in Settings opened, as every Allow… of the app's menus opens it.
+    /// Settings opens behind the overlay, so the overlay closes first.
     private func act(on reason: RecordingNotice.Reason) {
         switch reason {
         case .paused:
             services.preferences.isRecordingEnabled = true
         case .notAllowed:
             onClose?()
-            services.permissions.allow(.screenRecording)
+            onOpenSettings?(SettingsCatalog.destination(of: .screenRecording))
         }
     }
 

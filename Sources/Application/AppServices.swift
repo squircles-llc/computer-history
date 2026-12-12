@@ -69,11 +69,6 @@ final class AppServices {
         self.privateWindows = privateWindows
         // The setting holds for every source at once, from the next reading on.
         privateWindows.isOn = preferences.leavesOutPrivateWindows
-        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                if privateWindows.isOn != preferences.leavesOutPrivateWindows { privateWindows.isOn = preferences.leavesOutPrivateWindows }
-            }
-        }
         // A covered browser the user has not decided about is asked for once a process: the
         // system's request, then the browser again with the answer.
         privateWindows.onControlNotDecided { [weak privateWindows] processID in
@@ -106,13 +101,16 @@ final class AppServices {
             Task.detached(priority: .utility) { privateWindows?.controlMayHaveChangedInSettings() }
         }
         siteIcons = system.siteIcons(library)
-        // The permission is the only thing that turns the reading on or off: it goes on
+        // The permission and the user's switch for it turn the reading on or off: it goes on
         // whatever the state of the recording switch and Audio. A pause in recording changes
         // what it keeps of this Mac, so it reads again once the log holds the pause.
         let permissionStates = permissions.states
+        let activitySources = system.activity()
+        let counterparts = activitySources.counterparts
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            excludedApps: { ExcludedApps(await preferences.excludedBundleIDs) }, cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
+            turnedOff: preferences.turnedOffSources, excludedApps: { ExcludedApps(await preferences.excludedBundleIDs, counterparts: counterparts) },
+            cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
             onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
         )
         self.importer = importer
@@ -120,17 +118,19 @@ final class AppServices {
         let soundStatus = SoundCaptureStatusBox()
         let captureState = CaptureStateBox()
         let activity = ActivityController(
-            library: library, preferences: preferences, permissions: permissions, sources: system.activity(),
+            library: library, preferences: preferences, permissions: permissions, sources: activitySources,
             displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements, clock: system.clock,
-            soundStatus: soundStatus, captureState: captureState, onPauseRecorded: { importer.readSoon() }
+            soundStatus: soundStatus, captureState: captureState, importer: importer
         )
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library, clock: system.clock)
         self.speechIndexer = speechIndexer
-        audio = AudioCaptureController(
-            library: library, preferences: preferences, permissions: permissions, sources: system.sound, clock: system.clock, status: soundStatus,
+        let audio = AudioCaptureController(
+            library: library, preferences: preferences, permissions: permissions, sources: system.sound, clock: system.clock,
+            counterparts: counterparts, status: soundStatus,
             onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange() }
         )
+        self.audio = audio
         playback = SoundPlayer(
             source: LibrarySound(library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }),
             output: system.sound.makeSoundOutput(), clock: system.clock
@@ -138,15 +138,6 @@ final class AppServices {
         clock = system.clock
         readPictureText = system.readPictureText
         motion = system.motion
-        // Sound read for playback before an app was excluded is read again without it.
-        var excludedBundleIDs = preferences.excludedBundleIDs
-        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
-            MainActor.assumeIsolated {
-                guard preferences.excludedBundleIDs != excludedBundleIDs else { return }
-                excludedBundleIDs = preferences.excludedBundleIDs
-                playback.send(.sourceDidChange)
-            }
-        }
         NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { _ in
             importer.readSoon()
         }
@@ -156,11 +147,33 @@ final class AppServices {
         let capture = CaptureController(
             library: library, seeds: seeds, preferences: preferences, permissions: permissions, screen: system.screen,
             announcements: system.announcements, clock: system.clock, textReader: system.textReader,
-            stateBox: captureState, onStateChange: { activity.captureStateDidChange() }
+            stateBox: captureState, counterparts: counterparts, onStateChange: { activity.captureStateDidChange() }
         ) {
-            await activity.frontWindow(at: $0)
+            activity.frontWindow(at: $0)
         }
         self.capture = capture
+        var excludedBundleIDs = preferences.excludedBundleIDs
+        var retention = preferences.retentionPeriod
+        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak capture, weak activity, weak audio, playback] _ in
+            MainActor.assumeIsolated {
+                // Close the sample gates before the log timestamps the change. Looking
+                // up bundles, checking browsers and stopping devices can all block.
+                audio?.retireInputsIfNeeded()
+                let round = capture?.retireRound()
+                activity?.applyPreferences()
+                if let round { capture?.restart(after: .zero, in: round) }
+                if privateWindows.isOn != preferences.leavesOutPrivateWindows { privateWindows.isOn = preferences.leavesOutPrivateWindows }
+                audio?.synchronize()
+                if preferences.retentionPeriod != retention {
+                    retention = preferences.retentionPeriod
+                    importer.readSoon()
+                }
+                guard preferences.excludedBundleIDs != excludedBundleIDs else { return }
+                excludedBundleIDs = preferences.excludedBundleIDs
+                // Already buffered playback can include the app just excluded.
+                playback.send(.sourceDidChange)
+            }
+        }
         let semanticIndex = SemanticIndex(library: library)
         self.semanticIndex = semanticIndex
         recentIndexing = RecentIndexing(capture: capture, library: library, semanticIndex: semanticIndex)

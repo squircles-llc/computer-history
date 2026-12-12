@@ -134,7 +134,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// The command that asks for the permission or opens where it is given: "Allow Screen
     /// Recording…", or "Open" and the place where the permission has no name of its own.
     var allowTitle: String {
-        settingsName.map { String(localized: "Allow \($0)…", comment: "A command that asks for a permission: an item of the app's menu, or a button of the timeline while the screen is not being recorded. The placeholder is the permission's name in System Settings, such as Microphone.") }
+        settingsName.map { String(localized: "Allow \($0)…", comment: "A command that opens, in Settings, the row of a permission the app lacks, where it is asked for: an item of the app's menu, or a button of the timeline while the screen is not being recorded. The placeholder is the permission's name in System Settings, such as Microphone.") }
             ?? String(localized: "Open \(settingsPlace)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings.")
     }
 
@@ -158,13 +158,13 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         switch self {
         case .screenRecording: String(localized: "Records what is on the screen and the titles of windows.", comment: "In Settings, what the Screen Recording permission gives the app.")
         case .accessibility: String(localized: "Records what you type, click and select, the text of windows and the addresses of web pages.", comment: "In Settings, what the Accessibility permission gives the app.")
-        case .microphone: String(localized: "Records the microphone while Audio is on in the menu.", comment: "In Settings, what the Microphone permission gives the app. Audio is the name of a switch in the app’s menu in the menu bar.")
+        case .microphone: String(localized: "Records what the microphone hears while audio recording is on.", comment: "In Settings, what the Microphone permission gives the app. Audio recording is the app’s feature that records sound, turned on in Settings and in the app’s menu in the menu bar.")
         // The tap of Core Audio needs this permission of its own, whatever the app may do
         // with the screen: macOS keeps a list for apps that record sound without it.
-        case .systemAudio: String(localized: "Records the sound your Mac plays while Audio is on in the menu.", comment: "In Settings, what the System Audio Recording permission gives the app. Audio is the name of a switch in the app’s menu in the menu bar.")
-        case .fullDiskAccess: String(localized: "Adds the activity macOS reports from your other devices. Message text is never read.", comment: "In Settings, what the Full Disk Access permission gives the app.")
+        case .systemAudio: String(localized: "Records the sound your Mac plays while audio recording is on.", comment: "In Settings, what the System Audio Recording permission gives the app. Audio recording is the app’s feature that records sound, turned on in Settings and in the app’s menu in the menu bar.")
+        case .fullDiskAccess: String(localized: "Adds the activity macOS reports from your other devices, without the text of messages.", comment: "In Settings, what the Full Disk Access permission gives the app: the activity macOS reports from the user’s other devices, which the app imports without the text of any message.")
         case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts.", comment: "In Settings, what the Contacts permission gives the app.")
-        case .notifications: String(localized: "Sends a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
+        case .notifications: String(localized: "Sends the pause reminder and suggestions to record audio.", comment: "In Settings, what the Notifications permission gives the app: the pause reminder, and the offer to record audio.")
         }
     }
 
@@ -172,7 +172,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// but works only in part: notifications allowed without being shown on the desktop.
     func advice(in state: PermissionState) -> String? {
         guard self == .notifications, state == .limited else { return nil }
-        return String(localized: "It isn’t shown on the desktop.", comment: "In Settings, Permissions: after the sentence that the app sends a reminder, when the app's notifications are allowed but not shown on the desktop as they arrive.")
+        return String(localized: "Notifications aren’t shown on the desktop.", comment: "In Settings: after the sentence that says what the app’s notifications are for, when they are allowed but not shown on the desktop as they arrive.")
     }
 
     /// How the user gives Full Disk Access: the system has no request for it, so the app is
@@ -211,9 +211,6 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// The list in System Settings where the user lets the app control other apps, by the
     /// anchor of System Settings' own shortcut.
     static let controlSettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation")!
-
-    /// The pane of System Settings that holds the lists of permissions.
-    static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!
 
     /// A step of what allowing a permission does.
     enum Step: Equatable {

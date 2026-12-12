@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import OSLog
+import Synchronization
 
 /// Takes an image of every display at the capture interval and passes on the ones its
 /// display's change filter keeps.
@@ -20,7 +21,7 @@ actor ScreenRecorder {
     }
 
     private let sink: @Sendable (CaptureSample) -> Void
-    private let onInterruption: @Sendable () -> Void
+    private let onInterruption: @Sendable (Int) -> Void
     private let displays: @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay]
     private let imageTimeLimit: Duration
     /// Measures the capture interval and the time limit.
@@ -29,7 +30,9 @@ actor ScreenRecorder {
     private var converter: FrameConverter?
     private var targets: [CGDirectDisplayID: Target] = [:]
     private var timer: Task<Void, Never>?
-    /// Raised whenever capture stops or starts; an image asked for before then is dropped when it arrives.
+    /// Submission and a preference change must agree on which side of the change a
+    /// sample belongs to, even while this actor is converting the previous image.
+    private let requested = Mutex(0)
     private var round = 0
 
     /// - Parameters:
@@ -40,7 +43,7 @@ actor ScreenRecorder {
     init(
         imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration>,
         displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay],
-        sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void
+        sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable (Int) -> Void
     ) {
         self.imageTimeLimit = imageTimeLimit
         self.clock = clock
@@ -53,29 +56,47 @@ actor ScreenRecorder {
         timer?.cancel()
     }
 
-        /// Begins taking images: one of every display before this returns, so that a display
+    /// Invalidates images immediately, before the actor receives its next command.
+    nonisolated func newRound() -> Int {
+        requested.withLock { $0 += 1; return $0 }
+    }
+
+    nonisolated func isCurrent(_ round: Int) -> Bool {
+        requested.withLock { $0 == round }
+    }
+
+    /// Begins taking images: one of every display before this returns, so that a display
     /// that gives none is known at once, then one every interval.
-    func start(_ configuration: CaptureConfiguration) async throws {
-        stop()
-        let round = self.round
-        let found = try await displays(configuration)
-        guard round == self.round else { return }
+    func start(_ configuration: CaptureConfiguration, in requestedRound: Int? = nil) async throws {
+        let round = requestedRound ?? newRound()
+        guard isCurrent(round) else { throw CancellationError() }
+        reset()
+        self.round = round
+        var request = configuration
+        request.isCurrent = { [weak self] in self?.isCurrent(round) == true }
+        let found = try await displays(request)
+        guard isCurrent(round) else { throw CancellationError() }
         if converter == nil { converter = FrameConverter() }
         targets = Dictionary(uniqueKeysWithValues: found.map { ($0.id, Target(display: $0, changeFilter: ChangeFilter(menuBarHeight: $0.menuBarHeight, scale: $0.scale))) })
         do {
             for display in found {
+                guard isCurrent(round) else { throw CancellationError() }
                 targets[display.id]?.isTakingImage = true
-                let image = try await TimeLimit.run(imageTimeLimit, on: clock, display.takeImage)
-                guard round == self.round else { return }
+                let image = try await takeImage(of: display, in: round)
+                guard isCurrent(round) else { throw CancellationError() }
                 try keep(image, of: display.id)
+                guard isCurrent(round) else { throw CancellationError() }
             }
         } catch {
-            if round == self.round { stop() }
+            if round == self.round { reset() }
             throw error
         }
         let clock = clock
         timer = Task(priority: .utility) { [weak self] in
-            await Self.takeTurns(every: .seconds(configuration.interval), on: clock) { await self?.takeImages() }
+            await Self.takeTurns(every: .seconds(configuration.interval), on: clock) {
+                guard self?.isCurrent(round) == true else { return }
+                await self?.takeImages(in: round)
+            }
         }
     }
 
@@ -94,8 +115,13 @@ actor ScreenRecorder {
     /// The displays images are taken of.
     var displayIDs: Set<CGDirectDisplayID> { Set(targets.keys) }
 
-    func stop() {
-        round += 1
+    func stop(in requestedRound: Int? = nil) {
+        let round = requestedRound ?? newRound()
+        guard isCurrent(round) else { return }
+        reset()
+    }
+
+    private func reset() {
         timer?.cancel()
         timer = nil
         targets = [:]
@@ -104,31 +130,40 @@ actor ScreenRecorder {
     /// One turn: asks for an image of every display that is not still waiting for its last
     /// one. Returns the work begun, by display.
     @discardableResult
-    func takeImages() -> [CGDirectDisplayID: Task<Void, Never>] {
-        let round = self.round
+    func takeImages(in requestedRound: Int? = nil) -> [CGDirectDisplayID: Task<Void, Never>] {
+        let round = requestedRound ?? self.round
+        guard round == self.round, isCurrent(round) else { return [:] }
         var begun: [CGDirectDisplayID: Task<Void, Never>] = [:]
         for target in targets.values where !target.isTakingImage {
             let displayID = target.display.id
             targets[displayID]?.isTakingImage = true
-            let limit = imageTimeLimit, clock = clock, takeImage = target.display.takeImage
-            begun[displayID] = Task(priority: .utility) { [weak self] in
+            let display = target.display
+            begun[displayID] = Task(priority: .utility) { [self] in
                 let result: Result<ScreenImage, any Error>
-                do { result = .success(try await TimeLimit.run(limit, on: clock, takeImage)) } catch { result = .failure(error) }
-                await self?.receive(result, of: displayID, round: round)
+                do { result = .success(try await takeImage(of: display, in: round)) } catch { result = .failure(error) }
+                receive(result, of: displayID, round: round)
             }
         }
         return begun
     }
 
+    private func takeImage(of display: CaptureDisplay, in round: Int) async throws -> ScreenImage {
+        // TimeLimit schedules the operation separately, possibly after a stop.
+        try await TimeLimit.run(imageTimeLimit, on: clock) { [weak self] in
+            guard !Task.isCancelled, self?.isCurrent(round) == true else { throw CancellationError() }
+            return try await display.takeImage()
+        }
+    }
+
     private func receive(_ result: Result<ScreenImage, any Error>, of displayID: CGDirectDisplayID, round: Int) {
-        guard round == self.round else { return }
+        guard isCurrent(round) else { return }
         do {
             try keep(try result.get(), of: displayID)
         } catch {
             // The display stays marked as waiting: no more is asked of it in this round.
             let reason = error is TimeLimit.Exceeded ? "no image within the time limit" : error.localizedDescription
             logger.error("Could not take an image of display \(displayID): \(reason)")
-            onInterruption()
+            onInterruption(round)
         }
     }
 
@@ -136,7 +171,8 @@ actor ScreenRecorder {
     /// that display before it is encoded, to `body`, which runs here, between images, so
     /// that nothing changes the image while it is read. `nil` while capture has kept none.
     func withNewestImage<Result: Sendable>(of displayID: CGDirectDisplayID, _ body: @Sendable (CGImage) -> Result) -> Result? {
-        targets[displayID]?.changeFilter.lastKept?.withImage(body) ?? nil
+        guard isCurrent(round) else { return nil }
+        return targets[displayID]?.changeFilter.lastKept?.withImage(body) ?? nil
     }
 
     /// Passes the image on when the display's change filter keeps it.
@@ -145,6 +181,10 @@ actor ScreenRecorder {
         target.isTakingImage = false
         defer { targets[displayID] = target }
         guard let kept = try target.changeFilter.keep(image) else { return }
-        sink(CaptureSample(pixelBuffer: try converter.pixelBuffer(from: kept), displayID: displayID, date: Date(), scale: target.display.scale))
+        let buffer = try converter.pixelBuffer(from: kept)
+        requested.withLock { current in
+            guard current == round else { return }
+            sink(CaptureSample(pixelBuffer: buffer, displayID: displayID, date: Date(), scale: target.display.scale))
+        }
     }
 }

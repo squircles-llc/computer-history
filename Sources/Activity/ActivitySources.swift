@@ -14,6 +14,9 @@ struct ActivitySources {
     /// What is asked about the Mac when the user does something.
     var inputContext: InputContext
 
+    /// Installed variants that share the same exclusion on another platform.
+    var counterparts: @Sendable (String) -> [String] = { _ in [] }
+
     /// The Mac itself, with the private browser windows that `privateWindows` finds left out.
     static func real(privateWindows: PrivateWindows) -> ActivitySources {
         ActivitySources(
@@ -26,7 +29,7 @@ struct ActivitySources {
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
             nowPlaying: { .real(knownPlayers: $0, privateWindows: privateWindows) },
-            input: InputEventMonitor(), inputContext: .real(privateWindows: privateWindows)
+            input: InputEventMonitor(), inputContext: .real(privateWindows: privateWindows), counterparts: ExcludedApps.counterparts(of:)
         )
     }
 }

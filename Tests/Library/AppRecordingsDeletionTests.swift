@@ -130,6 +130,8 @@ struct AppRecordingsDeletionTests {
         try await event(InputEventRecorder.typedTextKind, app: "excluded", minutes: 0.5, in: library)
         try await event(InputEventRecorder.typedTextKind, app: "kept", minutes: 1.5, in: library)
         #expect(try await !found("alpha", in: library).isEmpty)
+        // What would be deleted is counted beforehand, under any letter case.
+        #expect(try await library.recordingsCount(ofApps: ["EXCLUDED"]) == AppRecordingsDeletion.Counts(frames: 4, spans: 3, events: 1))
 
         let deletion = try await library.deleteRecordings(ofApps: ["excluded"])
 
@@ -166,6 +168,34 @@ struct AppRecordingsDeletionTests {
         // Of the activity log, only the other app's records stay.
         #expect(try database.query("SELECT DISTINCT json_extract(value, '$.bundleID') FROM span") { $0.text(0) } == ["kept"])
         #expect(try database.query("SELECT json_extract(value, '$.bundleID') FROM event") { $0.text(0) } == ["kept"])
+        try await library.close()
+    }
+
+    /// A window behind is kept only by a frame that stays, so the count before deleting
+    /// apps whose windows share a display says what the deletion takes.
+    @Test(.timeLimit(.minutes(1))) func theCountSaysWhatTheDeletionTakesOfWindowsBehind() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "first", display: 1, minutes: 0, in: library)
+        try await window(2, app: "second", display: 1, minutes: 0, in: library)
+        try await chunk(1, display: 1, frames: [(1, 20, 1, "first in front")], in: library, location: location)
+        let count = try await library.recordingsCount(ofApps: ["first", "second"])
+        #expect(count == AppRecordingsDeletion.Counts(frames: 1, spans: 2, events: 0))
+        let deletion = try await library.deleteRecordings(ofApps: ["first", "second"])
+        #expect(deletion.isComplete && deletion.deleted == count)
+        try await library.close()
+    }
+
+    /// A window that a frame which stays shows is kept, though a frame of its own goes.
+    @Test(.timeLimit(.minutes(1))) func theCountKeepsAWindowThatAFrameWhichStaysShows() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "first", display: 1, minutes: 0, in: library)
+        try await chunk(1, display: 1, frames: [(1, 20, 1, "first in front"), (2, 60, nil, "no window known")], in: library, location: location)
+        let count = try await library.recordingsCount(ofApps: ["first"])
+        #expect(count == AppRecordingsDeletion.Counts(frames: 1, spans: 0, events: 0))
+        let deletion = try await library.deleteRecordings(ofApps: ["first"])
+        #expect(deletion.deleted == count)
         try await library.close()
     }
 

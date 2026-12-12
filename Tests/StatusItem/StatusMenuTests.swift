@@ -51,7 +51,7 @@ import Testing
         let (services, _) = try services { granted.contains($0) }
         let controller = StatusItemController(services: services, statusBar: nil)
         let titles = { controller.menu.items.map(\.title) }
-        #expect(Array(titles().prefix(2)) == [LocalizedText.appName, "Audio"])
+        #expect(Array(titles().prefix(2)) == [LocalizedText.appName, "Audio Recording"])
         #expect(controller.menu.items[0].view === controller.header)
         #expect(controller.menu.items[1].view === controller.audioRow)
         #expect(controller.menu.items[2].isSeparatorItem)
@@ -70,6 +70,11 @@ import Testing
         let allow = controller.menu.items[3]
         #expect(allow.title == "Allow \(try #require(Permission.accessibility.settingsName))…")
         #expect(allow.subtitle == Permission.accessibility.consequence)
+        // It opens the permission's row in Settings, on the page of what needs it.
+        var opened: [SettingsDestination?] = []
+        controller.onOpenSettings = { opened.append($0) }
+        _ = (allow.target as? NSObject)?.perform(allow.action, with: allow)
+        #expect(opened == [SettingsDestination(.appsAndWindows, row: "appsAndWindows.permissions.\(Permission.accessibility.rawValue)")])
         #expect(controller.menu.items[0] === before[0] && controller.menu.items[1] === before[1])
         // Sound is not on, so its permissions are not asked for.
         granted.remove(.microphone)
@@ -98,6 +103,7 @@ import Testing
         let expected: [(CaptureController.State, String)] = [
             (.capturing, "Recording"),
             (.displaysAsleep, "Displays Asleep"),
+            (.turnedOff, "Recording Without Screen"),
             (.needsPermission, "Not Allowed in \(privacy)"),
             (.couldNotStart, "Can’t Record the Screen"),
             (.couldNotSave(nil), "Can’t Save Recordings"),
@@ -324,7 +330,7 @@ import Testing
         #expect(!row.isOn)
         #expect(row.accessibilityRole() == .checkBox)
         #expect(row.accessibilitySubrole() == .switch)
-        #expect(row.accessibilityLabel() == "Audio")
+        #expect(row.accessibilityLabel() == "Audio Recording")
         #expect(row.accessibilityHelp() == "Off")
         #expect(row.accessibilityValue() as? NSNumber == false)
 

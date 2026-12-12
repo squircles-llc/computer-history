@@ -42,6 +42,9 @@ final class SettingsPageViewController: NSViewController {
     /// Every row the pane shows now.
     var rowViews: [SettingsRowView] { groupViews.flatMap(\.rowViews) }
 
+    /// Called after a row stored a text, such as a device's name.
+    var onCommit: () -> Void = {}
+
     func rowView(_ id: String) -> SettingsRowView? { rowViews.first { $0.row.id == id } }
 
     override func loadView() {
@@ -72,7 +75,10 @@ final class SettingsPageViewController: NSViewController {
             MainActor.assumeIsolated { self?.showEdgeSeparatorWhileScrolled() }
         })
         for group in groupViews {
-            group.onCommit = { [weak self] in self?.load() }
+            group.onCommit = { [weak self] in
+                self?.load()
+                self?.onCommit()
+            }
         }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
@@ -138,10 +144,15 @@ final class SettingsPageViewController: NSViewController {
     }
 
     /// Scrolls the row to where it can be seen and marks it for a moment.
+    /// Does nothing once the task that asks is cancelled, or while the pane is not in a window:
+    /// another place opened while the rows were read.
     func reveal(_ id: String) async {
         await loaded()
+        guard !Task.isCancelled, view.window != nil else { return }
         view.layoutSubtreeIfNeeded()
+        // What is not shown now is not scrolled to: the pane alone opens.
         if let row = rowView(id) {
+            guard !row.isHiddenOrHasHiddenAncestor else { return }
             show(row.bounds, of: row)
             row.flash(motion: motion, clock: clock)
             return
@@ -149,7 +160,19 @@ final class SettingsPageViewController: NSViewController {
         for group in groupViews {
             // A group is found for what can be added to its list.
             if group.group.id == id {
+                guard !group.isHidden else { return }
                 show(group.bounds, of: group)
+                return
+            }
+            // A list is found by its own identifier, as the place the command that adds to it leaves.
+            if let list = group.apps, list.list.id == id {
+                show(list.view.bounds, of: list.view)
+                return
+            }
+            // An app that is not on a list is added from its sheet, where it is selected.
+            if let list = group.apps, let bundleID = list.list.added(byRowID: id) {
+                show(group.bounds, of: group)
+                list.add(selecting: bundleID)
                 return
             }
             // A row of a list is a row of its table.

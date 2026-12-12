@@ -3,7 +3,8 @@ import AppKit
 /// A table of apps in Settings, each row an icon and a name: the list of the apps the user
 /// chose, in a pane, and the list of the apps to choose from, in the sheet that adds them.
 /// Rows are selected as in any list of the system, several with Shift and Command, and a
-/// typed name selects its row.
+/// typed name selects its row. Apps that share a name show their bundle identifiers under
+/// it, which tell them apart.
 ///
 /// No row waits for its icon: each is drawn once away from the main thread at the size, the
 /// scale and the appearance shown (`AppCatalog.drawIcons`), the rows in sight first and every
@@ -20,6 +21,8 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
             guard applications != oldValue else { return }
             let selected = Set(tableView.selectedRowIndexes.map { oldValue[$0].bundleID })
             rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0) }) { first, _ in first }
+            let names = Dictionary(grouping: applications) { $0.name.localizedLowercase }
+            sharedNames = Set(names.filter { $0.value.count > 1 }.keys)
             tableView.reloadData()
             tableView.selectRowIndexes(IndexSet(applications.indices.filter { selected.contains(applications[$0].bundleID) }), byExtendingSelection: false)
             drawIconsAhead()
@@ -38,6 +41,10 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
     private let showsSeparators: Bool
     private let icons: AppCatalog
     private var rows: [String: Int] = [:]
+    /// The names, lowercased, that more than one app shown has.
+    private var sharedNames: Set<String> = []
+    /// The height of a row that has one line.
+    private let rowHeight: CGFloat
     /// The style the rows' icons were last given in.
     private var shownStyle: AppCatalog.IconStyle?
     private var drawnObservation: (any NSObjectProtocol)?
@@ -45,6 +52,7 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
     init(icons: AppCatalog, rowHeight: CGFloat, showsSeparators: Bool, label: String?) {
         self.icons = icons
         self.showsSeparators = showsSeparators
+        self.rowHeight = rowHeight
         super.init()
         let column = NSTableColumn(identifier: Self.cellIdentifier)
         column.resizingMask = .autoresizingMask
@@ -113,7 +121,7 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
         let application = applications[row]
         let cell = tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? SettingsListCellView
             ?? SettingsListCellView(identifier: Self.cellIdentifier, iconPoints: Self.iconPoints)
-        cell.show(name: application.name, matches: matches[application.bundleID] ?? [])
+        cell.show(name: application.name, detail: detail(of: application), matches: matches[application.bundleID] ?? [])
         let style = iconStyle
         shownStyle = style
         cell.icon = style.flatMap { icons.drawnIcon(for: application.bundleID, style: $0) }
@@ -121,6 +129,19 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
         cell.showsSeparator = showsSeparators && row < applications.count - 1
         return cell
     }
+
+    /// What tells an app from another of its name: its bundle identifier.
+    func detail(of application: AppCatalog.Application) -> String? {
+        sharedNames.contains(application.name.localizedLowercase) ? application.bundleID : nil
+    }
+
+    /// A row with a second line is as high as a row of a group with a note.
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        applications.indices.contains(row) && detail(of: applications[row]) != nil ? max(rowHeight, SettingsRowView.minimumHeight) : rowHeight
+    }
+
+    /// The height of every row shown.
+    var contentHeight: CGFloat { applications.indices.reduce(0) { $0 + tableView(tableView, heightOfRow: $1) } }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? { applications[row].name }
 

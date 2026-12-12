@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     private var titles: [SettingsDestination: String] = [:]
     private let navigation: NSSegmentedControl
     private var indexing: Task<Void, Never>?
+    private var observers: [any NSObjectProtocol] = []
 
     init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         preferences = services.preferences
@@ -31,7 +32,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         clock = services.clock
         catalog = SettingsCatalog(services: services, strings: strings, apps: apps)
         sidebar = SettingsSidebarViewController(
-            pages: catalog.pages, strings: strings, index: SettingsSearchIndex(entries: [], locale: strings.locale), currentPage: .general
+            pages: catalog.pages, headings: catalog.headings, strings: strings, index: SettingsSearchIndex(entries: [], locale: strings.locale), currentPage: .general
         )
         let images = ["chevron.backward", "chevron.forward"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil) ?? NSImage() }
         // The initializer that takes the images sizes the control to them at once, which takes
@@ -80,13 +81,23 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         sidebar.onOpen = { [weak self] destination, title in self?.open(destination, title: title) }
+        // Search finds the rows that come from data as they are now: an app added to a list
+        // is found as its row, no longer as the command that adds it.
+        for (name, object) in [(Notification.Name.preferencesDidChange, preferences as AnyObject), (AppCatalog.didChangeNotification, apps)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if self?.indexing != nil { self?.readIndex() } }
+            })
+        }
         open(SettingsDestination(.general))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    isolated deinit { indexing?.cancel() }
+    isolated deinit {
+        indexing?.cancel()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
 
     /// The place shown.
     var destination: SettingsDestination { history.current ?? SettingsDestination(.general) }
@@ -98,7 +109,33 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     func pageController(_ id: SettingsPage.ID) -> SettingsPageViewController {
         if let controller = pageControllers[id] { return controller }
         let controller = SettingsPageViewController(page: catalog.page(id), preferences: preferences, motion: motion, clock: clock)
+        controller.onCommit = { [weak self] in self?.readIndex() }
         pageControllers[id] = controller
+        return controller
+    }
+
+    /// The view controller of the place shown.
+    var detailController: NSViewController? { detail.children.first }
+
+    /// The view controllers of the pages that rows open, made when first opened.
+    private var subpageControllers: [SettingsSubpage: NSViewController] = [:]
+
+    /// The view controller of a page that a row opens, or `nil` when what it names is not there.
+    func subpageController(_ subpage: SettingsSubpage) -> NSViewController? {
+        if let controller = subpageControllers[subpage] { return controller }
+        let controller: NSViewController
+        if let page = catalog.page(subpage) {
+            let page = SettingsPageViewController(page: page, preferences: preferences, motion: motion, clock: clock)
+            // A device's new name is found by search.
+            page.onCommit = { [weak self] in self?.readIndex() }
+            controller = page
+        } else if case .license(let componentID, let licenseID) = subpage, let acknowledgments = catalog.acknowledgments,
+                  let component = acknowledgments.component(componentID), let license = acknowledgments.license(licenseID) {
+            controller = AcknowledgmentsLicenseViewController(license: license, component: component)
+        } else {
+            return nil
+        }
+        subpageControllers[subpage] = controller
         return controller
     }
 
@@ -122,10 +159,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         indexing?.cancel()
         indexing = Task { [weak self, catalog] in
             let declared = catalog.entries, locale = catalog.strings.locale
-            if self?.sidebar.index.count == 0 { self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared, locale: locale) }.value }
+            if self?.sidebar.index.count == 0 {
+                let index = await Task.detached { SettingsSearchIndex(entries: declared, locale: locale) }.value
+                guard !Task.isCancelled else { return }
+                self?.sidebar.index = index
+            }
             let loaded = await catalog.loadedEntries()
             guard !Task.isCancelled else { return }
-            self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared + loaded, locale: locale) }.value
+            let index = await Task.detached { SettingsSearchIndex(entries: declared + loaded, locale: locale) }.value
+            // A newer reading began meanwhile; it sets the index.
+            guard !Task.isCancelled else { return }
+            self?.sidebar.index = index
         }
     }
 
@@ -137,15 +181,28 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
 
     // MARK: - Places
 
-    /// Opens a place and adds it to the places Back leads to.
+    /// Opens a place and adds it to the places Back leads to. The command that adds an app to a
+    /// list opens the add sheet once: Back and Forward lead to the list, not again to the sheet.
     func open(_ destination: SettingsDestination, title: String? = nil) {
-        titles[destination] = title ?? titles[destination] ?? catalog.page(destination.page).title
-        history.visit(destination)
-        show(destination)
+        var place = destination
+        if let row = destination.row, let command = row.range(of: SettingsPage.AppList.addCommand) {
+            place.row = String(row[..<command.lowerBound])
+        }
+        titles[place] = title ?? titles[place] ?? catalog.page(place.page).title
+        history.visit(place)
+        show(place, revealing: destination.row)
     }
 
-    private func show(_ destination: SettingsDestination) {
-        let controller = pageController(destination.page)
+    /// The row being scrolled to, until it is shown or another place opens.
+    private var revealing: Task<Void, Never>?
+
+    /// Shows a place; its row, or `row` where it is given, is scrolled to and marked.
+    private func show(_ destination: SettingsDestination, revealing row: String? = nil) {
+        let row = row ?? destination.row
+        revealing?.cancel()
+        revealing = nil
+        let pane = pageController(destination.page)
+        let controller = destination.subpage.flatMap(subpageController) ?? pane
         if detail.children.first !== controller {
             for child in detail.children {
                 child.view.removeFromSuperview()
@@ -160,17 +217,26 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
                 controller.view.trailingAnchor.constraint(equalTo: detail.view.trailingAnchor),
             ])
         }
-        window?.title = controller.page.title
+        let title = controller.title ?? pane.page.title
+        if destination.subpage != nil { titles[destination] = title }
+        window?.title = title
         sidebar.currentPage = destination.page
-        if let row = destination.row { Task { await controller.reveal(row) } }
+        if let row, let page = controller as? SettingsPageViewController { revealing = Task { await page.reveal(row) } }
         updateNavigation()
     }
 
     @objc func goBack(_ sender: Any?) { go(-1) }
     @objc func goForward(_ sender: Any?) { go(1) }
 
-    /// Puts the insertion point in the search field.
-    @objc func focusSearch(_ sender: Any?) { sidebar.focusSearch() }
+    /// Search (⌘F): the find bar over a licence's text while one is shown, as Find in a text
+    /// is; otherwise the insertion point in the search field.
+    @objc func focusSearch(_ sender: Any?) {
+        guard let text = (detailController as? AcknowledgmentsLicenseViewController)?.textView else { return sidebar.focusSearch() }
+        window?.makeFirstResponder(text)
+        let item = NSMenuItem()
+        item.tag = NSTextFinder.Action.showFindInterface.rawValue
+        text.performTextFinderAction(item)
+    }
 
     private func go(_ steps: Int) {
         guard let destination = history.go(steps) else { return }

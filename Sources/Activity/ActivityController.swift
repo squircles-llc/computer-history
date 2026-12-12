@@ -40,8 +40,8 @@ final class ActivityController {
     private let nowPlaying: NowPlayingSource
     private let input: InputEventRecorder
     private let inputSource: any InputEventSource
-    private let onPauseRecorded: @Sendable () -> Void
-    private var isPaused: Bool?
+    private let importer: BiomeImporter
+    private var observesSystem = false
     /// Whether the log has started and not shut down.
     private var isStarted = false
     /// Told what holds after each read of every source, as the log keeps it.
@@ -55,13 +55,13 @@ final class ActivityController {
     ///   - announcements: Where the system says what changed.
     ///   - soundStatus: What sound capture records, for the log to keep.
     ///   - captureState: The state of screen capture, for the log to keep.
-    ///   - onPauseRecorded: Called once the log holds that recording was paused or resumed.
+    ///   - importer: Waits for the log's pause and switch spans before reading.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
         displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements, clock: any Clock<Duration>,
-        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox, onPauseRecorded: @escaping @Sendable () -> Void
+        soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox, importer: BiomeImporter
     ) {
-        self.onPauseRecorded = onPauseRecorded
+        self.importer = importer
         self.preferences = preferences
         self.permissions = permissions
         self.announcements = announcements
@@ -75,10 +75,10 @@ final class ActivityController {
             sources: [session, windows, nowPlaying] + sources.others + [
                 PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ],
-            clock: clock, displaysAreAsleep: displaysAreAsleep,
+            counterparts: sources.counterparts, clock: clock, displaysAreAsleep: displaysAreAsleep,
             onRead: { [readings] in readings.send($0) }
         )
-        input = InputEventRecorder(log: recorder, context: sources.inputContext)
+        input = InputEventRecorder(log: recorder, context: sources.inputContext, clock: clock)
         inputSource = sources.input
         readings.controller = self
     }
@@ -114,19 +114,18 @@ final class ActivityController {
 
     /// Begins the log and starts listening for the system's announcements.
     func start() {
-        applyPreferences()
-        recorder.start()
+        applyPreferences(starting: true)
         if !isStarted {
             isStarted = true
             NotificationCenter.default.post(name: .activityLogDidChange, object: self)
         }
         // Events are handled one after another in the order they came, so that what one finds
         // (a private window in front at a copy) holds for those after it.
-        let inputOrder = OrderedTasks(priority: .userInitiated)
         inputSource.start { [input] event, date in
-            inputOrder.add { await input.handle(event, at: date) }
+            input.receive(event, at: date)
         }
-        guard observers.isEmpty else { return }
+        guard !observesSystem else { return }
+        observesSystem = true
         let workspace = announcements.workspace
         let distributed = announcements.distributed
         observe(workspace, NSWorkspace.willSleepNotification) { [session, recorder] _ in
@@ -156,16 +155,13 @@ final class ActivityController {
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder, input] _ in
             recorder.refresh(announcing: [SpanRecord.windowKind])
             // What was typed belongs to the app it was typed in.
-            Task { await input.finishTyping() }
+            input.endTyping()
         }
         observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [recorder] notification in
             Self.record(Self.applicationLaunchedKind, from: notification, with: recorder)
         }
         observe(workspace, NSWorkspace.didTerminateApplicationNotification) { [recorder] notification in
             Self.record(Self.applicationQuitKind, from: notification, with: recorder)
-        }
-        observe(.default, .preferencesDidChange, of: preferences) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyPreferences() }
         }
         // A permission given or taken away ends or begins its span of "not available" at
         // once. The listener for input is set up again, since key events reach a listener
@@ -176,16 +172,10 @@ final class ActivityController {
         }
     }
 
-    /// The window in front at `date`, read now, for the frame captured then. `nil` when no
-    /// window is in front, when its app is excluded, and while the log is not written. A
-    /// private window has no frame: the frame shows what is behind it.
-    nonisolated func frontWindow(at date: Date) async -> FrontWindow? {
-        for recorded in await recorder.read(windows, at: date) {
-            guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(recorded.reading.value.utf8)),
-                  window.isFront else { continue }
-            return FrontWindow(spanID: recorded.spanID, frame: window.contentFrame)
-        }
-        return nil
+    /// Submit the observation while the sample still belongs to its capture round.
+    /// Only a completed observation can distinguish the desktop from a discarded read.
+    nonisolated func frontWindow(at date: Date) -> Task<FrontWindow.Observation, Never> {
+        recorder.frontWindow(windows, at: date)
     }
 
     /// Whether what plays on this Mac can be read: `false` once the system answered no way of
@@ -202,6 +192,14 @@ final class ActivityController {
         recorder.refresh(announcing: SoundStateSource.announcedKinds)
     }
 
+    /// A handler can submit an event after awaiting its context. Finish the burst and
+    /// all earlier handlers first, then wait for the writes they submitted.
+    func settle() async {
+        await input.endTyping().value
+        await recorder.drain()
+        await importer.settle()
+    }
+
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
         if isStarted {
@@ -209,23 +207,29 @@ final class ActivityController {
             NotificationCenter.default.post(name: .activityLogDidChange, object: self)
         }
         inputSource.stop()
-        await input.finishTyping()
+        await input.endTyping().value
         await recorder.stop()
+        await importer.settle()
     }
 
-    private func applyPreferences() {
+    /// A pass cannot commit between the timestamp of a change and its submission to the log.
+    func applyPreferences(starting: Bool = false) {
         let isPaused = !preferences.isRecordingEnabled
-        recorder.configure(isPaused: isPaused, excludedBundleIDs: preferences.excludedBundleIDs)
-        if isPaused != self.isPaused {
-            self.isPaused = isPaused
-            Task { [recorder, onPauseRecorded] in
-                await recorder.drain()
-                onPauseRecorded()
-            }
+        let turnedOff = preferences.turnedOffSources
+        let excluded = preferences.excludedBundleIDs
+        let before = recorder.configuration
+        guard starting || isPaused != before.isPaused || turnedOff != before.turnedOff || excluded != before.excludedBundleIDs else { return }
+        var uptime: TimeInterval = 0
+        importer.configure(turnedOff: turnedOff) {
+            let moment = recorder.configure(isPaused: isPaused, excludedBundleIDs: excluded, turnedOff: turnedOff)
+            uptime = moment.uptime
+            if starting { recorder.start(at: moment.date) }
+            return recorder.submitted()
         }
-        Task { [input, preferences] in
-            await input.configure(recordsTypedText: preferences.recordsTypedText, recordsClipboard: preferences.recordsClipboard)
-        }
+        let choices = recorder.configuration
+        input.configure(choices)
+        inputSource.configure(choices, at: uptime)
+        if isPaused || turnedOff.contains(.nowPlaying) { nowPlaying.stopListening() }
     }
 
     private func observe(

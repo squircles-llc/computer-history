@@ -45,8 +45,6 @@ nonisolated final class WindowImages: Sendable {
     /// One queue for the calls, which wait for the window server.
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
-    private let excludedBundleIDs: Set<String>
-    /// The excluded apps as a notification's record names them.
     private let excludedApps: ExcludedApps
     private let privateWindows: PrivateWindows
     private let notifications: NotificationBanners
@@ -55,28 +53,30 @@ nonisolated final class WindowImages: Sendable {
     /// The bundle identifier of each process with a window on screen at the last image.
     private let bundleIDs = Mutex<[pid_t: String]>([:])
 
-    init(excludedBundleIDs: Set<String>, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders) throws {
+    init(excludedApps: ExcludedApps, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
             Logger(subsystem: "Capture", category: "WindowImages").fault("\(Unavailable().localizedDescription, privacy: .public)")
             throw Unavailable()
         }
-        self.excludedBundleIDs = excludedBundleIDs
-        excludedApps = ExcludedApps(excludedBundleIDs)
+        self.excludedApps = excludedApps
         self.privateWindows = privateWindows
         self.notifications = notifications
         self.senders = senders
     }
 
     /// An image of `bounds`, in global display coordinates, at the pixels of the display.
-    func image(of bounds: CGRect) async throws -> ScreenImage {
+    func image(of bounds: CGRect, while isCurrent: @escaping @Sendable () -> Bool) async throws -> ScreenImage {
         try await withCheckedThrowingContinuation { continuation in
             Self.queue.async {
-                continuation.resume(with: Result { try self.composedImage(of: bounds) })
+                continuation.resume(with: Result { try self.composedImage(of: bounds, while: isCurrent) })
             }
         }
     }
 
-    private func composedImage(of bounds: CGRect) throws -> ScreenImage {
+    /// `isCurrent` tells whether the request is still wanted: one made before the choices
+    /// changed composes nothing.
+    private func composedImage(of bounds: CGRect, while isCurrent: () -> Bool) throws -> ScreenImage {
+        guard isCurrent() else { throw CancellationError() }
         guard let createImage = Self.createImage,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]]
         else { throw ScreenContent.NoImage() }
@@ -96,12 +96,11 @@ nonisolated final class WindowImages: Sendable {
             }
         }
         let leftOut = privateWindows.leftOut(of: shown)
-        let isExcluding = !excludedBundleIDs.isEmpty
+        let isExcluding = !excludedApps.identifiers.isEmpty
         // While any app is excluded, a window whose app cannot be told may be an excluded app's.
-        let included = shown.filter {
-            !excludedBundleIDs.contains($0.bundleID) && !leftOut.contains($0.id) && !(isExcluding && $0.bundleID.isEmpty)
-        }
+        let included = shown.filter { !excludedApps.isExcluded($0.bundleID) && !leftOut.contains($0.id) }
         func compose(_ windows: [PrivateWindows.Window]) throws -> CGImage {
+            guard isCurrent() else { throw CancellationError() }
             var list = windows.map { UnsafeRawPointer(bitPattern: UInt($0.id)) }
             let array = list.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
             guard let array, let image = createImage(bounds, array, CGWindowImageOption.bestResolution.rawValue)?.takeRetainedValue() else {

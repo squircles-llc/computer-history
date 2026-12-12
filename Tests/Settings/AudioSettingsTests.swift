@@ -7,14 +7,14 @@ import Testing
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct AudioSettingsTests {
     private let apps = AppCatalog()
 
-    private func makePane(clock: TestClock = TestClock()) async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, catalog: SettingsCatalog) {
+    private func makePane(clock: TestClock = TestClock()) async throws -> (pane: SettingsPageViewController, window: NSWindow, services: AppServices, catalog: SettingsCatalog) {
         let directory = TemporaryFolder.current.appending(path: "AudioSettingsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioSettingsTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock))
         let (pane, window) = settingsPane(.audio, services: services, apps: apps)
         await pane.loaded()
-        return (pane, window, preferences, SettingsCatalog(services: services, apps: apps))
+        return (pane, window, services, SettingsCatalog(services: services, apps: apps))
     }
 
     private func key(_ character: Int, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
@@ -26,7 +26,8 @@ import Testing
     }
 
     @Test func selectedAppsAreRemovedByTheButtonTheDeleteKeyAndTheDeleteCommand() async throws {
-        let (pane, window, preferences, _) = try await makePane()
+        let (pane, window, services, _) = try await makePane()
+        let preferences = services.preferences
         defer { window.close() }
         let list = try #require(pane.groupViews.compactMap(\.apps).first)
         let table = list.tableView
@@ -122,7 +123,8 @@ import Testing
     }
 
     @Test func theListIsDimmedAndKeptWhileSuggestionsAreOff() async throws {
-        let (pane, window, preferences, _) = try await makePane()
+        let (pane, window, services, _) = try await makePane()
+        let preferences = services.preferences
         defer { window.close() }
         let list = try #require(pane.groupViews.compactMap(\.apps).first)
         let table = list.tableView
@@ -145,7 +147,8 @@ import Testing
 
     @Test func theListIsNamedForAccessibilityAndItsAppsAreFound() async throws {
         let clock = TestClock()
-        let (pane, window, preferences, catalog) = try await makePane(clock: clock)
+        let (pane, window, services, catalog) = try await makePane(clock: clock)
+        let preferences = services.preferences
         defer { window.close() }
         preferences.audioNotSuggestedBundleIDs = ["com.example.a", "com.example.b"]
         let list = try #require(pane.groupViews.compactMap(\.apps).first)
@@ -177,21 +180,26 @@ import Testing
     }
 
     @Test func thePaneHoldsEverythingAboutAudioAndGeneralNothingOfIt() async throws {
-        let (pane, window, _, catalog) = try await makePane()
+        let (pane, window, services, catalog) = try await makePane()
         defer { window.close() }
-        #expect(catalog.pages.map(\.id) == [.general, .audio, .storage, .search, .devices, .permissions, .shortcuts])
-        #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform")
-        #expect(pane.groupViews.map(\.group.id) == ["audio.local", "audio.excludedApps", "audio.suggestion", "audio.permissions"])
-        #expect(pane.rowViews.map(\.row.id) == ["audio.local", "audio.excludedApps", "audio.suggestion", "audio.microphone", "audio.systemSound"])
+        #expect(catalog.pages.map(\.id) == [.general, .search, .shortcuts, .screen, .appsAndWindows, .audio, .keyboardAndClicks, .clipboard, .nowPlaying, .otherDevices, .about])
+        #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform" && catalog.page(.audio).section == .recording)
+        #expect(pane.groupViews.map(\.group.id) == ["audio.about", "audio.switch", "audio.suggestion", "audio.permissions"])
+        #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.permissions.microphone", "audio.permissions.systemSound"])
         for group in catalog.page(.general).groups {
             guard case .rows(let rows) = group.content else { continue }
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")
         }
 
-        // Audio is turned on and off in the menu alone: the pane has no switch for it, and
-        // its first line says what is done with what is recorded.
-        #expect(pane.rowViews.allSatisfy { $0.row.id == "audio.suggestion" || $0.toggle == nil })
-        #expect(pane.rowView("audio.local")?.row.title == "What is said in audio recordings is transcribed on this Mac for search.")
+        // The switch is the menu's Audio Recording, by the same name; the first line says what it is.
+        let recording = try #require(pane.rowView("audio.recording"))
+        let toggle = try #require(recording.toggle)
+        #expect(recording.row.title == "Audio Recording" && toggle.state == (services.preferences.audioRecording.isOn ? .on : .off))
+        services.preferences.audioRecording = .on
+        #expect(toggle.state == .on)
+        toggle.state = .off
+        toggle.sendAction(toggle.action, to: toggle.target)
+        #expect(services.preferences.audioRecording == .off)
 
         // The switch and its list are one group under one title: the switch first, then a
         // line, then the list, in one plate, with the sentence on the law under it.
@@ -207,11 +215,11 @@ import Testing
         #expect(suggestion.footerLabel?.stringValue == "Follow the laws on recording other people where you and they are.")
         #expect((suggestion.footerLabel?.frame.maxY ?? .infinity) <= suggestion.plate.frame.minY - 8 + 0.5)
 
-        // The permissions for sound are the Permissions pane's rows; search finds them there.
-        let microphone = try #require(pane.rowView("audio.microphone"))
+        // The permissions for sound are on this page, and search finds them here.
+        let microphone = try #require(pane.rowView("audio.permissions.microphone"))
         #expect(microphone.row.title == Permission.microphone.settingsPlace && microphone.valueText == "Allowed" && microphone.actionButtons.allSatisfy(\.isHidden))
         let entries = catalog.entries
-        #expect(!entries.contains { $0.destination.row == "audio.microphone" } && entries.contains { $0.destination.row == "permissions.microphone" })
+        #expect(entries.contains { $0.destination == SettingsDestination(.audio, row: "audio.permissions.microphone") })
         #expect(entries.first { $0.destination.row == "audio.suggestion" }?.title == "Audio Recording Suggestions")
     }
 }

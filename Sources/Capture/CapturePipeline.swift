@@ -25,7 +25,7 @@ actor CapturePipeline {
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
-    private let frontWindow: @Sendable (Date) async -> FrontWindow?
+    private let frontWindow: @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     private let work = OrderedTasks(priority: .utility)
     private let pendingSampleCount = Atomic<Int>(0)
     private let logger = Logger(subsystem: "Capture", category: "CapturePipeline")
@@ -52,7 +52,7 @@ actor CapturePipeline {
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
-        frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
+        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     ) {
         self.library = library
         self.indexer = indexer
@@ -70,7 +70,8 @@ actor CapturePipeline {
     nonisolated func submit(_ sample: CaptureSample) {
         guard pendingSampleCount.load(ordering: .relaxed) < Self.maximumPendingSampleCount else { return }
         pendingSampleCount.add(1, ordering: .relaxed)
-        work.add { await self.store(sample) }
+        let observation = frontWindow(sample.date)
+        work.add { await self.store(sample, observation: observation) }
     }
 
     /// Has the pictures of the frames to come found by `indexer`, or by nobody.
@@ -84,10 +85,11 @@ actor CapturePipeline {
         await work.add { await self.sealOpenChunks() }.value
     }
 
-    private func store(_ sample: CaptureSample) async {
+    private func store(_ sample: CaptureSample, observation: Task<FrontWindow.Observation, Never>) async {
         pendingSampleCount.subtract(1, ordering: .relaxed)
+        guard case .observed(let window) = await observation.value else { return }
         do {
-            try await record(sample)
+            try await record(sample, window: window)
             storage = .storing
         } catch {
             logger.error("Failed to record frame: \(error.localizedDescription)")
@@ -108,8 +110,7 @@ actor CapturePipeline {
         }
     }
 
-    private func record(_ sample: CaptureSample) async throws {
-        let window = await frontWindow(sample.date)
+    private func record(_ sample: CaptureSample, window: FrontWindow?) async throws {
         let chunk = try await chunk(for: sample)
         let index: Int
         do {

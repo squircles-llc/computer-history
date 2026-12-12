@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Keeps the activity log: reads the sources of state, and writes what began and what
 /// ended as spans, and what happened as events.
@@ -25,13 +26,13 @@ actor ActivityRecorder {
     nonisolated static let notRunningReason = "notRunning"
 
     private enum Command: Sendable {
-        case start
+        case start(Date)
         /// Read the sources now. States of `announcedKinds` changed at this very moment
         /// according to the system; the others are found by asking.
-        case refresh(announcedKinds: Set<String>)
-        case event(kind: String, identifier: String?, value: String, bundleID: String?, date: Date)
-        case configure(isPaused: Bool, excludedBundleIDs: Set<String>)
-        case stop
+        case refresh(announcedKinds: Set<String>, date: Date)
+        case event(kind: String, identifier: String?, value: String, date: Date)
+        case configure(RecordingConfiguration, date: Date)
+        case stop(Date)
     }
 
     /// A state that holds, with the span that stands for it in the library.
@@ -44,9 +45,15 @@ actor ActivityRecorder {
         let reason: String
     }
 
+    /// The value of the `unavailable` span of a source the user turned off.
+    private struct TurnedOffValue: Encodable {
+        let reason = RecordingSwitch.turnedOffReason
+    }
+
     private let library: Library
     private let sources: [any StateSource]
     private let device: DeviceIdentity
+    private let counterparts: @Sendable (String) -> [String]
     private let displaysAreAsleep: @Sendable () -> Bool
     /// What the reads of the sources every `pollingInterval` wait on.
     private let clock: any Clock<Duration>
@@ -59,8 +66,29 @@ actor ActivityRecorder {
     private var spanIDs: [StateReading: Int64] = [:]
     private var deviceID: Int64?
     private var isRunning = false
-    private var isPaused = false
-    private var excludedBundleIDs: Set<String> = []
+    /// A source can be suspended in a read when the main actor changes the preferences.
+    /// The new revision is visible immediately, before its place in the queue is reached.
+    private let requested = Mutex(RecordingConfiguration())
+    private var applied = RecordingConfiguration()
+    private var isCurrent: Bool { configuration.revision == applied.revision }
+    private var listening: Set<Int> = []
+    /// A delayed frame and a source's own time of onset can predate an earlier write.
+    private enum Timeline: Hashable {
+        case kind(String)
+        case unavailable(String?)
+
+        static func of(_ reading: StateReading) -> Self {
+            guard reading.kind == SpanRecord.unavailableKind else { return .kind(reading.kind) }
+            // A private play replaces the previous play at its known onset.
+            if reading.identifier == NowPlayingSource.identifier { return .kind(SpanRecord.nowPlayingKind) }
+            return .unavailable(reading.identifier)
+        }
+    }
+
+    private var lastWritten: [Timeline: Date] = [:]
+    private var windowBoundary = Date.distantPast
+    private var resumed = Date.distantPast
+    private var includedSince: [String: Date] = [:]
     private var lastCheckpoint = Date.distantPast
     /// Whether every display slept at the last read of the sources.
     private var isScreenDark = false
@@ -71,10 +99,10 @@ actor ActivityRecorder {
     ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture
     ///     also waits on.
     ///   - onRead: Told what holds after each read of every source, as the log keeps it: none
-    ///     of the excluded apps, and only the pause while recording is paused.
+    ///     of the excluded apps, and only unavailability while recording is paused.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
-        clock: any Clock<Duration>,
+        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, clock: any Clock<Duration>,
         displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in }
     ) {
         self.onRead = onRead
@@ -82,6 +110,7 @@ actor ActivityRecorder {
         self.sources = sources
         self.device = device
         self.clock = clock
+        self.counterparts = counterparts
         self.displaysAreAsleep = displaysAreAsleep
     }
 
@@ -93,39 +122,98 @@ actor ActivityRecorder {
 
     /// Begins writing the log. Until `stop`, the sources are read every few seconds and
     /// whenever `refresh` is called.
-    nonisolated func start() {
-        send(.start)
+    nonisolated func start(at date: Date = Date()) {
+        send(.start(date))
     }
 
     /// Reads the sources now, because the system announced that states of `kinds` changed.
     nonisolated func refresh(announcing kinds: Set<String> = []) {
-        send(.refresh(announcedKinds: kinds))
+        send(.refresh(announcedKinds: kinds, date: Date()))
     }
 
     /// Records something that happened at one moment.
     /// - Parameter bundleID: The app it is about, when it is about one; events of excluded
     ///   apps are not stored.
     nonisolated func record<Value: Encodable>(
-        event kind: String, identifier: String?, value: Value, bundleID: String? = nil, at date: Date = Date()
+        event kind: String, identifier: String?, value: Value, bundleID: String? = nil, at date: Date = Date(),
+        under received: RecordingConfiguration? = nil
     ) {
-        send(.event(kind: kind, identifier: identifier, value: StateReading.encoded(value), bundleID: bundleID, date: date))
+        // An input event can finish after a change of app exclusions. It belongs to the
+        // configuration at receipt, also when the event is the end of a typing burst.
+        let choices = received ?? configuration
+        guard !choices.isPaused, !(bundleID.map(choices.excludedApps.isExcluded) ?? false),
+              !choices.turnedOff.contains(where: { $0.eventKind == kind }) else { return }
+        send(.event(kind: kind, identifier: identifier, value: StateReading.encoded(value), date: date))
     }
 
+    nonisolated var configuration: RecordingConfiguration { requested.withLock { $0 } }
+
     /// Applies the user's choices: while paused nothing is read and the stretch is marked
-    /// as not available; apps in `excludedBundleIDs` are left out.
-    nonisolated func configure(isPaused: Bool, excludedBundleIDs: Set<String>) {
-        send(.configure(isPaused: isPaused, excludedBundleIDs: excludedBundleIDs))
+    /// as not available; apps in `excludedBundleIDs` are left out; a source in `turnedOff`
+    /// is not read, and the stretch is marked as not available for it alone.
+    /// The input monitor needs the same boundary in the clock of AppKit events.
+    @discardableResult
+    nonisolated func configure(
+        isPaused: Bool, excludedBundleIDs: Set<String>, turnedOff: Set<RecordingSwitch> = [], at date: Date? = nil
+    ) -> (date: Date, uptime: TimeInterval) {
+        requested.withLock { choices in
+            // A finishing read cannot validate its revision between taking the
+            // two clocks for this boundary and publishing the new choices.
+            let moment = (date: date ?? Date(), uptime: ProcessInfo.processInfo.systemUptime)
+            if choices.update(isPaused: isPaused, excludedBundleIDs: excludedBundleIDs, turnedOff: turnedOff, counterparts: counterparts) {
+                send(.configure(choices, date: moment.date))
+            }
+            return moment
+        }
     }
 
     /// Ends every open span and stops reading, before quitting or deleting data. `start`
     /// begins again.
-    nonisolated func stop() async {
-        await send(.stop).value
+    nonisolated func stop(at date: Date = Date()) async {
+        await send(.stop(date)).value
     }
 
     /// Returns once everything asked for so far has been written.
     nonisolated func drain() async {
-        await work.add {}.value
+        await submitted().value
+    }
+
+    /// Captures the queue's end before the caller returns to the main run loop.
+    nonisolated func submitted() -> Task<Void, Never> {
+        work.add {}
+    }
+
+    /// Enqueue the observation with the sample. Looking up a previously open
+    /// window cannot establish which app was in front when the image was taken.
+    nonisolated func frontWindow(_ windows: any StateSource, at date: Date) -> Task<FrontWindow.Observation, Never> {
+        requested.withLock { choices in
+            let revision = choices.revision
+            return work.add { await self.windowForFrame(windows, at: date, revision: revision) }
+        }
+    }
+
+    private func windowForFrame(_ windows: any StateSource, at date: Date, revision: Int) async -> FrontWindow.Observation {
+        guard revision == applied.revision, isRunning, isCurrent, !applied.isPaused, !applied.turnedOff.contains(.screen),
+              date >= windowBoundary, date >= (lastWritten[.kind(SpanRecord.windowKind)] ?? .distantPast), !displaysAreAsleep() else { return .invalidated }
+        let readings = await windows.read()
+        guard isCurrent else { return .invalidated }
+        do {
+            try await record(readings, of: windows.kinds, announcedKinds: [], at: date)
+            for reading in readings {
+                if let id = spanIDs[reading], let window = Self.frontWindow(value: reading.value, id: id) {
+                    return .observed(window)
+                }
+            }
+            return .observed(nil)
+        } catch {
+            logger.error("Activity log: \(error.localizedDescription)")
+            return .invalidated
+        }
+    }
+
+    private static func frontWindow(value: String, id: Int64) -> FrontWindow? {
+        guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), window.isFront else { return nil }
+        return FrontWindow(spanID: id, frame: window.contentFrame)
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with
@@ -137,8 +225,10 @@ actor ActivityRecorder {
 
     private func perform(read source: any StateSource, at date: Date) async -> [RecordedReading] {
         do {
-            guard isRunning, !isPaused, !(source.readsScreen && displaysAreAsleep()) else { return [] }
-            try await record(await source.read(), of: source.kinds, announcedKinds: [], at: date)
+            guard isRunning, isCurrent, isListening(source), !(source.readsScreen && displaysAreAsleep()) else { return [] }
+            let readings = await source.read()
+            guard isCurrent else { return [] }
+            try await record(readings, of: source.kinds, announcedKinds: [], at: date)
             return spanIDs.filter { source.kinds.contains($0.key.kind) }
                 .map { RecordedReading(reading: $0.key, spanID: $0.value) }
         } catch {
@@ -150,48 +240,69 @@ actor ActivityRecorder {
     private func perform(_ command: Command) async {
         do {
             switch command {
-            case .start:
+            case .start(let now):
                 guard !isRunning else { return }
-                let now = Date()
                 let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
                 self.deviceID = deviceID
-                try await library.resumeActivity(at: now, deviceID: deviceID, isPaused: isPaused, source: Self.sourceName)
+                try await library.resumeActivity(
+                    at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName
+                )
                 isRunning = true
-                if !isPaused { beginListening() }
+                updateListeners()
+                try await applyBoundary(at: now)
+                try await library.applyImportBoundary(deviceID: deviceID)
                 try await refresh(announcedKinds: [], at: now)
                 pollingTask = Task(priority: .utility) { [weak self, clock] in
                     while !Task.isCancelled {
                         try? await clock.sleep(for: .seconds(Self.pollingInterval), tolerance: .seconds(1))
-                        self?.send(.refresh(announcedKinds: []))
+                        if !Task.isCancelled { self?.refresh() }
                     }
                 }
-            case .refresh(let announcedKinds):
+            case .refresh(let announcedKinds, let date):
                 guard isRunning else { return }
-                try await refresh(announcedKinds: announcedKinds, at: Date())
-            case .event(let kind, let identifier, let value, let bundleID, let date):
-                guard isRunning, !isPaused, let deviceID, !(bundleID.map(excludedBundleIDs.contains) ?? false) else { return }
+                try await refresh(announcedKinds: announcedKinds, at: date)
+            case .event(let kind, let identifier, let value, let date):
+                guard isRunning, let deviceID else { return }
+                let moment = max(date, lastWritten[.kind(kind)] ?? .distantPast)
                 try await library.insert(EventRecord(
-                    kind: kind, deviceID: deviceID, date: date, identifier: identifier, value: value, source: Self.sourceName
+                    kind: kind, deviceID: deviceID, date: moment, identifier: identifier, value: value, source: Self.sourceName
                 ))
-            case .configure(let isPaused, let excludedBundleIDs):
-                let changed = isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs
-                if isRunning, isPaused != self.isPaused {
-                    if isPaused { endListening() } else { beginListening() }
+                lastWritten[.kind(kind)] = moment
+            case .configure(let choices, let date):
+                let previous = Set(unavailable)
+                let changed = applied.turnedOff.symmetricDifference(choices.turnedOff)
+                let affectsReports = applied.isPaused != choices.isPaused || !changed.isDisjoint(with: RecordingSwitch.imported)
+                let switched = sources.filter { $0.recordingSwitch.map(changed.contains) ?? false }.flatMap(\.kinds)
+                if applied.excludedBundleIDs != choices.excludedBundleIDs {
+                    for app in applied.excludedApps.identifiers.subtracting(choices.excludedApps.identifiers) { includedSince[app] = date }
+                    for source in sources { source.setExcludedApps(choices.excludedApps) }
+                    windowBoundary = date
                 }
-                self.isPaused = isPaused
-                self.excludedBundleIDs = excludedBundleIDs
-                for source in sources { source.setExcludedBundleIDs(excludedBundleIDs) }
-                // A pause the user asks for begins and ends at the moment of asking.
-                if changed, isRunning { try await refresh(announcedKinds: [SpanRecord.unavailableKind], at: Date()) }
-            case .stop:
+                if applied.isPaused != choices.isPaused {
+                    windowBoundary = date
+                    if !choices.isPaused { resumed = date }
+                }
+                applied = choices
+                guard isRunning else { return }
+                updateListeners()
+                try await applyBoundary(at: date, replacing: previous)
+                if affectsReports, let deviceID {
+                    try await library.applyImportBoundary(deviceID: deviceID)
+                }
+                for kind in switched where kind != SpanRecord.unavailableKind {
+                    lastWritten[.kind(kind)] = max(date, lastWritten[.kind(kind)] ?? .distantPast)
+                }
+                try await refresh(announcedKinds: Set(switched).union([SpanRecord.unavailableKind]), at: date)
+            case .stop(let date):
                 guard isRunning else { return }
                 pollingTask?.cancel()
                 pollingTask = nil
                 isRunning = false
-                endListening()
-                let now = Date()
-                for (_, id) in spanIDs {
+                updateListeners()
+                let now = max(date, lastWritten.values.max() ?? .distantPast)
+                for (reading, id) in spanIDs {
                     try await library.endSpan(id: id, at: now, resolution: 0)
+                    lastWritten[.of(reading)] = now
                 }
                 spanIDs = [:]
                 tracker.reset()
@@ -202,21 +313,52 @@ actor ActivityRecorder {
         }
     }
 
-    /// Has the sources that hear of changes as they happen announce them.
-    private func beginListening() {
-        for source in sources {
-            source.startListening { [weak self] kinds in self?.refresh(announcing: kinds) }
+    private func isListening(_ source: any StateSource) -> Bool {
+        isRunning && !applied.isPaused && !(source.recordingSwitch.map(applied.turnedOff.contains) ?? false)
+    }
+
+    private func updateListeners() {
+        for (index, source) in sources.enumerated() {
+            if !isListening(source) {
+                if listening.remove(index) != nil { source.stopListening() }
+            } else if isCurrent, listening.insert(index).inserted {
+                source.startListening { [weak self] kinds in self?.refresh(announcing: kinds) }
+            }
         }
     }
 
-    private func endListening() {
-        for source in sources { source.stopListening() }
+    private var unavailable: [StateReading] {
+        let off = applied.isPaused ? applied.turnedOff.intersection(RecordingSwitch.imported) : applied.turnedOff
+        var readings = off.sorted { $0.rawValue < $1.rawValue }.map { source in
+            StateReading(kind: SpanRecord.unavailableKind, identifier: source.logIdentifier, value: TurnedOffValue())
+        }
+        if applied.isPaused {
+            readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: Self.pausedReason)))
+        }
+        return readings
+    }
+
+    /// Close states at the instant of the change even if a later change has already
+    /// superseded it. No new observation belongs between two such queued changes.
+    private func applyBoundary(at date: Date, replacing previous: Set<StateReading> = []) async throws {
+        var readings = unavailable
+        if !applied.isPaused {
+            let stopped = Set(sources.filter { !isListening($0) }.flatMap(\.kinds))
+            readings += tracker.open.filter { reading in
+                if reading.kind != SpanRecord.unavailableKind { return !stopped.contains(reading.kind) }
+                // Other sources also report unavailability, independently of the switches.
+                return !previous.contains(reading)
+                    && !(reading.identifier == NowPlayingSource.identifier && applied.turnedOff.contains(.nowPlaying))
+            }
+        }
+        let kinds = Set(tracker.open.map(\.kind)).union([SpanRecord.unavailableKind])
+        try await record(readings, of: kinds, announcedKinds: kinds, at: date)
     }
 
     private func refresh(announcedKinds: Set<String>, at date: Date) async throws {
-        guard deviceID != nil else { return }
+        guard deviceID != nil, isCurrent else { return }
         var kinds: Set<String> = [SpanRecord.unavailableKind]
-        var readings: [StateReading] = []
+        var readings = unavailable
         var announcedKinds = announcedKinds
         // While every display sleeps the screen shows nothing, so nothing on it is read
         // and the states of what it showed end. When the system announces that the
@@ -228,12 +370,21 @@ actor ActivityRecorder {
         }
         for source in sources {
             kinds.formUnion(source.kinds)
-            if !isPaused, !(isScreenDark && source.readsScreen) { readings += await source.read() }
+            guard isListening(source), !(isScreenDark && source.readsScreen) else { continue }
+            guard isCurrent else { return }
+            let states = await source.read()
+            guard isCurrent else { return }
+            // A later source may suspend until after the next exclusion. Keep
+            // the completed window observation at the time it was made.
+            if source.kinds.contains(SpanRecord.windowKind) {
+                try await record(states, of: [SpanRecord.windowKind], announcedKinds: announcedKinds, at: date)
+                kinds.remove(SpanRecord.windowKind)
+            }
+            readings += states
         }
-        if isPaused {
-            readings = [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.logIdentifier, value: PauseValue(reason: Self.pausedReason))]
-        }
+        guard isCurrent else { return }
         try await record(readings, of: kinds, announcedKinds: announcedKinds, at: date)
+        guard isCurrent else { return }
         onRead(readings.filter { !isExcluded($0) })
         if date.timeIntervalSince(lastCheckpoint) >= Self.checkpointInterval {
             lastCheckpoint = date
@@ -245,26 +396,38 @@ actor ActivityRecorder {
     private func record(_ readings: [StateReading], of kinds: Set<String>, announcedKinds: Set<String>, at date: Date) async throws {
         guard let deviceID else { return }
         let readings = readings.filter { !isExcluded($0) }
-        for change in tracker.update(to: readings, kinds: kinds) {
-            switch change {
-            case .end(let reading):
-                guard let id = spanIDs.removeValue(forKey: reading) else { continue }
-                try await library.endSpan(id: id, at: date, resolution: resolution(of: reading.kind, announcedKinds))
-            case .begin(let reading):
-                // A reading that knows when its state began is exact about it; one that was
-                // found by asking began at some point since the previous read.
-                let knowsStart = reading.began != nil
-                spanIDs[reading] = try await library.insert(SpanRecord(
-                    kind: reading.kind, deviceID: deviceID, startDate: min(reading.began ?? date, date), endDate: nil,
-                    resolution: knowsStart ? 0 : resolution(of: reading.kind, announcedKinds),
-                    identifier: reading.identifier, value: reading.value, source: reading.method ?? Self.sourceName
-                ), text: reading.text, artwork: reading.artwork)
-            }
+        let changes = tracker.update(to: readings, kinds: kinds)
+        // A replacement can report an onset earlier than this observation.
+        // Its predecessor ends at that onset, before either time is written.
+        var starts: [(reading: StateReading, date: Date)] = []
+        var replacements: [Timeline: Date] = [:]
+        for case .begin(let reading) in changes {
+            let key = Timeline.of(reading)
+            let included = reading.bundleID.flatMap { includedSince[$0.lowercased()] } ?? .distantPast
+            let start = max(min(reading.began ?? date, date), lastWritten[key] ?? .distantPast, resumed, included)
+            starts.append((reading, start))
+            if reading.began != nil { replacements[key] = min(replacements[key] ?? start, start) }
+        }
+        for case .end(let reading) in changes {
+            guard let id = spanIDs.removeValue(forKey: reading) else { continue }
+            let key = Timeline.of(reading)
+            let end = replacements[key] ?? max(date, lastWritten[key] ?? .distantPast)
+            let uncertainty = replacements[key] == nil ? resolution(of: reading.kind, announcedKinds) : 0
+            try await library.endSpan(id: id, at: end, resolution: uncertainty)
+            lastWritten[key] = end
+        }
+        for (reading, start) in starts.sorted(by: { $0.date < $1.date }) {
+            spanIDs[reading] = try await library.insert(SpanRecord(
+                kind: reading.kind, deviceID: deviceID, startDate: start, endDate: nil,
+                resolution: reading.began == nil ? resolution(of: reading.kind, announcedKinds) : 0,
+                identifier: reading.identifier, value: reading.value, source: reading.method ?? Self.sourceName
+            ), text: reading.text, artwork: reading.artwork)
+            lastWritten[.of(reading)] = start
         }
     }
 
     private func isExcluded(_ reading: StateReading) -> Bool {
-        reading.bundleID.map(excludedBundleIDs.contains) ?? false
+        reading.bundleID.map(applied.excludedApps.isExcluded) ?? false
     }
 
     private func resolution(of kind: String, _ announcedKinds: Set<String>) -> TimeInterval {

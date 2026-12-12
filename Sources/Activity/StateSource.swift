@@ -13,10 +13,14 @@ nonisolated protocol StateSource: Sendable {
     /// nothing; its states end when the displays sleep and are read again when they wake.
     var readsScreen: Bool { get }
 
+    /// The switch that turns the source off on its own, for a source the user can turn off.
+    /// While it is off the source is neither read nor listened to.
+    var recordingSwitch: RecordingSwitch? { get }
+
     /// Apps that the source leaves out of what it reads. Only a source that reads more of
     /// an app than its readings say takes note; the log itself drops the readings of an
     /// excluded app.
-    func setExcludedBundleIDs(_ bundleIDs: Set<String>)
+    func setExcludedApps(_ apps: ExcludedApps)
 
     func read() async -> [StateReading]
 
@@ -32,7 +36,9 @@ nonisolated protocol StateSource: Sendable {
 nonisolated extension StateSource {
     var readsScreen: Bool { false }
 
-    func setExcludedBundleIDs(_ bundleIDs: Set<String>) {}
+    var recordingSwitch: RecordingSwitch? { nil }
+
+    func setExcludedApps(_ apps: ExcludedApps) {}
 
     func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void) {}
 

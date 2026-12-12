@@ -12,11 +12,11 @@ nonisolated enum ScreenContent {
         for configuration: CaptureConfiguration, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders
     ) async throws -> [CaptureDisplay] {
         let windowImages = try WindowImages(
-            excludedBundleIDs: configuration.excludedBundleIDs, privateWindows: privateWindows, notifications: notifications, senders: senders
+            excludedApps: configuration.excludedApps, privateWindows: privateWindows, notifications: notifications, senders: senders
         )
         return await screens().map { screen in
             CaptureDisplay(id: screen.id, scale: screen.scale, menuBarHeight: screen.menuBarHeight) {
-                try await windowImages.image(of: CGDisplayBounds(screen.id))
+                try await windowImages.image(of: CGDisplayBounds(screen.id), while: configuration.isCurrent)
             }
         }
     }

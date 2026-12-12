@@ -87,19 +87,10 @@ nonisolated struct SearchReadiness: Equatable {
         fraction = isWorking && total > 0 ? Double(done) / Double(total) : nil
     }
 
-    /// Whether any kind is still being counted.
-    private var isChecking: Bool { work.values.contains(.checking) }
-
-    /// The state of the whole in a word or two.
+    /// What the whole is doing, said over its bar while there is work (`fraction`); the
+    /// kinds' rows say how much is left.
     var value: String {
-        if fraction != nil { return String(localized: "Preparing recordings for search…", comment: "In Settings, Search: over the bar of the row that shows how far the recordings are prepared for search, while they are.") }
-        return isChecking ? Self.checkingText : Self.upToDateText
-    }
-
-    /// What is said under the state of the whole once nothing is left; `nil` otherwise:
-    /// while there is work, the bar says how far it came and the kinds' rows how much is left.
-    var note: String? {
-        work.values.allSatisfy { $0 == .upToDate } ? String(localized: "Everything recorded can be searched.", comment: "In Settings: nothing is left to prepare for search.") : nil
+        String(localized: "Preparing recordings for search…", comment: "In Settings, Search: over the bar of the row that shows how far the recordings are prepared for search, while they are.")
     }
 
     /// Where a kind stands, in words: how much is left, counted in what the kind works on.
@@ -119,5 +110,5 @@ nonisolated struct SearchReadiness: Equatable {
     }
 
     private static var checkingText: String { String(localized: "Checking…", comment: "In Settings, while the app counts what is still to be prepared for search.") }
-    private static var upToDateText: String { String(localized: "Up to Date", comment: "In Settings, Search: the state of the work that prepares recordings for search, or of one kind of it, when nothing is left to do.") }
+    private static var upToDateText: String { String(localized: "Up to Date", comment: "In Settings, Search: the state of one kind of the work that prepares recordings for search, when nothing of it is left to do.") }
 }

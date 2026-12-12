@@ -126,7 +126,52 @@ import Testing
         #expect(list.table.applications.map(\.name) == ["Elsewhere"])
     }
 
-    @Test func searchFindsAnExcludedAppAsItsRowAndAnotherAppAsTheList() async throws {
+    /// Other… can name an app that is on the list already: it is not added again, so the
+    /// list and what Undo takes off stay as they were.
+    @Test func anAppOnTheListAlreadyIsNotAddedAgain() async throws {
+        let (_, window, preferences, list, _) = try await makePane()
+        defer { window.close() }
+        var sheet = try await self.sheet(of: list)
+        sheet.addApplications(at: [URL(fileURLWithPath: "/Volumes/Other/Elsewhere.app")])
+        #expect(preferences.excludedBundleIDs == ["com.example.elsewhere"])
+        let undoCount = window.undoManager?.canUndo
+        window.undoManager?.removeAllActions()
+        sheet = try await self.sheet(of: list)
+        sheet.addApplications(at: [URL(fileURLWithPath: "/Volumes/Other/Elsewhere.app"), URL(fileURLWithPath: "/Volumes/Other/Elsewhere.app")])
+        #expect(undoCount == true && window.undoManager?.canUndo == false)
+        #expect(preferences.excludedBundleIDs == ["com.example.elsewhere"] && list.sheet == nil)
+        #expect(list.table.applications.map(\.name) == ["Elsewhere"])
+    }
+
+    /// While the apps are read a spinner turns; with every app on the list the sheet says
+    /// there is none to add; two apps of one name show their identifiers under it.
+    @Test func theSheetSaysWhileItReadsAndWhenNothingIsLeft() async throws {
+        let (_, window, preferences, list, _) = try await makePane(installed: ["Notes", "Mail"])
+        defer { window.close() }
+        list.present = { _, _ in }
+        list.addButton.performClick(nil)
+        let sheet = try #require(list.sheet)
+        _ = sheet.view
+        #expect(!sheet.isRead && sheet.noResults.isHidden && sheet.spinner.accessibilityLabel() == "Loading")
+        await sheet.loaded()
+        #expect(sheet.isRead && sheet.noResults.isHidden)
+        sheet.cancelButton.performClick(nil)
+
+        preferences.excludedBundleIDs = ["com.example.notes", "com.example.mail", "com.example.running-only"]
+        let full = try await self.sheet(of: list)
+        #expect(full.table.applications.isEmpty && !full.noResults.isHidden && full.noResults.text == "No Apps to Add")
+    }
+
+    @Test func appsOfOneNameShowWhatTellsThemApart() {
+        let table = SettingsAppTable(icons: AppCatalog(), rowHeight: 28, showsSeparators: false, label: nil)
+        table.applications = [.init(bundleID: "com.one.notes", name: "Notes"), .init(bundleID: "com.two.notes", name: "notes"), .init(bundleID: "com.mail", name: "Mail")]
+        #expect(table.applications.map(table.detail(of:)) == ["com.one.notes", "com.two.notes", nil])
+        #expect(table.tableView(table.tableView, heightOfRow: 0) == SettingsRowView.minimumHeight && table.tableView(table.tableView, heightOfRow: 2) == 28)
+        let cell = table.tableView(table.tableView, viewFor: nil, row: 1) as? SettingsListCellView
+        #expect(cell?.name == "notes")
+    }
+
+    @Test func searchFindsAnExcludedAppAsItsRowAndAnotherAppAsTheCommandThatExcludesIt() async throws {
         let clock = TestClock()
         let (pane, window, preferences, list, catalog) = try await makePane(clock: clock)
         defer { window.close() }
@@ -134,8 +179,17 @@ import Testing
         let entries = await catalog.loadedEntries()
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
         #expect(index.results(for: "mail").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps.com.example.mail")])
-        #expect(index.results(for: "calendar").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps")])
-        #expect(entries.first { $0.title == "Calendar" }?.place == ["General", "Excluded Apps"])
+        let exclude = SettingsDestination(.general, row: "general.excludedApps.add:com.example.calendar")
+        #expect(index.results(for: "calendar").map(\.destination) == [exclude])
+        #expect(entries.first { $0.destination == exclude }?.title == "Exclude “Calendar”…")
+        #expect(entries.first { $0.destination == exclude }?.place == ["General", "Excluded Apps"])
+        // The result opens the sheet with the app selected.
+        list.present = { _, _ in }
+        await pane.reveal(try #require(exclude.row))
+        let sheet = try #require(list.sheet)
+        await sheet.loaded()
+        #expect(sheet.table.selection == ["com.example.calendar"] && sheet.addButton.isEnabled)
+        sheet.cancelButton.performClick(nil)
         // The list itself is found by its title and its words, as a pane is.
         let words = SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale)
         #expect(words.results(for: "excluded apps").first?.destination == SettingsDestination(.general, row: "general.excludedApps"))
@@ -146,27 +200,5 @@ import Testing
         await clock.advance(by: .seconds(1))
         while cell.isMarked { await Task.yield() }
         await pane.reveal("general.excludedApps")
-    }
-
-    /// Audio's line leads to the list in General, and back leads to Audio.
-    @Test func audioLeadsToTheExcludedApps() async throws {
-        let (_, window, preferences, _, _) = try await makePane()
-        defer { window.close() }
-        let directory = TemporaryFolder.current.appending(path: "ExcludeAppsTests-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: directory))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
-        let controller = SettingsWindowController(services: services, apps: AppCatalog())
-        defer { controller.close() }
-        #expect(controller.catalog.pages.map(\.id).prefix(2) == [.general, .audio])
-        controller.open(SettingsDestination(.audio))
-        let line = try #require(controller.pageController(.audio).rowView("audio.excludedApps"))
-        let button = try #require(line.button)
-        #expect(line.row.title == "Apps you exclude are left out of audio recordings." && button.title == "Excluded Apps…")
-        // The line says something and leads elsewhere: search finds the list itself.
-        #expect(!controller.catalog.entries.contains { $0.destination.row == "audio.excludedApps" })
-        button.performClick(nil)
-        #expect(controller.destination == SettingsDestination(.general, row: "general.excludedApps") && controller.window?.title == "General")
-        controller.goBack(nil)
-        #expect(controller.destination == SettingsDestination(.audio))
     }
 }

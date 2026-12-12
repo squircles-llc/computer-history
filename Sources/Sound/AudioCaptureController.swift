@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import OSLog
+import Synchronization
 
 extension Notification.Name {
     /// Posted by `AudioCaptureController` when what is recorded, or what cannot be, changed.
@@ -40,8 +41,30 @@ final class AudioCaptureController {
     private var lastClearLook: (hostTime: UInt64, date: Date)
     /// Since when the microphones are left out because an excluded app is listening.
     private var microphonesLeftOutSince: Date?
-    private var isRunning = false
+    /// Device callbacks can already be in flight when an input is closed. Retiring a
+    /// run and submitting samples from it must have a single order.
+    private nonisolated final class Run: Sendable {
+        private let accepting = Mutex(true)
+
+        func stop() {
+            accepting.withLock { $0 = false }
+        }
+
+        func sink(for source: SoundSource, recorder: SoundRecorder) -> AudioDeviceInput.Sink {
+            { [self] samples, sampleRate, hostTime in
+                accepting.withLock { active in
+                    if active { recorder.submit(samples, from: source, sampleRate: sampleRate, hostTime: hostTime) }
+                }
+            }
+        }
+    }
+
+    private var run: Run?
+    private var isRunning: Bool { run != nil }
+    private var finishing: Task<Void, Never>?
+    private let counterparts: @Sendable (String) -> [String]
     private var excludedBundleIDs: Set<String> = []
+    private var excludedApps = ExcludedApps.none
     /// The browsers left out for a private window at the last look.
     private var privateWindowBrowsers: Set<String> = []
     /// The last look after which the tap left out every browser with a private window, in
@@ -49,12 +72,10 @@ final class AudioCaptureController {
     private var lastPrivateWindowLook: UInt64 = 0
     /// The apps whose sound is not recorded: the excluded apps and the browsers with a
     /// private window.
-    private var leftOutBundleIDs: Set<String> { excludedBundleIDs.union(privateWindowBrowsers) }
+    private var leftOutBundleIDs: Set<String> { excludedApps.identifiers.union(privateWindowBrowsers) }
     private var checkTask: Task<Void, Never>?
     /// Looks at the browsers with a private window, every `microphoneCheckInterval`.
     private var privacyTask: Task<Void, Never>?
-    /// Counts the starts, so that a look begun before a stop is not taken after a new start.
-    private var runs = 0
     /// The ways to stop listening to the devices and processes.
     private var listeners: [() -> Void] = []
     private var observers: [any NSObjectProtocol] = []
@@ -68,11 +89,13 @@ final class AudioCaptureController {
     ///   - onStatusChange: Called when what is recorded, or what cannot be, changed.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, clock: any Clock<Duration>,
-        status: SoundCaptureStatusBox, onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
+        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, status: SoundCaptureStatusBox,
+        onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.permissions = permissions
         self.sources = sources
+        self.counterparts = counterparts
         self.status = status
         self.onStatusChange = onStatusChange
         tap = sources.makeSystemSoundInput()
@@ -80,9 +103,6 @@ final class AudioCaptureController {
         lastClearLook = (sources.hostTime(), Date())
         recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, onSoundWritten: onSoundWritten)
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.synchronize() }
-        })
         // A permission given or taken away changes what can be recorded.
         observers.append(center.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.publishStatus() }
@@ -96,23 +116,29 @@ final class AudioCaptureController {
     /// Whether sound is wanted: Audio is on and recording is not paused.
     private var isWanted: Bool { preferences.isRecordingEnabled && preferences.audioRecording.isOn }
 
+    /// Retire the sinks synchronously. Closing the tap can wait on the window server.
+    func retireInputsIfNeeded() {
+        if !isWanted || excludedBundleIDs != preferences.excludedBundleIDs { run?.stop() }
+    }
+
     /// Brings the recording of sound in line with the preferences. Called at launch and
     /// whenever they change.
     func synchronize() {
         guard isWanted else {
-            if isRunning { Task { await stop() } }
+            stopInputs()
             publishStatus()
             return
         }
+        if excludedBundleIDs != preferences.excludedBundleIDs {
+            stopInputs()
+            excludedBundleIDs = preferences.excludedBundleIDs
+            excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
+        }
         if !isRunning {
-            isRunning = true
-            runs += 1
+            run = Run()
             recorder.start()
             lastClearLook = (sources.hostTime(), Date())
-            excludedBundleIDs = preferences.excludedBundleIDs
-            // The first look finds the browsers with a private window; what the tap took of
-            // them before is left out then.
-            privateWindowBrowsers = []
+            // Keep known private browsers excluded until the new run's first look.
             lastPrivateWindowLook = sources.hostTime()
             startTap()
             observeDevicesAndProcesses()
@@ -127,27 +153,31 @@ final class AudioCaptureController {
             }
             checkTask = Task { [weak self, permissions, clock] in
                 // Asking for the microphone shows the system's request once.
+                guard !Task.isCancelled else { return }
                 await permissions.ask(.microphone)
                 while !Task.isCancelled {
                     self?.updateMicrophones()
                     try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
                 }
             }
-        } else if excludedBundleIDs != preferences.excludedBundleIDs {
-            excludedBundleIDs = preferences.excludedBundleIDs
-            excludeFromTap()
-            updateMicrophones()
         }
         publishStatus()
     }
 
     /// Stops recording sound and finishes the file being written. `synchronize` starts again.
     func stop() async {
-        guard isRunning else { return }
+        stopInputs()
+        publishStatus()
+        await finishing?.value
+    }
+
+    private func stopInputs() {
+        guard let run else { return }
+        run.stop()
         // What the recorder still holds is written at the stop: it is looked at first, here,
         // so that nothing starts or stops between the look and the stop.
         leaveOutBrowsersWithAPrivateWindow(sources.privateWindowBrowsers(), lookedAt: sources.hostTime())
-        isRunning = false
+        self.run = nil
         checkTask?.cancel()
         checkTask = nil
         privacyTask?.cancel()
@@ -157,19 +187,18 @@ final class AudioCaptureController {
         for microphone in microphones.values { microphone.stop() }
         microphones = [:]
         microphonesLeftOutSince = nil
-        await recorder.stop()
-        publishStatus()
+        finishing = recorder.finishRecording()
     }
 
     /// Makes the tap again, with the excluded apps of the moment.
     private func startTap() {
-        let recorder = recorder
+        guard let run else { return }
         do {
             try tap.start(
                 excluding: leftOutBundleIDs,
-                sink: { samples, sampleRate, hostTime in recorder.submit(samples, from: .system, sampleRate: sampleRate, hostTime: hostTime) },
+                sink: run.sink(for: .system, recorder: recorder),
                 onChange: { [weak self] in
-                    guard let self, self.isRunning else { return }
+                    guard let self, self.run === run else { return }
                     self.startTap()
                 }
             )
@@ -193,14 +222,13 @@ final class AudioCaptureController {
     /// added, the Mac's sound is left out from the last look before, through the moment the
     /// tap leaves it out.
     private func updatePrivateWindowBrowsers() async {
-        guard isRunning else { return }
+        guard let run else { return }
         let look = sources.hostTime()
         // Reading every window of the browsers takes a few milliseconds, and waits on them
         // without the Screen Recording permission: not on the main thread.
         let read = sources.privateWindowBrowsers
-        let run = runs
         let browsers = await Task.detached(priority: .utility) { read() }.value
-        guard isRunning, run == runs else { return }
+        guard self.run === run else { return }
         leaveOutBrowsersWithAPrivateWindow(browsers, lookedAt: look)
     }
 
@@ -219,7 +247,7 @@ final class AudioCaptureController {
     /// app listens, none is open, and the microphone track is left out back to the last
     /// look that found none listening, since the app may have begun at any time after it.
     private func updateMicrophones() {
-        guard isRunning else { return }
+        guard let run else { return }
         let look = (hostTime: sources.hostTime(), date: Date())
         let choice = permissions.isGranted(.microphone) ? sources.microphoneChoice(leftOutBundleIDs) : .record([])
         let chosen: [MicrophoneDevice]
@@ -246,12 +274,14 @@ final class AudioCaptureController {
         }
         for device in chosen where microphones[device.uid] == nil {
             let input = sources.makeMicrophoneInput(device)
-            let recorder = recorder
             let source = SoundSource.microphone(device.uid)
             do {
                 try input.start(
-                    sink: { samples, sampleRate, hostTime in recorder.submit(samples, from: source, sampleRate: sampleRate, hostTime: hostTime) },
-                    onInterruption: { [weak self] in self?.restartMicrophone(device.uid) }
+                    sink: run.sink(for: source, recorder: recorder),
+                    onInterruption: { [weak self, weak input] in
+                        guard let self, self.run === run, self.microphones[device.uid] === input else { return }
+                        self.restartMicrophone(device.uid)
+                    }
                 )
                 microphones[device.uid] = input
             } catch {
@@ -276,12 +306,13 @@ final class AudioCaptureController {
     /// stand for another process, so what the tap leaves out is chosen again at each change
     /// of the list.
     private func observeDevicesAndProcesses() {
+        guard let run else { return }
         let output = sources.listen(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
-            guard let self, self.isRunning else { return }
+            guard let self, self.run === run else { return }
             self.startTap()
         }
         let processes = sources.listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in
-            guard let self, self.isRunning else { return }
+            guard let self, self.run === run else { return }
             self.excludeFromTap()
         }
         listeners = [output, processes].compactMap { $0 }

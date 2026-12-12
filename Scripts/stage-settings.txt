@@ -1,4 +1,4 @@
-# Settings: every pane, the search, each list of apps empty and with apps, the sheet that
+# Settings: every page, the search, each list of apps empty and with apps, the sheet that
 # adds apps, every state of a permission, of a model and of the preparing for search.
 # The app gives the stage its actions a moment after it launches.
 wait 3
@@ -36,6 +36,12 @@ shot excluded-add-selected
 press Add
 wait 1.5
 shot excluded-added
+# The offer to delete what was recorded of an app just excluded, kept.
+alert excluded com.apple.Safari
+wait 1.5
+shot excluded-delete-offer
+press Keep
+wait 1
 press general.excludedApps.add
 wait 2
 type zzzz
@@ -57,11 +63,11 @@ apps notsuggested
 wait 1
 shot audio-suggestion-off-empty
 press audio.suggestion
-settings storage
+settings general general.storage
 wait 2
 shot storage
 # The pop-up button under the pointer.
-hover 1020 276
+hover 1049 677
 wait 0.8
 shot storage-popup-hover
 hover 400 600
@@ -98,26 +104,67 @@ readiness checking
 wait 2.5
 shot search-checking
 readiness library
+# A page for each source of recording: its switch and the permissions it needs, allowed,
+# then refused or not asked yet.
+settings screen
+wait 2
+shot screen
+press screen.records
+wait 1
+shot screen-off
+press screen.records
+settings appsAndWindows
+wait 2
+shot apps-and-windows
+settings keyboardAndClicks
+wait 2
+shot keyboard-and-clicks
+settings clipboard
+wait 2
+shot clipboard
+settings nowPlaying
+wait 2
+shot now-playing
+settings otherDevices
+wait 2
+shot other-devices
 # The devices of the library given; with none, no other device has reported.
-settings devices
+press otherDevices.devices
 wait 2
 shot devices
-# Permissions: allowed, refused, not asked yet and limited, in one pane.
+permission screen refused
 permission accessibility refused
 permission microphone notDecided
 permission systemSound notDecided
 permission fullDiskAccess refused
-permission notifications limited
-settings permissions
-wait 2.5
-shot permissions
+permission contacts notDecided
+settings screen
+wait 2
+shot screen-refused
+settings appsAndWindows
+wait 2
+shot apps-and-windows-refused
+settings audio
+wait 2
+shot audio-not-asked
+settings otherDevices
+wait 2
+shot other-devices-refused
+settings search search.people
+wait 2
+shot people-not-asked
+permission screen allowed
 permission accessibility allowed
 permission microphone allowed
 permission systemSound allowed
 permission fullDiskAccess allowed
-permission notifications allowed
-wait 2.5
-shot permissions-allowed
+permission contacts allowed
+settings about
+wait 2
+shot about
+press about.acknowledgments
+wait 2
+shot acknowledgments
 settings shortcuts
 wait 2
 shot shortcuts

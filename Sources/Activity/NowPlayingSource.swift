@@ -11,8 +11,8 @@ import Synchronization
 ///   and writes a line each time what plays changes. It is the way used first: it hears of a
 ///   change at once and gives the item's picture.
 /// - The script (`NowPlayingScript`): `osascript` asks the same service once, read every few
-///   seconds while some app plays sound. It is used when the helper ended more often than
-///   `helperStartLimit` or gave no answer while it should have.
+///   seconds while some app plays sound. It is used when the helper reached
+///   `helperExitLimit` or gave no answer while it should have.
 ///
 /// A way should have answered when an app that this Mac has played from (`knownPlayers`)
 /// plays sound, as Core Audio says. When neither way answers then for `silenceLimit` reads
@@ -37,8 +37,8 @@ nonisolated final class NowPlayingSource: StateSource {
     /// Its reason: a browser played and whether it had a private window open could not be
     /// told: the browser did not answer.
     static let privateWindowUnknownReason = "privateWindowUnknown"
-    /// How many times the helper is started in one run of the app before the script is used.
-    static let helperStartLimit = 3
+    /// How many unexpected exits in one run of the app make the source use the script.
+    static let helperExitLimit = 3
     /// How many reads in a row without an answer, while an app that plays sound has played
     /// before, make a way count as not answering: half a minute at the log's interval.
     static let silenceLimit = 6
@@ -75,7 +75,9 @@ nonisolated final class NowPlayingSource: StateSource {
     private struct State {
         var method: Method? = .helper
         var helper: (any NowPlayingHelper)?
-        var helperStarts = 0
+        var helperExits = 0
+        /// An answer or exit may already be on its way when the helper is stopped.
+        var generation = 0
         /// The helper's last answer.
         var answer: NowPlayingAnswer?
         var announce: (@Sendable (Set<String>) -> Void)?
@@ -91,6 +93,7 @@ nonisolated final class NowPlayingSource: StateSource {
     }
 
     let kinds: Set<String> = [SpanRecord.nowPlayingKind, SpanRecord.unavailableKind]
+    let recordingSwitch: RecordingSwitch? = .nowPlaying
     private let methods: Methods
     private let state = Mutex(State())
     private let logger = Logger(subsystem: "Activity", category: "NowPlayingSource")
@@ -112,8 +115,11 @@ nonisolated final class NowPlayingSource: StateSource {
 
     func stopListening() {
         let helper = state.withLock {
+            $0.generation += 1
             $0.announce = nil
             $0.answer = nil
+            $0.playing = nil
+            $0.silentReads = 0
             defer { $0.helper = nil }
             return $0.helper
         }
@@ -121,7 +127,7 @@ nonisolated final class NowPlayingSource: StateSource {
     }
 
     func read() async -> [StateReading] {
-        let (method, helperAnswer, listeningSince) = state.withLock { ($0.method, $0.answer, $0.listeningSince) }
+        let (method, helperAnswer, listeningSince, generation) = state.withLock { ($0.method, $0.answer, $0.listeningSince, $0.generation) }
         guard let method else {
             return [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.identifier, value: Unavailable(reason: Self.notAnsweringReason))]
         }
@@ -132,13 +138,14 @@ nonisolated final class NowPlayingSource: StateSource {
         // Without sound nothing plays, and the script is not run.
         case .script: answer = soundPlayers.isEmpty ? nil : await methods.askScript()
         }
-        await checkHealth(of: method, answer: answer, soundPlayers: soundPlayers)
+        await checkHealth(of: method, answer: answer, soundPlayers: soundPlayers, generation: generation)
         // An app refines what it said of an item as it loads it, such as its length to the
         // millisecond: the play goes on as it began.
         // While a play is left out, the app that played it stays left out until the system
         // says that nothing plays, or another app plays: also when the item changes, when an
         // answer lacks the app, and when no answer comes.
         let (play, leftOutReason) = state.withLock { state -> (NowPlayingAnswer?, String?) in
+            guard state.generation == generation else { return (nil, nil) }
             if let leftOut = state.leftOut {
                 let isLeftOutApp = answer.map { answer in
                     let application = answer.parentBundleID ?? answer.bundleID
@@ -168,7 +175,7 @@ nonisolated final class NowPlayingSource: StateSource {
             case true?: reason = Self.privateWindowReason
             case nil: reason = Self.privateWindowUnknownReason
             }
-            if let play { state.withLock { $0.leftOut = (play, reason) } }
+            if let play { state.withLock { if $0.generation == generation { $0.leftOut = (play, reason) } } }
         }
         // The span begins where the play began, so that the system's own record of the play,
         // dated by its start, falls in it.
@@ -180,10 +187,11 @@ nonisolated final class NowPlayingSource: StateSource {
 
     /// Counts the reads in which a way did not answer while it should have, and moves on to
     /// the next way after `silenceLimit` of them.
-    private func checkHealth(of method: Method, answer: NowPlayingAnswer?, soundPlayers: Set<String>) async {
+    private func checkHealth(of method: Method, answer: NowPlayingAnswer?, soundPlayers: Set<String>, generation: Int) async {
         let known = await knownPlayers()
         let shouldAnswer = !soundPlayers.isDisjoint(with: known)
         let next: Method?? = state.withLock { state in
+            guard state.generation == generation else { return nil }
             if let answer, let bundleID = answer.bundleID {
                 state.knownPlayers?.insert(bundleID)
                 if let parent = answer.parentBundleID { state.knownPlayers?.insert(parent) }
@@ -197,7 +205,7 @@ nonisolated final class NowPlayingSource: StateSource {
             state.silentReads = 0
             return .some(method == .helper ? .script : nil)
         }
-        if case .some(let next) = next { give(up: method, for: next, reason: "no answer while an app played sound") }
+        if case .some(let next) = next { give(up: method, for: next, reason: "no answer while an app played sound", generation: generation) }
     }
 
     private func knownPlayers() async -> Set<String> {
@@ -210,44 +218,44 @@ nonisolated final class NowPlayingSource: StateSource {
     }
 
     /// Stops using a way, for the rest of the app's run.
-    private func give(up method: Method, for next: Method?, reason: String) {
-        let (helper, announce) = state.withLock { state -> ((any NowPlayingHelper)?, (@Sendable (Set<String>) -> Void)?) in
-            guard state.method == method else { return (nil, nil) }
+    private func give(up method: Method, for next: Method?, reason: String, generation: Int) {
+        guard let (helper, announce) = state.withLock({ state -> ((any NowPlayingHelper)?, (@Sendable (Set<String>) -> Void)?)? in
+            guard state.generation == generation, state.method == method else { return nil }
+            state.generation += 1
             state.method = next
             state.answer = nil
             defer { state.helper = nil }
             return (state.helper, state.announce)
-        }
+        }) else { return }
         helper?.stop()
         logger.error("Now playing: \(method.rawValue, privacy: .public) given up (\(reason, privacy: .public)); now \(next?.rawValue ?? "none", privacy: .public)")
         announce?(kinds)
     }
 
     private func startHelperIfDue() {
-        let isDue = state.withLock { state in
-            guard state.method == .helper, state.helper == nil, state.announce != nil else { return false }
-            guard state.helperStarts < Self.helperStartLimit else { return false }
-            state.helperStarts += 1
-            return true
+        let generation = state.withLock { state -> Int? in
+            guard state.method == .helper, state.helper == nil, state.announce != nil else { return nil }
+            state.generation += 1
+            return state.generation
         }
-        guard isDue else { return }
+        guard let generation else { return }
         let helper = methods.startHelper(
-            { [weak self] answer in self?.take(answer) },
-            { [weak self] status in self?.helperEnded(status: status) }
+            { [weak self] answer in self?.take(answer, generation: generation) },
+            { [weak self] status in self?.helperEnded(status: status, generation: generation) }
         )
         let stale = state.withLock { state -> (any NowPlayingHelper)? in
             // Ended or stopped while it started.
-            guard state.announce != nil, state.method == .helper else { return helper }
+            guard state.generation == generation else { return helper }
             state.helper = helper
             return nil
         }
         stale?.stop()
-        if helper == nil { give(up: .helper, for: .script, reason: "could not be started") }
+        if helper == nil { give(up: .helper, for: .script, reason: "could not be started", generation: generation) }
     }
 
-    private func take(_ answer: NowPlayingAnswer) {
+    private func take(_ answer: NowPlayingAnswer, generation: Int) {
         let announce = state.withLock { state -> (@Sendable (Set<String>) -> Void)? in
-            guard state.method == .helper, state.announce != nil else { return nil }
+            guard state.generation == generation, state.method == .helper, state.announce != nil else { return nil }
             let changed = state.answer.map { !$0.isSameState(as: answer) } ?? true
             state.answer = answer
             return changed ? state.announce : nil
@@ -255,22 +263,25 @@ nonisolated final class NowPlayingSource: StateSource {
         announce?([SpanRecord.nowPlayingKind])
     }
 
-    private func helperEnded(status: Int32) {
-        let (isListening, starts) = state.withLock { state -> (Bool, Int) in
+    private func helperEnded(status: Int32, generation: Int) {
+        let retry = state.withLock { state -> Bool? in
+            guard state.generation == generation else { return nil }
+            state.generation += 1
             state.helper = nil
             state.answer = nil
-            return (state.announce != nil && state.method == .helper, state.helperStarts)
+            state.helperExits += 1
+            // The fault status means a missing service that a new start cannot fix.
+            if status == NowPlayingHelperProcess.faultStatus || state.helperExits >= Self.helperExitLimit {
+                state.method = .script
+                state.silentReads = 0
+                return false
+            }
+            return true
         }
-        guard isListening else { return }
+        guard let retry else { return }
         logger.error("Now playing: the helper ended with status \(status, privacy: .public)")
-        // Status 3: the helper found the system's service without what it needs, which a
-        // new start does not change.
-        if status == NowPlayingHelperProcess.faultStatus || starts >= Self.helperStartLimit {
-            give(up: .helper, for: .script, reason: "ended with status \(status)")
-        } else {
-            startHelperIfDue()
-            state.withLock(\.announce)?([SpanRecord.nowPlayingKind])
-        }
+        if retry { startHelperIfDue() }
+        state.withLock(\.announce)?(kinds)
     }
 }
 

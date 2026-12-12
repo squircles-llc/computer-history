@@ -11,9 +11,12 @@ final class InputEventMonitor: InputEventSource {
     private var handler: ((InputEvent, Date) -> Void)?
     private var monitors: [Any] = []
     private var clipboardTimer: Timer?
-    private var clipboardChangeCount = NSPasteboard.general.changeCount
-    /// When the clipboard was last looked at.
-    private var clipboardLook = Date()
+    private var enabledSince: TimeInterval?
+    private var typingSince: TimeInterval?
+    private var choices = RecordingConfiguration()
+    private let clipboard = ClipboardObserver(
+        changeCount: { NSPasteboard.general.changeCount }, read: InputEventMonitor.readClipboard
+    )
     /// How often the clipboard is looked at: it announces nothing, so a change is found
     /// within this time of being made.
     nonisolated static let clipboardCheckInterval: TimeInterval = 1
@@ -26,73 +29,111 @@ final class InputEventMonitor: InputEventSource {
     ]
 
     func start(handler: @escaping (InputEvent, Date) -> Void) {
-        guard monitors.isEmpty else { return }
+        guard self.handler == nil else { return }
         self.handler = handler
+        updateMonitor()
+        updateClipboard()
+    }
+
+    func configure(_ choices: RecordingConfiguration, at uptime: TimeInterval) {
+        // AppKit can deliver an event after an entire off/on cycle. Its timestamp
+        // belongs to the interval in which it was generated.
+        if self.choices.excludedBundleIDs != choices.excludedBundleIDs {
+            enabledSince = nil
+            typingSince = nil
+        }
+        enabledSince = choices.isPaused ? nil : enabledSince ?? uptime
+        typingSince = choices.isPaused || choices.turnedOff.contains(.typedText) ? nil : typingSince ?? uptime
+        self.choices = choices
+        updateMonitor()
+        updateClipboard()
+    }
+
+    private func updateMonitor() {
+        guard handler != nil, enabledSince != nil else {
+            monitors.forEach(NSEvent.removeMonitor)
+            monitors = []
+            return
+        }
+        guard monitors.isEmpty else { return }
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            guard let self, let input = Self.input(from: event) else { return }
+            guard let self, let input = self.input(from: event) else { return }
             switch input {
             case .mouseDown(_, let location, _, _), .mouseUp(_, let location):
                 guard !Self.isOwnWindow(at: Self.screenPoint(fromGlobal: location)) else { return }
             default: break
             }
-            self.handler?(input, Date())
+            let age = max(0, ProcessInfo.processInfo.systemUptime - event.timestamp)
+            self.handler?(input, Date().addingTimeInterval(-age))
         }) {
             monitors.append(monitor)
         }
-        // The clipboard announces nothing; its change count is all there is to watch.
+    }
+
+    private func updateClipboard() {
+        guard enabledSince != nil, !choices.turnedOff.contains(.clipboard), handler != nil else {
+            clipboardTimer?.invalidate()
+            clipboardTimer = nil
+            clipboard.stop()
+            return
+        }
+        clipboard.start(at: Date(), excluding: choices.excludedBundleIDs)
+        guard clipboardTimer == nil else { return }
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: Self.clipboardCheckInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkClipboard() }
+            MainActor.assumeIsolated {
+                let now = Date()
+                guard let self, let copy = self.clipboard.poll(at: now) else { return }
+                self.handler?(copy, now)
+            }
         }
         clipboardTimer?.tolerance = Self.clipboardCheckInterval / 2
     }
 
     /// Sets the listener up again, if it is listening.
     func restart() {
-        guard !monitors.isEmpty, let handler else { return }
+        guard let handler else { return }
         stop()
         start(handler: handler)
     }
 
     func stop() {
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
-        clipboardTimer?.invalidate()
-        clipboardTimer = nil
         handler = nil
+        updateMonitor()
+        updateClipboard()
     }
 
-    private func checkClipboard() {
+    private static func readClipboard(since previousLook: Date) -> InputEvent? {
         let pasteboard = NSPasteboard.general
-        let previousLook = clipboardLook
-        clipboardLook = Date()
-        guard pasteboard.changeCount != clipboardChangeCount else { return }
-        clipboardChangeCount = pasteboard.changeCount
         let types = (pasteboard.types ?? []).map(\.rawValue)
-        guard Self.privateClipboardTypes.isDisjoint(with: types) else { return }
+        guard privateClipboardTypes.isDisjoint(with: types) else { return nil }
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        handler?(.clipboard(types: types, text: pasteboard.string(forType: .string), files: files, since: previousLook), clipboardLook)
+        return .clipboard(types: types, text: pasteboard.string(forType: .string), files: files, since: previousLook)
     }
 
     /// What an event says the user did. A press is located where the event says it
     /// happened, not where the pointer is when the event is handled: the pointer may have
     /// moved on by then.
-    static func input(from event: NSEvent) -> InputEvent? {
+    func input(from event: NSEvent) -> InputEvent? {
+        guard let enabledSince, event.timestamp >= enabledSince else { return nil }
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             guard let location = event.cgEvent?.location else { return nil }
             return .mouseDown(
-                button: button(of: event), location: location, clickCount: event.clickCount,
-                modifiers: modifiers(of: event.modifierFlags)
+                button: Self.button(of: event), location: location, clickCount: event.clickCount,
+                modifiers: Self.modifiers(of: event.modifierFlags)
             )
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             guard let location = event.cgEvent?.location else { return nil }
-            return .mouseUp(button: button(of: event), location: location)
+            return .mouseUp(button: Self.button(of: event), location: location)
         case .keyDown:
+            let modifiers = Self.modifiers(of: event.modifierFlags)
+            let command = InputEvent.isCommand(keyCode: event.keyCode, modifiers: modifiers)
+            guard command || typingSince.map({ event.timestamp >= $0 }) == true else { return nil }
             let process = event.cgEvent.map { pid_t(truncatingIfNeeded: $0.getIntegerValueField(.eventTargetUnixProcessID)) }
             return .keyDown(
-                characters: event.characters ?? "", name: event.charactersIgnoringModifiers ?? "",
-                keyCode: event.keyCode, modifiers: modifiers(of: event.modifierFlags), isRepeat: event.isARepeat,
+                characters: command ? "" : event.characters ?? "", name: command ? event.charactersIgnoringModifiers ?? "" : "",
+                keyCode: event.keyCode, modifiers: modifiers, isRepeat: event.isARepeat,
                 process: process.flatMap { $0 > 0 ? $0 : nil }
             )
         default:

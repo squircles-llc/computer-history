@@ -161,15 +161,11 @@ final class Stage {
             alert.window.orderOut(nil)
             return response
         }
-        // The save panel and the About panel are placed by AppKit, on the user's screen. The
-        // stage does not show them; each is answered as if it were cancelled.
+        // The save panel is placed by AppKit, on the user's screen. The stage does not show
+        // it; it is answered as if it were cancelled.
         system.beginSavePanel = { [logger] _, completion in
             logger.error("The stage does not show the save panel")
             completion(.cancel)
-        }
-        system.orderInAboutPanel = { [logger] _ in
-            logger.error("The stage does not show the About panel")
-            return nil
         }
         return system
     }
@@ -282,7 +278,7 @@ final class Stage {
             logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
         }
         system.openSettings = { [logger] permission in
-            logger.error("The stage does not open System Settings for \(permission?.rawValue ?? "privacy", privacy: .public)")
+            logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
         }
         system.askToControl = { [logger] _ in
             logger.error("The stage does not show the system's request to control another app")
@@ -312,11 +308,11 @@ final class Stage {
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
-    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
+    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
-    model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
+    model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
     shortcut <timeline|marker> <other|reset>  gives a global shortcut ⌃⌥J or its default back; a scene that sets one resets it, as the setting is the Debug build's own
     windows               the app's windows on the stage
@@ -444,7 +440,7 @@ final class Stage {
         case "model":
             let words = rest.split(separator: " ").map(String.init)
             guard words.count == 2, actions?.setModel(words[0], words[1]) == true else {
-                return "model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>"
+                return "model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>"
             }
             return "ok"
         case "shortcut":

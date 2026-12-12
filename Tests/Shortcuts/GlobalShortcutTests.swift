@@ -38,8 +38,9 @@ import Testing
         #expect(Shortcut(KeyboardShortcuts.Shortcut(.m, modifiers: [.control, .option])).displayString == "⌃⌥M")
     }
 
-    /// The row has the recorder and, after it, the symbol button that restores the default,
-    /// dimmed while the shortcut is the default; restoring tells what shows the shortcut.
+    /// The row has the recorder and, after it, the symbol button that restores the default:
+    /// the system's bordered button, round, filled and as tall as the recorder, dimmed while
+    /// the shortcut is the default; restoring tells what shows the shortcut.
     @Test func theRowRestoresTheDefault() throws {
         let name = KeyboardShortcuts.Name("test-\(UUID().uuidString)", initial: .init(.k, modifiers: [.control, .option]))
         defer { UserDefaults.standard.removeObject(forKey: "KeyboardShortcuts_\(name.rawValue)") }
@@ -50,6 +51,9 @@ import Testing
         #expect(restore.title.isEmpty, "\(restore.title)")
         #expect(restore.toolTip == "Restore Default" && restore.image != nil)
         #expect(!restore.isEnabled)
+        #expect(restore.bezelStyle == .push && restore.borderShape == .circle && restore.isBordered)
+        row.layoutSubtreeIfNeeded()
+        #expect(restore.frame.height == recorder.frame.height && restore.frame.width == restore.frame.height, "\(restore.frame) \(recorder.frame)")
 
         KeyboardShortcuts.setShortcut(.init(.j, modifiers: [.command, .option]), for: name)
         row.refresh()

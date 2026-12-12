@@ -27,7 +27,10 @@ final class SettingsListPlaceholder: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    var text: String { label.stringValue }
+    var text: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue }
+    }
 
     /// Where the words are, in the placeholder's own space.
     var textFrame: NSRect { label.frame }

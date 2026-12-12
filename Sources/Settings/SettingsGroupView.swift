@@ -14,6 +14,8 @@ final class SettingsGroupView: NSView {
     /// Called after a row stored a text.
     var onCommit: () -> Void = {}
     private(set) var rowViews: [SettingsRowView] = []
+    /// The line over each row but the first, by the row's place.
+    private var separators: [Int: NSView] = [:]
     private(set) var apps: SettingsAppList?
     /// The description over the plate and the footer under it, where the group has them.
     private(set) var descriptionLabel: NSTextField?
@@ -42,6 +44,16 @@ final class SettingsGroupView: NSView {
             ]
             last = view
         }
+        if case .header(let make) = group.content {
+            let header = make()
+            header.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(header)
+            NSLayoutConstraint.activate([
+                header.topAnchor.constraint(equalTo: topAnchor), header.bottomAnchor.constraint(equalTo: bottomAnchor),
+                header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
+            return
+        }
         if let title = group.title {
             let header = NSTextField(wrappingLabelWithString: title)
             header.font = .preferredFont(forTextStyle: .headline)
@@ -66,6 +78,8 @@ final class SettingsGroupView: NSView {
         case .rows(let declared):
             content = rows
             show(declared)
+        case .header:
+            return
         case .loaded:
             content = rows
             // Nothing is known of its rows until they are read.
@@ -101,13 +115,27 @@ final class SettingsGroupView: NSView {
     /// Reads again what the rows show, and the rows themselves where they come from data.
     func refresh() {
         rowViews.forEach { $0.refresh() }
+        showRowsThatHold()
         apps?.refresh()
+    }
+
+    /// Shows the rows that are shown now, with a line between each two of them. A group of
+    /// declared rows none of which is shown is not there, with its title.
+    private func showRowsThatHold() {
+        var isFirst = true
+        for (index, view) in rowViews.enumerated() {
+            let isShown = view.row.isShown()
+            view.isHidden = !isShown
+            separators[index]?.isHidden = !isShown || isFirst
+            if isShown { isFirst = false }
+        }
+        if case .rows = group.content, !rowViews.isEmpty { isHidden = isFirst }
     }
 
     /// Reads the rows of a group whose rows come from data.
     func load() async {
         switch group.content {
-        case .rows, .apps:
+        case .rows, .apps, .header:
             break
         case .loaded(let read, let empty):
             var loaded = await read()
@@ -119,13 +147,19 @@ final class SettingsGroupView: NSView {
 
     private func show(_ declared: [SettingsPage.Row]) {
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        separators = [:]
         rowViews = declared.map(SettingsRowView.init)
         for (index, view) in rowViews.enumerated() {
-            if index > 0 { rows.addArrangedSubview(Self.makeSeparator()) }
+            if index > 0 {
+                let separator = Self.makeSeparator()
+                separators[index] = separator
+                rows.addArrangedSubview(separator)
+            }
             view.onCommit = { [weak self] in self?.onCommit() }
             rows.addArrangedSubview(view)
         }
         NSLayoutConstraint.activate(rows.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: rows.widthAnchor) })
+        showRowsThatHold()
     }
 
     /// What is said of a group over or under its plate, in the secondary colour.

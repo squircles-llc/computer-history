@@ -6,7 +6,7 @@ struct SettingsHistoryTests {
     @Test func backAndForwardGoThroughThePlacesVisited() {
         var history = SettingsHistory()
         #expect(history.current == nil && !history.canGoBack && !history.canGoForward)
-        let general = SettingsDestination(.general), storage = SettingsDestination(.storage), row = SettingsDestination(.storage, row: "storage.retention")
+        let general = SettingsDestination(.general), storage = SettingsDestination(.screen), row = SettingsDestination(.screen, row: "storage.retention")
         history.visit(general)
         history.visit(storage)
         history.visit(row)
@@ -21,7 +21,7 @@ struct SettingsHistoryTests {
     @Test func aPlaceVisitedAfterGoingBackDropsWhatWasAhead() {
         var history = SettingsHistory()
         history.visit(SettingsDestination(.general))
-        history.visit(SettingsDestination(.storage))
+        history.visit(SettingsDestination(.screen))
         _ = history.go(-1)
         history.visit(SettingsDestination(.search))
         #expect(history.places == [SettingsDestination(.general), SettingsDestination(.search)])

@@ -26,7 +26,7 @@ import UserNotifications
         await reminder.settled()
         #expect(log.entries == ["set pauseReminder 3600 replacing"])
         // Another change while paused does not set it again.
-        preferences.recordsClipboard = false
+        preferences.setRecords(.clipboard, false)
         await reminder.settled()
         #expect(log.entries == ["set pauseReminder 3600 replacing"])
         preferences.isRecordingEnabled = true

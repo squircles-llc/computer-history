@@ -27,13 +27,14 @@ import Testing
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
-        let (pane, window) = settingsPane(.devices, services: services)
+        let (pane, window) = try settingsSubpage(.devices, services: services)
         defer { window.close() }
         await pane.loaded()
         #expect(pane.rowViews.map(\.row.title) == ["iPhone", "Apple TV"])
-        // Under what the device is: the start of its identifier, its build, its days and its records.
-        #expect(pane.rowViews.map { Array($0.noteText.components(separatedBy: " · ").prefix(2)) } == [["ID PHONE", "Build 24C65"], ["ID TV", "Build 23K54"]])
-        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: " · ").last } == ["3 records", "1 record"])
+        // Under what the device is: first when it was used, then its records, the start of its identifier and its build.
+        let lines = pane.rowViews.map { $0.noteText.components(separatedBy: "\n") }
+        #expect(lines.map(\.count) == [2, 2])
+        #expect(lines.map { $0.last?.components(separatedBy: " · ") } == [["3 records", "ID PHONE", "Build 24C65"], ["1 record", "ID TV", "Build 23K54"]])
         // An app is named only where its name is known: an identifier alone says nothing.
         #expect(pane.rowViews.allSatisfy { !$0.noteText.contains("Most used") && !$0.noteText.contains("com.example") })
         // The name the user gives is a value at the trailing edge, with a placeholder while there is none.

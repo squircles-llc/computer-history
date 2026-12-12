@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// on the list yet, and the buttons "Cancel" and "Add". Several apps are selected with
 /// Shift and Command, and a typed name selects its row. Return adds the selected apps,
 /// Escape cancels, and a double click adds the app clicked. "Other…" opens the system's
-/// panel for an app that is not listed.
+/// panel for an app that is not listed. While the apps are read a spinner turns in the list's
+/// place; a list with no app to add says so.
 final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelegate {
     let table: SettingsAppTable
     let searchField = NSSearchField()
@@ -19,19 +20,27 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
     /// Every app that can be added, by name.
     private(set) var candidates: [AppCatalog.Application] = []
     private var index: SettingsSearchIndex
+    let spinner = NSProgressIndicator()
+    /// Whether the apps have been read.
+    private(set) var isRead = false
     private var loading: Task<Void, Never>?
+    /// The app selected once the apps are read.
+    private let preselected: String?
 
-    /// - Parameter completion: Called once with the apps to add, by bundle identifier, when
-    ///   the sheet closes with any.
-    init(list: SettingsPage.AppList, completion: @escaping ([String]) -> Void) {
+    /// - Parameters:
+    ///   - selecting: An app to select once the list is read, by bundle identifier.
+    ///   - completion: Called once with the apps to add, by bundle identifier, when the sheet
+    ///     closes with any.
+    init(list: SettingsPage.AppList, selecting: String? = nil, completion: @escaping ([String]) -> Void) {
         self.list = list
+        self.preselected = selecting
         self.completion = completion
         table = SettingsAppTable(icons: list.icons, rowHeight: 28, showsSeparators: false, label: list.prompt)
         index = SettingsSearchIndex(entries: [], locale: list.strings.locale)
         addButton = NSButton(title: list.strings(SettingsAppList.addTitle), target: nil, action: nil)
         cancelButton = NSButton(title: list.strings(.cancel), target: nil, action: nil)
         otherButton = NSButton(title: list.strings(.init("Other…", comment: "In Settings, a button of the sheet that adds apps to a list, which opens a panel to choose an app that is not listed.")), target: nil, action: nil)
-        noResults = SettingsListPlaceholder(text: list.strings(.init("No Results", comment: "In Settings, what the list of apps to add shows when its search finds nothing.")))
+        noResults = SettingsListPlaceholder(text: "")
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -67,7 +76,11 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
         otherButton.action = #selector(chooseOther)
 
         let view = NSView()
-        for subview in [prompt, searchField, scrollView, noResults, otherButton, cancelButton, addButton] {
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.isDisplayedWhenStopped = false
+        spinner.setAccessibilityLabel(list.strings(.init("settings.loadingApps", defaultValue: "Loading", comment: "In Settings, what VoiceOver reads for the spinner of the sheet that adds apps to a list while it reads the apps.")))
+        for subview in [prompt, searchField, scrollView, noResults, spinner, otherButton, cancelButton, addButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -84,6 +97,7 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: margin),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -margin),
             noResults.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            spinner.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
             noResults.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor), noResults.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             addButton.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 16),
             addButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -margin),
@@ -94,6 +108,7 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
             otherButton.firstBaselineAnchor.constraint(equalTo: addButton.firstBaselineAnchor),
         ])
         noResults.isHidden = true
+        spinner.startAnimation(nil)
         self.view = view
         updateButtons()
     }
@@ -123,7 +138,14 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
         index = SettingsSearchIndex(entries: candidates.map {
             .init(destination: SettingsDestination(.general, row: $0.bundleID), title: $0.name, page: "")
         }, locale: list.strings.locale)
+        spinner.stopAnimation(nil)
+        isRead = true
         filter()
+        if let preselected, let row = table.row(of: preselected) {
+            table.tableView.selectRowIndexes([row], byExtendingSelection: false)
+            table.tableView.scrollRowToVisible(row)
+            updateButtons()
+        }
     }
 
     func controlTextDidChange(_ notification: Notification) { filter() }
@@ -149,9 +171,14 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
             table.applications = candidates.filter { matches[$0.bundleID] != nil }
             table.tableView.reloadData()
         }
-        noResults.isHidden = !table.applications.isEmpty || query.isEmpty
+        // While the apps are read the spinner says so; then an empty list says why it is empty.
+        noResults.text = query.isEmpty ? list.strings(Self.noAppsToAdd) : list.strings(Self.noResults)
+        noResults.isHidden = !isRead || !table.applications.isEmpty
         updateButtons()
     }
+
+    private static let noResults = LocalizedStringResource("No Results", comment: "In Settings, what the list of apps to add shows when its search finds nothing.")
+    private static let noAppsToAdd = LocalizedStringResource("No Apps to Add", comment: "In Settings, what the sheet that adds apps to a list shows when every app is on the list already.")
 
     private func updateButtons() { addButton.isEnabled = !table.selection.isEmpty }
 
@@ -201,7 +228,8 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
             let alert = NSAlert()
             alert.messageText = message
             alert.addButton(withTitle: list.strings(.ok))
-            alert.beginSheetModal(for: window) { [weak self] _ in
+            Task { [weak self, ask = list.ask] in
+                _ = await ask(alert, window)
                 if !added.isEmpty { self?.close(adding: added) }
             }
         } else if !added.isEmpty {

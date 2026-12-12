@@ -40,3 +40,16 @@ extension Library {
         return FrontWindow(spanID: id, frame: nil)
     }
 }
+
+extension CapturePipeline {
+    /// The fixture supplies the observation directly, in submission order as in the log.
+    init(
+        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
+        frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
+    ) {
+        let work = OrderedTasks(priority: .utility)
+        self.init(library: library, indexer: indexer, seeds: seeds) { date in
+            work.add { FrontWindow.Observation.observed(await frontWindow(date)) }
+        }
+    }
+}

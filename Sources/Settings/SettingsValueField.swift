@@ -2,8 +2,8 @@ import AppKit
 
 /// A text the user gives, in a row of Settings: at rest it stands at the trailing edge as a
 /// value does, without a box, and a click makes it the text being edited, as a text field
-/// in a form of System Settings. It is as wide as its text, or as its placeholder while it
-/// has none.
+/// in a form of System Settings, with the focus ring around it while it is edited. It is
+/// as wide as its text, or as its placeholder while it has none.
 final class SettingsValueField: NSTextField {
     /// The least width, so that an empty name can still be clicked.
     private static let minimumWidth: CGFloat = 40
@@ -14,7 +14,8 @@ final class SettingsValueField: NSTextField {
         isEditable = true
         isBordered = false
         drawsBackground = false
-        focusRingType = .none
+        // Drawn only while the field is the one being edited: at rest it has no box.
+        focusRingType = .exterior
         font = .systemFont(ofSize: NSFont.systemFontSize)
         textColor = .controlTextColor
         lineBreakMode = .byTruncatingTail

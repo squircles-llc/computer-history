@@ -19,6 +19,10 @@ actor InputEventRecorder {
 
     /// Typing that stops for this long is written.
     private let typingPause: Duration
+    private let clock: any Clock<Duration>
+    /// A timeout, app activation or change of preferences cannot interrupt a handler
+    /// while it waits for the app in front.
+    private let work = OrderedTasks(priority: .userInitiated)
     /// A press that moves at least this far before the release is a drag.
     private static let dragDistance: CGFloat = 8
     /// Copied text beyond this length is cut; the event says so.
@@ -79,6 +83,7 @@ actor InputEventRecorder {
     private struct Typing {
         var text = ""
         var deletedBefore = 0
+        let received: RecordingConfiguration
         let start: Date
         var last: Date
         let bundleID: String?
@@ -86,8 +91,7 @@ actor InputEventRecorder {
 
     private let log: ActivityRecorder
     private let context: InputContext
-    private var recordsTypedText = true
-    private var recordsClipboard = true
+    private var timeoutNumber = 0
     private var typing: Typing?
     private var typingTimeout: Task<Void, Never>?
     /// The button held, where it was pressed, and the app the press went to, which a drag
@@ -95,7 +99,8 @@ actor InputEventRecorder {
     private var press: (button: InputEvent.MouseButton, location: CGPoint, bundleID: String?)?
 
     /// - Parameter context: What is asked about the Mac when the user does something.
-    init(log: ActivityRecorder, context: InputContext, typingPause: Duration = .seconds(3)) {
+    init(log: ActivityRecorder, context: InputContext, clock: any Clock<Duration>, typingPause: Duration = .seconds(3)) {
+        self.clock = clock
         self.log = log
         self.context = context
         self.typingPause = typingPause
@@ -108,16 +113,42 @@ actor InputEventRecorder {
         privateWindowSeen = max(privateWindowSeen ?? date, date)
     }
 
-    func configure(recordsTypedText: Bool, recordsClipboard: Bool) {
-        self.recordsTypedText = recordsTypedText
-        self.recordsClipboard = recordsClipboard
-        if !recordsTypedText { typing = nil }
+    /// A keystroke received while typing is off must never wait for a handler
+    /// that might see the switch on again.
+    @discardableResult
+    nonisolated func receive(_ event: InputEvent, at date: Date) -> Task<Void, Never>? {
+        let received = log.configuration
+        guard received.allows(event.recordingSwitch, since: received) else { return nil }
+        return work.add { await self.handle(event, at: date, received: received) }
     }
 
-    func handle(_ event: InputEvent, at date: Date) async {
+    /// A change of exclusion ends a burst under its old app. A pause or a disabled
+    /// source discards unfinished input, including any pending timeout.
+    nonisolated func configure(_ choices: RecordingConfiguration) {
+        work.add { await self.apply(choices) }
+    }
+
+    private func apply(_ choices: RecordingConfiguration) {
+        if choices.isPaused || choices.turnedOff.contains(.typedText) {
+            typing = nil
+            finishBurst()
+        } else if let typing, typing.received.excludedBundleIDs != choices.excludedBundleIDs {
+            finishBurst()
+        }
+        if choices.isPaused || choices.excludedApps.isExcluded(press?.bundleID) { press = nil }
+    }
+
+    @discardableResult
+    nonisolated func endTyping() -> Task<Void, Never> {
+        work.add { await self.finishBurst() }
+    }
+
+    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration) async {
+        let source = event.recordingSwitch
+        guard log.configuration.allows(source, since: received) else { return }
         switch event {
         case .mouseDown(let button, let location, let clickCount, let modifiers):
-            await finishTyping()
+            finishBurst()
             // A press in a private window starts no drag either.
             press = nil
             let target = context.element(location)
@@ -129,9 +160,11 @@ actor InputEventRecorder {
                 bundleID = targetBundleID
             } else {
                 let front = await context.front()
+                guard log.configuration.allows(source, since: received) else { return }
                 guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
                 bundleID = front.bundleID
             }
+            guard log.configuration.allows(source, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
             press = (button, location, bundleID)
             log.record(
                 event: Self.clickKind, identifier: nil,
@@ -139,20 +172,21 @@ actor InputEventRecorder {
                     bundleID: bundleID, button: button, clickCount: clickCount, modifiers: modifiers.isEmpty ? nil : modifiers,
                     x: location.x, y: location.y, target: target
                 ),
-                bundleID: bundleID, at: date
+                bundleID: bundleID, at: date, under: received
             )
         case .mouseUp(let button, let location):
             guard let press, press.button == button else { return }
             self.press = nil
             guard hypot(location.x - press.location.x, location.y - press.location.y) >= Self.dragDistance else { return }
             let front = await context.front()
+            guard log.configuration.allows(source, since: received) else { return }
             guard !front.isPrivateWindow else { return }
             log.record(
                 event: Self.dragKind, identifier: nil,
                 value: DragValue(
                     bundleID: press.bundleID, button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y
                 ),
-                bundleID: press.bundleID, at: date
+                bundleID: press.bundleID, at: date, under: received
             )
         case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat, let process):
             // A key belongs to the app it was sent to; an app's panel that takes keys without
@@ -165,15 +199,20 @@ actor InputEventRecorder {
             } else {
                 bundleID = await context.front().bundleID
             }
-            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, bundleID: bundleID, at: date)
+            guard log.configuration.allows(source, since: received) else { return }
+            await keyDown(
+                characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, isCommand: source == nil,
+                bundleID: bundleID, at: date, received: received
+            )
         case .clipboard(let types, let text, let files, let since):
-            guard recordsClipboard else { return }
             // What is copied in a private window is not kept. The clipboard is only looked
             // at from time to time: a private window found in front at any time since the
             // look before may be where it was copied. Events are handled in order, so one
             // made before the look has been handled.
             let front = await context.front()
+            guard log.configuration.allows(source, since: received) else { return }
             guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
+            guard !received.excludedApps.isExcluded(front.bundleID) else { return }
             let copiedAfter = since ?? date.addingTimeInterval(-InputEventMonitor.clipboardCheckInterval)
             if let privateWindowSeen, privateWindowSeen >= copiedAfter { return }
             let redacted = text.map(SecretRedactor.redact)
@@ -184,13 +223,14 @@ actor InputEventRecorder {
                     bundleID: front.bundleID, types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
                     files: files.isEmpty ? nil : files.map { ClipboardValue.File(path: $0.path(percentEncoded: false), name: $0.lastPathComponent) }
                 ),
-                bundleID: front.bundleID, at: date
+                bundleID: front.bundleID, at: date, under: received
             )
         }
     }
 
     /// Writes what was typed so far, as when the app in front changes.
-    func finishTyping() async {
+    private func finishBurst() {
+        timeoutNumber += 1
         typingTimeout?.cancel()
         typingTimeout = nil
         guard let typing else { return }
@@ -202,24 +242,26 @@ actor InputEventRecorder {
                 bundleID: typing.bundleID, text: SecretRedactor.redact(typing.text), deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
                 duration: typing.last.timeIntervalSince(typing.start)
             ),
-            bundleID: typing.bundleID, at: typing.start
+            bundleID: typing.bundleID, at: typing.start, under: typing.received
         )
     }
 
     private func keyDown(
-        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, bundleID: String?, at date: Date
+        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, isCommand: Bool,
+        bundleID: String?, at date: Date, received: RecordingConfiguration
     ) async {
         // Keys sent to another app end the typing before them: what follows is typed there.
-        if let typing, typing.bundleID != bundleID { await finishTyping() }
+        if let typing, typing.bundleID != bundleID { finishBurst() }
+        if received.excludedApps.isExcluded(bundleID) { return }
         let scalar = characters.unicodeScalars.first
         let isDelete = keyCode == UInt16(kVK_Delete)
         // Keys that do something rather than type: with Command or Control held, and
         // Return, Tab and Escape.
-        let isCommand = modifiers.contains(.command) || modifiers.contains(.control)
-        if isCommand || [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape].contains(Int(keyCode)) {
-            await finishTyping()
+        if isCommand {
+            finishBurst()
             guard !isRepeat else { return }
             let front = await context.front()
+            guard log.configuration.allows(nil, since: received) else { return }
             guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
             log.record(
                 event: Self.keyPressKind, identifier: nil,
@@ -227,40 +269,45 @@ actor InputEventRecorder {
                     bundleID: bundleID, keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
                     keyCode: keyCode, modifiers: modifiers.isEmpty ? nil : modifiers
                 ),
-                bundleID: bundleID, at: date
+                bundleID: bundleID, at: date, under: received
             )
             return
         }
         // Arrows and function keys move about; what is typed after them is elsewhere.
         let isFunctionKey = scalar.map { (0xF700...0xF8FF).contains($0.value) } ?? false
         if isFunctionKey {
-            await finishTyping()
+            finishBurst()
             return
         }
-        guard recordsTypedText, isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
+        guard isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
         // The window in front can change within the app, to a private one, without the app
         // changing: each key is asked about.
         let front = await context.front()
+        guard log.configuration.allows(.typedText, since: received) else { return }
         guard !front.isPrivateWindow else {
             sawPrivateWindow(at: date)
-            await finishTyping()
+            finishBurst()
             return
         }
         if typing == nil {
             guard !context.isSecureEntry() else { return }
-            typing = Typing(start: date, last: date, bundleID: bundleID)
+            typing = Typing(received: received, start: date, last: date, bundleID: bundleID)
         }
         if isDelete {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
         } else {
             typing?.text += characters
         }
-        typing?.last = date
+        if let last = typing?.last { typing?.last = max(last, date) }
         typingTimeout?.cancel()
-        typingTimeout = Task { [weak self, typingPause] in
-            try? await Task.sleep(for: typingPause)
-            guard !Task.isCancelled else { return }
-            await self?.finishTyping()
+        timeoutNumber += 1
+        typingTimeout = Task { [weak self, clock, typingPause, timeoutNumber, work] in
+            do { try await clock.sleep(for: typingPause) } catch { return }
+            work.add { [weak self] in await self?.timeout(timeoutNumber) }
         }
+    }
+
+    private func timeout(_ number: Int) {
+        if number == timeoutNumber { finishBurst() }
     }
 }

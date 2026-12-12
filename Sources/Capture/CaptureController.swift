@@ -11,6 +11,9 @@ extension Notification.Name {
 final class CaptureController {
     nonisolated enum State: Equatable, Sendable {
         case paused
+        /// Recording is on, but the user turned the screen off: no picture is taken while the
+        /// rest records.
+        case turnedOff
         case capturing
         /// Capture is wanted but macOS has not granted screen recording access.
         case needsPermission
@@ -45,6 +48,7 @@ final class CaptureController {
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let screen: ScreenSource
+    private let counterparts: @Sendable (String) -> [String]
     private let onStateChange: () -> Void
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     private let pipeline: CapturePipeline
@@ -55,7 +59,7 @@ final class CaptureController {
     private var raisedSince: Date?
     private let library: Library
     private var recorder: ScreenRecorder!
-    private var restartTask: Task<Void, Never>?
+    private(set) var restartTask: Task<Void, Never>?
     /// What the waits before a restart are measured on.
     private let clock: any Clock<Duration>
     /// Whether images of the screen are being taken, whatever becomes of them.
@@ -74,9 +78,11 @@ final class CaptureController {
     ///   - frontWindow: Reports the window in front at the time a frame was taken.
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
-        announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox, onStateChange: @escaping () -> Void,
-        frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
+        announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox,
+        counterparts: @escaping @Sendable (String) -> [String], onStateChange: @escaping () -> Void,
+        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     ) {
+        self.counterparts = counterparts
         self.stateBox = stateBox
         self.preferences = preferences
         self.permissions = permissions
@@ -92,9 +98,13 @@ final class CaptureController {
         recorder = ScreenRecorder(
             clock: clock, displays: screen.displays,
             sink: { [pipeline] in pipeline.submit($0) },
-            onInterruption: { [weak self] in Task { @MainActor in self?.restart(after: .seconds(2)) } }
+            onInterruption: { [weak self] round in
+                Task { @MainActor in
+                    guard let self, self.recorder.isCurrent(round) else { return }
+                    self.restart(after: .seconds(2))
+                }
+            }
         )
-        observe(.default, .preferencesDidChange, of: preferences) { $0.restart(after: .zero) }
         observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { $0.restart(after: .seconds(1)) }
         // Capture starts once the permission is given, and stops when it is taken away.
         observe(.default, .permissionsDidChange, of: permissions) { $0.permissionsDidChange() }
@@ -169,14 +179,24 @@ final class CaptureController {
         await previous?.drain()
     }
 
+    /// An image can be waiting on another queue while cancellation runs its handlers.
+    func retireRound() -> Int {
+        recorder.newRound()
+    }
+
     /// Brings capture in line with the preferences. Called at launch and whenever they change.
-    func restart(after delay: Duration) {
+    @discardableResult
+    func restart(after delay: Duration, in requestedRound: Int? = nil) -> Task<Void, Never> {
+        let round = requestedRound ?? retireRound()
+        guard recorder.isCurrent(round) else { return Task {} }
         restartTask?.cancel()
-        restartTask = Task { [clock] in
+        let task = Task { [clock] in
             try? await clock.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await synchronize()
+            guard recorder.isCurrent(round), !Task.isCancelled else { return }
+            await synchronize(round)
         }
+        restartTask = task
+        return task
     }
 
     /// Lends the newest image of a display that capture holds in memory, the screen as the
@@ -195,9 +215,12 @@ final class CaptureController {
     /// pictures are given up, however many there are, and the frame in work is stopped:
     /// they are done from their chunks the next time the waiting work runs.
     func endCapture() async {
+        let round = recorder.newRound()
         restartTask?.cancel()
-        await recorder.stop()
+        await recorder.stop(in: round)
+        guard recorder.isCurrent(round) else { return }
         await pipeline.seal()
+        guard recorder.isCurrent(round) else { return }
         indexer.giveUpWaitingFrames()
         pictureIndexer?.giveUpWaitingFrames()
         isTakingImages = false
@@ -226,7 +249,7 @@ final class CaptureController {
 
     private func permissionsDidChange() {
         let isGranted = permissions.isGranted(.screenRecording)
-        if (state == .needsPermission) == isGranted, state != .paused { restart(after: .zero) }
+        if (state == .needsPermission) == isGranted, state != .paused, state != .turnedOff { restart(after: .zero) }
     }
 
     /// Frames stopped being stored, or are stored again, while images are taken.
@@ -238,47 +261,50 @@ final class CaptureController {
         }
     }
 
-    private func synchronize() async {
-        guard preferences.isRecordingEnabled else {
-            await recorder.stop()
-            await pipeline.seal()
-            isTakingImages = false
-            state = .paused
-            return
+    private func synchronize(_ round: Int) async {
+        let stopped: State?
+        if !preferences.isRecordingEnabled {
+            stopped = .paused
+        } else if !preferences.records(.screen) {
+            stopped = .turnedOff
+        } else if screen.areDisplaysAsleep() {
+            stopped = .displaysAsleep
+        } else {
+            // Asking can itself announce a changed permission and cause a new restart.
+            let permission = await permissions.ask(.screenRecording)
+            guard recorder.isCurrent(round) else { return }
+            stopped = permission == .allowed ? nil : .needsPermission
         }
-        // Displays that sleep show nothing and the window server lends no image of them, so
-        // while every display sleeps capture waits for them to wake instead of failing and
-        // trying again.
-        guard !screen.areDisplaysAsleep() else {
-            await recorder.stop()
+        if let stopped {
+            await recorder.stop(in: round)
+            guard recorder.isCurrent(round) else { return }
             await pipeline.seal()
+            guard recorder.isCurrent(round) else { return }
             isTakingImages = false
-            state = .displaysAsleep
-            return
-        }
-        // The first time, this shows the system's request for the screen.
-        guard await permissions.ask(.screenRecording) == .allowed else {
-            isTakingImages = false
-            state = .needsPermission
+            state = stopped
             return
         }
         do {
             let configuration = CaptureConfiguration(
-                interval: preferences.captureInterval, excludedBundleIDs: preferences.excludedBundleIDs
+                interval: preferences.captureInterval, excludedApps: ExcludedApps(preferences.excludedBundleIDs, counterparts: counterparts)
             )
-            try await recorder.start(configuration)
+            try await recorder.start(configuration, in: round)
+            guard recorder.isCurrent(round) else { return }
             // A display that is no longer there leaves its chunk to be finished here.
             await pipeline.sealChunks(except: await recorder.displayIDs)
+            guard recorder.isCurrent(round) else { return }
             isTakingImages = true
             state = .capturing
         } catch {
+            guard recorder.isCurrent(round) else { return }
             logger.error("Could not start capture: \(error.localizedDescription)")
             isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
             permissions.check()
+            guard recorder.isCurrent(round) else { return }
             state = permissions.isGranted(.screenRecording) ? .couldNotStart : .needsPermission
             // A display that gave no image may give one later; nothing else would ask again.
-            if state == .couldNotStart { restart(after: Self.retryDelay) }
+            if recorder.isCurrent(round), state == .couldNotStart { restart(after: Self.retryDelay) }
         }
     }
 }

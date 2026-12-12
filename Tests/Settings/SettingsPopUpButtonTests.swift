@@ -10,10 +10,10 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsPopUpButtonTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
-        let (pane, window) = settingsPane(.storage, services: services)
+        let (pane, window) = settingsPane(.general, services: services)
         defer { window.close() }
         pane.view.layoutSubtreeIfNeeded()
-        let row = try #require(pane.rowView("storage.retention"))
+        let row = try #require(pane.rowView("general.storage.retention"))
         let popUp = try #require(row.popUp as? SettingsPopUpButton)
         // As wide as the widest choice with the space before it, the gap, the chip and the
         // space after it; as high as a grouped form's.

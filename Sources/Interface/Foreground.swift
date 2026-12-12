@@ -5,7 +5,7 @@ import OSLog
 /// Brings this app, and what it opens for the user, in front of the user, gives the app its
 /// menu bar while one of its windows is open, and gives the keyboard back to the app that
 /// had it when what the app opened goes away. Every window, panel and alert the app opens for
-/// the user comes in through here: the overlay, Settings, About, the alerts, the save panel and
+/// the user comes in through here: the overlay, Settings, the alerts, the save panel and
 /// the confirmations.
 ///
 /// Since macOS 14 activation is a request that the system may decline (`NSApplication.activate()`),
@@ -19,7 +19,7 @@ import OSLog
 /// front as the key window.
 ///
 /// The app lives in the menu bar: it is an accessory app, which has no menu bar of its own
-/// and no Dock icon. While one of its windows is open (Settings, the About panel) it is a
+/// and no Dock icon. While one of its windows is open (Settings) it is a
 /// regular app, so that the menu bar is the app's while the window is in front, and so it
 /// has a Dock icon and is in the app switcher; the system ties the three together. The
 /// policy is changed before the app is activated: the menu bar follows the activation, and
@@ -51,8 +51,6 @@ final class Foreground {
         /// `.abort`.
         var abortModal: (NSAlert) -> Void
         var beginSavePanel: (NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void
-        /// Orders the standard About panel in and gives its window.
-        var orderInAboutPanel: ([NSApplication.AboutPanelOptionKey: Any]) -> NSWindow?
         /// Makes another app the active one.
         var activate: (NSRunningApplication) -> Void
 
@@ -82,11 +80,6 @@ final class Foreground {
                     NSApp.abortModal()
                 },
                 beginSavePanel: { panel, completion in panel.begin(completionHandler: completion) },
-                orderInAboutPanel: { options in
-                    NSApp.orderFrontStandardAboutPanel(options: options)
-                    // The app is active, so the panel it has just ordered in is its key window.
-                    return NSApp.keyWindow
-                },
                 activate: { application in
                     NSApp.yieldActivation(to: application)
                     application.activate()
@@ -105,8 +98,6 @@ final class Foreground {
     /// The app that was frontmost when this app was brought forward, given the keyboard back
     /// when what was brought in goes away. Forgotten when this app stops being the active one.
     private var previousApplication: NSRunningApplication?
-    /// Whether the About panel is being ordered in, before its window is known.
-    private var isOpeningAboutPanel = false
     private let notificationCenter: NotificationCenter
     private var observers: [any NSObjectProtocol] = []
 
@@ -150,23 +141,6 @@ final class Foreground {
         open(window)
         bringForward()
         system.orderIn(window)
-    }
-
-    /// Shows the standard About panel as one of the app's open windows.
-    func showAboutPanel(options: [NSApplication.AboutPanelOptionKey: Any]) {
-        // The system makes the panel as it orders it in, so the app counts as having a
-        // window open from before the panel exists until the panel is known.
-        isOpeningAboutPanel = true
-        applyPolicy()
-        bringForward()
-        let panel = system.orderInAboutPanel(options)
-        isOpeningAboutPanel = false
-        if let panel {
-            open(panel)
-        } else {
-            logger.fault("The About panel was not the key window once it was ordered in")
-            applyPolicy()
-        }
     }
 
     /// The screen the user is at, where the overlay and the confirmations open: the one the
@@ -227,7 +201,7 @@ final class Foreground {
     }
 
     private func applyPolicy() {
-        let wanted: NSApplication.ActivationPolicy = showsInDock || !windows.isEmpty || isOpeningAboutPanel ? .regular : .accessory
+        let wanted: NSApplication.ActivationPolicy = showsInDock || !windows.isEmpty ? .regular : .accessory
         guard wanted != policy else { return }
         policy = wanted
         system.setActivationPolicy(wanted)

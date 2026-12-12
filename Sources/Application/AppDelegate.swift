@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(services: services)
         statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
         statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }
-        statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
+        statusItemController.onOpenSettings = { [weak self] in self?.openSettings(at: $0) }
         scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
         permissionsObserver = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: services.permissions, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scrollGestureMonitor.permissionsDidChange() }
@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch state {
                 case "absent": store.show(.notDownloaded)
                 case "failed": store.show(.notDownloaded, error: .unavailable(status: 503))
+                case "starting": store.show(.downloading(0))
                 case "downloading": store.show(.downloading(0.4))
                 case "paused": store.show(.waiting(0.4, .constrainedNetwork))
                 case "cellular": store.show(.waiting(0.4, .expensiveNetwork))
@@ -256,11 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The standard About panel, with the notices of the open-source software in the app as
-    /// its credits.
-    @objc private func openAbout() {
-        foreground.showAboutPanel(options: [.credits: Acknowledgments.credits()])
-    }
+    /// About is a pane of Settings, with the acknowledgments in it.
+    @objc private func openAbout() { openSettings(at: SettingsDestination(.about)) }
 
     @objc private func openSettings() { openSettings(at: nil) }
 
@@ -342,8 +340,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]
             guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
             _ = foreground.runModal(LibraryOpenAlert(error).make())
+        case "excluded":
+            // The offer to delete what was recorded of an app just excluded, on Settings' window,
+            // whatever the stage's library holds of it.
+            guard words.count == 2, let window = settingsWindowController.window, window.isVisible else { return "excluded <bundle identifier>, with Settings open" }
+            let services = services!
+            Task { await SettingsCatalog.askToDeleteRecordings(of: [words[1]], services: services, apps: .shared, strings: .app, window: window) }
         default:
-            return "alert pause, alert offer <bundle identifier>, or alert library <cause>"
+            return "alert pause, alert offer <bundle identifier>, alert excluded <bundle identifier>, or alert library <cause>"
         }
         return "ok"
     }

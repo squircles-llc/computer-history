@@ -14,7 +14,6 @@ import Testing
         var isActive = true
         var keyWindow: NSWindow?
         var modalResponse = NSApplication.ModalResponse.alertThirdButtonReturn
-        var aboutPanel: NSWindow? = NSWindow()
         /// The answer of the save panel, given when the test calls it.
         var answerSavePanel: ((NSApplication.ModalResponse) -> Void)?
         /// Its own notifications, so that no other window's reach it.
@@ -33,7 +32,6 @@ import Testing
             runModal: { _ in self.calls.append("run"); return self.modalResponse },
             abortModal: { _ in self.calls.append("abort") },
             beginSavePanel: { _, completion in self.calls.append("begin"); self.answerSavePanel = completion },
-            orderInAboutPanel: { _ in self.calls.append("about"); return self.aboutPanel },
             activate: { self.calls.append("give back to \($0.localizedName ?? "")") }
         ), notificationCenter: notificationCenter)
 
@@ -92,31 +90,14 @@ import Testing
     @Test func theAppStaysRegularWhileAnyWindowIsOpen() {
         let recorder = Recorder()
         let settings = Self.window("Settings")
+        let other = Self.window("Other")
         recorder.foreground.show(settings)
-        recorder.foreground.showAboutPanel(options: [:])
+        recorder.foreground.show(other)
         recorder.calls = []
         recorder.close(settings)
         #expect(recorder.calls.isEmpty)
-        recorder.close(recorder.aboutPanel!)
+        recorder.close(other)
         #expect(recorder.calls == ["accessory"])
-    }
-
-    @Test func theAboutPanelIsAWindowOfTheApp() {
-        let recorder = Recorder()
-        recorder.foreground.showAboutPanel(options: [:])
-        #expect(recorder.calls == ["regular", "read", "request", "frontmost", "about"])
-        #expect(recorder.foreground.hasOpenWindow)
-        recorder.calls = []
-        recorder.close(recorder.aboutPanel!)
-        #expect(recorder.calls == ["accessory"])
-    }
-
-    @Test func anAboutPanelThatIsNotFoundLeavesTheAppAnAccessory() {
-        let recorder = Recorder()
-        recorder.aboutPanel = nil
-        recorder.foreground.showAboutPanel(options: [:])
-        #expect(recorder.calls == ["regular", "read", "request", "frontmost", "about", "accessory"])
-        #expect(!recorder.foreground.hasOpenWindow)
     }
 
     @Test func theAppShownInTheDockStaysRegular() {

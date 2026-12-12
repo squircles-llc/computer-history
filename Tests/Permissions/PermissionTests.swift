@@ -157,7 +157,7 @@ import UserNotifications
 
         // Nothing is recorded with them, so only Settings says they are missing.
         #expect(Permission.allCases.filter { !$0.isForRecording } == [.fullDiskAccess, .contacts, .notifications])
-        #expect(Permission.notifications.advice(in: .limited) == "It isn’t shown on the desktop.")
+        #expect(Permission.notifications.advice(in: .limited) == "Notifications aren’t shown on the desktop.")
         #expect(Permission.allCases.filter { $0.advice(in: .limited) != nil } == [.notifications])
         #expect(Permission.notifications.advice(in: .allowed) == nil && Permission.notifications.advice(in: .refused) == nil)
     }
@@ -165,7 +165,7 @@ import UserNotifications
     /// The monitor counts notifications that are delivered without being shown as given,
     /// the menu and the icon say nothing of notifications, and Settings says both.
     @Test(.timeLimit(.minutes(1))) func notificationsMissingOrNotShownAreSaidInSettingsOnly() async throws {
-        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission?] = [] }
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
         var notifications = PermissionState.notDecided
         var system = SystemSources.test()
@@ -177,19 +177,20 @@ import UserNotifications
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = StatusItemController(services: services, statusBar: nil)
-        let (pane, window) = settingsPane(.permissions, services: services)
+        // The row is in General, under the reminder, which is what it is for.
+        let place = SettingsCatalog.destination(of: .notifications)
+        #expect(place.page == .general)
+        let (pane, window) = settingsPane(place.page, services: services)
         defer { window.close() }
-        let rows = try #require(pane.groupViews.first).rowViews
-        let index = try #require(Permission.allCases.firstIndex(of: .notifications))
-        let button = try #require(rows.last?.actionButtons.first)
-        #expect(index == Permission.allCases.count - 1)
+        let row = try #require(pane.rowView(place.row ?? ""))
+        let button = try #require(row.actionButtons.first)
 
         // Not decided: missing, said in Settings, where the button shows the system's request.
         pane.viewWillAppear()
         #expect(services.permissions.missing == [.notifications])
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
-        #expect(rows[index].valueText == "Not Asked" && button.title == "Allow…" && !button.isHidden)
-        #expect(rows[index].noteText == Permission.notifications.purpose)
+        #expect(row.valueText == "Not Asked" && button.title == "Allow…" && !button.isHidden)
+        #expect(row.noteText == Permission.notifications.purpose)
         button.sendAction(button.action, to: button.target)
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.notifications] && record.opened.isEmpty)
@@ -199,13 +200,13 @@ import UserNotifications
         services.permissions.check()
         #expect(services.permissions.missing.isEmpty && services.permissions.isGranted(.notifications))
         // Its button opens the app's page in Notifications, where they are shown.
-        #expect(rows[index].valueText == "Allowed" && !button.isHidden && button.title == "Options…")
-        #expect(rows[index].noteText == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
+        #expect(row.valueText == "Allowed" && !button.isHidden && button.title == "Options…")
+        #expect(row.noteText == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
 
         // Turned off: the button opens the app's page in Notifications.
         notifications = .refused
         services.permissions.check()
-        #expect(rows[index].valueText == "Not Allowed" && !button.isHidden && rows[index].noteText == Permission.notifications.purpose)
+        #expect(row.valueText == "Not Allowed" && !button.isHidden && row.noteText == Permission.notifications.purpose)
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
         button.sendAction(button.action, to: button.target)
         #expect(record.opened == [.notifications] && record.asked == [.notifications])
@@ -231,11 +232,11 @@ import UserNotifications
         for permission in Permission.allCases {
             #expect(permission.purpose.count <= 160 && permission.purpose.split(separator: ". ").count <= 2, "\(permission)")
         }
-        #expect(Permission.systemAudio.purpose == "Records the sound your Mac plays while Audio is on in the menu.")
+        #expect(Permission.systemAudio.purpose == "Records the sound your Mac plays while audio recording is on.")
     }
 
     @Test(.timeLimit(.minutes(1))) func allowingActsOnWhatHoldsNow() async {
-        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission?] = [] }
+        @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
         var states = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, PermissionState.allowed) })
         var system = PermissionSystem.test { _ in true }
@@ -306,15 +307,14 @@ import UserNotifications
         #expect(allowItems().isEmpty)
         #expect(!controller.icon.needsAttention)
 
-        // Settings lists both as they are, and its button shows the system's request.
-        let (pane, window) = settingsPane(.permissions, services: services)
+        // The Audio page lists both as they are, and its button shows the system's request.
+        let (pane, window) = settingsPane(.audio, services: services)
         defer { window.close() }
-        let rows = try #require(pane.groupViews.first).rowViews
         pane.viewWillAppear()
-        #expect(rows.map(\.valueText) == Permission.allCases.map { $0.isForSound ? "Not Asked" : "Allowed" })
-        let buttons = rows.compactMap(\.actionButtons.first)
-        try #require(buttons.map(\.isHidden) == Permission.allCases.map { !$0.isForSound })
-        let microphone = buttons[try #require(Permission.allCases.firstIndex(of: .microphone))]
+        let rows = try [Permission.microphone, .systemAudio].map { try #require(pane.rowView(SettingsCatalog.destination(of: $0).row ?? "")) }
+        #expect(rows.map(\.valueText) == ["Not Asked", "Not Asked"])
+        let microphone = try #require(rows[0].actionButtons.first)
+        try #require(!microphone.isHidden)
         microphone.sendAction(microphone.action, to: microphone.target)
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.microphone])
@@ -343,23 +343,23 @@ import UserNotifications
         #expect(PermissionService.preflight(.microphone) == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func thePaneSaysWhatIsAllowed() async throws {
+    /// Each permission's row is on the page of what needs it, and says whether it is allowed.
+    @Test(.timeLimit(.minutes(1))) func eachPageSaysWhatIsAllowed() async throws {
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
-        for (name, granted) in [("missing", Set<Permission>([.screenRecording, .microphone])), ("allowed", Set(Permission.allCases))] {
-            let services = AppServices(
-                preferences: preferences, library: library, seeds: try await library.identifierSeeds(),
-                system: .test { granted.contains($0) }
-            )
-            let (pane, window) = settingsPane(.permissions, services: services)
+        let granted = Set<Permission>([.accessibility, .systemAudio, .fullDiskAccess, .contacts, .notifications])
+        let services = AppServices(
+            preferences: preferences, library: library, seeds: try await library.identifierSeeds(),
+            system: .test { granted.contains($0) }
+        )
+        for permission in Permission.allCases {
+            let place = SettingsCatalog.destination(of: permission)
+            let (pane, window) = settingsPane(place.page, services: services)
             defer { window.close() }
-            let rows = try #require(pane.groupViews.first).rowViews
             pane.viewWillAppear()
-            #expect(rows.map(\.valueText) == Permission.allCases.map { granted.contains($0) ? "Allowed" : "Not Allowed" })
-            for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-\(name)-\(appearanceName)")
-            }
+            let row = try #require(pane.rowView(place.row ?? ""), "\(permission)")
+            #expect(row.valueText == (granted.contains(permission) ? "Allowed" : "Not Allowed"), "\(permission)")
         }
     }
 }

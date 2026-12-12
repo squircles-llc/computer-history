@@ -1,7 +1,8 @@
 import AppKit
 
-/// The sidebar of Settings: the search field, and under it the list of panes, or, while
-/// the field holds words, the settings they find.
+/// The sidebar of Settings: the search field, and under it the list of panes in their
+/// sections, each section but the first under its heading; or, while the field holds
+/// words, the settings they find.
 final class SettingsSidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let searchField = NSSearchField()
     /// Called with the place the user chose: a pane, or a result of the search.
@@ -12,10 +13,16 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     }
     /// The pane shown in the window, selected in the list of panes.
     var currentPage: SettingsPage.ID {
-        didSet { if results == nil { select(pages.firstIndex { $0.id == currentPage }) } }
+        didSet { if results == nil { select(row(of: currentPage)) } }
     }
 
     private let pages: [SettingsPage]
+    /// The rows of the list of panes: a section's heading, or a pane.
+    private enum Item {
+        case heading(String)
+        case page(SettingsPage)
+    }
+    private let items: [Item]
     private let strings: SettingsStrings
     /// What the words in the field found; `nil` while the field is empty.
     private(set) var results: [SettingsSearchIndex.Result]?
@@ -28,9 +35,31 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     private static let pageCell = NSUserInterfaceItemIdentifier("page")
     private static let resultCell = NSUserInterfaceItemIdentifier("result")
     private static let noResultsCell = NSUserInterfaceItemIdentifier("noResults")
+    private static let headingCell = NSUserInterfaceItemIdentifier("heading")
 
-    init(pages: [SettingsPage], strings: SettingsStrings, index: SettingsSearchIndex, currentPage: SettingsPage.ID) {
+    /// A section's heading: a label the source list sets in its group row's style.
+    private static func makeHeadingCell() -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = headingCell
+        let label = NSTextField(labelWithString: "")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(label)
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2), label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    /// - Parameter headings: The heading of each section that has one.
+    init(pages: [SettingsPage], headings: [SettingsPage.Section: String], strings: SettingsStrings, index: SettingsSearchIndex, currentPage: SettingsPage.ID) {
         self.pages = pages
+        items = SettingsPage.Section.allCases.flatMap { section -> [Item] in
+            let shown = pages.filter { $0.section == section }
+            guard !shown.isEmpty else { return [] }
+            return (headings[section].map { [.heading($0)] } ?? []) + shown.map { .page($0) }
+        }
         self.strings = strings
         self.index = index
         self.currentPage = currentPage
@@ -71,7 +100,18 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         scrollView.drawsBackground = false
         view = scrollView
         tableView.reloadData()
-        select(pages.firstIndex { $0.id == currentPage })
+        select(row(of: currentPage))
+    }
+
+    /// The row of a pane in the list of panes.
+    private func row(of page: SettingsPage.ID) -> Int? {
+        items.firstIndex { if case .page(let shown) = $0 { shown.id == page } else { false } }
+    }
+
+    /// The pane of a row of the list of panes; `nil` for a heading.
+    private func page(at row: Int) -> SettingsPage? {
+        guard items.indices.contains(row), case .page(let page) = items[row] else { return nil }
+        return page
     }
 
     /// Puts the insertion point in the search field.
@@ -90,7 +130,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         results = query.isEmpty ? nil : index.results(for: query)
         unmatched = results?.isEmpty == true ? query : nil
         tableView.reloadData()
-        select(results == nil ? pages.firstIndex { $0.id == currentPage } : results?.isEmpty == false ? 0 : nil)
+        select(results == nil ? row(of: currentPage) : results?.isEmpty == false ? 0 : nil)
     }
 
     /// The arrow keys and Return work the list from the field.
@@ -98,7 +138,9 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         switch selector {
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             let step = selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1
-            let row = tableView.selectedRow + step
+            var row = tableView.selectedRow + step
+            // A heading is passed over.
+            while results == nil, row >= 0, row < items.count, page(at: row) == nil { row += step }
             guard row >= 0, row < tableView.numberOfRows else { return true }
             select(row)
             if results == nil { openSelection() }
@@ -126,8 +168,8 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         if let results {
             guard results.indices.contains(row) else { return }
             onOpen(results[row].destination, results[row].title)
-        } else if pages.indices.contains(row), pages[row].id != currentPage {
-            onOpen(SettingsDestination(pages[row].id), pages[row].title)
+        } else if let page = page(at: row), page.id != currentPage {
+            onOpen(SettingsDestination(page.id), page.title)
         }
     }
 
@@ -139,16 +181,29 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         openSelection()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { unmatched == nil ? results?.count ?? pages.count : 1 }
+    func numberOfRows(in tableView: NSTableView) -> Int { unmatched == nil ? results?.count ?? items.count : 1 }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { unmatched == nil }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { unmatched == nil && (results != nil || page(at: row) != nil) }
+
+    /// A section's heading is the source list's own group row.
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        guard unmatched == nil, results == nil, items.indices.contains(row), case .heading = items[row] else { return false }
+        return true
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if let unmatched { return noResultsCell(for: unmatched) }
         guard let results else {
-            let cell = tableView.makeView(withIdentifier: Self.pageCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.pageCell)
-            cell.show(title: NSAttributedString(string: pages[row].title), place: [], locale: strings.locale, symbolName: pages[row].symbolName)
-            return cell
+            switch items[row] {
+            case .heading(let title):
+                let cell = tableView.makeView(withIdentifier: Self.headingCell, owner: self) as? NSTableCellView ?? Self.makeHeadingCell()
+                cell.textField?.stringValue = title
+                return cell
+            case .page(let page):
+                let cell = tableView.makeView(withIdentifier: Self.pageCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.pageCell)
+                cell.show(title: NSAttributedString(string: page.title), place: [], locale: strings.locale, symbolName: page.symbolName)
+                return cell
+            }
         }
         let result = results[row]
         let cell = tableView.makeView(withIdentifier: Self.resultCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.resultCell)

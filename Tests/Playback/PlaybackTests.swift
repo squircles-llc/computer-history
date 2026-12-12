@@ -591,7 +591,7 @@ import Testing
         let ownHelper = AudioProcess.Owner(processID: 510, bundleID: "com.example.engine.GPU", app: .init(processID: 501, bundleID: "com.example.recorder"))
         let other = AudioProcess.Owner(processID: 502, bundleID: "com.example.music", app: .init(processID: 502, bundleID: "com.example.music"))
         // With no app excluded, and whatever is excluded.
-        for excluded: Set<String> in [[], ["com.example.calls"]] {
+        for excluded in [ExcludedApps.none, ExcludedApps(["com.example.calls"], counterparts: { _ in [] })] {
             #expect(AudioProcess.isLeftOut(own, ownProcessID: 501, excluding: excluded))
             #expect(AudioProcess.isLeftOut(ownHelper, ownProcessID: 501, excluding: excluded))
             #expect(!AudioProcess.isLeftOut(other, ownProcessID: 501, excluding: excluded))
@@ -601,15 +601,15 @@ import Testing
     @Test func theSoundOfAProcessIsLeftOutByTheAppItWorksFor() {
         // A web page's sound, played by the web engine's process for the browser.
         let page = AudioProcess.Owner(processID: 503, bundleID: "com.example.engine.GPU", app: .init(processID: 504, bundleID: "com.example.browser"))
-        #expect(AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ["com.example.browser"]))
-        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ["com.example.engine.GPU"]))
-        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: []))
+        #expect(AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ExcludedApps(["com.example.Browser"], counterparts: { _ in [] })))
+        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: ExcludedApps(["com.example.engine.GPU"], counterparts: { _ in [] })))
+        #expect(!AudioProcess.isLeftOut(page, ownProcessID: 501, excluding: .none))
         // A helper is the app it works for, not the app its identifier begins with.
         let helper = AudioProcess.Owner(processID: 505, bundleID: "com.example.calls.helper", app: .init(processID: 506, bundleID: "com.example.other"))
-        #expect(!AudioProcess.isLeftOut(helper, ownProcessID: 501, excluding: ["com.example.calls"]))
+        #expect(!AudioProcess.isLeftOut(helper, ownProcessID: 501, excluding: ExcludedApps(["com.example.calls"], counterparts: { _ in [] })))
         // A process that works for no app is left out by nothing but this app.
         let daemon = AudioProcess.Owner(processID: 507, bundleID: "com.example.daemon", app: .init(processID: 507, bundleID: nil))
-        #expect(!AudioProcess.isLeftOut(daemon, ownProcessID: 501, excluding: ["com.example.daemon"]))
+        #expect(!AudioProcess.isLeftOut(daemon, ownProcessID: 501, excluding: ExcludedApps(["com.example.daemon"], counterparts: { _ in [] })))
     }
 
     @Test func anAppIsTheBundleOfItsMainExecutable() throws {

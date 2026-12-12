@@ -1,13 +1,35 @@
 import AppKit
 
-/// A place in Settings: a pane, or a row of a pane.
+/// A place in Settings: a pane, a row of a pane, or a page that a row of a pane opens.
 nonisolated struct SettingsDestination: Hashable, Sendable {
     let page: SettingsPage.ID
     var row: String?
+    var subpage: SettingsSubpage?
 
-    init(_ page: SettingsPage.ID, row: String? = nil) {
+    init(_ page: SettingsPage.ID, row: String? = nil, subpage: SettingsSubpage? = nil) {
         self.page = page
         self.row = row
+        self.subpage = subpage
+    }
+}
+
+/// A page that a row of a pane opens, one level in, as a row with a chevron does in System
+/// Settings: the list of other devices, the acknowledgments of About, one of their
+/// components, and one licence of a component.
+nonisolated enum SettingsSubpage: Hashable, Sendable {
+    case devices
+    case acknowledgments
+    /// A component, by its identifier.
+    case component(String)
+    /// A component's licence, as that component's notice.
+    case license(component: String, license: String)
+
+    /// The pane the page is in, which the sidebar shows selected.
+    var page: SettingsPage.ID {
+        switch self {
+        case .devices: .otherDevices
+        case .acknowledgments, .component, .license: .about
+        }
     }
 }
 
@@ -16,7 +38,19 @@ nonisolated struct SettingsDestination: Hashable, Sendable {
 /// tests all read this.
 struct SettingsPage {
     nonisolated enum ID: String, CaseIterable, Sendable {
-        case general, audio, storage, search, devices, permissions, shortcuts
+        case general, search, shortcuts
+        case screen, appsAndWindows, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices
+        case about
+    }
+
+    /// The parts of the sidebar, each under its heading.
+    enum Section: CaseIterable {
+        /// The panes of the app as a whole, under no heading.
+        case app
+        /// One pane for each source of what is recorded.
+        case recording
+        /// About the app, under its name.
+        case about
     }
 
     /// What a row holds besides its title and note.
@@ -36,6 +70,11 @@ struct SettingsPage {
         case textField(value: String, placeholder: String, commit: (String) async -> Void)
         /// What the app reads of something, with what can be done about it now.
         case state(() -> State)
+        /// A page of its own, opened by the row, which has a chevron at its trailing edge;
+        /// `value` is what the row says before the chevron.
+        case subpage(SettingsSubpage, value: () -> String? = { nil })
+        /// A website, as a link at the trailing edge.
+        case link(URL)
         /// Work in progress, as System Settings shows it: in place of the title, what the
         /// work is doing ("Preparing…"); the note under it; and, while its end can be told,
         /// a bar under them across the row (`fraction`, 0 to 1). The title is the row's
@@ -73,14 +112,17 @@ struct SettingsPage {
         case circle(Double)
         /// The circle of a fetch that waits: frozen where it stopped, and grey.
         case paused(Double)
-        /// Work whose end cannot be told.
-        case spinning
+        /// Work whose end cannot be told, with what VoiceOver reads for it: "Preparing".
+        case spinning(label: String)
     }
 
     /// A button of a row's state.
     struct Action {
         var title: String
         var isDestructive = false
+        /// A button that is there but cannot be used yet is dimmed, so that nothing moves
+        /// when it can.
+        var isEnabled = true
         var perform: (NSView) -> Void
     }
 
@@ -107,11 +149,10 @@ struct SettingsPage {
         /// Whether the note comes and goes while the row is shown. A note that is always
         /// there, or never, needs no word here.
         var noteVaries = false
-        /// A button under the note, shown while the note says something: where the user
-        /// corrects what the note tells of.
-        var noteButton: (title: () -> String, action: () -> Void)?
         /// Whether the row's control can be used now. It keeps its value while it cannot.
         var isEnabled: () -> Bool = { true }
+        /// Whether the row is shown now: a row that says something only while it holds.
+        var isShown: () -> Bool = { true }
         var control: Control
 
         init(
@@ -142,8 +183,14 @@ struct SettingsPage {
         var empty: String
         /// What the sheet that adds apps says to select.
         var prompt: String
-        /// Whether search finds the apps that are not on the list, and leads to the list.
-        var findsOtherApps = false
+        /// What search shows for an app that is not on the list, by the app's name, such as
+        /// Exclude “Safari”…; the result opens the sheet with the app selected. `nil` for a
+        /// list whose other apps search does not find.
+        var addTitle: ((String) -> String)?
+        /// Called with the window and the apps after apps were put on the list from the sheet.
+        var didAdd: ((NSWindow, [String]) -> Void)?
+        /// Shows the sheet's alerts.
+        var ask: SettingsSystem.Ask = SettingsSystem.sheet
         /// Where the names and icons of apps come from, and every app there is.
         var icons: AppCatalog
         /// The words of the list's own controls, and the language its search works in.
@@ -151,10 +198,27 @@ struct SettingsPage {
         /// The list's name where the group's title names more than the list, as when the
         /// list follows the switch it belongs to; VoiceOver reads it.
         var title: String?
+
+        /// What marks the identifier of a search result that adds an app, after the list's
+        /// identifier; a bundle identifier holds no colon.
+        static let addCommand = ".add:"
+
+        /// The list's own identifier: its row prefix without the last dot.
+        var id: String { String(rowPrefix.dropLast()) }
+
+        /// The identifier of the search result that adds an app.
+        func addRowID(_ bundleID: String) -> String { id + Self.addCommand + bundleID }
+
+        /// The app that a search result's row identifier adds; `nil` for any other row.
+        func added(byRowID row: String) -> String? {
+            row.hasPrefix(id + Self.addCommand) ? String(row.dropFirst(id.count + Self.addCommand.count)) : nil
+        }
     }
 
     enum Content {
         case rows([Row])
+        /// A view of the app's own, on no plate: the head of a pane.
+        case header(() -> NSView)
         /// Rows read when the pane is shown. `empty` is said when there are none; without it
         /// the group is not shown then.
         case loaded(() async -> [Row], empty: String?)
@@ -167,7 +231,7 @@ struct SettingsPage {
             switch self {
             case .rows(let rows): rows
             case .apps(_, let above): above
-            case .loaded: []
+            case .loaded, .header: []
             }
         }
     }
@@ -189,6 +253,7 @@ struct SettingsPage {
     let id: ID
     let title: String
     let symbolName: String
+    var section: Section = .app
     /// Other words the pane is found by.
     var keywords: [String] = []
     var groups: [Group]

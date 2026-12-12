@@ -131,10 +131,6 @@ final class PermissionMonitor {
     /// Opens the list in System Settings where the user lets the app control other apps.
     func openControlSettings() { system.openControlSettings() }
 
-    /// Opens the pane of System Settings that holds the lists of permissions, where one
-    /// that is given is taken away.
-    func openPrivacySettings() { system.openSettings(nil) }
-
     /// What is done each time the permissions are asked about: for a permission the system
     /// gives no state of while the app runs, such as Automation's for each app.
     func whenChecked(_ action: @escaping @MainActor () -> Void) {

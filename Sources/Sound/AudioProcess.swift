@@ -32,15 +32,15 @@ nonisolated enum AudioProcess {
     }
 
     /// Whether a process works for one of the excluded apps.
-    static func belongs(_ owner: Owner, toAnyOf excludedBundleIDs: Set<String>) -> Bool {
-        owner.app?.bundleID.map(excludedBundleIDs.contains) ?? false
+    static func belongs(_ owner: Owner, toAnyOf excludedApps: ExcludedApps) -> Bool {
+        owner.app?.bundleID.map(excludedApps.isExcluded) ?? false
     }
 
     /// Whether the recording of the Mac's sound leaves a process out: this app's own
     /// processes always, so that what the app plays is never recorded, and the processes
     /// that work for the excluded apps.
-    static func isLeftOut(_ owner: Owner, ownProcessID: pid_t, excluding excludedBundleIDs: Set<String>) -> Bool {
-        isOwn(owner, ownProcessID: ownProcessID) || belongs(owner, toAnyOf: excludedBundleIDs)
+    static func isLeftOut(_ owner: Owner, ownProcessID: pid_t, excluding excludedApps: ExcludedApps) -> Bool {
+        isOwn(owner, ownProcessID: ownProcessID) || belongs(owner, toAnyOf: excludedApps)
     }
 
     /// A process other than this app's that takes sound from an input or plays sound now.

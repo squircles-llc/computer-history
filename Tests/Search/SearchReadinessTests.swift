@@ -38,9 +38,13 @@ import Testing
         defer { window.close() }
         pane.viewWillAppear()
         // Two groups, each under a heading of what it holds.
-        #expect(pane.groupViews.map(\.group.title) == ["Models", "Indexing"])
-        let status = try #require(pane.rowView("search.status"))
-        while status.valueText != "Preparing recordings for search…" { await Task.yield() }
+        #expect(pane.groupViews.map(\.group.title) == ["Models", "Indexing", "People"])
+        let status = try #require(pane.rowView("search.status.overall"))
+        let group = try #require(pane.groupViews.first { $0.group.id == "search.status" })
+        // Before anything is counted there is no work to show: the group is not there.
+        #expect(status.isHidden && group.isHidden)
+        while status.isHidden, !Task.isCancelled { await Task.yield() }
+        #expect(status.valueText == "Preparing recordings for search…" && !group.isHidden)
         let kinds = ["text", "speech", "words", "meaning", "pictures"].compactMap { pane.rowView("search.status.\($0)") }
         #expect(kinds.map(\.row.title) == ["Text on Screen", "Speech", "Search Index", "Similar Wording", "Picture Contents"])
         #expect(kinds.map(\.valueText) == ["1 picture left", "Model Not Downloaded", "Up to Date", "Model Not Downloaded", "Model Not Downloaded"])
@@ -53,7 +57,7 @@ import Testing
         // What is being done over the bar, and nothing under it: the kinds' rows say how much is left.
         #expect(barFrame.maxY <= status.titleFrame.minY && abs(barFrame.width - (status.bounds.width - 2 * SettingsRowView.inset)) <= 1)
         #expect(status.noteText.isEmpty)
-        // Search finds the status as one row.
+        // Search finds the group, whether or not the row is there, and not the kinds' rows.
         let entries = SettingsCatalog(services: services).entries
         #expect(entries.contains { $0.destination.row == "search.status" } && !entries.contains { $0.destination.row?.hasPrefix("search.status.") == true })
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -68,25 +72,26 @@ import Testing
             meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .needsModel
         )
         let readiness = SearchReadiness(working)
-        #expect(readiness.value == "Preparing recordings for search…" && readiness.note == nil)
+        #expect(readiness.value == "Preparing recordings for search…" && readiness.fraction != nil)
         #expect(SearchReadiness.Kind.allCases.map(readiness.value(of:)) == ["1,476 pictures left", "2 recordings left", "Up to Date", "812 passages left", "Model Not Downloaded"])
         let done = IndexingProgress(
             text: .init(done: 26_576, total: 26_576), speech: .counted(.init(done: 14, total: 14)), words: .init(done: 9_812, total: 9_812),
             meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .counted(.init(done: 26_576, total: 26_576))
         )
-        #expect(SearchReadiness(done).value == "Up to Date" && SearchReadiness(done).note == "Everything recorded can be searched." && SearchReadiness(done).fraction == nil)
+        // Nothing left: the whole has no bar, and its row is not shown.
+        #expect(SearchReadiness(done).fraction == nil)
         #expect(SearchReadiness.Kind.allCases.map(SearchReadiness(done).value(of:)) == Array(repeating: "Up to Date", count: 5))
-        // What waits for a model is said in its own row, and the whole does not claim that everything can be searched.
+        // What waits for a model is said in its own row.
         var lacking = done
         lacking.pictures = .needsModel
-        #expect(SearchReadiness(lacking).value == "Up to Date" && SearchReadiness(lacking).note == nil && SearchReadiness(lacking).value(of: .pictures) == "Model Not Downloaded")
+        #expect(SearchReadiness(lacking).fraction == nil && SearchReadiness(lacking).value(of: .pictures) == "Model Not Downloaded")
         // The index of words being made again, and a kind not counted yet.
         var rebuilding = done
         rebuilding.words = .init(done: 4_906, total: 9_812)
         rebuilding.meaning = .checking
         #expect(SearchReadiness(rebuilding).value(of: .words) == "50%" && SearchReadiness(rebuilding).value(of: .meaning) == "Checking…" && SearchReadiness(rebuilding).fraction != nil)
         // Before the first reading nothing is counted.
-        #expect(SearchReadiness.checking.value == "Checking…" && SearchReadiness.checking.note == nil && SearchReadiness.checking.value(of: .text) == "Checking…")
+        #expect(SearchReadiness.checking.fraction == nil && SearchReadiness.checking.value(of: .text) == "Checking…")
 
         // The reader says a change once.
         let reader = SearchReadinessReader(clock: ContinuousClock()) { nil }
@@ -98,6 +103,6 @@ import Testing
         reader.take(working)
         #expect(count.value == 1)
         reader.take(done)
-        #expect(count.value == 2 && reader.readiness.note == "Everything recorded can be searched.")
+        #expect(count.value == 2 && reader.readiness.fraction == nil)
     }
 }

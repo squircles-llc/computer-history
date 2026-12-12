@@ -112,17 +112,40 @@ import Testing
         #expect(began >= before)
     }
 
+    @Test func stoppingTheHelperOnPurposeDoesNotUseUpItsRestarts() async throws {
+        let mac = FakeMac()
+        let source = NowPlayingSource(methods: mac.methods)
+        source.startListening { _ in }
+        for cycle in 1...4 {
+            let old = try #require(mac.helper)
+            source.stopListening()
+            #expect(old.isStopped.withLock { $0 })
+            source.startListening { _ in }
+            let current = try #require(mac.helper)
+            #expect(current !== old)
+            current.onAnswer(song("Current"))
+            old.onAnswer(song("Previous"))
+            old.onExit(1)
+            #expect(mac.helperCount == cycle + 1)
+            #expect(await source.read().first?.value == StateReading.encoded(song("Current").value))
+        }
+        try #require(mac.helper).onExit(1)
+        #expect(mac.helperCount == 6)
+        #expect(source.method == .helper)
+        source.stopListening()
+    }
+
     @Test func aHelperThatEndsIsStartedAgainAFewTimesThenTheScriptIsUsed() async throws {
         let mac = FakeMac()
         let source = NowPlayingSource(methods: mac.methods)
         source.startListening { _ in }
-        for _ in 1..<NowPlayingSource.helperStartLimit {
+        for _ in 1..<NowPlayingSource.helperExitLimit {
             try #require(mac.helper).onExit(1)
         }
-        #expect(mac.helperCount == NowPlayingSource.helperStartLimit)
+        #expect(mac.helperCount == NowPlayingSource.helperExitLimit)
         #expect(source.method == .helper)
         try #require(mac.helper).onExit(1)
-        #expect(mac.helperCount == NowPlayingSource.helperStartLimit)
+        #expect(mac.helperCount == NowPlayingSource.helperExitLimit)
         #expect(source.method == .script)
 
         // The script is asked only while some app plays sound.

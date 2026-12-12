@@ -67,6 +67,98 @@ import Testing
         await recorder.stop()
     }
 
+    private struct ChangingWindow: StateSource {
+        let held: TestSuspension
+        let current: StateReading
+        let kinds: Set<String> = [SpanRecord.windowKind]
+
+        func read() async -> [StateReading] {
+            await held.suspendOnce()
+            return [current]
+        }
+    }
+
+    @MainActor @Test func theSameWindowNeedsANewAddressAfterAnExclusion() {
+        let source = WindowStateSource(privateWindows: .none)
+        var reads = 0
+        func address() -> String? {
+            source.content(of: 1, title: "Mail", bundleID: "macCatalyst.com.example.mail") {
+                reads += 1
+                return ("address-\(reads)", nil)
+            }.url
+        }
+        #expect(address() == "address-1")
+        #expect(address() == "address-1")
+        source.setExcludedApps(ExcludedApps(["com.example.Mail"], counterparts: { _ in [] }))
+        #expect(address() == nil)
+        #expect(reads == 1)
+        source.setExcludedApps(.none)
+        #expect(address() == "address-2")
+        source.stopListening()
+        #expect(address() == "address-3")
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aFrameWithAnInterruptedWindowReadIsDiscarded(previousWindow: Bool) async throws {
+        let (library, _) = try makeLibrary()
+        let source = Source()
+        if previousWindow { source.readings = [window(1, app: "mail", title: "Inbox", isFront: true)] }
+        let recorder = ActivityRecorder(library: library, sources: [source], clock: TestClock()) { false }
+        recorder.start()
+        await recorder.drain()
+        let held = TestSuspension()
+        defer { held.release() }
+        let editor = ChangingWindow(held: held, current: window(2, app: "editor", title: "Notes", isFront: true))
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            recorder.frontWindow(editor, at: date)
+        }
+        let date = Date()
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: date))
+        let seal = Task { await pipeline.seal() }
+        try await held.waitForArrival(during: seal)
+        recorder.configure(isPaused: false, excludedBundleIDs: ["EDITOR"])
+        held.release()
+        await seal.value
+        await recorder.stop()
+        await indexer.drain()
+        let stored = try await library.identifierSeeds()
+        #expect(stored.frame == 0)
+        #expect(stored.chunk == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aQueuedFrameKeepsItsWindowWhenTheAppIsExcluded() async throws {
+        let (library, _) = try makeLibrary()
+        let source = Source()
+        source.readings = [window(1, app: "editor", title: "Notes", isFront: true)]
+        let recorder = ActivityRecorder(library: library, sources: [source], clock: TestClock()) { false }
+        recorder.start()
+        await recorder.drain()
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let held = TestSuspension()
+        defer { held.release() }
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+            let observation = recorder.frontWindow(source, at: date)
+            return Task {
+                let answer = await observation.value
+                await held.suspendOnce()
+                return answer
+            }
+        }
+        let date = Date()
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: date))
+        let seal = Task { await pipeline.seal() }
+        try await held.waitForArrival(during: seal)
+        recorder.configure(isPaused: false, excludedBundleIDs: ["editor"])
+        await recorder.drain()
+        held.release()
+        await seal.value
+        await indexer.drain()
+
+        #expect(try await library.frame(at: date)?.bundleID == "editor")
+        await recorder.stop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func deletingOldRecordingsKeepsWhatRemainingFramesNeed() async throws {
         let (library, _) = try makeLibrary()
         func date(_ day: Double) -> Date { Date(timeIntervalSince1970: day * 86_400) }

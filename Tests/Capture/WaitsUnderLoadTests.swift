@@ -32,7 +32,6 @@ struct WaitsUnderLoadTests {
     /// A state that takes some work to read, as the windows on screen do.
     private struct WorkingSource: StateSource {
         let kinds: Set<String> = ["test"]
-        func setExcludedBundleIDs(_ bundleIDs: Set<String>) {}
         func read() async -> [StateReading] {
             Load.work(milliseconds: 20)
             return [StateReading(kind: "test", identifier: "one", value: ["name": "One"])]

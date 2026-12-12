@@ -46,7 +46,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The fill that marks the row for a moment; made when the row is first marked.
     private var mark: SettingsFillView?
     private let hasNote: Bool
-    private(set) var noteButton: NSButton?
     /// Holds the row's bottom edge under what is under the title; less while nothing is there.
     /// The controls at the trailing edge, at the middle of the title's line.
     private(set) var controls: NSStackView?
@@ -63,6 +62,14 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private(set) var recorder: KeyboardShortcuts.RecorderCocoa?
     /// The symbol button beside a recorder that puts the app's own shortcut back.
     private(set) var restore: NSButton?
+    /// The chevron of a row that opens a page.
+    private(set) var chevron: NSImageView?
+    /// Opens the page a row names; the window's own way unless a test gives another.
+    var openPage: (SettingsDestination, String, NSView) -> Void = { destination, title, view in
+        (view.window?.windowController as? SettingsWindowController)?.open(destination, title: title)
+    }
+    /// Opens a website; the system's way unless a test gives another.
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private(set) var field: SettingsValueField?
     /// How far the work of a row's state has come.
     private(set) var progress: NSProgressIndicator?
@@ -71,6 +78,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private var actions: [SettingsPage.Action] = []
     /// The width of the spinner of a row's state.
     private static let circleWidth: CGFloat = 16
+    /// The gap between the controls at a row's trailing edge: a status, a value, a spinner and
+    /// each button. It is what System Settings' grouped form leaves between them, measured
+    /// on a form the system draws.
+    static let controlGap: CGFloat = 10
+    /// The gap between a state's symbol and the value it qualifies, which read as one.
+    static let symbolGap: CGFloat = 4
     private var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
     private(set) var content: NSView?
@@ -137,12 +150,35 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             let restoreTitle = String(localized: "Restore Default", comment: "In Settings, Shortcuts: the help tag and VoiceOver label of the button with an arrow that turns back, beside a keyboard shortcut, which sets the shortcut back to the one the app comes with.")
             let restore = NSButton(image: NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil) ?? NSImage(), target: self, action: #selector(restoreDefault))
             restore.title = ""
-            restore.bezelStyle = .circular
+            // The system's bordered button, filled, in the round shape and at the height of
+            // the recorder beside it: one pair of controls, not a stray glyph.
+            restore.bezelStyle = .push
+            restore.borderShape = .circle
             restore.toolTip = restoreTitle
             restore.setAccessibilityLabel(Self.label(of: restoreTitle, in: row))
             self.recorder = recorder
             self.restore = restore
             trailing += [recorder, restore]
+        case .subpage:
+            // The whole row opens its page, as a row with a chevron does in System Settings.
+            let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil) ?? NSImage())
+            chevron.symbolConfiguration = .init(pointSize: NSFont.systemFontSize, weight: .semibold, scale: .small)
+            chevron.contentTintColor = .tertiaryLabelColor
+            self.chevron = chevron
+            trailing += [valueLabel, chevron]
+            addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openSubpage)))
+            setAccessibilityElement(true)
+            setAccessibilityRole(.button)
+            setAccessibilityLabel(row.title)
+        case .link(let url):
+            let link = NSButton(title: url.host() ?? url.absoluteString, target: self, action: #selector(openLink))
+            link.isBordered = false
+            link.contentTintColor = .linkColor
+            link.toolTip = url.absoluteString
+            link.setAccessibilityRole(.link)
+            link.setAccessibilityLabel(Self.label(of: url.host() ?? url.absoluteString, in: row))
+            self.button = link
+            trailing.append(link)
         case .textField(let value, let placeholder, _):
             let field = SettingsValueField(string: value)
             field.placeholderString = placeholder
@@ -185,12 +221,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         // The title with what is said under it, in one column that ends before the controls.
         var under: [NSView] = [titleLabel]
         if hasNote { under.append(noteLabel) }
-        if row.noteButton != nil {
-            let button = NSButton(title: "", target: self, action: #selector(noteButtonPressed))
-            button.controlSize = .small
-            noteButton = button
-            under.append(button)
-        }
         if let below { under.append(below) }
         let column = NSStackView(views: under)
         column.orientation = .vertical
@@ -230,8 +260,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             for view in trailing { controls.addView(view, in: .trailing) }
             controls.orientation = .horizontal
             controls.alignment = .centerY
-            controls.spacing = 8
-            if trailing.contains(status) { controls.setCustomSpacing(4, after: status) }
+            controls.spacing = Self.controlGap
             controls.translatesAutoresizingMaskIntoConstraints = false
             controls.setHuggingPriority(.required, for: .horizontal)
             for view in trailing {
@@ -245,6 +274,9 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             }
             if let progress {
                 constraints.append(progress.widthAnchor.constraint(equalToConstant: Self.circleWidth))
+            }
+            if let recorder, let restore {
+                constraints += [restore.heightAnchor.constraint(equalTo: recorder.heightAnchor), restore.widthAnchor.constraint(equalTo: restore.heightAnchor)]
             }
             addSubview(controls)
             self.controls = controls
@@ -288,10 +320,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             noteLabel.stringValue = note ?? ""
             noteLabel.isHidden = note == nil
         }
-        if let noteButton, let declared = row.noteButton {
-            noteButton.title = declared.title()
-            noteButton.isHidden = note == nil
-        }
         let isEnabled = row.isEnabled()
         for control in [toggle, popUp, button, recorder, field] + actionButtons as [NSControl?] { control?.isEnabled = isEnabled }
 
@@ -325,10 +353,18 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             valueText = state.value ?? ""
             valueLabel.stringValue = valueText
             valueLabel.isHidden = state.value == nil
+            // A hidden view leaves the line, and the gap after the symbol is the one to what follows.
+            controls?.setCustomSpacing(valueLabel.isHidden ? Self.controlGap : Self.symbolGap, after: status)
             if let progress {
                 // The spinner of work whose end cannot be told; a circle that fills is the status's.
-                progress.isHidden = state.progress != .spinning
-                if state.progress == .spinning { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
+                if case .spinning(let label) = state.progress {
+                    progress.isHidden = false
+                    progress.setAccessibilityLabel(label)
+                    progress.startAnimation(nil)
+                } else {
+                    progress.isHidden = true
+                    progress.stopAnimation(nil)
+                }
             }
             actions = state.actions
             for (index, button) in actionButtons.enumerated() {
@@ -336,6 +372,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 guard index < actions.count else { continue }
                 button.title = actions[index].title
                 button.hasDestructiveAction = actions[index].isDestructive
+                button.isEnabled = isEnabled && actions[index].isEnabled
                 button.setAccessibilityLabel(Self.label(of: actions[index].title, in: row))
             }
         case .progress(let read):
@@ -344,7 +381,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             valueText = text
             progress?.isHidden = fraction == nil
             progress?.doubleValue = fraction ?? 0
-        case .none, .button, .textField, .view:
+        case .subpage(_, let value):
+            let text = value()
+            valueText = text ?? ""
+            valueLabel.stringValue = valueText
+            valueLabel.isHidden = text == nil
+        case .none, .button, .textField, .view, .link:
             break
         }
     }
@@ -386,8 +428,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         select(popUp.indexOfSelectedItem, self) { [weak self] in self?.refresh() }
     }
 
-    @objc private func noteButtonPressed() { row.noteButton?.action() }
-
     @objc private func buttonPressed() {
         if case .button(_, _, let action) = row.control { action(self) }
     }
@@ -395,6 +435,21 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     @objc private func actionPressed(_ sender: NSButton) {
         guard sender.tag < actions.count else { return }
         actions[sender.tag].perform(self)
+    }
+
+    @objc private func openSubpage() {
+        guard case .subpage(let subpage, _) = row.control else { return }
+        openPage(SettingsDestination(subpage.page, subpage: subpage), row.title, self)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard case .subpage = row.control else { return super.accessibilityPerformPress() }
+        openSubpage()
+        return true
+    }
+
+    @objc private func openLink() {
+        if case .link(let url) = row.control { openURL(url) }
     }
 
     @objc private func restoreDefault() {

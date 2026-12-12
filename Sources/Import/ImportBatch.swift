@@ -42,6 +42,8 @@ nonisolated struct ImportBatch: Sendable {
     /// The pauses that ended of the recording on the device, when the device is the Mac the
     /// library is on: nothing the records make holds within one.
     var pauses: [DateInterval] = []
+    /// A state ends when its source is first turned off, even if reported later.
+    var turnedOff: [DateInterval] = []
 }
 
 /// A device whose activity the system reported, with what the library holds of it.

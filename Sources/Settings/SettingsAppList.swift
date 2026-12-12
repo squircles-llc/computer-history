@@ -4,7 +4,8 @@ import AppKit
 /// list: only the chosen apps, in a table without a scroll view of its own, as tall as its
 /// rows, and under it the buttons "+" and "−". "+" opens a sheet that lists every other app
 /// (`SettingsAddAppsViewController`); "−", the Delete key, alone or with Command, and the
-/// Edit menu's Delete take the selected apps off the list. Nothing asks. While the list
+/// Edit menu's Delete take the selected apps off the list. Nothing asks: Undo (⌘Z) puts
+/// back what was taken off, and takes off again what was added. While the list
 /// cannot be changed it is dimmed, selects nothing and keeps its apps. While it has no
 /// apps it is one line that says so, over the buttons.
 final class SettingsAppList: NSObject {
@@ -20,7 +21,7 @@ final class SettingsAppList: NSObject {
     /// The height of the line of buttons under the list.
     static let barHeight: CGFloat = 28
     private let bar = NSView()
-    private let list: SettingsPage.AppList
+    let list: SettingsPage.AppList
     private let height: NSLayoutConstraint
     /// The sheet that adds apps, while it is open.
     private(set) var sheet: SettingsAddAppsViewController?
@@ -44,7 +45,7 @@ final class SettingsAppList: NSObject {
         addButton.setAccessibilityIdentifier(list.rowPrefix + "add")
         removeButton.setAccessibilityIdentifier(list.rowPrefix + "remove")
         addButton.target = self
-        addButton.action = #selector(add)
+        addButton.action = #selector(addPressed)
         removeButton.target = self
         removeButton.action = #selector(removeSelected)
         let separator = SettingsGroupView.makeSeparator()
@@ -95,7 +96,7 @@ final class SettingsAppList: NSObject {
     func refresh() {
         table.applications = chosen()
         let count = table.applications.count
-        height.constant = CGFloat(count) * SettingsRowView.minimumHeight
+        height.constant = table.contentHeight
         tableView.isHidden = count == 0
         placeholder.isHidden = count > 0
         let isEnabled = list.isEnabled()
@@ -121,21 +122,50 @@ final class SettingsAppList: NSObject {
         guard list.isEnabled() else { return }
         let removed = table.selection
         guard !removed.isEmpty else { return }
-        list.remove(removed)
-        refresh()
+        remove(removed)
     }
 
-    /// Opens the sheet that adds apps, on the list's window.
-    @objc private func add() {
-        guard list.isEnabled(), sheet == nil else { return }
-        let sheet = SettingsAddAppsViewController(list: list) { [weak self] added in
+    /// Takes apps off the list, and lets the window's Undo put them back.
+    private func remove(_ apps: [String]) {
+        list.remove(apps)
+        refresh()
+        registerUndo(name: list.strings(.init("undo.removeApps", defaultValue: "Remove Apps", comment: "In Settings, a list of apps: the name of the change that took apps off the list, in the Edit menu’s Undo and Redo, such as Undo Remove Apps."))) { $0.put(apps) }
+    }
+
+    /// Puts apps on the list, selected, and lets the window's Undo take them off again.
+    private func put(_ apps: [String]) {
+        list.add(apps)
+        refresh()
+        // What was added is what is selected, so that it is seen and can be taken off again.
+        tableView.selectRowIndexes(IndexSet(apps.compactMap { table.row(of: $0) }), byExtendingSelection: false)
+        registerUndo(name: list.strings(.init("undo.addApps", defaultValue: "Add Apps", comment: "In Settings, a list of apps: the name of the change that put apps on the list, in the Edit menu’s Undo and Redo, such as Undo Add Apps."))) { $0.remove(apps) }
+    }
+
+    private func registerUndo(name: String, _ undo: @escaping (SettingsAppList) -> Void) {
+        guard let undoManager = tableView.undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { list in MainActor.assumeIsolated { undo(list) } }
+        undoManager.setActionName(name)
+    }
+
+    @objc private func addPressed() { add(selecting: nil) }
+
+    /// Opens the sheet that adds apps, on the list's window, with an app selected when one is named.
+    /// Nothing opens while the list is not in a window, as the sheet would have nowhere to show.
+    func add(selecting bundleID: String?) {
+        guard list.isEnabled(), sheet == nil, view.window != nil else { return }
+        let sheet = SettingsAddAppsViewController(list: list, selecting: bundleID) { [weak self] chosen in
             guard let self else { return }
             self.sheet = nil
+            // Other… can name an app that is on the list already, in any letter case, or this
+            // app; only the other apps not on it are added, selected, taken off by Undo and
+            // offered for deletion.
+            var known = Set(list.chosen().map { $0.lowercased() })
+            if let own = Bundle.main.bundleIdentifier { known.insert(own.lowercased()) }
+            var added: [String] = []
+            for app in chosen where known.insert(app.lowercased()).inserted { added.append(app) }
             guard !added.isEmpty else { return }
-            list.add(added)
-            refresh()
-            // What was added is what is selected, so that it is seen and can be taken off again.
-            tableView.selectRowIndexes(IndexSet(added.compactMap { self.table.row(of: $0) }), byExtendingSelection: false)
+            put(added)
+            if let window = view.window { list.didAdd?(window, added) }
         }
         self.sheet = sheet
         present(self, sheet)

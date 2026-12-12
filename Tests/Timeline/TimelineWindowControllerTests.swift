@@ -16,7 +16,7 @@ import Testing
         let foreground = Foreground(system: Foreground.System(
             requestActivation: {}, makeFrontmost: { true }, frontmostApplication: { nil }, isActive: { true }, keyWindow: { nil },
             setActivationPolicy: { _ in }, pointerScreen: { nil }, orderIn: { orderedIn.append($0) }, orderInWithoutFocus: { _ in },
-            runModal: { _ in .abort }, abortModal: { _ in }, beginSavePanel: { _, _ in }, orderInAboutPanel: { _ in nil }, activate: { _ in }
+            runModal: { _ in .abort }, abortModal: { _ in }, beginSavePanel: { _, _ in }, activate: { _ in }
         ), notificationCenter: NotificationCenter())
         let controller = TimelineWindowController(services: services, foreground: foreground)
 

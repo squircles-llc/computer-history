@@ -11,7 +11,7 @@ import Testing
 
     /// A source whose state the test sets.
     private final class Source: StateSource, @unchecked Sendable {
-        let kinds: Set<String> = ["test"]
+        var kinds: Set<String> = ["test"]
         var readings: [StateReading] = []
         func read() async -> [StateReading] { readings }
     }
@@ -53,6 +53,39 @@ import Testing
         // Kinds that were not read are left as they are.
         #expect(tracker.update(to: [], kinds: ["power"]) == [.end(second)])
         #expect(tracker.open == [other])
+    }
+
+    @Test func aKnownOnsetEndsThePreviousPlayAndUnrelatedSourcesKeepTheirDates() async throws {
+        let (library, _) = try makeLibrary()
+        let recorder = ActivityRecorder(library: library, sources: [], device: device, clock: TestClock()) { false }
+        let source = Source()
+        source.kinds = [SpanRecord.nowPlayingKind, SpanRecord.unavailableKind]
+        func at(_ second: TimeInterval) -> Date { Date(timeIntervalSince1970: second) }
+        func play(_ title: String, at date: Date) -> StateReading {
+            StateReading(
+                kind: SpanRecord.nowPlayingKind, identifier: title,
+                value: NowPlayingValue(bundleID: "com.example.music", title: title), began: date
+            )
+        }
+        recorder.start(at: at(90))
+        source.readings = [play("A", at: at(100))]
+        _ = await recorder.read(source, at: at(100))
+        source.readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: "first", began: at(108)))
+        _ = await recorder.read(source, at: at(108))
+        source.readings[0] = play("B", at: at(105))
+        source.readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: "second", began: at(102)))
+        _ = await recorder.read(source, at: at(110))
+        let spans = try await library.spans(from: at(90), to: at(120))
+        let plays = spans.filter { $0.kind == SpanRecord.nowPlayingKind }
+        #expect(plays.map(\.startDate) == [at(100), at(105)])
+        #expect(plays.map(\.endDate) == [at(105), nil])
+        #expect(plays.map(\.resolution) == [0, 0])
+        #expect(spans.first { $0.identifier == "second" }?.startDate == at(102))
+        source.readings[0] = StateReading(kind: SpanRecord.unavailableKind, identifier: NowPlayingSource.identifier, began: at(111))
+        _ = await recorder.read(source, at: at(115))
+        let later = try await library.spans(from: at(90), to: at(120))
+        #expect(later.first { $0.identifier == "B" }?.endDate == at(111))
+        await recorder.stop(at: at(120))
     }
 
     @Test(.timeLimit(.minutes(1))) func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
@@ -104,13 +137,16 @@ import Testing
     func theTimeTheAppDidNotRunIsAPauseWhenPausedAtBothEnds(pausedAtQuit: Bool, pausedAtLaunch: Bool) async throws {
         let (library, _) = try makeLibrary()
         let first = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
+        // Each run lasts a minute, after the switch is set, with a minute between the runs, so
+        // that no stretch is empty.
+        let launch = Date().addingTimeInterval(1)
         first.configure(isPaused: pausedAtQuit, excludedBundleIDs: [])
-        first.start()
-        await first.stop()
+        first.start(at: launch)
+        await first.stop(at: launch.addingTimeInterval(60))
         let second = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
         second.configure(isPaused: pausedAtLaunch, excludedBundleIDs: [])
-        second.start()
-        await second.stop()
+        second.start(at: launch.addingTimeInterval(120))
+        await second.stop(at: launch.addingTimeInterval(180))
 
         let log = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.unavailableKind])
             .filter { $0.identifier == ActivityRecorder.logIdentifier }
@@ -123,6 +159,21 @@ import Testing
         #expect(pauses.ended.count == (pausedAtQuit && pausedAtLaunch ? 1 : [pausedAtQuit, pausedAtLaunch].filter { $0 }.count))
     }
 
+    @Test(.timeLimit(.minutes(1))) func anEarlierDateCannotMoveWritesOfTheSameKindBack() async throws {
+        let (library, _) = try makeLibrary()
+        let recorder = ActivityRecorder(library: library, sources: [], device: device, clock: TestClock()) { false }
+        let first = Date(timeIntervalSince1970: 200)
+        let earlier = Date(timeIntervalSince1970: 100)
+        recorder.start()
+        recorder.record(event: "test", identifier: "1", value: Value(name: "First"), at: first)
+        recorder.record(event: "test", identifier: "2", value: Value(name: "Second"), at: earlier)
+        recorder.record(event: "other", identifier: "3", value: Value(name: "Other"), at: earlier)
+        await recorder.stop()
+        let events = try await library.events(from: .distantPast, to: .distantFuture)
+        #expect(events.filter { $0.kind == "test" }.map(\.date) == [first, first])
+        #expect(events.first { $0.kind == "other" }?.date == earlier)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPauseEndsEverySpanAndIsStoredAsOne() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
@@ -130,9 +181,11 @@ import Testing
         let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
 
         recorder.start()
+        // The initial observation must have finished before the pause invalidates reads.
+        await recorder.drain()
         recorder.configure(isPaused: true, excludedBundleIDs: [])
         recorder.record(event: "launched", identifier: "com.example.app", value: Value(name: "App"))
-        recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.app"])
+        recorder.configure(isPaused: false, excludedBundleIDs: ["macCatalyst.com.example.App"])
         recorder.record(event: "launched", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")
         recorder.record(event: "launched", identifier: "com.example.other", value: Value(name: "Other"), bundleID: "com.example.other")
         await recorder.stop()
@@ -187,8 +240,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func captureThatFailedSaysTheScreenIsNotRecorded() async throws {
         let state = CaptureStateBox()
-        // A pause, a missing permission and sleeping displays are reported by other sources.
-        for quiet in [CaptureController.State.paused, .capturing, .needsPermission, .displaysAsleep] {
+        // A pause, a screen turned off, a missing permission and sleeping displays are reported elsewhere.
+        for quiet in [CaptureController.State.paused, .turnedOff, .capturing, .needsPermission, .displaysAsleep] {
             state.set(quiet)
             #expect(await CaptureStateSource(state: state).read().isEmpty)
         }

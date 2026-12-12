@@ -11,6 +11,7 @@ nonisolated final class WindowContentSource: StateSource {
 
     let kinds: Set<String> = [kind]
     let readsScreen = true
+    let recordingSwitch: RecordingSwitch? = .windowText
 
     private struct LastRead {
         var pid: pid_t
@@ -24,7 +25,7 @@ nonisolated final class WindowContentSource: StateSource {
     private let reader = WindowContentReader()
     private let privateWindows: PrivateWindows
     private let lastRead = Mutex<LastRead?>(nil)
-    private let excludedBundleIDs = Mutex<Set<String>>([])
+    private let excludedApps = Mutex(ExcludedApps.none)
     /// The processes that were asked to build their tree.
     private let askedProcesses = Mutex<Set<pid_t>>([])
 
@@ -33,8 +34,14 @@ nonisolated final class WindowContentSource: StateSource {
     }
 
     /// Apps whose windows are never read.
-    func setExcludedBundleIDs(_ bundleIDs: Set<String>) {
-        excludedBundleIDs.withLock { $0 = bundleIDs }
+    func setExcludedApps(_ apps: ExcludedApps) {
+        excludedApps.withLock { $0 = apps }
+        lastRead.withLock { $0 = nil }
+    }
+
+    func stopListening() {
+        // A window can keep its number and title while its contents change during a pause.
+        lastRead.withLock { $0 = nil }
     }
 
     func read() async -> [StateReading] {
@@ -42,7 +49,7 @@ nonisolated final class WindowContentSource: StateSource {
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""
-        guard !excludedBundleIDs.withLock({ $0.contains(bundleID) }) else { return [] }
+        guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return [] }
         let windowID = AccessibilityWindows.focusedWindowNumber(of: pid)
         guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: windowID) else {
             lastRead.withLock { $0 = nil }

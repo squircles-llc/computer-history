@@ -21,6 +21,21 @@ nonisolated enum InputEvent: Sendable {
     ///   - since: The look before, after which it was copied.
     case clipboard(types: [String], text: String?, files: [URL], since: Date? = nil)
 
+    /// Shortcuts and clicks remain events when the user turns off typed text.
+    var recordingSwitch: RecordingSwitch? {
+        switch self {
+        case .keyDown(_, _, let keyCode, let modifiers, _, _):
+            return Self.isCommand(keyCode: keyCode, modifiers: modifiers) ? nil : .typedText
+        case .clipboard: return .clipboard
+        case .mouseDown, .mouseUp: return nil
+        }
+    }
+
+    static func isCommand(keyCode: UInt16, modifiers: [Modifier]) -> Bool {
+        modifiers.contains(.command) || modifiers.contains(.control)
+            || [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape].contains(Int(keyCode))
+    }
+
     enum MouseButton: String, Sendable, Encodable {
         case left, right, other
     }

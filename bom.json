@@ -99,7 +99,7 @@
       "bom-ref": "fluid-audio-cohere",
       "type": "library",
       "name": "FluidAudioCohere",
-      "description": "The Cohere Transcribe pipeline: source files copied from FluidAudio.",
+      "description": "The pipeline that runs the transcription model: source files copied from FluidAudio.",
       "licenses": [
         {
           "license": {
@@ -145,7 +145,8 @@
                 "name": "computer-history:watch:path",
                 "value": "Sources/FluidAudio/ASR/Cohere"
               }
-            ]
+            ],
+            "publisher": "FluidInference"
           }
         ],
         "notes": "The files were changed after they were copied. Each file says at its top what was changed in it, and Packages/FluidAudioCohere/README.md lists the changes."
@@ -155,7 +156,7 @@
       "bom-ref": "text-model",
       "type": "machine-learning-model",
       "name": "Text model",
-      "description": "Makes the vectors of text that search compares.",
+      "description": "Lets search find text by what it means.",
       "scope": "optional",
       "isExternal": true,
       "licenses": [
@@ -197,7 +198,7 @@
         "ancestors": [
           {
             "type": "machine-learning-model",
-            "publisher": "google",
+            "publisher": "Google",
             "name": "embeddinggemma-2",
             "version": "f9972ac22e696a105c482202646979e33e4b5a1e",
             "purl": "pkg:huggingface/google/embeddinggemma-2@f9972ac22e696a105c482202646979e33e4b5a1e",
@@ -244,7 +245,7 @@
       "bom-ref": "picture-model",
       "type": "machine-learning-model",
       "name": "Picture model",
-      "description": "Makes the vectors of pictures, and of the words that search compares with them.",
+      "description": "Lets search find pictures by what they show.",
       "scope": "optional",
       "isExternal": true,
       "licenses": [
@@ -289,7 +290,7 @@
         "ancestors": [
           {
             "type": "machine-learning-model",
-            "publisher": "google",
+            "publisher": "Google",
             "name": "siglip2-base-patch16-256",
             "version": "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
             "purl": "pkg:huggingface/google/siglip2-base-patch16-256@3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
@@ -496,7 +497,7 @@
       "bom-ref": "picture-finder",
       "type": "machine-learning-model",
       "name": "Picture finder",
-      "description": "Finds the pictures in a frame of the screen.",
+      "description": "Finds the pictures on the screen.",
       "scope": "optional",
       "isExternal": true,
       "licenses": [
@@ -629,7 +630,7 @@
       "bom-ref": "ranking-model",
       "type": "machine-learning-model",
       "name": "Ranking model",
-      "description": "Judges whether the text of a search result answers the query, which sets the final order of the results.",
+      "description": "Puts the search results that answer the search first.",
       "scope": "optional",
       "isExternal": true,
       "licenses": [
@@ -722,7 +723,7 @@
       "bom-ref": "transcription-model",
       "type": "machine-learning-model",
       "name": "Transcription model",
-      "description": "Writes recorded speech as text and places each word in time.",
+      "description": "Writes recorded speech as text, each word at its time.",
       "scope": "optional",
       "isExternal": true,
       "licenses": [
@@ -778,7 +779,7 @@
               "ancestors": [
                 {
                   "type": "machine-learning-model",
-                  "publisher": "CohereLabs",
+                  "publisher": "Cohere Labs",
                   "name": "cohere-transcribe-2.0-nano",
                   "purl": "pkg:huggingface/CohereLabs/cohere-transcribe-2.0-nano",
                   "externalReferences": [
@@ -878,7 +879,7 @@
         "ancestors": [
           {
             "type": "machine-learning-model",
-            "publisher": "breizhn",
+            "publisher": "Nils L. Westhausen",
             "name": "DTLN-aec",
             "version": "9d24e128b4f409db18227b8babb343016625921f",
             "purl": "pkg:github/breizhn/dtln-aec@9d24e128b4f409db18227b8babb343016625921f",

@@ -13,6 +13,7 @@ nonisolated final class WindowStateSource: StateSource {
     let readsScreen = true
 
     private let privateWindows: PrivateWindows
+    private let excludedApps = Mutex(ExcludedApps.none)
 
     init(privateWindows: PrivateWindows) {
         self.privateWindows = privateWindows
@@ -27,6 +28,18 @@ nonisolated final class WindowStateSource: StateSource {
     private let lastFrontWindowID = Mutex<CGWindowID?>(nil)
     /// The bundle identifier and name of each process seen, which do not change while it runs.
     private let applications = Mutex<[pid_t: (bundleID: String, name: String)]>([:])
+
+    func setExcludedApps(_ apps: ExcludedApps) {
+        excludedApps.withLock { $0 = apps }
+        stopListening()
+    }
+
+    func stopListening() {
+        // A title and window number can stay the same across a change of document.
+        cachedContent.withLock { $0 = nil }
+        lastFrontWindowID.withLock { $0 = nil }
+        applications.withLock { $0.removeAll() }
+    }
 
     func read() async -> [StateReading] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
@@ -45,17 +58,25 @@ nonisolated final class WindowStateSource: StateSource {
             lastFrontWindowID.withLock { $0 = frontID }
         }
         var livePIDs: Set<pid_t> = []
+        // Determine the actual front window first. An excluded one in front does
+        // not make the next window in the list the focused window.
+        let excluded = excludedApps.withLock { $0 }
+        let included = visible.filter { window in
+            guard let pid = window[kCGWindowOwnerPID] as? pid_t else { return false }
+            livePIDs.insert(pid)
+            let app = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
+            return !excluded.isExcluded(app.bundleID)
+        }
         // Every window is judged at once, so that a browser is asked about its windows at most
         // once a reading.
-        let privacy = privateWindows.privacy(of: visible.compactMap { window in
+        let privacy = privateWindows.privacy(of: included.compactMap { window in
             guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t else { return nil }
             return PrivateWindows.Window(id: id, processID: pid, bundleID: application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String).bundleID)
         })
-        let readings = visible.compactMap { window -> StateReading? in
+        let readings = included.compactMap { window -> StateReading? in
             guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t,
                   let frame = (window[kCGWindowBounds] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
                   frame.width > 1, frame.height > 1 else { return nil }
-            livePIDs.insert(pid)
             let application = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
             let title = (window[kCGWindowName] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let isFront = id == frontID
@@ -73,17 +94,27 @@ nonisolated final class WindowStateSource: StateSource {
                 value.title = nil
                 value.frame = nil
             } else if isFront, AXIsProcessTrusted() {
-                (value.url, value.document) = cachedContent.withLock { cached in
-                    if let cached, cached.windowID == id, cached.title == title { return (cached.url, cached.document) }
-                    let content = content(ofFocusedWindowOf: pid, bundleID: application.bundleID)
-                    cached = (id, title, content.url, content.document)
-                    return content
+                (value.url, value.document) = content(of: id, title: title, bundleID: application.bundleID) {
+                    content(ofFocusedWindowOf: pid, bundleID: application.bundleID)
                 }
             }
             return StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID)
         }
         applications.withLock { known in known = known.filter { livePIDs.contains($0.key) } }
         return readings
+    }
+
+    /// A cached address is valid only within one uninterrupted observation of the app.
+    func content(
+        of id: CGWindowID, title: String?, bundleID: String, read: () -> (url: String?, document: String?)
+    ) -> (url: String?, document: String?) {
+        guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return (nil, nil) }
+        return cachedContent.withLock { cached in
+            if let cached, cached.windowID == id, cached.title == title { return (cached.url, cached.document) }
+            let content = read()
+            cached = (id, title, content.url, content.document)
+            return content
+        }
     }
 
     private func application(of pid: pid_t, fallbackName: String?) -> (bundleID: String, name: String) {

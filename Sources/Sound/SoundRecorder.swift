@@ -123,9 +123,13 @@ actor SoundRecorder {
         send(.keep(track, hostTime: hostTime))
     }
 
-    /// Stops listening and finishes the file being written.
+    /// Enqueue the stop before a subsequent start can submit samples to the old file.
+    nonisolated func finishRecording() -> Task<Void, Never> {
+        send(.stop)
+    }
+
     nonisolated func stop() async {
-        await send(.stop).value
+        await finishRecording().value
     }
 
     private func perform(_ command: Command) async {
@@ -139,7 +143,7 @@ actor SoundRecorder {
             ticker = Task { [weak self, clock] in
                 while !Task.isCancelled {
                     try? await clock.sleep(for: .seconds(1), tolerance: .milliseconds(200))
-                    self?.send(.tick)
+                    if !Task.isCancelled { self?.send(.tick) }
                 }
             }
         case .samples(let source, let samples, let sampleRate, let hostTime):
