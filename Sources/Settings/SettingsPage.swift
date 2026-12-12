@@ -60,6 +60,14 @@ struct SettingsPage {
         var symbol: (name: String, color: NSColor)?
         /// What the title's help tag says.
         var toolTip: String?
+        /// Whether the note comes and goes while the row is shown. A note that is always
+        /// there, or never, needs no word here.
+        var noteVaries = false
+        /// A button under the note, shown while the note says something: where the user
+        /// corrects what the note tells of.
+        var noteButton: (title: () -> String, action: () -> Void)?
+        /// Whether the row's control can be used now. It keeps its value while it cannot.
+        var isEnabled: () -> Bool = { true }
         var control: Control
 
         init(_ id: String, _ title: String, note: @autoclosure @escaping () -> String? = nil, keywords: [String] = [], control: Control = .none) {

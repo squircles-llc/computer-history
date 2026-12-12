@@ -13,7 +13,7 @@ final class SettingsGroupView: NSView {
     private let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: SettingsGroupView.cornerRadius)
     private let rows = NSStackView()
 
-    init(group: SettingsPage.Group) {
+    init(group: SettingsPage.Group, page: SettingsPage.ID) {
         self.group = group
         super.init(frame: .zero)
         setAccessibilityRole(.group)
@@ -58,9 +58,9 @@ final class SettingsGroupView: NSView {
             // Nothing is known of its rows until they are read.
             isHidden = true
         case .applications(let list):
-            let applications = ExcludedApplicationsList(list: list)
+            let applications = ExcludedApplicationsList(list: list, page: page)
             self.applications = applications
-            content = applications.tableView
+            content = applications.view
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         plate.addSubview(content)

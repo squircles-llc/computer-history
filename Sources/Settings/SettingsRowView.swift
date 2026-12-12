@@ -8,16 +8,35 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The space between a row's content and the edges of its group.
     static let inset: CGFloat = 10
     private static let lineHeight: CGFloat = 24
+    /// The space over and under the row's line.
+    private static let edge = (minimumHeight - lineHeight) / 2
 
     let row: SettingsPage.Row
     /// Called after the row stored a text, so that what depends on it is read again.
     var onCommit: () -> Void = {}
 
-    private let symbol = NSImageView()
+    /// The views a row has only when its declaration needs them.
+    private lazy var symbol = NSImageView()
     private let titleLabel: NSTextField
-    private let noteLabel = NSTextField(wrappingLabelWithString: "")
-    private let valueLabel = NSTextField(labelWithString: "")
-    private let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
+    private lazy var noteLabel: NSTextField = {
+        let label = NSTextField(wrappingLabelWithString: "")
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = false
+        return label
+    }()
+    private lazy var valueLabel: NSTextField = {
+        let label = NSTextField(labelWithString: "")
+        label.textColor = .secondaryLabelColor
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return label
+    }()
+    /// The fill that marks the row for a moment; made when the row is first marked.
+    private var mark: SettingsFillView?
+    private let hasNote: Bool
+    private(set) var noteButton: NSButton?
+    /// Holds the row's bottom edge under what is under the title; less while nothing is there.
+    private var underBottom: NSLayoutConstraint?
     private(set) var toggle: NSSwitch?
     private(set) var popUp: NSPopUpButton?
     private(set) var button: NSButton?
@@ -29,18 +48,15 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// What the row says, for tests.
     private(set) var statusText = ""
-    var noteText: String { noteLabel.stringValue }
-    var valueText: String { valueLabel.stringValue }
+    var noteText: String { hasNote ? noteLabel.stringValue : "" }
+    private(set) var valueText = ""
 
     init(row: SettingsPage.Row) {
         self.row = row
+        hasNote = row.noteVaries || row.note() != nil
         titleLabel = row.isCode ? NSTextField(labelWithString: row.title) : NSTextField(wrappingLabelWithString: row.title)
         super.init(frame: .zero)
         setAccessibilityIdentifier(row.id)
-
-        mark.alphaValue = 0
-        mark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(mark)
 
         titleLabel.isSelectable = row.isCode
         titleLabel.toolTip = row.toolTip
@@ -49,9 +65,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             titleLabel.lineBreakMode = .byTruncatingMiddle
         }
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        valueLabel.textColor = .secondaryLabelColor
-        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        symbol.setContentHuggingPriority(.required, for: .horizontal)
 
         let line = NSStackView()
         line.orientation = .horizontal
@@ -63,6 +76,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         if let symbol = row.symbol {
             self.symbol.image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)
             self.symbol.contentTintColor = symbol.color
+            self.symbol.setContentHuggingPriority(.required, for: .horizontal)
             leading.append(self.symbol)
         }
         var below: NSView?
@@ -110,6 +124,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.field = field
             trailing.append(field)
         case .status:
+            symbol.setContentHuggingPriority(.required, for: .horizontal)
             leading.append(symbol)
             let button = NSButton(title: "", target: self, action: #selector(buttonPressed))
             self.button = button
@@ -125,32 +140,39 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         (toggle ?? popUp ?? field ?? recorder ?? button)?.setAccessibilityIdentifier(row.id)
         addSubview(line)
 
-        noteLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
-        noteLabel.textColor = .secondaryLabelColor
-        noteLabel.isSelectable = false
         var constraints = [
-            mark.topAnchor.constraint(equalTo: topAnchor), mark.bottomAnchor.constraint(equalTo: bottomAnchor),
-            mark.leadingAnchor.constraint(equalTo: leadingAnchor), mark.trailingAnchor.constraint(equalTo: trailingAnchor),
             line.topAnchor.constraint(equalTo: topAnchor, constant: (Self.minimumHeight - Self.lineHeight) / 2),
             line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
             line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
             line.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.lineHeight),
         ]
-        var last: NSView = line
         // What is under the title begins where the title does, after a symbol.
-        for (view, gap) in [(row.note() == nil ? nil : noteLabel, 0), (below, 6)] {
-            guard let view else { continue }
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            constraints += [
-                view.topAnchor.constraint(equalTo: last.bottomAnchor, constant: CGFloat(gap)),
-                view.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            ]
-            last = view
+        var under: [NSView] = hasNote ? [noteLabel] : []
+        if row.noteButton != nil {
+            let button = NSButton(title: "", target: self, action: #selector(noteButtonPressed))
+            button.controlSize = .small
+            noteButton = button
+            under.append(button)
         }
-        let bottomInset = (Self.minimumHeight - Self.lineHeight) / 2 + (last === line ? 0 : 3)
-        constraints.append(bottomAnchor.constraint(equalTo: last.bottomAnchor, constant: bottomInset))
+        if let below { under.append(below) }
+        if under.isEmpty {
+            constraints.append(bottomAnchor.constraint(equalTo: line.bottomAnchor, constant: Self.edge))
+        } else {
+            let stack = NSStackView(views: under)
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 6
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.edge + 3)
+            underBottom = bottom
+            constraints += [
+                stack.topAnchor.constraint(equalTo: line.bottomAnchor), stack.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset), bottom,
+            ]
+            if let below { constraints.append(below.widthAnchor.constraint(equalTo: stack.widthAnchor)) }
+            if hasNote { constraints.append(noteLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)) }
+        }
         NSLayoutConstraint.activate(constraints)
         refresh()
     }
@@ -166,7 +188,19 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Reads what the row shows again from what it stands for.
     func refresh() {
-        if let note = row.note() { noteLabel.stringValue = note }
+        let note = row.note()
+        if hasNote {
+            noteLabel.stringValue = note ?? ""
+            noteLabel.isHidden = note == nil
+        }
+        if let noteButton, let declared = row.noteButton {
+            noteButton.title = declared.title()
+            noteButton.isHidden = note == nil
+        }
+        if content == nil { underBottom?.constant = Self.edge + (note == nil ? 0 : 3) }
+        let isEnabled = row.isEnabled()
+        for control in [toggle, popUp, button, recorder, field] as [NSControl?] { control?.isEnabled = isEnabled }
+
         switch row.control {
         case .toggle(let isOn, _):
             toggle?.state = isOn() ? .on : .off
@@ -178,6 +212,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 let value = await read()
                 guard !Task.isCancelled else { return }
                 self?.valueLabel.stringValue = value
+                self?.valueText = value
             }
         case .shortcut(let get, _, _):
             recorder?.shortcut = get()
@@ -201,7 +236,18 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for
     /// a moment.
-    func flash() { mark.flash() }
+    func flash() {
+        let mark = mark ?? {
+            let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
+            mark.alphaValue = 0
+            mark.frame = bounds
+            mark.autoresizingMask = [.width, .height]
+            addSubview(mark, positioned: .below, relativeTo: nil)
+            self.mark = mark
+            return mark
+        }()
+        mark.flash()
+    }
 
     // MARK: - Actions
 
@@ -215,6 +261,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         guard case .popUp(_, _, let select) = row.control, let popUp else { return }
         select(popUp.indexOfSelectedItem, self) { [weak self] in self?.refresh() }
     }
+
+    @objc private func noteButtonPressed() { row.noteButton?.action() }
 
     @objc private func buttonPressed() {
         switch row.control {

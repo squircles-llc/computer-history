@@ -5,13 +5,11 @@ import Testing
 /// The Settings window: what it declares, what its search finds, the panes it makes, and
 /// where Back and Forward lead.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SettingsWindowTests {
-    private func makeServices() async throws -> AppServices {
+    private func makeServices(applications: [SettingsPage.Application] = [.init(bundleID: "com.example.notes", name: "Notes"), .init(bundleID: "com.example.cafe", name: "Café")]) async throws -> AppServices {
         let folder = TemporaryFolder.current.appending(path: "Settings-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")))
         var system = SystemSources.test()
-        system.settings.applications = {
-            [.init(bundleID: "com.example.notes", name: "Notes"), .init(bundleID: "com.example.cafe", name: "Café")]
-        }
+        system.settings.applications = { applications }
         return AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
@@ -118,5 +116,65 @@ import Testing
         #expect(services.preferences.opensWithScrollGesture == !before)
         services.preferences.opensWithScrollGesture = before
         #expect((scroll.state == .on) == before)
+    }
+
+    private func type(_ words: String, into list: ExcludedApplicationsList) {
+        list.searchField.stringValue = words
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: list.searchField))
+    }
+
+    @Test func aLongListOfAppsHasASearchFieldThatKeepsWhatItsWordsMatch() async throws {
+        let names = (0..<40).map { String(format: "App %02d", $0) } + ["Café Noté", "Calendar"]
+        let services = try await makeServices(applications: names.map { .init(bundleID: "com.example." + $0.lowercased().replacing(" ", with: "-"), name: $0) })
+        services.preferences.excludedBundleIDs = ["com.example.calendar", "com.example.app-30"]
+        let (pane, window) = settingsPane(.screen, services: services)
+        defer { window.close() }
+        await pane.loaded()
+        let list = try #require(pane.groupViews.compactMap(\.applications).first)
+        #expect(!list.searchField.isHiddenOrHasHiddenAncestor)
+        // The excluded apps come first, then the others, each by name.
+        #expect(list.applications.prefix(4).map(\.name) == ["App 30", "Calendar", "App 00", "App 01"])
+        #expect(list.tableView.numberOfRows == 42)
+
+        type("cafe", into: list)
+        #expect(list.applications.map(\.name) == ["Café Noté"])
+        type("calender", into: list)
+        #expect(list.applications.map(\.name) == ["Calendar"])
+        type("note caf", into: list)
+        #expect(list.applications.map(\.name) == ["Café Noté"])
+        type("zzz", into: list)
+        #expect(list.applications.isEmpty && list.tableView.isHidden)
+
+        // A row looked for from the window's search is shown, whatever the field held.
+        await pane.reveal(SettingsPage.applicationRowID("com.example.app-07"))
+        #expect(list.searchField.stringValue.isEmpty && list.applications.count == 42 && !list.tableView.isHidden)
+
+        // A switch that is turned keeps its row where it is.
+        let row = try #require(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")))
+        let cell = try #require(list.tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? ExcludedApplicationCellView)
+        cell.toggle.performClick(nil)
+        #expect(services.preferences.excludedBundleIDs.contains("com.example.app-07"))
+        #expect(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")) == row)
+    }
+
+    @Test func aShortListOfAppsHasNoSearchField() async throws {
+        let (pane, window) = settingsPane(.screen, services: try await makeServices())
+        defer { window.close() }
+        await pane.loaded()
+        let list = try #require(pane.groupViews.compactMap(\.applications).first)
+        #expect(list.searchField.isHiddenOrHasHiddenAncestor)
+    }
+
+    @Test func onlyTheRowsInSightAreMade() async throws {
+        let services = try await makeServices(applications: (0..<600).map { .init(bundleID: "com.example.app\($0)", name: String(format: "App %03d", $0)) })
+        let (pane, window) = settingsPane(.screen, services: services)
+        defer { window.close() }
+        await pane.loaded()
+        pane.view.layoutSubtreeIfNeeded()
+        let list = try #require(pane.groupViews.compactMap(\.applications).first)
+        var made = 0
+        list.tableView.enumerateAvailableRowViews { _, _ in made += 1 }
+        #expect(list.tableView.numberOfRows == 600)
+        #expect(made > 0 && made < 60)
     }
 }

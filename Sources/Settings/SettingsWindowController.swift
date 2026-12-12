@@ -25,9 +25,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     init(services: AppServices) {
         preferences = services.preferences
         catalog = SettingsCatalog(services: services)
-        sidebar = SettingsSidebarViewController(pages: catalog.pages, index: SettingsSearchIndex(entries: catalog.entries), currentPage: .general)
+        sidebar = SettingsSidebarViewController(pages: catalog.pages, index: SettingsSearchIndex(entries: []), currentPage: .general)
         let images = ["chevron.backward", "chevron.forward"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil) ?? NSImage() }
-        navigation = NSSegmentedControl(images: images, trackingMode: .momentary, target: nil, action: #selector(navigate(_:)))
+        // The initializer that takes the images sizes the control to them at once, which takes
+        // some 11 ms of the window's first opening; the toolbar sizes it anyway.
+        navigation = NSSegmentedControl()
+        navigation.segmentCount = images.count
+        navigation.trackingMode = .momentary
+        navigation.action = #selector(navigate(_:))
+        for (segment, image) in images.enumerated() { navigation.setImage(image, forSegment: segment) }
         navigation.segmentStyle = .separated
         for (segment, label) in ["Back", "Forward"].enumerated() {
             navigation.setToolTip(label, forSegment: segment)
@@ -47,13 +53,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(detailItem)
 
-        let window = NSWindow(contentViewController: split)
-        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        // The window is made as it will be: a change of its style or size after its content
+        // is in costs a second layout.
+        let size = NSSize(width: Self.sidebarWidth + Self.detailWidth, height: 640)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
-        let width = Self.sidebarWidth + Self.detailWidth
-        window.contentMinSize = NSSize(width: width, height: Self.minimumHeight)
-        window.contentMaxSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        window.setContentSize(NSSize(width: width, height: 640))
+        window.contentMinSize = NSSize(width: size.width, height: Self.minimumHeight)
+        window.contentMaxSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
+        split.view.frame = NSRect(origin: .zero, size: size)
+        window.contentViewController = split
+        window.setContentSize(size)
         super.init(window: window)
         navigation.target = self
         let toolbar = NSToolbar(identifier: "Settings")
@@ -96,13 +106,16 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         foreground.show(window)
     }
 
-    /// Reads the rows that come from data, for the search: the apps, the devices.
+    /// Makes the search's index once the window is shown, first of what is declared, then
+    /// also of the rows that come from data: the apps, the devices.
     private func readIndex() {
         indexing?.cancel()
         indexing = Task { [weak self, catalog] in
+            let declared = catalog.entries
+            if self?.sidebar.index.count == 0 { self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared) }.value }
             let loaded = await catalog.loadedEntries()
             guard !Task.isCancelled else { return }
-            self?.sidebar.index = SettingsSearchIndex(entries: catalog.entries + loaded)
+            self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared + loaded) }.value
         }
     }
 

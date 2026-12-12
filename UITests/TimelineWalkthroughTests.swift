@@ -273,10 +273,24 @@ final class SettingsWalkthroughTests: Walkthrough {
         // The main menu has a Settings item too; this is the one in the status menu.
         statusItem.menuItems["Settings…"].firstMatch.click()
         pause(1)
-        for pane in ["General", "Screen", "Storage", "Shortcuts"] {
-            app.toolbars.buttons[pane].firstMatch.click()
+        let window = app.windows.firstMatch
+        let sidebar = window.tables["Settings"]
+        for pane in ["General", "Screen", "Storage", "Search", "Devices", "Permissions", "Shortcuts"] {
+            sidebar.staticTexts[pane].firstMatch.click()
             pause(0.8)
             capture("settings-" + pane.lowercased())
         }
+        // A search with a typing mistake, its first result opened from the keyboard, and Back.
+        let field = window.searchFields.firstMatch
+        field.click()
+        field.typeText("retntion")
+        pause(0.5)
+        capture("settings-search")
+        field.typeText("\r")
+        pause(1)
+        capture("settings-search-result")
+        window.toolbars.buttons["Back"].firstMatch.click()
+        pause(0.8)
+        capture("settings-back")
     }
 }

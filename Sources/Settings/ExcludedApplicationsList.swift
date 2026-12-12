@@ -3,17 +3,41 @@ import AppKit
 /// The list of apps to exclude from recordings, in a group of the Screen pane: a table
 /// without a scroll view of its own, as tall as its rows, which makes only the rows that
 /// are in sight as the pane scrolls.
-final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+///
+/// A list longer than the pane shows at once has a search field over it that keeps the
+/// rows its words match, by the same matching as the window's search. The apps that are
+/// excluded come first, as they were when the pane was last shown; a switch that is turned
+/// does not move its row.
+final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    /// The most rows a list has without a search field: what the pane shows at the
+    /// window's first height.
+    static let mostRowsWithoutSearch = 15
+
     /// The side of an app's icon in the list, in points.
     static let iconPoints: CGFloat = 20
 
+    /// The search field, the table, and the line that says that nothing was found.
+    let view = NSStackView()
     let tableView = NSTableView()
+    let searchField = NSSearchField()
     private let list: SettingsPage.ApplicationList
+    private let page: SettingsPage.ID
+    /// The apps as they were read, by name.
+    private var read: [SettingsPage.Application] = []
+    /// Every app of the list, in the list's order.
+    private(set) var all: [SettingsPage.Application] = []
+    /// The apps shown: all, or those the field's words match.
     private(set) var applications: [SettingsPage.Application] = []
+    /// The parts of each shown app's name that the field's words matched, by bundle identifier.
+    private var matches: [String: [Range<String.Index>]] = [:]
+    private var index = SettingsSearchIndex(entries: [])
+    private let searchBar = NSView()
+    private let noResults = NSTextField(labelWithString: "No Results")
     private let height: NSLayoutConstraint
 
-    init(list: SettingsPage.ApplicationList) {
+    init(list: SettingsPage.ApplicationList, page: SettingsPage.ID) {
         self.list = list
+        self.page = page
         height = tableView.heightAnchor.constraint(equalToConstant: SettingsRowView.minimumHeight)
         super.init()
         let column = NSTableColumn(identifier: ExcludedApplicationCellView.identifier)
@@ -31,14 +55,69 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         tableView.dataSource = self
         tableView.delegate = self
         height.isActive = true
+
+        searchField.placeholderString = "Search"
+        searchField.delegate = self
+        searchField.sendsSearchStringImmediately = true
+        searchField.setAccessibilityLabel("Search Apps")
+        let separator = SettingsGroupView.makeSeparator()
+        for view in [searchField, separator] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            searchBar.addSubview(view)
+        }
+        let inset = SettingsRowView.inset
+        noResults.textColor = .secondaryLabelColor
+        noResults.alignment = .center
+        view.orientation = .vertical
+        view.alignment = .leading
+        view.spacing = 0
+        for arranged in [searchBar, tableView, noResults] { view.addArrangedSubview(arranged) }
+        NSLayoutConstraint.activate([
+            searchField.topAnchor.constraint(equalTo: searchBar.topAnchor, constant: 8), searchField.bottomAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: -8),
+            searchField.leadingAnchor.constraint(equalTo: searchBar.leadingAnchor, constant: inset),
+            searchField.trailingAnchor.constraint(equalTo: searchBar.trailingAnchor, constant: -inset),
+            separator.leadingAnchor.constraint(equalTo: searchBar.leadingAnchor), separator.trailingAnchor.constraint(equalTo: searchBar.trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: searchBar.bottomAnchor),
+            searchBar.widthAnchor.constraint(equalTo: view.widthAnchor), tableView.widthAnchor.constraint(equalTo: view.widthAnchor),
+            noResults.widthAnchor.constraint(equalTo: view.widthAnchor), noResults.heightAnchor.constraint(equalToConstant: SettingsRowView.minimumHeight),
+        ])
+        searchBar.isHidden = true
+        noResults.isHidden = true
     }
 
-    /// Reads the apps and lists them.
+    /// Reads the apps and lists them, the excluded ones first.
     func load() async {
         let loaded = await list.load()
-        guard loaded != applications else { return }
-        applications = loaded
-        height.constant = CGFloat(max(loaded.count, 1)) * SettingsRowView.minimumHeight
+        let ordered = loaded.filter { list.isExcluded($0.bundleID) } + loaded.filter { !list.isExcluded($0.bundleID) }
+        guard loaded != read || ordered != all else { return }
+        read = loaded
+        all = ordered
+        index = SettingsSearchIndex(entries: ordered.map {
+            .init(destination: SettingsDestination(page, row: SettingsPage.applicationRowID($0.bundleID)), title: $0.name, keywords: [$0.bundleID], page: "")
+        })
+        searchBar.isHidden = ordered.count <= Self.mostRowsWithoutSearch
+        if searchBar.isHidden { searchField.stringValue = "" }
+        filter()
+    }
+
+    func controlTextDidChange(_ notification: Notification) { filter() }
+
+    /// Shows the apps that the field's words match, in the list's order; all of them while
+    /// the field is empty.
+    private func filter() {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty {
+            applications = all
+            matches = [:]
+        } else {
+            matches = Dictionary(uniqueKeysWithValues: index.results(for: query, limit: .max).compactMap { result in
+                result.destination.row.map { ($0, result.matches) }
+            })
+            applications = all.filter { matches[SettingsPage.applicationRowID($0.bundleID)] != nil }
+        }
+        noResults.isHidden = !applications.isEmpty || query.isEmpty
+        tableView.isHidden = applications.isEmpty && !query.isEmpty
+        height.constant = CGFloat(max(applications.count, 1)) * SettingsRowView.minimumHeight
         tableView.reloadData()
     }
 
@@ -50,9 +129,15 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         }
     }
 
-    /// The row of an app, by the identifier of its row in Settings.
+    /// The row of an app, by the identifier of its row in Settings. An app that the
+    /// field's words keep out of the list is shown again: the field is emptied.
     func row(withID id: String) -> Int? {
-        applications.firstIndex { SettingsPage.applicationRowID($0.bundleID) == id }
+        func find() -> Int? { applications.firstIndex { SettingsPage.applicationRowID($0.bundleID) == id } }
+        if let row = find() { return row }
+        guard !searchField.stringValue.isEmpty else { return nil }
+        searchField.stringValue = ""
+        filter()
+        return find()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { applications.count }
@@ -65,7 +150,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
             cell.toggle.action = #selector(exclusionDidChange(_:))
             return cell
         }()
-        cell.name = application.name
+        cell.show(name: application.name, matches: matches[SettingsPage.applicationRowID(application.bundleID)] ?? [])
         cell.toggle.state = list.isExcluded(application.bundleID) ? .on : .off
         cell.toggle.setAccessibilityIdentifier(SettingsPage.applicationRowID(application.bundleID))
         cell.icon = AppCatalog.shared.icon(for: application.bundleID)

@@ -40,7 +40,7 @@ final class SettingsPageViewController: NSViewController {
     func rowView(_ id: String) -> SettingsRowView? { rowViews.first { $0.row.id == id } }
 
     override func loadView() {
-        groupViews = page.groups.map(SettingsGroupView.init)
+        groupViews = page.groups.map { SettingsGroupView(group: $0, page: page.id) }
         let stack = NSStackView(views: groupViews)
         stack.orientation = .vertical
         stack.alignment = .leading

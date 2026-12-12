@@ -2,7 +2,7 @@
 settings
 wait 1.5
 shot settings-general
-press Permissions
+settings permissions
 wait 1
 shot settings-permissions
 menu

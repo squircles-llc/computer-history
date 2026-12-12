@@ -19,8 +19,8 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     /// What the words in the field found; `nil` while the field is empty.
     private(set) var results: [SettingsSearchIndex.Result]?
     private let tableView = NSTableView()
-    private let noResultsTitle = NSTextField(wrappingLabelWithString: "")
-    private let noResults = NSStackView()
+    /// Says that the words found nothing; made when they first do.
+    private var noResults: (view: NSStackView, title: NSTextField)?
     /// Whether the selection is being set by the app, not chosen by the user.
     private var isSelecting = false
 
@@ -69,30 +69,12 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
 
-        noResultsTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let hint = NSTextField(wrappingLabelWithString: "Check the spelling or try a new search.")
-        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hint.textColor = .secondaryLabelColor
-        for label in [noResultsTitle, hint] {
-            label.alignment = .center
-            label.isSelectable = false
-            noResults.addArrangedSubview(label)
-        }
-        noResults.orientation = .vertical
-        noResults.spacing = 4
-        noResults.isHidden = true
-
         let container = NSView()
-        for view in [scrollView, noResults] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(view)
-        }
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: container.topAnchor), scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor), scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            noResults.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 28),
-            noResults.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            noResults.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
         ])
         view = container
         tableView.reloadData()
@@ -114,9 +96,37 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
         results = query.isEmpty ? nil : index.results(for: query)
         tableView.reloadData()
-        noResultsTitle.stringValue = "No Results for “\(query)”"
-        noResults.isHidden = results?.isEmpty != true
+        if results?.isEmpty == true {
+            let noResults = noResults ?? makeNoResults()
+            noResults.title.stringValue = "No Results for “\(query)”"
+            noResults.view.isHidden = false
+        } else {
+            noResults?.view.isHidden = true
+        }
         select(results == nil ? pages.firstIndex { $0.id == currentPage } : results?.isEmpty == false ? 0 : nil)
+    }
+
+    private func makeNoResults() -> (view: NSStackView, title: NSTextField) {
+        let title = NSTextField(wrappingLabelWithString: "")
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let hint = NSTextField(wrappingLabelWithString: "Check the spelling or try a new search.")
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [title, hint])
+        for label in [title, hint] {
+            label.alignment = .center
+            label.isSelectable = false
+        }
+        stack.orientation = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 28),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+        ])
+        noResults = (stack, title)
+        return (stack, title)
     }
 
     /// The arrow keys and Return work the list from the field.

@@ -45,12 +45,15 @@ final class ExcludedApplicationCellView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    var name: String {
-        get { label.stringValue }
-        set {
-            label.stringValue = newValue
-            toggle.setAccessibilityLabel(newValue)
-        }
+    var name: String { label.stringValue }
+
+    /// Shows the app's name, the parts that a search matched set heavier.
+    func show(name: String, matches: [Range<String.Index>]) {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let text = NSMutableAttributedString(string: name, attributes: [.font: font])
+        for range in matches { text.addAttribute(.font, value: NSFont.systemFont(ofSize: font.pointSize, weight: .bold), range: NSRange(range, in: name)) }
+        label.attributedStringValue = text
+        toggle.setAccessibilityLabel(name)
     }
 
     var icon: NSImage? {
