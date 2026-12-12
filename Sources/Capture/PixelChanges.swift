@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import simd
 
 /// Which parts of a frame differ from an earlier frame of the same display: frame
 /// differencing, region by region, as damage tracking in remote display and compositing
@@ -16,10 +17,8 @@ nonisolated enum PixelChanges {
     /// it differs from the pixel of `old`. All differ when the frames' sizes or pixel formats
     /// differ, or the format is one this does not compare.
     static func changed(_ regions: [CGRect], from old: CVPixelBuffer, to new: CVPixelBuffer, tolerance: UInt8) -> [Bool] {
-        let format = CVPixelBufferGetPixelFormatType(new)
-        guard CVPixelBufferGetPixelFormatType(old) == format,
-              CVPixelBufferGetWidth(old) == CVPixelBufferGetWidth(new), CVPixelBufferGetHeight(old) == CVPixelBufferGetHeight(new),
-              let planes = planes(of: format)
+        guard CVPixelBufferGetPixelFormatType(old) == CVPixelBufferGetPixelFormatType(new),
+              CVPixelBufferGetWidth(old) == CVPixelBufferGetWidth(new), CVPixelBufferGetHeight(old) == CVPixelBufferGetHeight(new)
         else { return regions.map { _ in true } }
         CVPixelBufferLockBaseAddress(old, .readOnly)
         CVPixelBufferLockBaseAddress(new, .readOnly)
@@ -27,55 +26,51 @@ nonisolated enum PixelChanges {
             CVPixelBufferUnlockBaseAddress(new, .readOnly)
             CVPixelBufferUnlockBaseAddress(old, .readOnly)
         }
+        guard let oldPlanes = PixelPlane.planes(of: old), let newPlanes = PixelPlane.planes(of: new) else { return regions.map { _ in true } }
         return regions.map { region in
-            planes.contains { plane in
-                differs(in: region, plane: plane, old: old, new: new, tolerance: tolerance)
+            zip(oldPlanes, newPlanes).contains { oldPlane, newPlane in
+                let bytes = newPlane.bytes(of: region)
+                return bytes.rows.contains { row in
+                    let oldRow = oldPlane.row(row, from: bytes.start), newRow = newPlane.row(row, from: bytes.start)
+                    // Most rows are the same, or differ only by the encoder's error.
+                    guard memcmp(oldRow, newRow, bytes.count) != 0 else { return false }
+                    return tolerance == 0 || differs(oldRow, newRow, count: bytes.count, tolerance: tolerance)
+                }
             }
         }
     }
 
-    /// A plane of a pixel format: its index, or nil for a format of one plane, and how many bytes a sample of it takes.
-    private struct Plane {
-        let index: Int?
-        let bytesPerSample: Int
-    }
-
-    private static func planes(of format: OSType) -> [Plane]? {
-        switch format {
-        case kCVPixelFormatType_32BGRA: [Plane(index: nil, bytesPerSample: 4)]
-        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
-            [Plane(index: 0, bytesPerSample: 1), Plane(index: 1, bytesPerSample: 2)]
-        default: nil
+    /// Whether one of `count` bytes at `new` is further than `tolerance` from the byte at
+    /// `old`, by the largest of their absolute differences: of four vectors of sixteen bytes
+    /// at a time, then of one vector at a time, then of the bytes left over one by one. A row
+    /// of a decoded frame that is not the earlier one's bit for bit is mostly within the
+    /// tolerance to its end, so nearly every byte of it is looked at.
+    ///
+    /// The vectors go through the functions of the `simd` module, which the compiler turns
+    /// into the processor's own instructions (on Apple silicon Neon's absolute difference,
+    /// maximum and maximum across a vector). The standard library's `pointwiseMax`,
+    /// `pointwiseMin` and `max()` are calls, and took over five times as long.
+    static func differs(_ old: UnsafeRawPointer, _ new: UnsafeRawPointer, count: Int, tolerance: UInt8) -> Bool {
+        func differences(at index: Int) -> SIMD16<UInt8> {
+            let u = old.loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self), v = new.loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self)
+            return simd_max(u, v) &- simd_min(u, v)
         }
-    }
-
-    private static func differs(in region: CGRect, plane: Plane, old: CVPixelBuffer, new: CVPixelBuffer, tolerance: UInt8) -> Bool {
-        func layout(_ buffer: CVPixelBuffer) -> (base: UnsafeMutableRawPointer?, bytesPerRow: Int, width: Int, height: Int) {
-            guard let index = plane.index else {
-                return (CVPixelBufferGetBaseAddress(buffer), CVPixelBufferGetBytesPerRow(buffer), CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer))
-            }
-            return (
-                CVPixelBufferGetBaseAddressOfPlane(buffer, index), CVPixelBufferGetBytesPerRowOfPlane(buffer, index),
-                CVPixelBufferGetWidthOfPlane(buffer, index), CVPixelBufferGetHeightOfPlane(buffer, index)
+        var index = 0
+        while index + 64 <= count {
+            let largest = simd_max(
+                simd_max(differences(at: index), differences(at: index + 16)), simd_max(differences(at: index + 32), differences(at: index + 48))
             )
+            if simd_reduce_max(largest) > tolerance { return true }
+            index += 64
         }
-        let a = layout(old), b = layout(new)
-        guard let oldBase = a.base, let newBase = b.base else { return true }
-        // The region's samples, rounded outwards.
-        let x0 = max(0, Int((region.minX * Double(b.width)).rounded(.down))), x1 = min(b.width, Int((region.maxX * Double(b.width)).rounded(.up)))
-        let y0 = max(0, Int((region.minY * Double(b.height)).rounded(.down))), y1 = min(b.height, Int((region.maxY * Double(b.height)).rounded(.up)))
-        guard x0 < x1, y0 < y1 else { return false }
-        let start = x0 * plane.bytesPerSample, count = (x1 - x0) * plane.bytesPerSample
-        for y in y0..<y1 {
-            let oldRow = oldBase + y * a.bytesPerRow + start, newRow = newBase + y * b.bytesPerRow + start
-            // Most rows are the same, or differ only by the encoder's error.
-            guard memcmp(oldRow, newRow, count) != 0 else { continue }
-            if tolerance == 0 { return true }
-            let oldBytes = UnsafeRawBufferPointer(start: oldRow, count: count), newBytes = UnsafeRawBufferPointer(start: newRow, count: count)
-            for index in 0..<count {
-                let u = oldBytes[index], v = newBytes[index]
-                if (u > v ? u - v : v - u) > tolerance { return true }
-            }
+        while index + 16 <= count {
+            if simd_reduce_max(differences(at: index)) > tolerance { return true }
+            index += 16
+        }
+        while index < count {
+            let u = old.load(fromByteOffset: index, as: UInt8.self), v = new.load(fromByteOffset: index, as: UInt8.self)
+            if (u > v ? u - v : v - u) > tolerance { return true }
+            index += 1
         }
         return false
     }

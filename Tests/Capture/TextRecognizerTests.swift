@@ -149,6 +149,24 @@ import Testing
         #expect(following.content.lines.map { folded($0.text) }.sorted() == [folded(kept.text), folded(added.text)].sorted())
     }
 
+    /// A tile of one color is not read and holds no line: a frame whose only line is gone,
+    /// read after the frame that showed it, has none, in any tile, and the line is read
+    /// again when it is back.
+    @Test(.timeLimit(.minutes(3))) func aFrameOfOneColorLosesTheLinesOfTheFrameBefore() async throws {
+        let line = ScreenLine(text: "Searched for the meeting notes from last Tuesday", language: "en", x: 300, y: 200)
+        let shown = darkFrame([line]), empty = darkFrame([])
+        guard let (first, gone, back) = try await retrying({
+            try await recognizer.prepare()
+            let first = try await recognizer.read(shown, after: nil, noise: 0)
+            let gone = try await recognizer.read(empty, after: first, noise: 0)
+            return (first, gone, try await recognizer.read(shown, after: gone, noise: 0))
+        }) else { return }
+        #expect(first.content.lines.map { folded($0.text) } == [folded(line.text)])
+        #expect(gone.content.lines.isEmpty)
+        #expect((gone.record as? TextRecognizer.Record)?.readings.allSatisfy(\.isEmpty) == true)
+        #expect(back.content == first.content)
+    }
+
     /// A frame is read the same in both orders (`TextRecognizer.Order`): the lines, their boxes
     /// and where lines that cross tiles are joined.
     @Test(.timeLimit(.minutes(3))) func aFrameIsReadTheSameInBothOrders() async throws {

@@ -9,19 +9,6 @@ import Testing
 /// whole, and every value is where its row says.
 @Suite(.temporaryFolder)
 struct StoredRowsRandomizedTests {
-    /// SplitMix64 (Steele, Lea and Flood, 2014): the same steps for the same seed.
-    private struct Generator: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var mixed = state
-            mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-            return mixed ^ (mixed >> 31)
-        }
-    }
-
     private static let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     /// The place in a chunk of a frame whose reading is refused, and of one whose
     /// transaction cannot be committed (the triggers of `run`).
@@ -59,7 +46,7 @@ struct StoredRowsRandomizedTests {
     @Test(.timeLimit(.minutes(10)), arguments: [1, 2, 3, 5, 8, 13, 21, 34] as [UInt64])
     func theStoredTextStaysWhole(seed: UInt64) async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "StoredRowsRandomizedTests-\(seed)-\(UUID().uuidString)"))
-        var generator = Generator(state: seed)
+        var generator = SeededGenerator(state: seed)
         var library: Library! = try Library(location: location, commitInterval: nil)
         let database = try SQLiteDatabase(url: location.databaseURL)
         // What makes a change fail after it stored its rows, and a commit fail: a frame

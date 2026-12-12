@@ -45,7 +45,8 @@ nonisolated struct FrameText: Sendable {
 /// - A frame wider or taller than Vision reads well whole is read in tiles
 ///   (`RecognitionTiles`), one after another or at once by the priority it is read at
 ///   (`Order`), and of a frame read after another of the same display only the tiles that
-///   changed are read again (`read(_:with:after:noise:order:)`).
+///   changed are read again; a tile of one color is not read
+///   (`read(_:with:after:noise:order:)`).
 /// - No language correction: it pulls what was read towards words of a dictionary, and a
 ///   screen is full of names, paths, code and numbers that are in none.
 nonisolated struct TextRecognizer: TextReader {
@@ -134,7 +135,8 @@ nonisolated struct TextRecognizer: TextReader {
     /// model that reads its script is kept (`chosen(first:second:)`). A tile whose first
     /// reading found lines of Latin letters only is read once: there the two read alike. One
     /// whose first reading found nothing is read again, since a lone line of Korean can be
-    /// missed with Chinese first; a tile without text costs little to read.
+    /// missed with Chinese first; a tile of one color, where there is nothing to miss, is
+    /// not read at all (`read(_:with:after:noise:order:)`).
     struct Passes: Sendable {
         /// The languages to expect in each reading.
         let first: [Locale.Language]
@@ -244,10 +246,11 @@ nonisolated struct TextRecognizer: TextReader {
     /// The lines of a picture, read with `passes`, in tiles where it is larger than Vision
     /// reads well whole (`RecognitionTiles`). A tile whose pixels are those of the same tile of
     /// `earlier`, within `noise`, keeps what was read in it there: Vision reads a tile from its
-    /// own pixels alone, so it would read the same. The others are read in `order`, or, when
-    /// it is `nil`, in the order for the priority of the task that asks, which is looked at
-    /// again before each tile: a frame raised while it is read has the tiles still to be read
-    /// read at once.
+    /// own pixels alone, so it would read the same. Of the others, a tile whose pixels are all
+    /// of one color (`PixelUniformity`) is not read: Vision finds no line in it, with either
+    /// request. The rest are read in `order`, or, when it is `nil`, in the order for the
+    /// priority of the task that asks, which is looked at again before each tile: a frame
+    /// raised while it is read has the tiles still to be read read at once.
     static func read(
         _ pixelBuffer: CVReadOnlyPixelBuffer, with passes: Passes, after earlier: Record?, noise: UInt8, order: Order? = nil
     ) async throws -> FrameText {
@@ -259,6 +262,11 @@ nonisolated struct TextRecognizer: TextReader {
         if let earlier, earlier.tiles == tiles {
             let changed = PixelChanges.changed(tiles.tiles.map(\.rect), from: earlier.pixels, to: buffer.value, tolerance: noise)
             for index in readings.indices where !changed[index] { readings[index] = earlier.readings[index] }
+        }
+        // A tile of one color holds no line, whatever it held in the earlier frame.
+        let unread = readings.indices.filter { readings[$0] == nil }
+        for (index, isUniform) in zip(unread, PixelUniformity.isUniform(unread.map { tiles.tiles[$0].rect }, of: buffer.value)) where isUniform {
+            readings[index] = []
         }
         while let next = readings.firstIndex(where: { $0 == nil }) {
             switch order ?? Order(Task.currentPriority) {
