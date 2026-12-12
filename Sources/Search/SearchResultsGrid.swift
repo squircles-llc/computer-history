@@ -9,6 +9,33 @@ final class SearchResultsGrid: NSCollectionView {
     var onOpen: ((IndexPath) -> Void)?
     /// Called when Up Arrow is pressed on a result in the first row.
     var onLeaveUpward: (() -> Void)?
+    /// Whether the pointer is over the grid, where a result must not move under it.
+    private(set) var isPointerInside = false
+    /// Called when the pointer leaves the grid.
+    var onPointerExit: (() -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self && area.userInfo?["grid"] != nil { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: ["grid": true]))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard (event.trackingArea?.userInfo?["grid"]) != nil else { return super.mouseEntered(with: event) }
+        pointerDidEnter()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard (event.trackingArea?.userInfo?["grid"]) != nil else { return super.mouseExited(with: event) }
+        pointerDidExit()
+    }
+
+    func pointerDidEnter() { isPointerInside = true }
+
+    func pointerDidExit() {
+        isPointerInside = false
+        onPointerExit?()
+    }
 
     override func keyDown(with event: NSEvent) {
         let selected = selectionIndexPaths.sorted().first

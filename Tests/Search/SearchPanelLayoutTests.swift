@@ -218,6 +218,35 @@ import Testing
         await panel.settled()
     }
 
+    /// A new order of the results shown waits while the pointer is over them, so that no
+    /// result moves under it, and is shown when the pointer leaves; a new query is shown at once.
+    @Test func aNewOrderWaitsWhileThePointerIsOverTheResults() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
+        panel.showAtRest()
+        let query = SearchQuery(text: "budget")
+        let found = try await library.search(query)
+        panel.show(found, of: query, closeCount: nil)
+        await panel.settled()
+        let first = found.map(\.id)
+        grid.pointerDidEnter()
+        panel.show(Array(found.reversed()), of: query, closeCount: nil)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(panel.resultIDs == first)
+        grid.pointerDidExit()
+        await panel.settled()
+        #expect(panel.resultIDs == first.reversed())
+
+        grid.pointerDidEnter()
+        let other = SearchQuery(text: "budget 3")
+        let fewer = try await library.search(other)
+        panel.show(fewer, of: other, closeCount: nil)
+        #expect(panel.resultIDs == fewer.map(\.id))
+        grid.pointerDidExit()
+    }
+
     /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
     /// results with the first selected, the arrow keys move the selection, Return opens the
     /// result selected, and Up Arrow from the first row gives the keyboard back to the field.

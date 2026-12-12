@@ -120,6 +120,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// The apps that more than one recorded result is of, whose results the window's title
     /// tells apart.
     private var sharedApps: Set<String> = []
+    /// The results shown, in their order.
+    var resultIDs: [SearchResult.ID] { results.map(\.id) }
+    /// A new order of the results shown, held while the pointer is over them.
+    private var heldResults: (results: [SearchResult], query: SearchQuery, closeCount: Int?)?
     /// How many of the results, from the first, a model judged to answer the query, once the
     /// second stage has judged them; `nil` before. The results after them stand under a
     /// heading (`SearchResultsHeading`), in the grid's second section.
@@ -284,6 +288,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         collectionView.isSelectable = true
         collectionView.onOpen = { [weak self] indexPath in self?.openResult(at: indexPath) }
         collectionView.onLeaveUpward = { [weak self] in self?.returnToField() }
+        collectionView.onPointerExit = { [weak self] in
+            guard let self, let held = heldResults else { return }
+            show(held.results, of: held.query, closeCount: held.closeCount)
+        }
         collectionView.backgroundColors = [.clear]
         scrollView.documentView = collectionView
         scrollView.hasVerticalScroller = true
@@ -951,6 +959,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// - Parameter closeCount: How many of the results, from the first, a model judged to
     ///   answer the query, once the second stage has judged them; `nil` before.
     func show(_ newResults: [SearchResult], of query: SearchQuery, closeCount newCloseCount: Int?) {
+        if resultsQuery != query { heldResults = nil }
         let oldResults = results
         let oldSplit = split
         let isSameQuery = resultsQuery == query && !oldResults.isEmpty && !newResults.isEmpty
@@ -965,6 +974,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             return
         }
         let changes = Self.changes(from: oldResults.map(\.id), to: newResults.map(\.id))
+        // A new order of the same results waits while the pointer is over them, so that no
+        // result moves under it; it is shown once the pointer leaves.
+        if collectionView.isPointerInside, changes.moved.contains(where: { $0.from != $0.to }) || !changes.deleted.isEmpty {
+            heldResults = (newResults, query, newCloseCount)
+            return
+        }
+        heldResults = nil
         let newSplit = newCloseCount.map { min($0, newResults.count) } ?? newResults.count
         animate(duration: 0.3) {
             // The list the view counts from is the old one until the changes are made, so
