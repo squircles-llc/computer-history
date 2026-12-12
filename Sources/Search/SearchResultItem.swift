@@ -5,6 +5,8 @@ final class SearchResultItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultItem")
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 34)
 
+    private static let iconSide: CGFloat = 20
+
     private let thumbnailView = NSImageView()
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
@@ -21,15 +23,35 @@ final class SearchResultItem: NSCollectionViewItem {
         thumbnailView.layer?.borderWidth = 1
         thumbnailView.layer?.borderColor = NSColor.separatorColor.cgColor
         thumbnailView.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.25).cgColor
-        thumbnailView.frame = NSRect(x: 0, y: 34, width: Self.size.width, height: SearchThumbnail.pointSize.height)
-        iconView.frame = NSRect(x: 0, y: 6, width: 20, height: 20)
         nameLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.frame = NSRect(x: 26, y: 14, width: Self.size.width - 26, height: 14)
         dateLabel.font = .systemFont(ofSize: 9)
         dateLabel.textColor = .secondaryLabelColor
-        dateLabel.frame = NSRect(x: 26, y: 2, width: Self.size.width - 26, height: 12)
-        for subview in [thumbnailView, iconView, nameLabel, dateLabel] { view.addSubview(subview) }
+        // By leading and trailing edges, so that the icon comes first in a language written
+        // from right to left too.
+        for subview in [thumbnailView, iconView, nameLabel, dateLabel] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(subview)
+        }
+        for label in [nameLabel, dateLabel] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        NSLayoutConstraint.activate([
+            thumbnailView.topAnchor.constraint(equalTo: view.topAnchor),
+            thumbnailView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            thumbnailView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            thumbnailView.heightAnchor.constraint(equalToConstant: SearchThumbnail.pointSize.height),
+            iconView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            iconView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
+            iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
+            iconView.heightAnchor.constraint(equalToConstant: Self.iconSide),
+            nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            nameLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+            nameLabel.heightAnchor.constraint(equalToConstant: 14),
+            dateLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
+            dateLabel.heightAnchor.constraint(equalToConstant: 12),
+        ])
     }
 
     /// - Parameter person: The person a message or call was with, when it was with one the
@@ -41,7 +63,7 @@ final class SearchResultItem: NSCollectionViewItem {
             let people = interaction.counterparts
             iconView.image = PersonAvatar.image(
                 picture: person?.card?.picture, name: person?.name ?? (people.count == 1 ? people[0].name : nil),
-                badge: interaction.bundleID.map { AppCatalog.shared.icon(for: $0) }, side: iconView.frame.width
+                badge: interaction.bundleID.map { AppCatalog.shared.icon(for: $0) }, side: Self.iconSide
             )
         } else {
             iconView.image = result.frame.map { AppCatalog.shared.icon(for: $0.bundleID) }

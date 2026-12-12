@@ -140,9 +140,14 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             let restoreTitle = String(localized: "Restore Default", comment: "In Settings, Shortcuts: a button that sets a keyboard shortcut back to the one the app comes with.")
             let restore = NSButton(title: restoreTitle, target: self, action: #selector(restoreDefault))
             restore.setAccessibilityLabel(Self.label(of: restoreTitle, in: row))
+            // Under the title, as a note's button is, so that the title keeps the row's width
+            // in a language whose words for it and for the button are long.
+            restore.controlSize = .small
+            restore.setContentHuggingPriority(.required, for: .horizontal)
             self.recorder = recorder
             button = restore
-            trailing += [recorder, restore]
+            trailing.append(recorder)
+            below = restore
         case .textField(let value, let placeholder, _):
             let field = SettingsValueField(string: value)
             field.placeholderString = placeholder
