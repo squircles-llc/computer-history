@@ -78,6 +78,7 @@ final class TimelineZoomControl: NSView {
         platterSymbolButton.target = self
         platterSymbolButton.action = #selector(toggle)
         platterSymbolButton.setAccessibilityLabel(Self.zoomTitle)
+        platterSymbolButton.toolTip = Self.zoomTitle
 
         let platterContent = NSView()
         // The symbol goes in first, placed by frame in `layout()` from the button's own

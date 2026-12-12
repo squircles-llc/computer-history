@@ -48,6 +48,16 @@ struct MomentFormatterTests {
 
     /// Across midnight, a moment of an earlier week: the weekday within the last week, the
     /// month and day before that.
+    /// To the second, the time button says how long ago under a minute, and the day and the
+    /// time to the second from then on, where "ago" would round to the minute.
+    @Test func theMomentToTheSecond() {
+        let now = Self.date(2026, 12, 9, 12, 0, 0)
+        let formatter = Self.formatter(now: now)
+        #expect(Self.plain(formatter.string(for: now.addingTimeInterval(-26), toTheSecond: true)) == Self.plain(formatter.string(for: now.addingTimeInterval(-26))))
+        #expect(Self.plain(formatter.string(for: Self.date(2026, 12, 6, 8, 18, 3), toTheSecond: true)) == "Sunday 8:18:03 AM")
+        #expect(Self.plain(formatter.string(for: Self.date(2026, 12, 6, 8, 18, 3))) == "Sunday 8:18 AM")
+    }
+
     @Test func acrossMidnight() {
         let moment = Self.date(2026, 12, 7, 0, 0, 10)
         let before = Self.date(2026, 12, 6, 23, 59, 55)

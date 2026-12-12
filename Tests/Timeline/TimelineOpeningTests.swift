@@ -278,7 +278,10 @@ import Testing
         // The time is the one button with its symbol after its title.
         let time = try #require(glass.first { $0.imagePosition == .imageTrailing })
         func frame(_ button: NSButton) -> CGRect { button.convert(button.bounds, to: overlay.controller.view) }
-        #expect(time.title == MomentFormatter(now: overlay.recordedAt).string(for: overlay.recordedAt.addingTimeInterval(-400)))
+        // The moment under the playhead, named to the second at this zoom.
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        let strip = try #require(views(in: overlay.controller.view).compactMap { $0 as? TimelineStripView }.first)
+        #expect(time.title == MomentFormatter(now: Date()).string(for: strip.layout.date(at: strip.playheadOffset), toTheSecond: true))
         #expect(abs(frame(time).midX - overlay.controller.view.bounds.midX) <= 0.5)
         #expect(frame(time).minX - frame(play).maxX == 8)
         #expect(frame(back).minX - frame(time).maxX == 8)

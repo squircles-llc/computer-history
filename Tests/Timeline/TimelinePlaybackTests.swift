@@ -493,7 +493,7 @@ import Testing
         #expect(!overlay.controller.isFollowingPlayback)
     }
 
-    @Test(.timeLimit(.minutes(1))) func atTheEndOfTheTimelineTheSoundStopsMovingItAndTheButtonStaysOn() async throws {
+    @Test(.timeLimit(.minutes(1))) func atTheEndOfTheTimelinePlayTurnsOff() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         // One second before the end of the timeline.
@@ -513,14 +513,14 @@ import Testing
         #expect(!overlay.controller.isFollowingPlayback)
         #expect(abs(overlay.strip.playheadOffset - (origin + 1)) <= Self.sample)
         #expect(overlay.strip.playheadOffset == overlay.strip.layout.duration)
-        #expect(button.accessibilityLabel() == "Pause")
-        // Moved to where there is more, the recording plays on.
+        // Nothing more can be heard: Play is off, and moving the timeline plays nothing.
+        #expect(button.accessibilityLabel() == "Play")
         overlay.controller.scrub(byPoints: 100 * 8)
-        #expect(overlay.controller.isFollowingPlayback)
-        let landed = overlay.strip.playheadOffset
-        await performed(overlay)
-        #expect(overlay.output.flushCount == 1)
-        try await advance(overlay, by: .milliseconds(300))
-        #expect(abs(overlay.strip.playheadOffset - (landed + 0.3)) <= Self.sample)
+        #expect(!overlay.controller.isFollowingPlayback)
+        // Play at the end of the timeline, where nothing can be heard, turns off at once.
+        overlay.controller.scrub(byPoints: -200 * 8)
+        button.performClick(nil)
+        #expect(button.accessibilityLabel() == "Play")
+        #expect(!overlay.controller.isFollowingPlayback)
     }
 }

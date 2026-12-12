@@ -21,8 +21,12 @@ nonisolated struct MomentFormatter: Sendable {
 
     /// The moment shown, as the time button and a search result write it: "26 seconds ago",
     /// "3 minutes ago", then its day and time to the minute.
-    func string(for date: Date) -> String {
+    /// - Parameter toTheSecond: Whether the moment is named to the second: under a minute ago
+    ///   as how long ago, and from then on by its day and time to the second ("Today at
+    ///   8:18:03 AM"), as how long ago is said in one unit only.
+    func string(for date: Date, toTheSecond: Bool = false) -> String {
         let elapsed = now.timeIntervalSince(date)
+        if toTheSecond, elapsed >= 60 { return dayAndTime(date, toTheSecond: true, context: .unknown) }
         if elapsed < 3600 {
             // The system's words for a time ago, in whole seconds under a minute and in whole
             // minutes after, never less than a second.

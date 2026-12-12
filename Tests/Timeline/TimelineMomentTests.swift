@@ -83,7 +83,8 @@ import Testing
         return Overlay(controller: controller, window: window, library: library, pipeline: pipeline, recordedAt: now)
     }
 
-    private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date) }
+    /// The time button's title for a moment, at the default zoom, where it names the second.
+    private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date, toTheSecond: true) }
 
     /// A search result's moment is shown whole: the time button says the result's own time,
     /// not its frame's, and the outlines are drawn only once the frame they belong to is
@@ -254,4 +255,21 @@ import Testing
         #expect(abs(frame(overlay.timeButton).midX - 512) <= 0.5)
     }
 
+    /// Every button of the overlay that shows only a symbol has a help tag.
+    @Test(.timeLimit(.minutes(1))) func everySymbolButtonHasAHelpTag() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 590)))
+        // Buttons with a title of their own, such as the search panel's, need no help tag.
+        let buttons = overlay.views.compactMap { $0 as? NSButton }
+        for label in ["Play", "Return to Now", "Zoom", "Highlight Text", "Get Info", "More"] {
+            let button = buttons.first { $0.title.isEmpty && $0.accessibilityLabel() == label }
+            #expect(button?.toolTip?.isEmpty == false, "\(label)")
+        }
+        let collapse = buttons.first { $0.action == NSSelectorFromString("collapseButtonPressed") }
+        #expect(collapse?.toolTip == "Collapse")
+        for button in overlay.glassButtons where button.title.isEmpty {
+            #expect(button.toolTip?.isEmpty == false, "\(button.accessibilityLabel() ?? "")")
+        }
+    }
 }

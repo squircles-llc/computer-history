@@ -188,10 +188,13 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.delegate = self
         if TextFieldTokens.isAvailable { field.suggestionsDelegate = self }
 
+        let collapseTitle = String(localized: "Collapse", comment: "What VoiceOver says of the button that makes the search panel small again.")
         let collapseButton = NSButton(
-            image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: String(localized: "Collapse", comment: "What VoiceOver says of the button that makes the search panel small again.")),
+            image: Self.fieldRowSymbol("arrow.down.right.and.arrow.up.left", accessibilityDescription: collapseTitle),
             target: self, action: #selector(collapseButtonPressed)
         )
+        // Its name as its help tag, as the glass buttons beside the panel have.
+        collapseButton.toolTip = collapseTitle
         collapseButton.isBordered = false
         collapseButton.imagePosition = .imageOnly
         collapseButton.contentTintColor = .secondaryLabelColor

@@ -268,14 +268,14 @@ final class TimelineViewController: NSViewController {
         timePill.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(scale: .small))
         timePill.imagePosition = .imageTrailing
+        // Digits of one width, so the title does not change width as the seconds go by.
+        timePill.font = .monospacedDigitSystemFont(ofSize: timePill.font?.pointSize ?? NSFont.systemFontSize, weight: .regular)
         // The one tinted control: it is the way back while the timeline shows the past.
         nowButton.bezelColor = .controlAccentColor
         // A toggle: it stays pressed while the highlight is on.
         textButton.setButtonType(.pushOnPushOff)
         textButton.toolTip = String(localized: "Highlight Selectable Text", comment: "The help tag of the timeline's Highlight Text button.")
         frameView.onTextPendingChange = { [weak self] in self?.updateTextProgress() }
-        infoButton.toolTip = Self.getInfoTitle
-        playButton.toolTip = Self.playTitle
 
         // All floating glass shares one container. Each control takes the light or dark
         // appearance that suits the picture behind it (see `adaptToBackdrop(brightness:)`).
@@ -662,7 +662,7 @@ final class TimelineViewController: NSViewController {
             frameView.highlights = []
         }
         momentDate = request.date
-        setTimeTitle(MomentFormatter(now: Date()).string(for: request.date))
+        updateTimeTitle()
         updateNotRecordedLabel()
         followWithInfo(isStepOfPlayback: request.isStepOfPlayback)
         updateStripAccessibility()
@@ -671,6 +671,15 @@ final class TimelineViewController: NSViewController {
     /// Writes the time button's title when it says something else.
     private func setTimeTitle(_ title: String) {
         if timePill.title != title { timePill.title = title }
+    }
+
+    /// Names the moment shown on the time button, counted from the present: to the second
+    /// while the recording plays and while the playhead tick stands for less than a minute,
+    /// so the time is as fine as the timeline under it.
+    private func updateTimeTitle() {
+        guard let momentDate, !isAtNow else { return }
+        let step = TimelineScale(pointsPerSecond: Double(pointsPerSecond)).momentTickStep ?? .infinity
+        setTimeTitle(MomentFormatter(now: Date()).string(for: momentDate, toTheSecond: isPlaying || step < 60))
     }
 
     /// While sound moves the timeline, finds when the frame after a moment shown was
@@ -1006,6 +1015,7 @@ final class TimelineViewController: NSViewController {
     private func zoomDidChange() {
         services.preferences.timelineZoom = zoomControl.value
         stripView.pointsPerSecond = pointsPerSecond
+        updateTimeTitle()
     }
 
     @objc private func toggleTextHighlight() {
@@ -1034,13 +1044,14 @@ final class TimelineViewController: NSViewController {
         return layout.date(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
     }
 
-    /// Has the recording played from the moment under the playhead on.
+    /// Has the recording played from the moment under the playhead on. Where nothing can be
+    /// heard from there, in a pause or at the end of the timeline, Play turns off.
     private func play() {
-        playbackTurn += 1
         let start = layout.date(at: playheadOffset), end = playbackLimit
+        guard end > start else { return setPlaying(false) }
+        playbackTurn += 1
         services.playback.send(.play(from: start, until: end, turn: playbackTurn))
-        // In a pause, and at the end of the timeline, there is nothing to move through.
-        playbackEnd = end > start ? end : nil
+        playbackEnd = end
         playbackMoments = PlaybackMoments()
         updatePlaybackFollowing()
     }
@@ -1119,6 +1130,7 @@ final class TimelineViewController: NSViewController {
         playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         playButton.setAccessibilityLabel(title)
         playButton.toolTip = title
+        updateTimeTitle()
         unannouncedRest?.cancel()
         unannouncedRest = nil
         isHoldingSound = false
@@ -1151,10 +1163,8 @@ final class TimelineViewController: NSViewController {
         // The label follows the moment as the timeline does, not only by the second.
         updateNotRecordedLabel(at: date)
         if playbackMoments.isDue(at: date) { playheadDidMove(to: offset, isStepOfPlayback: true) }
-        if playing.hasEnded {
-            playbackEnd = nil
-            updatePlaybackFollowing()
-        }
+        // At the end of what can be heard, Play turns off.
+        if playing.hasEnded { setPlaying(false) }
     }
 
     // MARK: Search

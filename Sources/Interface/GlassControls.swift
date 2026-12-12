@@ -16,7 +16,12 @@ extension NSButton {
             button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
             button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         }
-        if let label { button.setAccessibilityLabel(label) }
+        if let label {
+            button.setAccessibilityLabel(label)
+            // A button with no title of its own says what it is in a help tag, as the
+            // system's toolbar buttons do.
+            if title.isEmpty { button.toolTip = label }
+        }
         if title.isEmpty {
             // Icon-only buttons are as wide as the system makes them tall.
             button.widthAnchor.constraint(equalTo: button.heightAnchor).isActive = true
