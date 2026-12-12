@@ -10,7 +10,7 @@ import Synchronization
 /// the render itself, so what the engine took, and when, is known to the sample.
 ///
 /// The sound comes out of this app's own process, which the recording of the Mac's sound
-/// leaves out (`SystemSoundTap`), so what is played is not recorded again as the Mac's sound.
+/// leaves out (`SystemSoundTaps`), so what is played is not recorded again as the Mac's sound.
 /// What the engine played is kept with its host times (`takePlayed`), for the track of what
 /// this app played, which the microphone's echo is taken out against.
 nonisolated final class EngineSoundOutput: SoundOutput {

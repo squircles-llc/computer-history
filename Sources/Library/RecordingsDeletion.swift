@@ -42,6 +42,8 @@ nonisolated struct RecordingsDeletion: Error {
         /// stay until the activity log ends them; deleting the apps' recordings again then
         /// deletes them.
         case statesStillHold(spanCount: Int)
+        case soundBeingRecorded(soundCount: Int)
+        case soundNotDeleted(error: any Error)
         /// What remains could not be counted.
         case remainderNotCounted(error: any Error)
 

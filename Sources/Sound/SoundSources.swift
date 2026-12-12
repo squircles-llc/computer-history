@@ -5,6 +5,8 @@ import CoreAudio
 /// microphone, taps the Mac's sound or plays any.
 struct SoundSources {
     var makeSystemSoundInput: () -> any SystemSoundInput
+    /// The processes in Core Audio's list now, each with whose it is.
+    var processes: () -> [(AudioObjectID, AudioProcess.Owner)]
     /// The microphones to record now, or that they are left out for an excluded app.
     var microphoneChoice: (_ excludedBundleIDs: Set<String>) -> MicrophoneChoice.Choice
     var makeMicrophoneInput: (MicrophoneDevice) -> any MicrophoneRecording
@@ -17,7 +19,8 @@ struct SoundSources {
     var hostTime: @Sendable () -> UInt64
 
     static let real = SoundSources(
-        makeSystemSoundInput: { SystemSoundTap() },
+        makeSystemSoundInput: { SystemSoundTaps() },
+        processes: { AudioProcess.all.map { ($0, AudioProcess.owner(of: $0)) } },
         microphoneChoice: MicrophoneChoice.current(excluding:),
         makeMicrophoneInput: { MicrophoneInput(device: $0) },
         listen: { selector, action in

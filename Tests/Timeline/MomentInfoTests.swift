@@ -82,11 +82,11 @@ import Testing
         try await library.setTextState(.read, forFrame: 1)
 
         // Sound recorded across the moment, with something said in it, and the microphone.
-        let sound = try await library.beginSound(at: date(80))
+        let sound = try await library.beginSound(.microphone, at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         try await library.storeTestSpeech(
-            [HeardSpeech(track: .microphone, startDate: date(96), endDate: date(103), text: "Let's ship the timeline fix today.")],
+            [HeardSpeech(startDate: date(96), endDate: date(103), text: "Let's ship the timeline fix today.")],
             forSound: sound.id, deviceID: deviceID
         )
         try await library.insert(span(
@@ -995,13 +995,13 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 10)
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: long)], layout: Data(count: 16)), forFrame: 1)
         try await library.setTextState(.read, forFrame: 1)
-        let sound = try await library.beginSound(at: date(80))
+        let sound = try await library.beginSound(.microphone, at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         try await library.storeTestSpeech(
             [
-                HeardSpeech(track: .microphone, startDate: date(99), endDate: date(101), text: "Now."),
-                HeardSpeech(track: .microphone, startDate: date(90), endDate: date(95), text: long),
+                HeardSpeech(startDate: date(99), endDate: date(101), text: "Now."),
+                HeardSpeech(startDate: date(90), endDate: date(95), text: long),
             ],
             forSound: sound.id, deviceID: deviceID
         )
@@ -1231,13 +1231,13 @@ import Testing
         let library = try makeLibrary()
         let first = String(repeating: "The first thing said. ", count: 20)
         let second = String(repeating: "The second thing said. ", count: 20)
-        let sound = try await library.beginSound(at: date(60))
+        let sound = try await library.beginSound(.microphone, at: date(60))
         try await library.endSound(id: sound.id, at: date(140), byteCount: 1000)
         let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
         try await library.storeTestSpeech(
             [
-                HeardSpeech(track: .microphone, startDate: date(85), endDate: date(90), text: first),
-                HeardSpeech(track: .microphone, startDate: date(92), endDate: date(96), text: second),
+                HeardSpeech(startDate: date(85), endDate: date(90), text: first),
+                HeardSpeech(startDate: date(92), endDate: date(96), text: second),
             ],
             forSound: sound.id, deviceID: deviceID
         )
@@ -1261,10 +1261,10 @@ import Testing
         let long = String(repeating: "Something said at length, ", count: 15)
         for (text, hasShowAll) in [(long, true), ("Now.", false)] {
             let library = try makeLibrary()
-            let sound = try await library.beginSound(at: date(80))
+            let sound = try await library.beginSound(.microphone, at: date(80))
             try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
             let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-            try await library.storeTestSpeech([HeardSpeech(track: .microphone, startDate: date(98), endDate: date(102), text: text)], forSound: sound.id, deviceID: deviceID)
+            try await library.storeTestSpeech([HeardSpeech(startDate: date(98), endDate: date(102), text: text)], forSound: sound.id, deviceID: deviceID)
             let details = MomentDescription(try await library.moment(at: date(100)))
             #expect(details.headline?.group == .said && !details.groups.contains { $0.kind == .said })
             #expect(details.headline?.whole.text == text)
@@ -1555,7 +1555,7 @@ import Testing
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 3024, height: 1964, startDate: date(0)))
         try await library.insert(FrameRecord(id: 1, date: date(97), chunkID: 1, chunkIndex: 0, windowSpanID: nil))
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 10)
-        let sound = try await library.beginSound(at: date(80))
+        let sound = try await library.beginSound(.system, at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
         let details = MomentDescription(try await library.moment(at: date(100)))
         #expect(details.quotes.isEmpty && details.speechNote == "Not transcribed yet")

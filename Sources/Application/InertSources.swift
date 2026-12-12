@@ -1,3 +1,4 @@
+import CoreAudio
 import AVFoundation
 import Foundation
 
@@ -20,9 +21,9 @@ struct NoStates: StateSource {
 
 /// A Mac that plays nothing.
 @MainActor final class NoSystemSound: SystemSoundInput {
-    func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {}
+    func start(_ processes: [SoundSource: [AudioObjectID]], sink: @escaping Sink, onChange: @escaping @MainActor () -> Void) throws {}
+    func assign(_ processes: [SoundSource: [AudioObjectID]]) {}
     func stop() {}
-    func exclude(_ excludedBundleIDs: Set<String>) {}
 }
 
 /// A microphone that hears nothing.
@@ -66,7 +67,7 @@ extension SystemSources {
         system.screen = ScreenSource(displays: { _ in [] }, areDisplaysAsleep: { false })
         let hostTime = sound.hostTime
         system.sound = SoundSources(
-            makeSystemSoundInput: { NoSystemSound() }, microphoneChoice: { _ in .record([]) },
+            makeSystemSoundInput: { NoSystemSound() }, processes: { [] }, microphoneChoice: { _ in .record([]) },
             makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
             makeSoundOutput: { NoSoundOutput() }, hostTime: hostTime
         )

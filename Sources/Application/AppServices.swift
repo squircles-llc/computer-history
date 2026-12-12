@@ -93,11 +93,13 @@ final class AppServices {
         let importer = activity.importer
         self.importer = importer
         self.activity = activity
-        let speechIndexer = SpeechIndexer(library: library, clock: system.clock)
+        // The transcription of the microphones waits for what the recorder has settled of what was played.
+        let settledSound = SettledSound()
+        let speechIndexer = SpeechIndexer(library: library, clock: system.clock, settled: settledSound)
         self.speechIndexer = speechIndexer
         let audio = AudioCaptureController(
             library: library, preferences: preferences, permissions: permissions, sources: system.sound, clock: system.clock,
-            counterparts: counterparts,
+            counterparts: counterparts, settled: settledSound,
             onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange(to: $0) }
         )
         self.audio = audio
@@ -328,6 +330,7 @@ final class AppServices {
     private func deleteAppRecordings(_ apps: Set<String>) async -> RecordingsDeletion {
         guard !isQuitting else { return .failed(CancellationError()) }
         await capture.sealForViewing()
+        await audio.settle()
         var deletion = await library.deleteRecordings(ofApps: apps)
         await finishEntryRemoval(&deletion)
         announce(deletion)

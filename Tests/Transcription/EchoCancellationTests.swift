@@ -189,23 +189,17 @@ struct EchoCancellationTests {
         #expect(EchoCoherence.heardDelay(reference.prefix(short), reference: reference.prefix(short)) == nil)
     }
 
-    @Test func aReferenceThatEndsFirstGoesOnInSilence() async throws {
-        // A file whose track of what this app played decoded 100 samples shorter than the
-        // others: every sample of the tracks transcribed is still read.
-        let count = 10 * SoundTrack.sampleRate
-        let speech = Self.noise(count: count, seed: 5)
-        var reading = SoundReading()
-        reading.append(speech, to: .system)
-        reading.append(speech.reversed(), to: .microphone)
-        reading.append([Float](repeating: 0, count: count - 100), to: .played)
+    @Test func aReferenceFromBeforeTheMicrophoneIsHeardInItsFirstWindow() async throws {
+        let samples = Self.noise(count: 10 * SoundTrack.sampleRate, seed: 5)
+        let earlier = Self.noise(count: EchoDelay.longest, seed: 2)
+        var reading = SoundReading(isMicrophone: true)
+        let playback = earlier + [Float](repeating: 0, count: samples.count)
+        reading.append(samples, reference: earlier + samples, playback: playback)
         reading.complete()
-        var ends: [SoundTrack: Int] = [:]
-        while let track = reading.trackWithWindow {
-            let window = try #require(try await reading.nextWindow(of: track, with: MarkingCanceller()))
-            ends[track] = window.range.upperBound
-        }
+        let window = try #require(try await reading.nextWindow(with: MarkingCanceller()))
+        #expect(window.played == playback)
+        #expect(window.range == 0..<samples.count)
         #expect(reading.isFinished)
-        #expect(ends == [.system: count, .microphone: count])
     }
 
     @Test func aSoundReadAsItGrowsHasTheWindowsOfTheCompleteSound() async throws {
@@ -219,18 +213,20 @@ struct EchoCancellationTests {
             (index >= rate / 5 ? system[index - rate / 5] : 0) + speech[(index * 7) % count] * Float(abs(sin(Double(index) / Double(rate))))
         }
 
-        func windows(inPiecesOf piece: Int) async throws -> [SoundReading.Window] {
-            var reading = SoundReading()
+        func windows(inPiecesOf piece: Int, isMicrophone: Bool) async throws -> [SoundReading.Window] {
+            var reading = SoundReading(isMicrophone: isMicrophone)
             var given = 0
             var windows: [SoundReading.Window] = []
             while true {
-                if let track = reading.trackWithWindow {
-                    windows.append(try #require(try await reading.nextWindow(of: track, with: MarkingCanceller())))
+                if reading.hasWindow {
+                    windows.append(try #require(try await reading.nextWindow(with: MarkingCanceller())))
                 } else if given < count {
                     let end = min(given + piece, count)
-                    reading.append(Array(system[given..<end]), to: .system)
-                    reading.append(Array(microphone[given..<end]), to: .microphone)
-                    reading.append([Float](repeating: 0, count: end - given), to: .played)
+                    if isMicrophone {
+                        reading.append(Array(microphone[given..<end]), reference: Array(system[given..<end]))
+                    } else {
+                        reading.append(Array(system[given..<end]))
+                    }
                     given = end
                 } else if !reading.isComplete {
                     reading.complete()
@@ -241,28 +237,27 @@ struct EchoCancellationTests {
             #expect(reading.isFinished)
             return windows
         }
-        let complete = try await windows(inPiecesOf: count)
-        let growing = try await windows(inPiecesOf: 10 * rate)
-        #expect(growing == complete)
-        // Each track is cut into windows of at most 35 s, end to end, to the end.
-        for track in SoundTrack.transcribed {
-            let ranges = complete.filter { $0.track == track }.map(\.range)
+        for isMicrophone in [false, true] {
+            let complete = try await windows(inPiecesOf: count, isMicrophone: isMicrophone)
+            let growing = try await windows(inPiecesOf: 10 * rate, isMicrophone: isMicrophone)
+            #expect(growing == complete)
+            // The sound is cut into windows of at most 35 s, end to end, to the end.
+            let ranges = complete.map(\.range)
             #expect(ranges.count >= 3)
             #expect(ranges.first?.lowerBound == 0 && ranges.last?.upperBound == count)
             #expect(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
             #expect(ranges.allSatisfy { $0.count <= TranscriptionWindows.length })
-        }
-        // A microphone window comes as heard, and cleaned where the canceller ran over it.
-        #expect(complete.contains { $0.track == .microphone && $0.cleaned != nil })
-        #expect(complete.allSatisfy { $0.track == .microphone || $0.cleaned == nil })
-        for window in complete where window.track == .microphone {
-            #expect(window.samples[...] == microphone[window.range])
-            #expect(window.cleaned.map { $0.samples.count == window.range.count } ?? true)
-        }
-        // A microphone window is given only after the Mac's track past where it could hear it.
-        for (index, window) in complete.enumerated() where window.track == .microphone {
-            let systemDone = complete[..<index].filter { $0.track == .system }.map(\.range.upperBound).max() ?? 0
-            #expect(systemDone >= min(window.range.lowerBound + TranscriptionWindows.length + EchoDelay.longest, count))
+            // A microphone window comes as heard, and cleaned where the canceller ran over it;
+            // a window of what was played is never cleaned.
+            if isMicrophone {
+                #expect(complete.contains { $0.cleaned != nil })
+                for window in complete {
+                    #expect(window.samples[...] == microphone[window.range])
+                    #expect(window.cleaned.map { $0.samples.count == window.range.count } ?? true)
+                }
+            } else {
+                #expect(complete.allSatisfy { $0.cleaned == nil })
+            }
         }
     }
 }

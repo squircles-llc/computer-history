@@ -1160,6 +1160,75 @@ actor Library {
             ) { $0.integer(0) }
             for device in devices { try separatePlays(of: device, in: database) }
         }),
+        // A sound is one track: what one app played, what the Mac played for no app, or what
+        // the microphones heard, each in a file of its own (`soundFile`). The speech of an
+        // app's sound names the app, and a search kept to some apps looks it up by this index
+        // as it does their windows (`span_speechApplication`). A sound recorded
+        // before held two tracks in one file: what the Mac played, every app together, and
+        // the microphones. Each becomes a sound of its own over the same file: the first
+        // keeps its row as a `mixed` track, the second is a new `microphone` row at track 1
+        // of the file, and the windows and speech of the microphone go with it. The speech
+        // of the Mac's track names its track `mixed`.
+        Migration("soundTracks", sql: """
+        CREATE TABLE soundFile (
+            id INTEGER PRIMARY KEY,
+            relativePath TEXT NOT NULL,
+            byteCount INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO soundFile (id, relativePath, byteCount) SELECT id, relativePath, byteCount FROM sound;
+        CREATE TEMP TABLE microphoneSound AS SELECT id AS soundID, id + (SELECT MAX(id) FROM sound) AS microphoneID FROM sound;
+        CREATE TABLE newSound (
+            id INTEGER PRIMARY KEY,
+            fileID INTEGER NOT NULL REFERENCES soundFile(id),
+            trackIndex INTEGER NOT NULL DEFAULT 0,
+            track TEXT NOT NULL,
+            bundleID TEXT,
+            startDate REAL NOT NULL,
+            endDate REAL,
+            textState INTEGER NOT NULL DEFAULT 0,
+            CHECK ((track = 'application') = (bundleID IS NOT NULL))
+        );
+        INSERT INTO newSound (id, fileID, trackIndex, track, startDate, endDate, textState)
+        SELECT id, id, 0, 'mixed', startDate, endDate, textState FROM sound;
+        INSERT INTO newSound (id, fileID, trackIndex, track, startDate, endDate, textState)
+        SELECT microphone.microphoneID, sound.id, 1, 'microphone', sound.startDate, sound.endDate, sound.textState
+        FROM sound JOIN temp.microphoneSound AS microphone ON microphone.soundID = sound.id;
+        CREATE TABLE newSoundWindow (
+            soundID INTEGER NOT NULL REFERENCES sound(id) ON DELETE CASCADE,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            PRIMARY KEY (soundID, start)
+        ) WITHOUT ROWID;
+        INSERT INTO newSoundWindow (soundID, start, end)
+        SELECT CASE window.track WHEN 'microphone' THEN microphone.microphoneID ELSE window.soundID END, window.start, window.end
+        FROM soundWindow AS window JOIN temp.microphoneSound AS microphone ON microphone.soundID = window.soundID;
+        UPDATE span SET value = json_set(span.value, '$.sound', microphone.microphoneID)
+        FROM temp.microphoneSound AS microphone
+        WHERE span.kind = 'speech' AND span.identifier = 'microphone' AND json_extract(span.value, '$.sound') = microphone.soundID;
+        UPDATE span SET identifier = 'mixed' WHERE kind = 'speech' AND identifier = 'system';
+        DROP TABLE temp.microphoneSound;
+        DROP TABLE soundWindow;
+        DROP TABLE sound;
+        ALTER TABLE newSound RENAME TO sound;
+        ALTER TABLE newSoundWindow RENAME TO soundWindow;
+        CREATE INDEX sound_startDate ON sound(startDate);
+        CREATE INDEX sound_notRead ON sound(id) WHERE textState = 0;
+        CREATE INDEX sound_fileID ON sound(fileID);
+        CREATE INDEX sound_application ON sound(lower(bundleID)) WHERE bundleID IS NOT NULL;
+        CREATE INDEX span_speechApplication ON span(json_extract(value, '$.bundleID'), startDate) WHERE kind = 'speech';
+        """, rebuildsTables: true, then: { database, location in
+            // Later files also hold the echo reference. It was never transcribed.
+            let files = try database.query("SELECT id, relativePath FROM soundFile") { ($0.integer(0), $0.text(1)) }
+            for (id, path) in files where SoundFileReader.hasPlaybackTrack(in: location.soundURL(relativePath: path)) {
+                try database.run(
+                    """
+                    INSERT INTO sound (fileID, trackIndex, track, startDate, endDate, textState)
+                    SELECT fileID, 2, 'played', startDate, endDate, ? FROM sound WHERE id = ?
+                    """,
+                    TextState.read.rawValue, id
+                )
+            }
+        }),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -2448,7 +2517,7 @@ actor Library {
     /// to hold nothing that could be.
     func speechProgress() throws -> (read: Int, total: Int) {
         try database.query(
-            "SELECT (SELECT COUNT(*) FROM sound WHERE endDate IS NOT NULL AND textState != 0), (SELECT COUNT(*) FROM sound WHERE endDate IS NOT NULL)"
+            "SELECT (SELECT COUNT(*) FROM sound WHERE track != 'played' AND endDate IS NOT NULL AND textState != 0), (SELECT COUNT(*) FROM sound WHERE track != 'played' AND endDate IS NOT NULL)"
         ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
     }
 
@@ -3687,8 +3756,9 @@ actor Library {
                 if low > 0, periods[low - 1].end >= row.date(1) { readings.insert(row.integer(0)) }
             }
         } else {
+            // What an app played is the app's as its windows are (`SpeechValue.bundleID`).
             _ = try database.query(
-                ["window", WindowContentSource.kind].map { kind in
+                ["window", WindowContentSource.kind, SpanRecord.speechKind].map { kind in
                     """
                     SELECT json_extract(held.value, '$.reading') FROM json_each(?1) AS during JOIN span AS held
                     WHERE held.kind = '\(kind)' AND \(held.sql)
@@ -4438,22 +4508,40 @@ actor Library {
 
     // MARK: Sound
 
-    /// Stores the row of a sound file that is about to be written, and returns it with the
-    /// place of its file.
-    func beginSound(at startDate: Date) throws -> SoundRecord {
+    /// The columns `soundRecord(_:)` reads, of `sound` joined with its `soundFile`.
+    private static let soundColumns = "sound.id, sound.track, sound.bundleID, soundFile.relativePath, sound.trackIndex, sound.startDate, sound.endDate"
+    private static let soundJoin = "sound JOIN soundFile ON soundFile.id = sound.fileID"
+
+    private static func soundRecord(_ row: SQLiteRow) -> SoundRecord? {
+        guard let track = SoundTrack(kind: row.text(1), bundleID: row.isNull(2) ? nil : row.text(2)) else { return nil }
+        return SoundRecord(
+            id: row.integer(0), track: track, relativePath: row.text(3), trackIndex: Int(row.integer(4)), startDate: row.date(5),
+            endDate: row.isNull(6) ? nil : row.date(6)
+        )
+    }
+
+    /// Stores the row of a track's sound file that is about to be written, and returns it
+    /// with the place of its file.
+    func beginSound(_ track: SoundTrack, at startDate: Date) throws -> SoundRecord {
         try change(commit: .atOnce) {
-            try database.run("INSERT INTO sound (relativePath, startDate) VALUES ('', ?)", startDate)
+            try database.run("INSERT INTO soundFile (relativePath) VALUES ('')")
+            let fileID = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+            let relativePath = location.soundRelativePath(id: fileID, startDate: startDate)
+            try database.run("UPDATE soundFile SET relativePath = ? WHERE id = ?", relativePath, fileID)
+            try database.run(
+                "INSERT INTO sound (fileID, track, bundleID, startDate, textState) VALUES (?, ?, ?, ?, ?)",
+                fileID, track.kind, track.bundleID, startDate, (track == .played ? TextState.read : TextState.notRead).rawValue
+            )
             let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
-            let relativePath = location.soundRelativePath(id: id, startDate: startDate)
-            try database.run("UPDATE sound SET relativePath = ? WHERE id = ?", relativePath, id)
-            return SoundRecord(id: id, relativePath: relativePath, startDate: startDate)
+            return SoundRecord(id: id, track: track, relativePath: relativePath, startDate: startDate)
         }
     }
 
     /// Notes that a sound file is complete on disk.
     func endSound(id: Int64, at endDate: Date, byteCount: Int64) throws {
         try change(commit: .atOnce) {
-            try database.run("UPDATE sound SET endDate = MAX(?, startDate), byteCount = ? WHERE id = ?", endDate, byteCount, id)
+            try database.run("UPDATE sound SET endDate = MAX(?, startDate) WHERE id = ?", endDate, id)
+            try database.run("UPDATE soundFile SET byteCount = ? WHERE id = (SELECT fileID FROM sound WHERE id = ?)", byteCount, id)
         }
     }
 
@@ -4461,65 +4549,99 @@ actor Library {
     /// path can be the one whose file was empty.
     func deleteEmptySound(_ sound: SoundRecord) throws {
         try change(commit: .atOnce) {
-            try database.run("DELETE FROM sound WHERE id = ? AND relativePath = ? AND endDate IS NULL", sound.id, sound.relativePath)
-            guard database.changedRowCount > 0 else { return }
-            try database.run("DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", sound.id)
-            try noteRemoval(ofFileAt: location.pathInLibrary(ofSound: sound.relativePath))
+            guard try database.query(
+                "SELECT 1 FROM \(Self.soundJoin) WHERE sound.id = ? AND soundFile.relativePath = ? AND sound.endDate IS NULL",
+                [sound.id, sound.relativePath], map: { _ in true }
+            ).first == true else { return }
+            try deleteSounds(ids: [sound.id])
             try deleteOrphanedRows()
         }
         try removeEmptyRecordingFiles()
+    }
+
+    /// Deletes sounds with their speech, and lists their files to remove once no other sound
+    /// is in them (`fileToRemove`). Runs inside a change.
+    private func deleteSounds(ids: [Int64]) throws {
+        guard !ids.isEmpty else { return }
+        let identifiers = Self.jsonArray(ids)
+        let files = try database.query(
+            """
+            SELECT DISTINCT soundFile.id, soundFile.relativePath
+            FROM json_each(?) AS asked JOIN sound ON sound.id = asked.value JOIN soundFile ON soundFile.id = sound.fileID
+            """,
+            [identifiers]
+        ) { ($0.integer(0), $0.text(1)) }
+        try database.run(
+            "DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') IN (SELECT value FROM json_each(?))", identifiers
+        )
+        if database.changedRowCount > 0 { try noteOrphanedRows() }
+        try database.run("DELETE FROM sound WHERE id IN (SELECT value FROM json_each(?))", identifiers)
+        for (fileID, relativePath) in files where try database.query("SELECT 1 FROM sound WHERE fileID = ?", [fileID], map: { _ in true }).isEmpty {
+            try database.run("DELETE FROM soundFile WHERE id = ?", fileID)
+            try noteRemoval(ofFileAt: location.pathInLibrary(ofSound: relativePath))
+        }
     }
 
     /// The sounds that hold any moment from `start` to `end`, oldest first. A sound still
     /// being recorded has no end yet and holds every moment after its start.
     func sounds(from start: Date, to end: Date) throws -> [SoundRecord] {
         try database.query(
-            "SELECT id, relativePath, startDate, endDate FROM sound WHERE startDate < ? AND (endDate IS NULL OR endDate > ?) ORDER BY startDate, id",
-            [end, start]
-        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
+            """
+            SELECT \(Self.soundColumns) FROM \(Self.soundJoin)
+            WHERE sound.startDate < ? AND (sound.endDate IS NULL OR sound.endDate > ?) ORDER BY sound.startDate, sound.id
+            """,
+            [end, start], map: Self.soundRecord
+        ).compactMap { $0 }
     }
 
     /// The sounds whose files were being written when the app last stopped.
     func unendedSounds() throws -> [SoundRecord] {
-        try database.query("SELECT id, relativePath, startDate FROM sound WHERE endDate IS NULL ORDER BY id") {
-            SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2))
-        }
+        try database.query("SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.endDate IS NULL ORDER BY sound.id", map: Self.soundRecord)
+            .compactMap { $0 }
     }
 
     /// The oldest sounds not yet transcribed to their end, whether complete or still being
-    /// recorded, from the one after `after` on.
-    func soundsAwaitingText(after: Int64 = 0, limit: Int) throws -> [SoundRecord] {
+    /// recorded, from the one after `after` on: those of what the Mac played first, since
+    /// the microphones' are transcribed after what was played over their time
+    /// (`isPlayedSpeechSettled`).
+    func soundsAwaitingText(since date: Date? = nil, after: (isMicrophone: Bool, id: Int64) = (false, 0), limit: Int) throws -> [SoundRecord] {
         try database.query(
-            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id > ? ORDER BY id LIMIT ?", [after, limit]
-        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
-    }
-
-    /// Up to `limit` of the sounds that wait to be transcribed and were recorded at `date` or
-    /// later, or are still being recorded, in the order of their identifiers after `after`.
-    func soundsAwaitingText(since date: Date, after: Int64 = 0, limit: Int) throws -> [SoundRecord] {
-        try database.query(
-            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id > ? AND (endDate IS NULL OR endDate >= ?) ORDER BY id LIMIT ?",
-            [after, date, limit]
-        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
+            """
+            SELECT \(Self.soundColumns) FROM \(Self.soundJoin)
+            WHERE sound.textState = 0 AND ((sound.track = 'microphone') > ?1 OR ((sound.track = 'microphone') = ?1 AND sound.id > ?2))
+                AND (?4 IS NULL OR sound.endDate IS NULL OR sound.endDate >= ?4)
+            ORDER BY sound.track = 'microphone', sound.id LIMIT ?3
+            """,
+            [after.isMicrophone, after.id, limit, date], map: Self.soundRecord
+        ).compactMap { $0 }
     }
 
     /// The sound `id`, when it waits to be transcribed.
     func soundAwaitingText(id: Int64) throws -> SoundRecord? {
-        try database.query("SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id = ?", [id]) {
-            SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3))
-        }.first
+        try database.query(
+            "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.textState = 0 AND sound.id = ?", [id], map: Self.soundRecord
+        ).first ?? nil
     }
 
-    /// Where each track of a sound has been transcribed to, in samples from its start: the
-    /// end of its last window.
-    func transcribedEnds(ofSound soundID: Int64) throws -> [SoundTrack: Int] {
-        var ends: [SoundTrack: Int] = [:]
-        try database.query("SELECT track, MAX(end) FROM soundWindow WHERE soundID = ? GROUP BY track", [soundID]) {
-            (SoundTrack(rawValue: $0.text(0)), Int($0.integer(1)))
-        }.forEach { track, end in
-            if let track { ends[track] = end }
-        }
-        return ends
+    /// Where a sound has been transcribed to, in samples from its start: the end of its last window.
+    func transcribedEnd(ofSound soundID: Int64) throws -> Int {
+        try database.query("SELECT MAX(end) FROM soundWindow WHERE soundID = ?", [soundID]) { $0.isNull(0) ? 0 : Int($0.integer(0)) }.first ?? 0
+    }
+
+    /// Whether what the Mac played from `start` to `end` is transcribed: every sound of what
+    /// was played that holds a moment of it is transcribed to its end, or past `end`. Before
+    /// a window of the microphones is transcribed, the words played over its time must be
+    /// known (`EchoInTranscript`).
+    func isPlayedSpeechSettled(from start: Date, to end: Date) throws -> Bool {
+        try database.query(
+            """
+            SELECT 1 FROM sound
+            WHERE sound.track != 'microphone' AND sound.textState = 0 AND sound.startDate < ?2 AND (sound.endDate IS NULL OR sound.endDate > ?1)
+                AND COALESCE((SELECT MAX(end) FROM soundWindow WHERE soundID = sound.id), 0) < (?2 - sound.startDate) * ?3
+            LIMIT 1
+            """,
+            [start, end, SoundTrack.sampleRate]
+        ) { _ in true }.isEmpty
     }
 
     /// Makes the stored speech that which `provenance` writes: every sound waits to be
@@ -4531,73 +4653,69 @@ actor Library {
         guard current != name else { return }
         try change(commit: .atOnce) {
             try database.run("DELETE FROM soundWindow")
-            try database.run("UPDATE sound SET textState = ? WHERE textState != ?", TextState.notRead.rawValue, TextState.notRead.rawValue)
+            try database.run("UPDATE sound SET textState = ? WHERE track != 'played' AND textState != ?", TextState.notRead.rawValue, TextState.notRead.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('speechProvenance', ?)", name)
         }
     }
 
-    /// Stores what was said in one window of a track of a sound, each stretch as a span of the
-    /// activity log that names its reading, and notes that the window was transcribed. Speech stored before for the track and said within
-    /// the window is replaced. Nothing is stored for a sound that was deleted meanwhile, nor
-    /// speech that other files or code wrote than the library's speech is now from
-    /// (`prepareSpeech`). Returns whether the speech was stored.
+    /// Stores what was said in one window of a sound, each stretch as a span of the activity
+    /// log that names its reading and, for an app's sound, the app, and notes that the window
+    /// was transcribed. Speech stored before for the sound and said within the window is
+    /// replaced. Nothing is stored for a sound that was deleted meanwhile, nor speech that
+    /// other files or code wrote than the library's speech is now from (`prepareSpeech`).
+    /// Returns whether the speech was stored.
     /// Statements write the kind `speech` out, so that the index of speech by sound applies.
     @discardableResult
     func setSpeech(
-        _ speech: [HeardSpeech], in window: TranscribedWindow, of sound: SoundRecord, deviceID: Int64, provenance: Provenance,
-        source: String
+        _ speech: [HeardSpeech], in window: Range<Int>, of sound: SoundRecord, deviceID: Int64, provenance: Provenance, source: String
     ) throws -> Bool {
         try change {
             guard try isCurrent(provenance, forSound: sound) else { return false }
             let rate = Double(SoundTrack.sampleRate)
-            let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound) / rate)
-            let end = sound.startDate.addingTimeInterval(Double(window.range.upperBound) / rate)
+            let start = sound.startDate.addingTimeInterval(Double(window.lowerBound) / rate)
+            let end = sound.startDate.addingTimeInterval(Double(window.upperBound) / rate)
             let replaced = try database.query(
-                """
-                SELECT COUNT(*) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ?
-                    AND startDate >= ? AND startDate < ?
-                """,
-                [sound.id, window.track.rawValue, start, end]
+                "SELECT COUNT(*) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND startDate >= ? AND startDate < ?",
+                [sound.id, start, end]
             ) { $0.integer(0) }.first ?? 0
             try database.run(
-                """
-                DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ?
-                    AND startDate >= ? AND startDate < ?
-                """,
-                sound.id, window.track.rawValue, start, end
+                "DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND startDate >= ? AND startDate < ?",
+                sound.id, start, end
             )
             for heard in speech {
                 let readingID = try Self.store(TextReading(speech: heard.text), in: database, hashes: hashes)
                 try Self.makeEntries(ofReading: readingID, in: database)
-                let value = SpeechValue(reading: readingID, sound: sound.id, provenance: provenance.description, echoCanceller: heard.echoCanceller)
+                let value = SpeechValue(
+                    reading: readingID, sound: sound.id, provenance: provenance.description, echoCanceller: heard.echoCanceller,
+                    bundleID: sound.track.bundleID
+                )
                 try database.run(
                     """
                     INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.resolution, heard.track.rawValue,
+                    SpanRecord.speechKind, deviceID, heard.startDate, max(heard.endDate, heard.startDate), heard.resolution, sound.track.kind,
                     StateReading.encoded(value), source, UUID.timeOrdered()
                 )
             }
             try database.run(
-                "INSERT OR REPLACE INTO soundWindow (soundID, track, start, end) VALUES (?, ?, ?, ?)",
-                sound.id, window.track.rawValue, window.range.lowerBound, window.range.upperBound
+                "INSERT OR REPLACE INTO soundWindow (soundID, start, end) VALUES (?, ?, ?)", sound.id, window.lowerBound, window.upperBound
             )
             if replaced > 0 { try deleteOrphanedRows() }
             return true
         }
     }
 
-    /// The text of the sentences heard on one track of a sound that overlap `start` to `end`,
-    /// in order.
-    func speech(ofSound soundID: Int64, track: SoundTrack, from start: Date, to end: Date) throws -> [String] {
+    /// The text of the sentences that the Mac was heard playing, on every track of what was
+    /// played, that overlap `start` to `end`, in order.
+    func playedSpeech(from start: Date, to end: Date) throws -> [String] {
         let readings = try database.query(
             """
             SELECT json_extract(value, '$.reading') FROM span
-            WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND identifier = ? AND startDate < ? AND endDate > ?
+            WHERE kind = 'speech' AND identifier != 'microphone' AND startDate < ? AND endDate > ?
             ORDER BY startDate
             """,
-            [soundID, track.rawValue, end, start]
+            [end, start]
         ) { $0.integer(0) }
         return try readings.compactMap { try Self.reading(id: $0, in: database)?.text(of: .speech) }
     }
@@ -4615,7 +4733,7 @@ actor Library {
 
     private func isCurrent(_ provenance: Provenance, forSound sound: SoundRecord) throws -> Bool {
         try !database.query(
-            "SELECT 1 FROM sound WHERE id = ? AND relativePath = ? AND (SELECT value FROM property WHERE name = 'speechProvenance') = ?",
+            "SELECT 1 FROM \(Self.soundJoin) WHERE sound.id = ? AND soundFile.relativePath = ? AND (SELECT value FROM property WHERE name = 'speechProvenance') = ?",
             [sound.id, sound.relativePath, provenance.description], map: { _ in true }
         ).isEmpty
     }
@@ -5762,7 +5880,7 @@ actor Library {
     }
 
     /// A passage by the hash of its text, with the first and last moments it was there.
-    func passage(hash: Data) throws -> PassageRecord? {
+    func passage(hash: Data, excluding excluded: ExcludedApps = .none) throws -> PassageRecord? {
         guard let id = try hashes.passages.row(withHash: hash),
               let text = try database.query("SELECT \(BlockedColumn.passageText.value(of: "?1"))", [id], map: { $0.text(0) }).first
         else { return nil }
@@ -5776,18 +5894,27 @@ actor Library {
             [id]
         ) { $0.integer(0) }
         let identifiers = Self.jsonArray(readings)
+        let windows = WindowCondition(excluded: excluded)
+        let shown = windows.sql(span: "window", firstParameter: 2)
         let frames = try database.query(
-            "SELECT MIN(date), MAX(date) FROM frame WHERE readingID IN (SELECT value FROM json_each(?))", [identifiers]
-        ) { $0.isNull(0) ? nil : (first: $0.date(0), last: $0.date(1)) }.first ?? nil
+            """
+            SELECT MIN(frame.date) FROM frame
+            \(windows.isEmpty ? "" : "JOIN span AS window ON window.id = frame.windowSpanID")
+            WHERE frame.readingID IN (SELECT value FROM json_each(?1)) AND \(shown.sql)
+            """,
+            [identifiers] + shown.bindings
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        let held = windows.sql(span: "span", firstParameter: 2)
         let spans = try database.query(
             """
-            SELECT MIN(startDate), MAX(COALESCE(endDate, ?)) FROM span
-            WHERE json_extract(value, '$.reading') IN (SELECT value FROM json_each(?))
+            SELECT MIN(startDate) FROM span
+            WHERE json_extract(value, '$.reading') IN (SELECT value FROM json_each(?1)) AND \(held.sql)
             """,
-            [Date(), identifiers]
-        ) { $0.isNull(0) ? nil : (first: $0.date(0), last: $0.date(1)) }.first ?? nil
-        let last = try moments(of: readings, windows: WindowCondition()).values.map(\.date).max()
-        let first = [frames?.first, spans?.first].compactMap(\.self).min()
+            [identifiers] + held.bindings
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        let first = [frames, spans].compactMap(\.self).min()
+        guard windows.isEmpty || first != nil else { return nil }
+        let last = try moments(of: readings, windows: windows).values.map(\.date).max()
         return PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last)
     }
 
@@ -5899,21 +6026,23 @@ actor Library {
         let surroundings = DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach))
         // A sound still being recorded has no end yet; it holds the moment if it began before.
         let sounds = try database.query(
-            "SELECT id, startDate, endDate, textState FROM sound WHERE startDate <= ? AND (endDate IS NULL OR endDate > ?) ORDER BY startDate",
+            """
+            SELECT \(Self.soundColumns), sound.textState FROM \(Self.soundJoin)
+            WHERE sound.track != 'played' AND sound.startDate <= ? AND (sound.endDate IS NULL OR sound.endDate > ?) ORDER BY sound.startDate, sound.id
+            """,
             [date, date]
-        ) { row in
-            (id: row.integer(0), start: row.date(1), end: row.isNull(2) ? nil : row.date(2) as Date?,
-             state: TextState(rawValue: row.integer(3)) ?? .notRead)
-        }.map { sound in
+        ) { row in Self.soundRecord(row).map { ($0, TextState(rawValue: row.integer(7)) ?? .notRead) } }.compactMap { $0 }.map { sound, state in
             MomentRecord.Sound(
-                id: sound.id, interval: DateInterval(start: sound.start, end: max(sound.start, sound.end ?? date)),
-                textState: try speechState(ofSound: sound.id, state: sound.state, at: Int(date.timeIntervalSince(sound.start) * Double(SoundTrack.sampleRate)))
+                id: sound.id, track: sound.track, interval: DateInterval(start: sound.startDate, end: max(sound.startDate, sound.endDate ?? date)),
+                textState: try speechState(
+                    ofSound: sound.id, state: state, at: Int(date.timeIntervalSince(sound.startDate) * Double(SoundTrack.sampleRate))
+                )
             )
         }
         let speech = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.speechKind]).compactMap { span in
             guard let value = try? JSONDecoder().decode(SpeechValue.self, from: Data(span.value.utf8)),
                   let text = try Self.reading(id: value.reading, in: database) else { return nil as MomentRecord.Speech? }
-            return MomentRecord.Speech(span: span, track: span.identifier.flatMap(SoundTrack.init(rawValue:)), text: text)
+            return MomentRecord.Speech(span: span, track: span.identifier.flatMap { SoundTrack(kind: $0, bundleID: value.bundleID) }, text: text)
         }
         // The site the window in front showed.
         let address = spans.lazy.compactMap { span -> String? in
@@ -5937,14 +6066,13 @@ actor Library {
     }
 
     /// Whether what a sound holds at `position`, in samples from its start, was transcribed:
-    /// by the windows of both tracks there, or by the sound's own state where a track has no
-    /// window there.
+    /// by a window there, or by the sound's own state where it has no window there.
     private func speechState(ofSound soundID: Int64, state: TextState, at position: Int) throws -> TextState {
         guard state != .unreadable else { return .unreadable }
-        let tracks = try database.query(
-            "SELECT DISTINCT track FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
-        ) { $0.text(0) }
-        return tracks.count == SoundTrack.transcribed.count ? .read : state
+        let isTranscribed = try !database.query(
+            "SELECT 1 FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
+        ) { _ in true }.isEmpty
+        return isTranscribed ? .read : state
     }
 
     // MARK: Deleting
@@ -6029,7 +6157,7 @@ actor Library {
             """,
             [cutoff, cutoff]
         ) { ($0.integer(0), $0.text(1)) }
-        let sounds = try database.query("SELECT id, relativePath FROM sound WHERE endDate < ?", [cutoff]) { ($0.integer(0), $0.text(1)) }
+        let sounds = try database.query("SELECT id FROM sound WHERE endDate < ?", [cutoff]) { $0.integer(0) }
         var deleted = RecordingsDeletion.Counts(chunks: chunks.count, sounds: sounds.count)
         for (id, relativePath) in chunks {
             try database.run("DELETE FROM frame WHERE chunkID = ?", id)
@@ -6037,15 +6165,12 @@ actor Library {
             try database.run("DELETE FROM chunk WHERE id = ?", id)
             try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: relativePath))
         }
-        for (id, relativePath) in sounds {
-            try database.run("DELETE FROM sound WHERE id = ?", id)
-            try noteRemoval(ofFileAt: location.pathInLibrary(ofSound: relativePath))
-        }
+        try deleteSounds(ids: sounds)
         // The activity log goes by the same cutoff: events, and spans that ended before
         // it. The span of a window stays while a remaining frame shows that window.
         try database.run(
             """
-            DELETE FROM span WHERE endDate IS NOT NULL AND endDate < ?
+            DELETE FROM span WHERE kind != 'speech' AND endDate IS NOT NULL AND endDate < ?
                 AND id NOT IN (SELECT windowSpanID FROM frame WHERE windowSpanID IS NOT NULL)
             """,
             cutoff
@@ -6092,9 +6217,11 @@ actor Library {
     /// displays taken while one of them was in front stay, no longer of its window, with their
     /// text in no document. An input record or a selection that names no app (stored before
     /// records named one) goes when it falls in a stretch when one of the apps was in front.
-    /// Sound is not deleted: each track is one mix of every app, so the stretches in which
-    /// the apps played sound or used a microphone (the spans that playback silences them by)
-    /// stay. A state that still holds stays until the activity log ends it.
+    /// The apps' tracks of sound go, and so does what the microphones recorded while one of
+    /// them used a microphone (`deleteSounds(ofApps:)`). Sound recorded before each app had a
+    /// track of its own is one mix of every app and cannot be deleted in part, so it stays, and
+    /// so do the stretches in which the apps played sound or used a microphone, which playback
+    /// silences them by. A state that still holds stays until the activity log ends it.
     ///
     /// Each chunk that holds such frames is written again without them, in a new file
     /// (`ChunkRewrite`), and its rows are changed in one commit with the new file named and
@@ -6153,6 +6280,11 @@ actor Library {
         }
         if openChunks > 0 { problems.append(.chunksBeingWritten(count: openChunks, frameCount: openFrames)) }
         if let rewriteError { problems.append(.chunksNotRewritten(count: failedChunks, frameCount: failedFrames, error: rewriteError)) }
+        guard !isClosed else { throw LibraryClosedError() }
+        let sounds = await deleteSounds(ofApps: apps)
+        deleted.sounds = sounds.count
+        problems += sounds.problems
+        guard !isClosed else { throw LibraryClosedError() }
         var commit: RecordingsDeletion.Commit = deleted == .zero ? .none : .partial
         do {
             guard !isClosed else { throw LibraryClosedError() }
@@ -6161,7 +6293,7 @@ actor Library {
             deleted.events = activity.events
             deleted.markers = activity.markers
             deleted.applications = activity.applications
-            commit = openChunks == 0 && failedChunks == 0 ? .complete : .partial
+            commit = openChunks == 0 && failedChunks == 0 && sounds.problems.isEmpty ? .complete : .partial
         } catch {
             logger.error("Could not delete the activity records of excluded apps: \(String(describing: error))")
             problems.append(.recordsNotDeleted(error: error))
@@ -6227,15 +6359,220 @@ actor Library {
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND id NOT IN (SELECT id FROM removedFrames))),
                 (SELECT COUNT(*) FROM marker WHERE \(Self.isInFront(ofApps: "?1", at: "marker.date"))),
                 (SELECT COUNT(*) FROM application WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(application.bundleID))) +
-                (SELECT COUNT(*) FROM storeApplication WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(storeApplication.bundleID)))
+                (SELECT COUNT(*) FROM storeApplication WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(storeApplication.bundleID))),
+                (SELECT COUNT(*) FROM sound WHERE \(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1")))
             """,
             [apps]
         ) {
             RecordingsDeletion.Counts(
                 frames: Int($0.integer(0)), spans: Int($0.integer(1)), events: Int($0.integer(2)),
-                chunks: Int($0.integer(3)), markers: Int($0.integer(4)), applications: Int($0.integer(5))
+                chunks: Int($0.integer(3)), sounds: Int($0.integer(6)), markers: Int($0.integer(4)), applications: Int($0.integer(5))
             )
         }.first ?? .zero
+    }
+
+    /// Uses of a microphone or output by an excluded app that could have touched this time,
+    /// including the full uncertainty of a span's start and end.
+    func excludedSoundUse(_ apps: ExcludedApps, from start: Date, to end: Date) throws -> [SpanRecord] {
+        guard !apps.identifiers.isEmpty else { return [] }
+        return try database.query(
+            """
+            SELECT \(Self.spanColumns(of: "use")) FROM span AS use
+            WHERE \(Self.isSoundUse(ofApps: "?1", span: "use", kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]))
+                AND use.startDate - use.resolution < ?3 AND (use.endDate IS NULL OR use.endDate + use.resolution > ?2)
+            """,
+            [StateReading.encoded(apps.identifiers.sorted()), start, end], map: Self.spanRecord
+        )
+    }
+
+    /// How many sounds recorded before each app had a track of its own hold time when one of
+    /// the apps played sound or used a microphone: what `deleteRecordings(ofApps:)` cannot
+    /// delete of their sound.
+    /// - Parameter bundleIDs: The apps, in any letter case.
+    func mixedSoundCount(ofApps bundleIDs: Set<String>) throws -> Int {
+        try database.query(
+            """
+            SELECT COUNT(*) FROM sound WHERE track = '\(SoundTrack.mixed.kind)' AND EXISTS (
+                SELECT 1 FROM span AS use WHERE \(Self.isSoundUse(ofApps: "?1", span: "use", kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]))
+                    AND \(Self.overlaps(sound: "sound", span: "use")))
+            """,
+            [Self.identifiers(ofApps: bundleIDs)]
+        ) { Int($0.integer(0)) }.first ?? 0
+    }
+
+    /// The SQL that holds when a row of `sound` is a track of one of the apps in the JSON array `apps`.
+    private static func isSoundOfApps(_ apps: String) -> String {
+        "(track = '\(SoundTrack.application("").kind)' AND lower(bundleID) IN (SELECT value FROM json_each(\(apps))))"
+    }
+
+    /// The SQL that holds when a row of `sound` is the microphones' and holds time when one of
+    /// the apps in the JSON array `apps` used a microphone, padded by the span's resolution.
+    private static func isMicrophone(heardByApps apps: String) -> String {
+        """
+        (track = '\(SoundTrack.microphone.kind)' AND EXISTS (
+            SELECT 1 FROM span AS use WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: [AudioStateSource.inputUseKind])) AND \(overlaps(sound: "sound", span: "use"))))
+        """
+    }
+
+    /// The SQL that holds when the span `span` is one of `kinds` of sound use by one of the apps in the JSON array `apps`.
+    private static func isSoundUse(ofApps apps: String, span: String, kinds: [String]) -> String {
+        """
+        \(span).kind IN (\(kinds.map { "'\($0)'" }.joined(separator: ", "))) AND lower(json_extract(\(span).value, '$.bundleID')) IN (SELECT value FROM json_each(\(apps)))
+        """
+    }
+
+    /// The SQL that holds when the sound `sound` holds any time of the span `span`, padded by its resolution.
+    private static func overlaps(sound: String, span: String) -> String {
+        """
+        \(sound).startDate < COALESCE(\(span).endDate, 1e300) + \(span).resolution
+            AND COALESCE(\(sound).endDate, 1e300) > \(span).startDate - \(span).resolution
+        """
+    }
+
+    /// Deletes the apps' tracks of sound, and cuts out of the microphones' sounds the stretches
+    /// in which one of the apps used a microphone (padded by each span's resolution): the rest
+    /// of each such sound is written to new files, a sound for each stretch between the cuts,
+    /// to be transcribed again (`SoundFileCut`). A file of sound recorded before each app had a
+    /// track of its own keeps its track of every app together, in a new file without the
+    /// microphones' track. A sound still being recorded is left as it is. Returns how many
+    /// sounds went, and why some stay.
+    private func deleteSounds(ofApps apps: String) async -> (count: Int, problems: [RecordingsDeletion.Problem]) {
+        var count = 0
+        var problems: [RecordingsDeletion.Problem] = []
+        do {
+            let open = try database.query(
+                "SELECT COUNT(*) FROM sound WHERE endDate IS NULL AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1")))", [apps]
+            ) { Int($0.integer(0)) }.first ?? 0
+            if open > 0 { problems.append(.soundBeingRecorded(soundCount: open)) }
+            count += try change(commit: .atOnce) {
+                let ids = try database.query(
+                    "SELECT id FROM sound WHERE endDate IS NOT NULL AND \(Self.isSoundOfApps("?1"))", [apps]
+                ) { $0.integer(0) }
+                try deleteSounds(ids: ids)
+                return ids.count
+            }
+            problems += removeUnnamedFiles()
+        } catch {
+            logger.error("Could not delete the sound of excluded apps: \(String(describing: error))")
+            problems.append(.soundNotDeleted(error: error))
+            return (count, problems)
+        }
+        let microphones: [SoundRecord]
+        do {
+            microphones = try database.query(
+                "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.endDate IS NOT NULL AND \(Self.isMicrophone(heardByApps: "?1"))",
+                [apps], map: Self.soundRecord
+            ).compactMap { $0 }
+        } catch {
+            problems.append(.soundNotDeleted(error: error))
+            return (count, problems)
+        }
+        for sound in microphones {
+            guard !isClosed else { break }
+            do {
+                try await cutMicrophone(sound, apps: apps)
+                count += 1
+            } catch {
+                logger.error("Could not cut the sound of excluded apps out of sound \(sound.id): \(String(describing: error))")
+                problems.append(.soundNotDeleted(error: error))
+            }
+            problems += removeUnnamedFiles()
+        }
+        return (count, problems)
+    }
+
+    /// The sound changed between the reading of what to cut and the commit that would have cut it.
+    private struct SoundChangedError: LocalizedError {
+        var errorDescription: String? { "The sound changed while it was written again." }
+    }
+
+    /// Writes the parts of a sound of the microphones that lie outside the stretches when one
+    /// of the apps used a microphone to new files, and puts them in its place.
+    private func cutMicrophone(_ sound: SoundRecord, apps: String) async throws {
+        guard let endDate = sound.endDate else { return }
+        let rate = Double(SoundTrack.sampleRate)
+        let length = Int((endDate.timeIntervalSince(sound.startDate) * rate).rounded())
+        let cuts = try database.query(
+            """
+            SELECT MAX(use.startDate - use.resolution, ?2), MIN(COALESCE(use.endDate, 1e300) + use.resolution, ?3) FROM span AS use
+            WHERE \(Self.isSoundUse(ofApps: "?1", span: "use", kinds: [AudioStateSource.inputUseKind]))
+                AND use.startDate - use.resolution < ?3 AND COALESCE(use.endDate, 1e300) + use.resolution > ?2
+            ORDER BY 1
+            """,
+            [apps, sound.startDate, endDate]
+        ) { row -> Range<Int> in
+            let from = Int((row.date(0).timeIntervalSince(sound.startDate) * rate).rounded(.down))
+            let to = Int((row.date(1).timeIntervalSince(sound.startDate) * rate).rounded(.up))
+            return from..<max(from, to)
+        }
+        // What is kept: the stretches between the cuts, the first from the sound's start and the last to its end.
+        var kept: [Range<Int>] = []
+        var from = 0
+        for cut in cuts {
+            if cut.lowerBound > from { kept.append(from..<cut.lowerBound) }
+            from = max(from, cut.upperBound)
+        }
+        if from < length { kept.append(from..<Int.max) }
+        // The other tracks in the same file: what was recorded of every app together, before
+        // each app had a track of its own.
+        let others = try database.query(
+            "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE soundFile.relativePath = ? AND sound.id != ?", [sound.relativePath, sound.id],
+            map: Self.soundRecord
+        ).compactMap { $0 }
+        // The new files, each listed to remove before it is made, so that a file no row comes
+        // to name goes even when the app stops while it is written.
+        func newFile() -> (relativePath: String, path: String) {
+            let relativePath = location.soundRelativePath(id: sound.id, startDate: sound.startDate)
+            return (relativePath, location.pathInLibrary(ofSound: relativePath))
+        }
+        let parts = kept.map { _ in newFile() }
+        let rewrites = others.map { ($0, newFile()) }
+        let paths = parts.map(\.path) + rewrites.map(\.1.path)
+        try change(commit: .atOnce) {
+            for path in paths { try noteRemoval(ofFileAt: path) }
+        }
+        filesBeingWritten.formUnion(paths)
+        defer { filesBeingWritten.subtract(paths) }
+        let source = location.soundURL(relativePath: sound.relativePath)
+        // The actor is free while the files are written: recording and transcription go on.
+        let written = try await SoundFileCut.write(
+            trackIndex: sound.trackIndex, of: source, ranges: kept, to: parts.map { location.soundURL(relativePath: $0.relativePath) }
+        )
+        var copies: [Int64: SoundFileCut.Part] = [:]
+        for (other, file) in rewrites {
+            copies[other.id] = try await SoundFileCut.write(
+                trackIndex: other.trackIndex, of: source, ranges: [0..<Int.max], to: [location.soundURL(relativePath: file.relativePath)]
+            ).first ?? nil
+        }
+        try change(commit: .atOnce) {
+            guard !isClosed else { throw LibraryClosedError() }
+            let current = try database.query(
+                "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE soundFile.relativePath = ? ORDER BY sound.id",
+                [sound.relativePath], map: Self.soundRecord
+            ).compactMap { $0 }
+            guard current == (others + [sound]).sorted(by: { $0.id < $1.id }) else { throw SoundChangedError() }
+            // Make file records only for completed copies, atomically with their references.
+            func store(_ file: (relativePath: String, path: String), size: Int64) throws -> Int64 {
+                try database.run("DELETE FROM fileToRemove WHERE path = ?", file.path)
+                try database.run("INSERT INTO soundFile (relativePath, byteCount) VALUES (?, ?)", file.relativePath, size)
+                return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+            }
+            for (file, part) in zip(parts, written) {
+                guard let part, part.sampleCount > 0 else { continue }
+                let fileID = try store(file, size: part.byteCount)
+                try database.run(
+                    "INSERT INTO sound (fileID, trackIndex, track, startDate, endDate) VALUES (?, 0, ?, ?, ?)",
+                    fileID, SoundTrack.microphone.kind, sound.startDate.addingTimeInterval(Double(part.start) / rate),
+                    sound.startDate.addingTimeInterval(Double(part.start + part.sampleCount) / rate)
+                )
+            }
+            for (other, file) in rewrites {
+                guard let copy = copies[other.id] else { throw SoundChangedError() }
+                let fileID = try store(file, size: copy.byteCount)
+                try database.run("UPDATE sound SET fileID = ?, trackIndex = 0 WHERE id = ?", fileID, other.id)
+            }
+            try deleteSounds(ids: [sound.id])
+        }
     }
 
     /// The SQL that holds when the span `span` is a window of one of the apps in the JSON array
@@ -6259,7 +6596,7 @@ actor Library {
     /// an app used sound are not among them: playback silences the app by them.
     private static func isSpan(ofApps apps: String) -> String {
         """
-        kind NOT IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (
+        kind NOT IN ('speech', '\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (
             lower(CASE WHEN kind = '\(SpanRecord.nowPlayingKind)' THEN COALESCE(json_extract(value, '$.parentBundleID'), json_extract(value, '$.bundleID'))
                 ELSE json_extract(value, '$.bundleID') END) IN (SELECT value FROM json_each(\(apps)))
             OR (kind = '\(SelectionStateSource.kind)' AND json_extract(value, '$.bundleID') IS NULL AND \(isInFront(ofApps: apps, at: "span.startDate"))))
@@ -6640,6 +6977,7 @@ actor Library {
         try database.execute("DELETE FROM reading; DELETE FROM passage; DELETE FROM passageTextBlock; DELETE FROM readingLayoutBlock; DELETE FROM picture")
         deleted.chunks = try clear("chunk")
         deleted.sounds = try clear("sound")
+        try database.execute("DELETE FROM soundFile")
         deleted.applications = try clear("application") + clear("storeApplication")
         deleted.spans = try clear("span")
         deleted.events = try clear("event")

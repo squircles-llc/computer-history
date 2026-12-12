@@ -35,6 +35,7 @@ final class AudioDeviceInput {
     /// of the watched properties at once.
     private var isChangeReported = false
     private let queue: DispatchQueue
+    private var input: AudioInputQueue?
 
     /// - Parameter label: The name of the queue the samples arrive on.
     init(label: String) {
@@ -54,7 +55,14 @@ final class AudioDeviceInput {
         else { throw Failure(step: "Reading the device's input format", status: kAudioHardwareUnsupportedOperationError) }
         self.device = device
         do {
-            try check("Creating the input procedure", AudioDeviceCreateIOProcIDWithBlock(&procedure, device, queue, Self.block(sampleRate: sampleRate, sink: sink)))
+            let channels = formats.reduce(0) { $0 + Int($1.mChannelsPerFrame) }
+            guard channels > 0 else { throw Failure(step: "Reading the input channels", status: kAudioHardwareUnsupportedOperationError) }
+            let input = AudioInputQueue(device: device, channels: channels, queue: queue) { buffers, hostTime in
+                let samples = Self.mono(buffers)
+                if !samples.isEmpty { sink(samples, sampleRate, hostTime) }
+            }
+            self.input = input
+            try check("Creating the input procedure", AudioDeviceCreateIOProcIDWithBlock(&procedure, device, nil, input.block))
             try turnOffOutputStreams()
             listen(onChange)
             try check("Starting the device", AudioDeviceStart(device, procedure))
@@ -76,6 +84,8 @@ final class AudioDeviceInput {
             AudioDeviceStop(device, procedure)
             AudioDeviceDestroyIOProcID(device, procedure)
         }
+        input?.finish()
+        input = nil
         procedure = nil
         device = AudioObjectID(kAudioObjectUnknown)
     }
@@ -117,13 +127,10 @@ final class AudioDeviceInput {
         guard status == noErr else { throw Failure(step: step, status: status) }
     }
 
-    /// The procedure that gets each buffer, on the input's queue.
-    nonisolated private static func block(sampleRate: Double, sink: @escaping Sink) -> AudioDeviceIOBlock {
-        { _, input, inputTime, _, _ in
-            let samples = mono(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)))
-            guard !samples.isEmpty else { return }
-            sink(samples, sampleRate, inputTime.pointee.mHostTime)
-        }
+    /// The samples of one buffer of 32-bit floating-point samples, its channels mixed to mono.
+    nonisolated static func mono(_ buffer: AudioBuffer) -> [Float] {
+        var single = AudioBufferList(mNumberBuffers: 1, mBuffers: buffer)
+        return withUnsafeMutablePointer(to: &single) { mono(UnsafeMutableAudioBufferListPointer($0)) }
     }
 
     /// The samples of a list of buffers of 32-bit floating-point samples, every channel of

@@ -9,9 +9,16 @@ extension Notification.Name {
 }
 
 /// Starts and stops the recording of sound in line with the preferences, the permissions
-/// and the devices: the Mac's sound through `SystemSoundTap`, and the microphones that
-/// `MicrophoneChoice` chooses, each through a `MicrophoneInput`. While Audio is
-/// off or recording is paused, nothing is open and nothing runs.
+/// and the devices: what each app plays, and what the Mac plays for no app, through
+/// `SystemSoundTaps`, and the microphones that `MicrophoneChoice` chooses, each through a
+/// `MicrophoneInput`. While Audio is off or recording is paused, nothing is open and nothing
+/// runs.
+///
+/// Each process in Core Audio's list goes to the source of the app it works for
+/// (`AudioProcess.owner`), or to the source of no app; this app's own processes and the
+/// excluded apps' go to none. The processes are given out again whenever the list or the
+/// excluded apps change. From the moment an app is excluded, nothing more of what it plays is
+/// written: its track ends with the last second the recorder has closed.
 final class AudioCaptureController {
     /// How often the microphones in use are looked up while sound is recorded. Of a
     /// process's running state Core Audio announces only whether it runs at all, not in
@@ -55,6 +62,14 @@ final class AudioCaptureController {
                 }
             }
         }
+
+        func sink(recorder: SoundRecorder) -> SystemSoundInput.Sink {
+            { [self] source, samples, sampleRate, hostTime in
+                accepting.withLock { active in
+                    if active { recorder.submit(samples, from: source, sampleRate: sampleRate, hostTime: hostTime) }
+                }
+            }
+        }
     }
 
     private var run: Run?
@@ -65,6 +80,7 @@ final class AudioCaptureController {
     private let counterparts: @Sendable (String) -> [String]
     private var excludedBundleIDs: Set<String> = []
     private var excludedApps = ExcludedApps.none
+    private var retryTap = false
     private var checkTask: Task<Void, Never>?
     /// The ways to stop listening to the devices and processes.
     private var listeners: [() -> Void] = []
@@ -75,11 +91,12 @@ final class AudioCaptureController {
     ///   - permissions: Asked whether sound may be recorded, and to ask the user for the microphone.
     ///   - sources: The Mac's sound and its microphones.
     ///   - clock: What the recording's periodic work waits on.
+    ///   - settled: Where the recorder notes up to when its tracks are settled, for the transcription.
     ///   - onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
     ///   - onStatusChange: Receives the initial state and each change of what is recorded, or what cannot be.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, clock: any Clock<Duration>,
-        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] },
+        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, settled: SettledSound = SettledSound(),
         onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping (SoundCaptureStatus) -> Void
     ) {
         self.preferences = preferences
@@ -90,7 +107,7 @@ final class AudioCaptureController {
         tap = sources.makeSystemSoundInput()
         self.clock = clock
         lastClearLook = (sources.hostTime(), Date())
-        recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, onSoundWritten: onSoundWritten)
+        recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, settled: settled, onSoundWritten: onSoundWritten)
         onStatusChange(status)
         let center = NotificationCenter.default
         // A permission given or taken away changes what can be recorded.
@@ -110,23 +127,33 @@ final class AudioCaptureController {
     /// Whether sound is wanted: Audio is on and recording is not paused.
     private var isWanted: Bool { !isSuspended && preferences.isRecordingEnabled && preferences.audioRecording.isOn }
 
-    /// Retire the sinks synchronously. Closing the tap can wait on the window server.
+    /// Retire the sinks synchronously, and end the tracks of apps just excluded. Closing the
+    /// taps can wait on the window server.
     func retireInputsIfNeeded() {
-        if !isWanted || excludedBundleIDs != preferences.excludedBundleIDs { run?.stop() }
+        applyExclusions()
+        if !isWanted { run?.stop() }
+    }
+
+    /// Takes the excluded apps of the preferences: their processes go to no source from now
+    /// on, their tracks end, and the tracks of apps no longer excluded are kept again.
+    private func applyExclusions() {
+        guard excludedBundleIDs != preferences.excludedBundleIDs else { return }
+        excludedBundleIDs = preferences.excludedBundleIDs
+        excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
+        recorder.exclude(excludedApps, at: sources.hostTime())
+        guard isRunning else { return }
+        updateMicrophones()
+        reassign()
     }
 
     /// Brings the recording of sound in line with the preferences. Called at launch and
     /// whenever they change.
     func synchronize() {
+        applyExclusions()
         guard isWanted else {
             stopInputs()
             publishStatus()
             return
-        }
-        if excludedBundleIDs != preferences.excludedBundleIDs {
-            stopInputs()
-            excludedBundleIDs = preferences.excludedBundleIDs
-            excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
         }
         if !isRunning {
             let run = Run()
@@ -134,8 +161,8 @@ final class AudioCaptureController {
             recorder.start()
             playedSink.withLock { $0 = run.sink(for: .played, recorder: recorder) }
             lastClearLook = (sources.hostTime(), Date())
-            startTap()
             observeDevicesAndProcesses()
+            startTap()
             // With permission, make the first report about both inputs at once. Otherwise
             // a grant starts the microphone through permissionsDidChange().
             if permissions.isGranted(.microphone) { updateMicrophones() }
@@ -146,11 +173,19 @@ final class AudioCaptureController {
                 while !Task.isCancelled {
                     try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
                     guard !Task.isCancelled else { return }
+                    if self?.retryTap == true { self?.startTap() }
                     self?.updateMicrophones()
                 }
             }
         }
         publishStatus()
+    }
+
+    /// Returns once what the recorder was given before is written, and the tracks of apps
+    /// just excluded have ended.
+    func settle() async {
+        applyExclusions()
+        await recorder.settle()
     }
 
     /// Stops recording sound and finishes the file being written. `synchronize` starts again.
@@ -174,6 +209,7 @@ final class AudioCaptureController {
         microphonesLeftOutSince = nil
         hasMicrophone = nil
         isTapping = false
+        retryTap = false
         finishing = recorder.finishRecording()
     }
 
@@ -188,14 +224,15 @@ final class AudioCaptureController {
         }
     }
 
-    /// Makes the tap again, with the excluded apps of the moment.
+    /// Makes the taps again, with the processes of the moment. While they run, the new ones
+    /// take over without a gap.
     private func startTap() {
         guard let run else { return }
         isTapping = false
+        let processes = currentProcesses()
         do {
             try tap.start(
-                excluding: excludedApps.identifiers,
-                sink: run.sink(for: .system, recorder: recorder),
+                processes, sink: run.sink(recorder: recorder),
                 onChange: { [weak self] in
                     guard let self, self.run === run else { return }
                     self.startTap()
@@ -203,21 +240,44 @@ final class AudioCaptureController {
                 }
             )
             isTapping = true
+            retryTap = false
         } catch {
+            retryTap = true
             logger.error("Could not record the Mac's sound: \(String(describing: error))")
         }
     }
 
-    /// Leaves out of the running tap the processes of the excluded apps of the moment. A tap
-    /// that cannot be changed is made again.
-    private func excludeFromTap() {
+    /// Gives the processes of the moment to their sources in the running taps. Taps that
+    /// cannot be changed are made again.
+    private func reassign() {
+        guard isRunning else { return }
+        let processes = currentProcesses()
         do {
-            try tap.exclude(excludedApps.identifiers)
+            try tap.assign(processes)
+            retryTap = false
         } catch {
-            logger.error("Could not change what the recording of the Mac's sound leaves out: \(String(describing: error))")
+            logger.error("Could not change which processes the recording of the Mac's sound takes: \(String(describing: error))")
             startTap()
             publishStatus()
         }
+    }
+
+    /// Each source's processes now, in Core Audio's list (`assignment`).
+    private func currentProcesses() -> [SoundSource: [AudioObjectID]] {
+        Self.assignment(sources.processes(), ownProcessID: ProcessInfo.processInfo.processIdentifier, excluding: excludedApps)
+    }
+
+    /// Which source each process goes to: the app it works for, or no app's when it works for
+    /// none. This app's processes and those of the excluded apps go to none.
+    nonisolated static func assignment(
+        _ processes: [(AudioObjectID, AudioProcess.Owner)], ownProcessID: pid_t, excluding excludedApps: ExcludedApps
+    ) -> [SoundSource: [AudioObjectID]] {
+        var assignment: [SoundSource: [AudioObjectID]] = [:]
+        for (object, owner) in processes where !AudioProcess.isLeftOut(owner, ownProcessID: ownProcessID, excluding: excludedApps) {
+            let source = owner.app?.bundleID.map(SoundSource.application) ?? .system
+            assignment[source, default: []].append(object)
+        }
+        return assignment
     }
 
     /// Opens the microphones that are chosen now, and closes the others. While an excluded
@@ -280,11 +340,11 @@ final class AudioCaptureController {
         updateMicrophones()
     }
 
-    /// The tap is made again when the Mac's output changes, since it stays with the output
-    /// device it was made on. A process comes into Core Audio's list when it first uses
-    /// sound, which may be long after it launched, and an object of the list can later
-    /// stand for another process, so what the tap leaves out is chosen again at each change
-    /// of the list.
+    /// The taps are made again when the Mac's output changes, since they stay with the output
+    /// device they were made on. A process comes into Core Audio's list when it first uses
+    /// sound, which may be long after it launched and is before it first plays, and an object
+    /// of the list can later stand for another process, so the processes are given out again
+    /// at each change of the list.
     private func observeDevicesAndProcesses() {
         guard let run else { return }
         let output = sources.listen(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
@@ -294,7 +354,7 @@ final class AudioCaptureController {
         }
         let processes = sources.listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in
             guard let self, self.run === run else { return }
-            self.excludeFromTap()
+            self.reassign()
         }
         listeners = [output, processes].compactMap { $0 }
     }

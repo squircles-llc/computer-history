@@ -29,9 +29,10 @@ nonisolated struct MomentRecord: Sendable, Equatable {
         let isTruncated: Bool
     }
 
-    /// A recorded sound that holds the moment.
+    /// A recorded track of sound that holds the moment.
     struct Sound: Sendable, Equatable {
         let id: Int64
+        let track: SoundTrack
         let interval: DateInterval
         /// Whether what it holds at the moment was transcribed, waits to be, or could not be.
         let textState: TextState
@@ -40,6 +41,7 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     /// Something said around the moment, from a span of kind `speech`.
     struct Speech: Sendable, Equatable {
         let span: SpanRecord
+        /// The track it was heard on; `nil` when the track is of a kind this build does not know.
         let track: SoundTrack?
         let text: TextReading
     }
@@ -54,7 +56,7 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let windowText: WindowText?
     /// The stretch around the moment whose events and markers are included.
     let surroundings: DateInterval
-    /// The sounds that hold the moment; empty when none was recorded then.
+    /// The tracks of sound that hold the moment; empty when none was recorded then.
     let sounds: [Sound]
     /// What was said within `surroundings`, in order of start.
     let speech: [Speech]

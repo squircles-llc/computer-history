@@ -150,16 +150,17 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     /// about one of them (`Library.stretches(ofInteractionsWith:windows:period:own:)`), or a moment found by one of their
     /// names, which says so (`SearchResult.nameMatch`).
     var people: [SearchPerson] = []
+    var excluded = ExcludedApps.none
 
     /// The handles of the people.
     var handles: Set<PersonHandle> { people.reduce(into: []) { $0.formUnion($1.handles) } }
 
     var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespaces).isEmpty && windows.isEmpty && !isLimitedToMarked && period == nil && handles.isEmpty
+        text.trimmingCharacters(in: .whitespaces).isEmpty && bundleIDs.isEmpty && hosts.isEmpty && !isLimitedToMarked && period == nil && handles.isEmpty
     }
 
     /// The windows the moments found must be of.
-    var windows: WindowCondition { WindowCondition(bundleIDs: bundleIDs, hosts: hosts) }
+    var windows: WindowCondition { WindowCondition(bundleIDs: bundleIDs, hosts: hosts, excluded: excluded) }
 
     /// The query's words as typed, between spaces, for the word index, which splits and
     /// folds them by its own rules: the case of a word and the characters that join a name

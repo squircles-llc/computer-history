@@ -1,9 +1,9 @@
 import Accelerate
 
-/// Decides, one second at a time, whether sound is being recorded. A recording begins with
-/// the first second that holds sound on any track, and ends after `silentSecondsToEnd`
-/// seconds in a row without. Silence costs no disk, and a pause in speech does not cut a
-/// recording in two.
+/// Decides, one second at a time, whether a track is being recorded. A recording begins with
+/// the first second that holds sound, and ends after `silentSecondsToEnd` seconds in a row
+/// without. Silence costs no disk, and a pause in speech does not cut a recording in two.
+/// Each track has a gate of its own.
 ///
 /// A microphone always hears something: the room, the fan, its own noise, at a level that
 /// depends on the device and its gain. So sound is not a fixed level but a rise above the
@@ -14,8 +14,9 @@ import Accelerate
 /// enough to fall between syllables and words, and a span long enough that a minute of steady
 /// talk or music does not lift the floor to itself, while a new device's floor is followed
 /// within a minute. A second holds sound when its loudest frame stands `riseAboveFloor` above
-/// the floor, and above `silenceLevel`, below which a track is silent whatever its floor: the
-/// Mac's sound while nothing plays is all zeros.
+/// the floor, and above `silenceLevel`, below which a track is silent whatever its floor: what
+/// an app plays while it plays nothing is all zeros, so its floor is zero and any sound it
+/// plays is sound.
 ///
 /// Only frames whose every sample came from a source count. A second in which a microphone
 /// started or stopped has stretches where nothing came, held as zeros; such a frame is not a
@@ -46,23 +47,19 @@ nonisolated struct SoundGate {
 
     private(set) var isRecording = false
     private var silentSeconds = 0
-    /// The quietest frame of each of the last seconds, newest last, by track.
-    private var quietest: [SoundTrack: [Float]] = [:]
+    /// The quietest frame of each of the last seconds, newest last.
+    private var quietest: [Float] = []
 
-    /// Decides about one second of each track. `heard` gives, for each track, the stretches of
-    /// the second, in samples from its start, that came from a source; a track that is not in
-    /// it was heard throughout.
-    mutating func decide(_ tracks: [SoundTrack: [Float]], heard: [SoundTrack: [Range<Int>]] = [:]) -> Decision {
+    /// Decides about one second of the track. `heard` gives the stretches of the second, in
+    /// samples from its start, that came from a source; `nil` when it was heard throughout.
+    mutating func decide(_ samples: [Float], heard: [Range<Int>]? = nil) -> Decision {
         var isSound = false
-        for (track, samples) in tracks {
-            let levels = Self.frameLevels(of: samples, within: heard[track] ?? [0..<samples.count])
-            guard let loudest = levels.max(), let quietestNow = levels.min() else { continue }
-            var history = quietest[track, default: []]
-            history.append(quietestNow)
-            if history.count > Self.floorSeconds { history.removeFirst(history.count - Self.floorSeconds) }
-            quietest[track] = history
-            let floor = history.min() ?? 0
-            if loudest > max(floor * Self.riseAboveFloor, Self.silenceLevel) { isSound = true }
+        let levels = Self.frameLevels(of: samples, within: heard ?? [0..<samples.count])
+        if let loudest = levels.max(), let quietestNow = levels.min() {
+            quietest.append(quietestNow)
+            if quietest.count > Self.floorSeconds { quietest.removeFirst(quietest.count - Self.floorSeconds) }
+            let floor = quietest.min() ?? 0
+            isSound = loudest > max(floor * Self.riseAboveFloor, Self.silenceLevel)
         }
         guard isRecording else {
             guard isSound else { return .skip }

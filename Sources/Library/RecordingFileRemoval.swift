@@ -22,7 +22,7 @@ nonisolated final class RecordingFileRemoval {
 
     func namedFiles() throws -> Set<String> {
         let chunks = try database.query("SELECT relativePath FROM chunk") { location.pathInLibrary(ofChunk: $0.text(0)) }
-        let sounds = try database.query("SELECT relativePath FROM sound") { location.pathInLibrary(ofSound: $0.text(0)) }
+        let sounds = try database.query("SELECT relativePath FROM soundFile") { location.pathInLibrary(ofSound: $0.text(0)) }
         return Set(chunks).union(sounds)
     }
 

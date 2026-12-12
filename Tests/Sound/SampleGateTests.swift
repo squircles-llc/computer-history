@@ -1,30 +1,38 @@
+import CoreAudio
 import Foundation
 import Synchronization
 import Testing
 @testable import App
 
 /// What the screen and the Mac's sound take in around a change of what is recorded: a run
-/// that ended passes nothing on.
+/// that ended passes nothing on, and an app just excluded has nothing more written.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SampleGateTests {
-    /// A tap that keeps what it was asked to leave out.
+    /// Taps that keep which processes each source was given.
     final class RecordingTap: SystemSoundInput {
-        var leftOut: [Set<String>] = []
+        var assigned: [[SoundSource: [AudioObjectID]]] = []
         var changes: [@MainActor () -> Void] = []
-        var sinks: [AudioDeviceInput.Sink] = []
+        var sinks: [Sink] = []
         var stops = 0
 
-        func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {
+        func start(_ processes: [SoundSource: [AudioObjectID]], sink: @escaping Sink, onChange: @escaping @MainActor () -> Void) throws {
             changes.append(onChange)
             sinks.append(sink)
-            leftOut.append(excludedBundleIDs)
+            assigned.append(processes)
+        }
+
+        func assign(_ processes: [SoundSource: [AudioObjectID]]) throws {
+            assigned.append(processes)
         }
 
         func stop() { stops += 1 }
-
-        func exclude(_ excludedBundleIDs: Set<String>) throws {
-            leftOut.append(excludedBundleIDs)
-        }
     }
+
+    /// Processes of the Mac: a music app's, a player's that goes with it, and a notes app's.
+    private static let processes: [(AudioObjectID, AudioProcess.Owner)] = [
+        (10, AudioProcess.Owner(processID: 100, bundleID: nil, app: ResponsibleApp.App(processID: 100, bundleID: "com.example.Music"))),
+        (11, AudioProcess.Owner(processID: 101, bundleID: nil, app: ResponsibleApp.App(processID: 101, bundleID: "com.example.Player"))),
+        (12, AudioProcess.Owner(processID: 102, bundleID: nil, app: ResponsibleApp.App(processID: 102, bundleID: "com.example.Notes"))),
+    ]
 
     /// The tap and screen can deliver samples on their own threads during input configuration.
     private final class Input: InputEventSource {
@@ -37,7 +45,7 @@ import Testing
         }
     }
 
-    @Test func anExclusionRetiresBothSampleGatesBeforeReconfiguringInput() async throws {
+    @Test func anExclusionEndsTheAppsTrackAndRetiresTheScreensGateBeforeReconfiguringInput() async throws {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SampleGates-\(UUID().uuidString)")))
         preferences.audioRecording = .on
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
@@ -46,6 +54,7 @@ import Testing
         let request = Mutex<CaptureConfiguration?>(nil)
         var system = SystemSources.test()
         system.sound.makeSystemSoundInput = { tap }
+        system.sound.processes = { Self.processes }
         system.screen.displays = { configuration in
             request.withLock { $0 = configuration }
             return [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
@@ -63,6 +72,9 @@ import Testing
         await services.capture.restart(after: .zero).value
         let screen = try #require(request.withLock { $0 })
         try #require(screen.isCurrent())
+        #expect(tap.assigned.first == [
+            .application("com.example.Music"): [10], .application("com.example.Player"): [11], .application("com.example.Notes"): [12],
+        ])
         let send = try #require(tap.sinks.first)
         let rate = SoundTrack.sampleRate
         let samples: [Float] = (0..<rate).map { $0 < rate / 2 ? 0 : 0.3 }
@@ -70,7 +82,8 @@ import Testing
         input.whenExcluded = {
             checked = true
             #expect(!screen.isCurrent())
-            send(samples, Double(rate), 0)
+            // What the tap still gives of the app is not written.
+            send(.application("com.example.Music"), samples, Double(rate), 0)
         }
         preferences.excludedBundleIDs = ["com.example.Music"]
         #expect(checked)
@@ -78,8 +91,9 @@ import Testing
         let current = try #require(request.withLock { $0 })
         #expect(current.isCurrent())
         #expect(current.excludedApps.isExcluded("maccatalyst.com.example.PLAYER"))
-        #expect(tap.leftOut.last == current.excludedApps.identifiers)
-        #expect(tap.sinks.count == 2)
+        // The app's processes, and those of the app that goes with it, go to no source, in the same taps.
+        #expect(tap.assigned.last == [.application("com.example.Notes"): [12]])
+        #expect(tap.sinks.count == 1)
         await services.audio.stop()
         #expect(try await library.soundsAwaitingText(limit: 1).isEmpty)
         await services.capture.shutDown()
@@ -126,14 +140,14 @@ import Testing
         let rate = SoundTrack.sampleRate
         let samples: [Float] = (0..<rate).map { $0 < rate / 2 ? 0 : 0.3 }
         let first = try #require(tap.sinks.first)
-        first(samples, Double(rate), 0)
+        first(.system, samples, Double(rate), 0)
         await controller.stop()
         #expect(tap.stops == 3)
         #expect(try await library.soundsAwaitingText(limit: 1).isEmpty)
 
         controller.synchronize()
         let current = try #require(tap.sinks.last)
-        current(samples, Double(rate), 0)
+        current(.system, samples, Double(rate), 0)
         await controller.stop()
         #expect(try await library.soundsAwaitingText(limit: 1).count == 1)
         await services.capture.shutDown()

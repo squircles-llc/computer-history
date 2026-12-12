@@ -15,9 +15,9 @@ import os
 /// it was recorded. What this app played is not heard: it is sound of the library played
 /// again.
 ///
-/// Nothing of an app the user excludes is heard, also from before it was excluded: while
-/// such an app played sound or used a microphone (the activity log's spans), both tracks
-/// are silent, since the microphone heard what the Mac played.
+/// An excluded app's own tracks are left out. The microphone is silent while an excluded
+/// app used it. On older recordings where every app played into one track, that track is
+/// silent while an excluded app used a microphone or played sound.
 nonisolated struct LibrarySound: PlaybackSource {
     /// How long the canceller runs before a block, so that it has learned the echo by the
     /// block's start: 8 s. Measured on recordings with loudspeakers, each block cleaned from
@@ -37,88 +37,70 @@ nonisolated struct LibrarySound: PlaybackSource {
     func block(_ index: Int) async -> [Float]? {
         let length = PlaybackTime.blockLength
         let total = length + PlaybackTime.fadeLength
-        let first = index * length
+        let canceller = await canceller()
+        // Line every file up by time, including the references from before the microphone
+        // opened and the settling time after the block. Feed the canceller whole steps.
+        let context = canceller == nil ? 0 : Self.leadIn + EchoDelay.longest
+        let first = index * length - context
+        let run = Self.runStart(from: context, start: 0)
+        let step = EchoCancellation.step
+        let count = canceller == nil ? total : run + (context + total - run + EchoCancellation.settlingLength + step - 1) / step * step
         let start = PlaybackTime.date(ofSample: Double(first))
-        let end = PlaybackTime.date(ofSample: Double(first + total))
-        guard let sounds = try? await library.sounds(from: start, to: end), !sounds.isEmpty else { return nil }
-        var block = [Float](repeating: 0, count: total)
+        let end = PlaybackTime.date(ofSample: Double(first + count))
+        let excluded = ExcludedApps(await excludedBundleIDs())
+        guard let sounds = try? await library.sounds(from: start, to: end), !sounds.isEmpty,
+              let spans = try? await library.excludedSoundUse(excluded, from: start, to: end) else { return nil }
+        var system = [Float](repeating: 0, count: count)
+        var played = system
+        var microphone = system
         var holdsSound = false
+        var holdsMicrophone = false
         for sound in sounds {
-            let soundFirst = Int(PlaybackTime.sample(at: sound.startDate).rounded())
-            let from = max(first - soundFirst, 0)
-            let offset = soundFirst + from - first
-            guard offset < total else { continue }
+            if let app = sound.track.bundleID, excluded.isExcluded(app) { continue }
+            let delta = Int(PlaybackTime.sample(at: sound.startDate).rounded()) - first
+            let offset = max(0, delta)
+            guard offset < count else { continue }
             let url = library.location.soundURL(relativePath: sound.relativePath)
-            let heard = await heardSamples(in: url, from: from, count: total - offset)
-            // Whoever asked no longer wants the block: nothing more of it is read.
+            guard var samples = try? await SoundFileReader.samples(
+                ofTrack: sound.trackIndex, in: url, from: max(0, -delta), limit: count - offset
+            ), !samples.isEmpty else { continue }
             guard !Task.isCancelled else { return nil }
-            guard !heard.isEmpty else { continue }
-            let range = offset..<(offset + heard.count)
-            block.replaceSubrange(range, with: vDSP.add(heard, block[range]))
-            holdsSound = true
-        }
-        guard holdsSound else { return nil }
-        let excluded = await excludedBundleIDs()
-        if !excluded.isEmpty {
-            // A span found by asking began and ended up to its resolution away from its times.
-            let reach: TimeInterval = 10
-            let spans = (try? await library.spans(
-                from: start.addingTimeInterval(-reach), to: end.addingTimeInterval(reach),
-                kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
-            )) ?? []
-            for span in spans where Self.isOfAny(excluded, span) {
-                let from = PlaybackTime.sample(at: span.startDate.addingTimeInterval(-span.resolution)) - Double(first)
-                let to = span.endDate.map { PlaybackTime.sample(at: $0.addingTimeInterval(span.resolution)) - Double(first) } ?? Double(total)
-                let lower = Int(min(max(from, 0), Double(total)))
-                let upper = Int(min(max(to, 0), Double(total)))
-                if lower < upper { vDSP.clear(&block[lower..<upper]) }
+            let range = offset..<(offset + samples.count)
+            if sound.track == .microphone || sound.track == .mixed {
+                for span in spans where sound.track == .mixed || span.kind == AudioStateSource.inputUseKind {
+                    let from = PlaybackTime.sample(at: span.startDate.addingTimeInterval(-span.resolution)) - Double(first + offset)
+                    let to = span.endDate.map { PlaybackTime.sample(at: $0.addingTimeInterval(span.resolution)) - Double(first + offset) } ?? Double(samples.count)
+                    let lower = Int(max(0, from.rounded(.down)))
+                    let upper = Int(min(Double(samples.count), to.rounded(.up)))
+                    if lower < upper { vDSP.clear(&samples[lower..<upper]) }
+                }
+            }
+            if sound.track != .played, range.overlaps(context..<(context + total)) { holdsSound = true }
+            switch sound.track {
+            case .played:
+                played.replaceSubrange(range, with: vDSP.add(played[range], samples))
+            case .microphone:
+                microphone.replaceSubrange(range, with: vDSP.add(microphone[range], samples))
+                holdsMicrophone = true
+            case .system, .mixed, .application:
+                system.replaceSubrange(range, with: vDSP.add(system[range], samples))
             }
         }
-        // Two tracks added together can pass full scale.
-        vDSP.clip(block, to: -1...1, result: &block)
-        return block
-    }
-
-    /// What is heard of one sound file from `from` on, at most `count` samples: its Mac's
-    /// track and its microphone's, cleaned. Empty when the file holds none of it or cannot be
-    /// read.
-    private func heardSamples(in url: URL, from: Int, count: Int) async -> [Float] {
-        let canceller = await canceller()
-        // The canceller's lead-in, and before it as much of the references as the longest
-        // delay of an echo reaches back.
-        let context = canceller == nil ? 0 : Self.leadIn + EchoDelay.longest
-        let readFrom = max(0, from - context)
-        // The canceller's output is whole only up to its settling length before the input's
-        // end, given whole steps from where its run starts; so the run is given that much more.
-        var limit = count + from - readFrom
-        if canceller != nil {
-            let runFrom = Self.runStart(from: from, start: readFrom)
-            let step = EchoCancellation.step
-            limit = runFrom + (from + count - runFrom + EchoCancellation.settlingLength + step - 1) / step * step - readFrom
-        }
-        let system = (try? await SoundFileReader.samples(of: .system, in: url, from: readFrom, limit: limit)) ?? []
-        var microphone = (try? await SoundFileReader.samples(of: .microphone, in: url, from: readFrom, limit: limit)) ?? []
-        if let canceller, !microphone.isEmpty {
-            let played = (try? await SoundFileReader.samplesOrSilence(of: .played, in: url, from: readFrom, limit: limit, count: system.count)) ?? []
+        guard holdsSound else { return nil }
+        if let canceller, holdsMicrophone {
             do {
-                microphone = try await Self.clean(microphone, of: [system, played], start: readFrom, from: max(from, readFrom), with: canceller)
+                microphone = try await Self.clean(microphone, of: [system, played], start: 0, from: context, with: canceller)
             } catch is CancellationError {
-                return []
+                return nil
             } catch {
                 Self.logger.error("Could not take the Mac's sound out of the microphone's: \(error.localizedDescription)")
             }
         }
-        // Whoever asked no longer wants the samples.
-        guard !Task.isCancelled else { return [] }
-        let skip = from - readFrom
-        let heardCount = min(max(system.count, microphone.count) - skip, count)
-        guard heardCount > 0 else { return [] }
-        var heard = [Float](repeating: 0, count: heardCount)
-        for track in [system, microphone] where track.count > skip {
-            let range = 0..<min(track.count - skip, heardCount)
-            heard.replaceSubrange(range, with: vDSP.add(heard[range], track[(skip + range.lowerBound)..<(skip + range.upperBound)]))
-        }
-        return heard
+        guard !Task.isCancelled else { return nil }
+        let heard = context..<(context + total)
+        var block = vDSP.add(system[heard], microphone[heard])
+        vDSP.clip(block, to: -1...1, result: &block)
+        return block
     }
 
     /// The microphone's samples, which start at `start` in the sound, with what it heard of
@@ -180,12 +162,5 @@ nonisolated struct LibrarySound: PlaybackSource {
     /// from `start`.
     static func runStart(from: Int, start: Int) -> Int {
         max(start, from - leadIn)
-    }
-
-    /// Whether a span of sound in use is of a process that worked for an excluded app.
-    static func isOfAny(_ excluded: Set<String>, _ span: SpanRecord) -> Bool {
-        let value = Data(span.value.utf8)
-        guard let app = (try? JSONSerialization.jsonObject(with: value) as? [String: Any])?["bundleID"] as? String else { return false }
-        return excluded.contains(app)
     }
 }

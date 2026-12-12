@@ -1,24 +1,22 @@
 import Foundation
 
-/// One sound file: what the Mac played and what it heard over one stretch in which there
-/// was sound, one track for each source.
+/// One recorded track of sound over one stretch in which it held sound: what one app
+/// played, what the Mac played for no app, or what the microphones heard (`SoundTrack`).
 nonisolated struct SoundRecord: Sendable, Equatable {
     let id: Int64
+    let track: SoundTrack
+    /// The file's path in the library's sound folder.
     let relativePath: String
+    /// Which track of the file it is: 0, or 1 for the microphones of sound recorded before
+    /// each app had a track of its own, whose file holds the Mac's sound first.
+    var trackIndex = 0
     let startDate: Date
     /// `nil` while the file is being written.
     var endDate: Date?
 }
 
-/// A window of a track of a sound that was transcribed, in samples from the sound's start.
-nonisolated struct TranscribedWindow: Sendable, Equatable {
-    let track: SoundTrack
-    let range: Range<Int>
-}
-
-/// One stretch of speech heard on one track of a sound, with what was said.
+/// One stretch of speech heard in a sound, with what was said.
 nonisolated struct HeardSpeech: Sendable, Equatable {
-    let track: SoundTrack
     let startDate: Date
     let endDate: Date
     let text: String
@@ -29,7 +27,8 @@ nonisolated struct HeardSpeech: Sendable, Equatable {
     var echoCanceller: String?
 }
 
-/// The value of a span of kind `speech`.
+/// The value of a span of kind `speech`. Its identifier is the kind of its sound's track
+/// (`SoundTrack.kind`).
 nonisolated struct SpeechValue: Codable, Sendable, Equatable {
     /// The row of the reading that holds what was said.
     var reading: Int64
@@ -41,4 +40,7 @@ nonisolated struct SpeechValue: Codable, Sendable, Equatable {
     /// The echo canceller that took the Mac's own sound out of the microphone's before this
     /// was transcribed; absent where the sound was transcribed as it was recorded.
     var echoCanceller: String?
+    /// The app that played it, for speech of an app's track: so that a search kept to some
+    /// apps finds it as it finds their windows (`WindowCondition`).
+    var bundleID: String?
 }

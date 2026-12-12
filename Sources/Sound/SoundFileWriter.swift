@@ -1,12 +1,9 @@
 import AVFoundation
 
-/// Encodes the tracks of a sound into one AAC file at speech quality: mono, 16 kHz,
-/// 24 kbit/s, about 10.6 MB an hour for a track that holds sound and 0.6 MB for one that is
-/// silent, as the track of what this app played mostly is.
+/// Encodes one track of sound into an AAC file of its own at speech quality: mono, 16 kHz,
+/// 24 kbit/s, about 10.6 MB an hour.
 ///
 /// The file is written in fragments, so that a crash loses at most the last few seconds.
-/// The tracks start at the file's start and are as long as each other: a source that gave
-/// nothing gives silence.
 nonisolated final class SoundFileWriter {
     static let bitRate = 24_000
     /// How much sound a fragment holds: 10 seconds. A reader of the file while it is written
@@ -14,37 +11,28 @@ nonisolated final class SoundFileWriter {
     static let fragmentLength = 10 * SoundTrack.sampleRate
 
     let url: URL
-    /// The tracks the file holds, in order.
-    let tracks: [SoundTrack]
-    /// How many samples each track holds.
+    /// How many samples the track holds.
     private(set) var sampleCount = 0
 
     private let writer: AVAssetWriter
-    private let receivers: [SoundTrack: AVAssetWriterInput.SampleBufferReceiver]
+    private let receiver: AVAssetWriterInput.SampleBufferReceiver
     private let format: CMAudioFormatDescription
 
-    /// - Parameter tracks: The tracks the file holds, in order: every track; the files written
-    ///   before what this app played was kept hold the first two.
-    init(url: URL, tracks: [SoundTrack] = SoundTrack.allCases) async throws {
+    init(url: URL) async throws {
         self.url = url
-        self.tracks = tracks
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
         writer.movieFragmentInterval = CMTime(value: CMTimeValue(Self.fragmentLength), timescale: CMTimeScale(SoundTrack.sampleRate))
         // The header goes to disk with the first second, so a file cut short before its
         // first full fragment can be read back.
         writer.initialMovieFragmentInterval = CMTime(value: 1, timescale: 1)
-        var receivers: [SoundTrack: AVAssetWriterInput.SampleBufferReceiver] = [:]
-        for track in tracks {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: SoundTrack.sampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: Self.bitRate,
-            ])
-            receivers[track] = writer.inputReceiver(for: input)
-        }
-        self.receivers = receivers
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: SoundTrack.sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: Self.bitRate,
+        ])
+        receiver = writer.inputReceiver(for: input)
         format = try CMAudioFormatDescription(audioStreamBasicDescription: AudioStreamBasicDescription(
             mSampleRate: Double(SoundTrack.sampleRate), mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1,
@@ -57,22 +45,17 @@ nonisolated final class SoundFileWriter {
         }
     }
 
-    /// Appends the same length of sound to each track.
-    func append(_ samples: [SoundTrack: [Float]]) async throws {
-        let count = samples.values.map(\.count).max() ?? 0
-        guard count > 0 else { return }
+    /// Appends sound to the track.
+    func append(_ samples: [Float]) async throws {
+        guard !samples.isEmpty else { return }
         let time = CMTime(value: CMTimeValue(sampleCount), timescale: CMTimeScale(SoundTrack.sampleRate))
-        for track in tracks {
-            var trackSamples = samples[track] ?? []
-            if trackSamples.count < count { trackSamples.append(contentsOf: repeatElement(0, count: count - trackSamples.count)) }
-            let data = trackSamples.withUnsafeBufferPointer { Data(buffer: $0) }
-            let buffer = CMReadySampleBuffer<CMReadOnlyDataBlockBuffer>(
-                audioDataBuffer: CMReadOnlyDataBlockBuffer(data), formatDescription: format, sampleCount: count,
-                presentationTimeStamp: time
-            )
-            try await receivers[track]?.append(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(buffer))
-        }
-        sampleCount += count
+        let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        let buffer = CMReadySampleBuffer<CMReadOnlyDataBlockBuffer>(
+            audioDataBuffer: CMReadOnlyDataBlockBuffer(data), formatDescription: format, sampleCount: samples.count,
+            presentationTimeStamp: time
+        )
+        try await receiver.append(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(buffer))
+        sampleCount += samples.count
     }
 
     /// Finishes the file and returns its size in bytes.
@@ -80,7 +63,7 @@ nonisolated final class SoundFileWriter {
         if writer.status == .writing {
             // Ending the session waits until the encoders have given every packet (`AssetThread`).
             await AssetThread.writing.run {
-                for receiver in receivers.values { receiver.finish() }
+                receiver.finish()
                 writer.endSession(atSourceTime: CMTime(value: CMTimeValue(sampleCount), timescale: CMTimeScale(SoundTrack.sampleRate)))
                 await writer.finishWriting()
             }

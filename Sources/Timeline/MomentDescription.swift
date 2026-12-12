@@ -350,7 +350,9 @@ struct MomentDescription: Equatable {
             let text = speech.text.passages.map(\.text).joined(separator: " ")
             let (source, symbolName) = switch speech.track {
             case .microphone: (String(localized: "Heard by the microphone", comment: "Where something said in a moment's info came from."), "mic")
-            case .system: (String(localized: "Played by the Mac", comment: "Where something said in a moment's info came from: the sound the Mac played."), "speaker.wave.2")
+            case .application(let bundleID):
+                (String(localized: "Played by \(appName(bundleID))", comment: "Where something said in a moment's info came from: the sound one app played. The placeholder is the app's name."), "speaker.wave.2")
+            case .system, .mixed: (String(localized: "Played by the Mac", comment: "Where something said in a moment's info came from: the sound the Mac played."), "speaker.wave.2")
             case .played, nil: (String(localized: "Source unknown", comment: "Where something said in a moment's info came from, when that is not known."), "questionmark")
             }
             let end = speech.span.endDate ?? speech.span.startDate
@@ -376,10 +378,12 @@ struct MomentDescription: Equatable {
         } else {
             nil
         }
-        for sound in moment.sounds {
+        // Each app's sound and the microphones' are recorded apart, and begin and end on their
+        // own; the details say when the sound recorded then began, the earliest of them.
+        if let start = moment.sounds.map(\.interval.start).min() {
             details.append(Detail(
                 label: String(localized: "Sound", comment: "In a moment's info: sound, as a label of the details and as a source of recording that was not available."),
-                value: String(localized: "Recorded from \(sentenceTime(sound.interval.start))", comment: "In a moment's details: when a recording of sound began. The time may have its day before it.")
+                value: String(localized: "Recorded from \(sentenceTime(start))", comment: "In a moment's details: when a recording of sound began. The time may have its day before it.")
             ))
         }
 

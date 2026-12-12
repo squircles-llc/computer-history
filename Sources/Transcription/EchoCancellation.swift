@@ -157,7 +157,7 @@ nonisolated struct EchoCancellation: Sendable {
     /// silence where that is before the track's start.
     static func moved(_ samples: TrackSamples, later shift: Int, over range: Range<Int>) -> [Float] {
         var result = [Float](repeating: 0, count: range.count)
-        let first = max(range.lowerBound, shift)
+        let first = max(range.lowerBound, samples.start + shift)
         if first < range.upperBound {
             result.replaceSubrange((first - range.lowerBound)..<range.count, with: samples[(first - shift)..<(range.upperBound - shift)])
         }

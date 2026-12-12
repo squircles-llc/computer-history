@@ -102,6 +102,7 @@ extension SettingsCatalog {
         // What was recorded of the apps before they were excluded is written first, so that
         // the count holds it: events and states the log still holds, and frames being saved.
         await services.activity.settle()
+        await services.audio.settle()
         await services.capture.sealForViewing()
         // An app taken off the list meanwhile (Undo) is recorded again, and is not offered.
         let bundleIDs = Self.stillExcluded(bundleIDs, preferences: services.preferences)
@@ -123,15 +124,23 @@ extension SettingsCatalog {
         let names = bundleIDs.map { LocalizedText.quoted(apps.name(for: $0)) }.formatted(.list(type: .and))
         let offer = NSAlert()
         offer.messageText = s(.init("Delete earlier recordings of \(names)?", comment: "In Settings, General: the title of the alert shown after apps were added to Excluded Apps, which offers to delete what was recorded of them. The placeholder is the apps’ names, each in quotation marks, as a list: “Safari” and “Mail”."))
-        offer.informativeText = bundleIDs.count == 1
+        var text = bundleIDs.count == 1
             ? s(.init(
-                "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. Sound recorded while the app was in use can’t be deleted because it’s mixed with your Mac’s other sound. You can’t undo this action.",
+                "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action.",
                 comment: "In Settings, General: the text of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
             ))
             : s(.init(
-                "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. Sound recorded while the apps were in use can’t be deleted because it’s mixed with your Mac’s other sound. You can’t undo this action.",
+                "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action.",
                 comment: "In Settings, General: the text of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
             ))
+        // Sound recorded before each app had a track of its own holds every app together.
+        if let mixed = try? await services.library.mixedSoundCount(ofApps: Set(bundleIDs)), mixed > 0 {
+            text = LocalizedText.sentences([text, s(.init(
+                "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone.",
+                comment: "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own."
+            ))])
+        }
+        offer.informativeText = text
         offer.addButton(withTitle: s(.init("settings.excludedApps.keep", defaultValue: "Keep", comment: "In Settings, General: the default button of the alert that offers to delete the earlier recordings of apps just excluded; it keeps them.")))
         offer.addButton(withTitle: s(.delete))
         offer.buttons[1].hasDestructiveAction = true
@@ -176,6 +185,8 @@ extension SettingsCatalog {
             let reason = switch problem {
             case .chunksBeingWritten:
                 s(.init("Pictures that were still being saved are deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because pictures of the screen were still being saved."))
+            case .soundBeingRecorded:
+                s(.init("Sound that was still being recorded is deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because sound was still being recorded."))
             case .statesStillHold:
                 s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing) has not ended yet."))
             case .checkpointBlocked, .filesNotRemoved, .journalNotUpdated:
@@ -188,6 +199,8 @@ extension SettingsCatalog {
                 s(.init("The recordings are still in the library.", comment: "In Settings, General: the alert when Delete All Recordings failed before removing any records."))
             case .pictureVectorsNotRemoved:
                 s(.init("Some picture data couldn’t be removed.", comment: "In Settings, General: the alert when the data used to search pictures remains after deleting recordings."))
+            case .soundNotDeleted(let error):
+                error.localizedDescription
             case .chunksNotRewritten, .recordsNotDeleted, .remainderNotCounted:
                 s(Self.unexpectedError)
             }

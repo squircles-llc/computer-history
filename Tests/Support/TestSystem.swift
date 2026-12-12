@@ -22,7 +22,7 @@ extension SystemSources {
             announcements: SystemAnnouncements(application: NotificationCenter(), workspace: NotificationCenter(), distributed: NotificationCenter()),
             screen: ScreenSource(displays: { _ in [] }, areDisplaysAsleep: { false }),
             sound: SoundSources(
-                makeSystemSoundInput: { NoSystemSound() }, microphoneChoice: { _ in .record([]) },
+                makeSystemSoundInput: { NoSystemSound() }, processes: { [] }, microphoneChoice: { _ in .record([]) },
                 makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
                 makeSoundOutput: { NoSoundOutput() },
                 // The host's clock is the test's: its time passes only when the test moves it.

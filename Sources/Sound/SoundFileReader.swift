@@ -1,19 +1,21 @@
 import AVFoundation
 
-/// Reads the tracks of a sound file back as samples, mono at `SoundTrack.sampleRate`.
+/// Reads the tracks of a sound file back as samples, mono at `SoundTrack.sampleRate`. A file
+/// holds one track, or two or three for sound recorded before each app had a track of its own
+/// (`SoundRecord.trackIndex`).
 nonisolated enum SoundFileReader {
     enum ReadError: Error {
         case missingTrack
         case failed((any Error)?)
     }
 
-    /// The samples of one track from the sample `start` on, at most `limit` of them. A file
+    /// The samples of the track at `trackIndex` from the sample `start` on, at most `limit` of them. A file
     /// that is still being written gives what of it is on disk: its finished fragments.
     /// Cancelling the task that asks ends the reading at once, with `CancellationError`.
-    static func samples(of track: SoundTrack, in url: URL, from start: Int = 0, limit: Int = .max) async throws -> [Float] {
+    static func samples(ofTrack index: Int = 0, in url: URL, from start: Int = 0, limit: Int = .max) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let index = SoundTrack.allCases.firstIndex(of: track), index < tracks.count else { throw ReadError.missingTrack }
+        guard tracks.indices.contains(index) else { throw ReadError.missingTrack }
         // Cancelling is the one thing a reader takes from another thread than its own.
         nonisolated(unsafe) let reader = try AVAssetReader(asset: asset)
         let rate = CMTimeScale(SoundTrack.sampleRate)
@@ -56,14 +58,14 @@ nonisolated enum SoundFileReader {
         }
     }
 
-    /// The samples of a track, as `samples` reads them, or `count` samples of silence when the
-    /// file has no such track: a file recorded before the track was kept.
-    static func samplesOrSilence(of track: SoundTrack, in url: URL, from start: Int, limit: Int, count: Int) async throws -> [Float] {
-        do {
-            return try await samples(of: track, in: url, from: start, limit: limit)
-        } catch ReadError.missingTrack {
-            return [Float](repeating: 0, count: count)
-        }
+    /// Whether an earlier file holds a third track, this app's echo reference.
+    static func hasPlaybackTrack(in url: URL) -> Bool {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return false }
+        defer { AudioFileClose(file) }
+        var count: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioFileGetProperty(file, kAudioFilePropertyAudioTrackCount, &size, &count) == noErr && count >= 3
     }
 
     /// An unreadable file may still hold audio. Only a known zero duration is empty.

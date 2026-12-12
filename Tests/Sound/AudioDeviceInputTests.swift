@@ -47,6 +47,39 @@ import Testing
         #expect(mix([(2, [1, 1, 0, 0]), (1, [1, 0])]) == [1, 0])
     }
 
+    @Test func theRingKeepsBothBuffersWithTheirOwnSamplesAndTime() {
+        let taken = Mutex<[[Float]]>([])
+        let queue = DispatchQueue(label: "test-input")
+        let ring = AudioInputQueue(channels: 2, frames: 4, queue: queue) { buffers, time in
+            let samples = AudioDeviceInput.mono(buffers)
+            taken.withLock { $0.append([Float(time)] + samples) }
+        }
+        let callback = ring.block
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        var first: [Float] = [1, 0, -1, 1]
+        var second: [Float] = [0, 1, 1, -1]
+        first.withUnsafeMutableBytes { left in
+            second.withUnsafeMutableBytes { right in
+                list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(left.count), mData: left.baseAddress)
+                list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(right.count), mData: right.baseAddress)
+                var time = AudioTimeStamp()
+                var now = AudioTimeStamp()
+                var outputTime = AudioTimeStamp()
+                var output = AudioBufferList()
+                queue.suspend()
+                time.mHostTime = 10
+                callback(&now, list.unsafeMutablePointer, &time, &output, &outputTime)
+                left.storeBytes(of: Float(-1), as: Float.self)
+                time.mHostTime = 20
+                callback(&now, list.unsafeMutablePointer, &time, &output, &outputTime)
+                queue.resume()
+            }
+        }
+        ring.finish()
+        #expect(taken.withLock { $0 } == [[10, 0.5, 0.5, 0, 0], [20, -0.5, 0.5, 0, 0]])
+    }
+
     /// Records the Mac's input device for `TEST_RUNNER_LIVE_MICROPHONE_SECONDS` seconds. The
     /// input must deliver sound the whole time without stopping by itself: opening a device
     /// may not change its configuration and so interrupt the recording it began. Needs a
@@ -76,16 +109,16 @@ import Testing
         #expect(Double(heard) > rate * seconds * 0.8)
     }
 
-    /// Records what the Mac plays for the same time through the tap's aggregate device,
-    /// heard the same way. Silence counts: the tap delivers it while nothing plays.
+    /// Records what the Mac plays for the same time through the taps' aggregate device, the
+    /// processes of no app in one tap. Silence counts: the tap delivers it while nothing plays.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
     @MainActor func theMacsSoundIsHeardWithoutInterruption() async throws {
         let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
         let frames = Mutex(0)
         let rates = Mutex<Set<Double>>([])
         var changes = 0
-        let tap = SystemSoundTap()
-        try tap.start(excluding: [], sink: { samples, sampleRate, _ in
+        let tap = SystemSoundTaps()
+        try tap.start([.system: []], sink: { _, samples, sampleRate, _ in
             frames.withLock { $0 += samples.count }
             rates.withLock { _ = $0.insert(sampleRate) }
         }, onChange: { changes += 1 })

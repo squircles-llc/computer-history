@@ -250,7 +250,7 @@ nonisolated struct AgentTools: Sendable {
     func search(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let text = arguments["query"]?.string ?? ""
         let excluded = exclusions.current
-        var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false)
+        var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false, excluded: ExcludedApps(excluded))
         if let apps = arguments["apps"]?.array, !apps.isEmpty {
             query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
             guard !query.bundleIDs.isEmpty else { return ["results": []] }
@@ -436,6 +436,7 @@ nonisolated struct AgentTools: Sendable {
         let excluded = exclusions.current
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
+        var passageDate: Date?
         // What the link names comes first, then the moment it goes to.
         switch link {
         case .moment:
@@ -447,7 +448,8 @@ nonisolated struct AgentTools: Sendable {
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             answer["span"] = try await describe(span, window: window, devices: devices)
         case .passage(let hash):
-            guard let passage = try await library.passage(hash: hash) else { throw Refusal("Nothing in the library has this link any more.") }
+            guard let passage = try await library.passage(hash: hash, excluding: ExcludedApps(excluded)), let last = passage.lastDate else { throw Refusal("Nothing in the library has this link any more.") }
+            passageDate = last
             answer["passage"] = [
                 "link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget),
                 "first": JSONValue(passage.firstDate.map(Self.format)), "last": JSONValue(passage.lastDate.map(Self.format)),
@@ -457,7 +459,13 @@ nonisolated struct AgentTools: Sendable {
         case .site, .page, .file:
             break
         }
-        guard let date = try await library.date(of: link) else { throw Refusal("Nothing in the library has this link any more.") }
+        let date: Date
+        if let passageDate {
+            date = passageDate
+        } else {
+            guard let linked = try await library.date(of: link) else { throw Refusal("Nothing in the library has this link any more.") }
+            date = linked
+        }
         let moment = try await library.moment(at: date)
         let showsExcluded = moment.windows.contains { excluded.contains($0.value.bundleID) }
             || moment.frame.map { excluded.contains($0.reference.bundleID) } == true
@@ -504,7 +512,9 @@ nonisolated struct AgentTools: Sendable {
                 && !(showsExcluded && Self.isOfNoApp($0.identifier, $0.value))
         }
         answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
-        answer["speech"] = .array(try await (showsExcluded ? [] : moment.speech).asyncMap { speech in
+        // What an excluded app played is its own, whatever is on screen.
+        let speech = moment.speech.filter { !Self.names(excluded, $0.span.identifier, $0.span.value) }
+        answer["speech"] = .array(try await (showsExcluded ? [] : speech).asyncMap { speech in
             var item = try await describe(speech.span, window: nil, devices: devices).object ?? [:]
             item["text"] = Self.text(of: speech.text)
             return .object(item)
@@ -723,13 +733,14 @@ nonisolated struct AgentTools: Sendable {
     /// identifier.
     static func names(_ excluded: Set<String>, _ identifier: String?, _ value: String) -> Bool {
         guard !excluded.isEmpty else { return false }
-        if let identifier, excluded.contains(identifier) { return true }
+        func matches(_ app: String) -> Bool { excluded.contains { $0.caseInsensitiveCompare(app) == .orderedSame } }
+        if let identifier, matches(identifier) { return true }
         guard value.contains("undleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
         func holds(_ value: JSONValue) -> Bool {
             switch value {
             case .object(let object):
                 for key in ["bundleID", "parentBundleID"] {
-                    if let bundleID = object[key]?.string, excluded.contains(bundleID) { return true }
+                    if let bundleID = object[key]?.string, matches(bundleID) { return true }
                 }
                 return object.values.contains(where: holds)
             case .array(let array): return array.contains(where: holds)

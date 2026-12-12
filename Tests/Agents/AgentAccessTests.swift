@@ -557,6 +557,27 @@ struct AgentAccessTests {
 
     // MARK: Tools
 
+    @Test(.timeLimit(.minutes(1))) func theSpeechOfAnExcludedAppStaysHiddenOverAnotherAppsScreen() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, text: "notes")
+        let sound = try await library.beginSound(.application("com.example.call"), at: start)
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: 1)
+        let device = try await library.deviceID(identifier: "TEST", model: "Test1,1")
+        let words = HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "confidential conversation")
+        try await library.storeTestSpeech([words], forSound: sound.id, deviceID: device)
+        let allowed = tools(library, location)
+        let found = try answer(await allowed.call("search", arguments: ["query": "confidential"]))
+        let link = try #require(found["results"]?.array?.first?["passage"]?["link"])
+        let excluded = tools(library, location, excluding: ["COM.example.CALL"])
+        let hidden = try answer(await excluded.call("search", arguments: ["query": "confidential"]))
+        #expect(hidden["results"] == [])
+        #expect(await excluded.call("moment", arguments: ["link": link])["isError"] == true)
+        // A copy in another app can still be seen, at that app's time.
+        try await record(3, in: library, minutes: 1, text: words.text)
+        let visible = try answer(await excluded.call("moment", arguments: ["link": link]))
+        #expect(visible["passage"]?["text"] == .string(words.text))
+    }
+
     @Test(.timeLimit(.minutes(1))) func toolsAnswerWithLinksAndLeaveExcludedAppsOut() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "editor", title: "Plan", text: "budget for the spring")

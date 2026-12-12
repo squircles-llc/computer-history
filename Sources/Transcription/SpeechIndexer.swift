@@ -29,6 +29,13 @@ import Synchronization
 /// sound waits, the other sounds are read meanwhile, and the window is tried again at the
 /// next reading: when more sound is on disk, or with the sounds that wait. The models are
 /// loaded when a window is ready, and let go of a while after the last one.
+///
+/// Each track of sound is a sound of its own (`SoundTrack`). A window of the microphones is
+/// transcribed only once what the Mac played over its time is: every track of what was played
+/// there is settled (`SettledSound`) and transcribed past it. What the Mac played over a
+/// microphone sound, all its tracks added together, is read beside it as the reference the
+/// echo canceller takes out. The sounds of what was played that wait are read before those of
+/// the microphones.
 actor SpeechIndexer {
     /// What transcribes the speech of a sound, loaded from the models' folder.
     struct Engines: Sendable {
@@ -42,8 +49,8 @@ actor SpeechIndexer {
     private struct Reading {
         let path: String
         var reading: SoundReading
-        /// Where each track was transcribed to before the reading began.
-        let transcribed: [SoundTrack: Int]
+        /// Where the sound was transcribed to before the reading began.
+        let transcribed: Int
         /// The window that was taken and not transcribed: it is tried again first.
         var failed: SoundReading.Window?
     }
@@ -59,6 +66,9 @@ actor SpeechIndexer {
         case failed
         /// It was not tried: the work was asked to stop, or the models could not be loaded.
         case deferred
+        /// A window of the microphones waits for what the Mac played over its time to be
+        /// settled and transcribed.
+        case waiting
     }
 
     /// How a reading of the sounds that wait ended.
@@ -85,7 +95,7 @@ actor SpeechIndexer {
     /// decoded again (`DecodingFallback`), and the sentences and their times (`Transcript`,
     /// here). Raise it with any change there that changes what is stored: the speech is kept
     /// under it (`Provenance`), and a new version transcribes every sound again.
-    static let processingVersion = 4
+    static let processingVersion = 5
 
     /// The longest one decoding of a window may take before the window is left for a later
     /// reading. A window of 35 seconds takes about a second on the Neural Engine; this allows
@@ -100,6 +110,7 @@ actor SpeechIndexer {
     private static let sourceName = "SpeechIndexer"
 
     private let library: Library
+    private let settled: SettledSound
     private let loadEngines: EnginesLoader
     /// Measures the time limit of a window and how long the model stays loaded.
     private let clock: any Clock<Duration>
@@ -122,6 +133,8 @@ actor SpeechIndexer {
     /// The readings of sounds not finished, kept between the times more of them is on disk or a
     /// window is tried again, with where each track was transcribed to before.
     private var readings: [Int64: Reading] = [:]
+    /// Microphones waiting for another track to be written or transcribed.
+    private var waitingForPlayback: Set<Int64> = []
     private var deletion = 0
 
     /// A suspended decoder owns a copy of its reading. It must not put that copy
@@ -130,7 +143,10 @@ actor SpeechIndexer {
         deletion += 1
         for id in recorded.union(readings.keys) {
             let path = try? await library.soundAwaitingText(id: id)?.relativePath
-            if path == nil { recorded.remove(id) }
+            if path == nil {
+                recorded.remove(id)
+                waitingForPlayback.remove(id)
+            }
             if readings[id]?.path != path { readings[id] = nil }
         }
     }
@@ -139,11 +155,13 @@ actor SpeechIndexer {
     private var deviceID: Int64?
     private nonisolated static let logger = Logger(subsystem: "Transcription", category: "SpeechIndexer")
 
+    /// - Parameter settled: Up to when the recorder's tracks are settled.
     init(
-        library: Library, clock: any Clock<Duration>,
+        library: Library, clock: any Clock<Duration>, settled: SettledSound = SettledSound(),
         loadEngines: @escaping EnginesLoader = SpeechIndexer.loadStandardEngines
     ) {
         self.library = library
+        self.settled = settled
         self.clock = clock
         self.loadEngines = loadEngines
     }
@@ -226,6 +244,7 @@ actor SpeechIndexer {
             self.installed = installed
             engines = nil
             readings = [:]
+            waitingForPlayback = []
         case .readRecordedSounds:
             await readRecordedSounds()
         case .letGoOfModel(let generation):
@@ -242,10 +261,15 @@ actor SpeechIndexer {
         recorded.formUnion(written)
         guard let installed else { return }
         defer { if engines != nil { scheduleLettingGo() } }
-        for id in written.sorted() {
-            guard let sound = try? await library.soundAwaitingText(id: id) else {
+        // What was played first, so that the microphones' windows over the same time find it transcribed.
+        var sounds: [(id: Int64, sound: SoundRecord?)] = []
+        for id in written.union(waitingForPlayback).sorted() { sounds.append((id, try? await library.soundAwaitingText(id: id))) }
+        sounds.sort { ($0.sound?.track == .microphone ? 1 : 0, $0.id) < ($1.sound?.track == .microphone ? 1 : 0, $1.id) }
+        for (id, sound) in sounds {
+            guard let sound else {
                 // Transcribed to its end, or deleted while it was being recorded.
                 recorded.remove(id)
+                waitingForPlayback.remove(id)
                 readings[id] = nil
                 continue
             }
@@ -262,7 +286,7 @@ actor SpeechIndexer {
         guard let installed else { return .finished }
         defer { if engines != nil { scheduleLettingGo() } }
         let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } || self.isRaised }
-        var after: Int64 = 0
+        var after: (isMicrophone: Bool, id: Int64) = (false, 0)
         var waiting: Set<Int64> = []
         var failed = false
         while let sounds = try? await library.soundsAwaitingText(after: after, limit: Self.batchSize), let last = sounds.last {
@@ -270,7 +294,7 @@ actor SpeechIndexer {
                 waiting.insert(sound.id)
                 if sound.endDate == nil, recorded.contains(sound.id) { continue }
                 switch await read(sound, provenance: installed.provenance, shouldDefer: shouldStop) {
-                case .done:
+                case .done, .waiting:
                     continue
                 case .failed:
                     failed = true
@@ -282,11 +306,12 @@ actor SpeechIndexer {
                     return shouldDefer() ? .stopped : .gaveWay
                 }
             }
-            after = last.id
+            after = (last.track == .microphone, last.id)
         }
         // A sound deleted while it was being recorded waits no more.
         readings = readings.filter { waiting.contains($0.key) }
         recorded.formIntersection(waiting)
+        waitingForPlayback.formIntersection(waiting)
         return failed || readings.values.contains { $0.failed != nil } ? .stopped : .finished
     }
 
@@ -296,17 +321,17 @@ actor SpeechIndexer {
         await readRecordedSounds()
         guard let installed else { return }
         defer { if engines != nil { scheduleLettingGo() } }
-        var after: Int64 = 0
+        var after: (isMicrophone: Bool, id: Int64) = (false, 0)
         while isWanted(), let sounds = try? await library.soundsAwaitingText(since: date, after: after, limit: Self.batchSize), let last = sounds.last {
             for sound in sounds {
                 switch await read(sound, provenance: installed.provenance, shouldDefer: { !isWanted() }) {
-                case .done, .failed: continue
+                case .done, .failed, .waiting: continue
                 // Speech that the library no longer keeps (its models changed meanwhile) is not
                 // stored; what is not read now is read with the sounds that wait.
                 case .notKept, .deferred: return
                 }
             }
-            after = last.id
+            after = (last.track == .microphone, last.id)
         }
     }
 
@@ -329,9 +354,11 @@ actor SpeechIndexer {
     }
 
     /// Transcribes the windows of a sound that its file on disk settles, and stores each, until
-    /// a window fails or `shouldDefer` says to stop.
+    /// a window fails or `shouldDefer` says to stop. A window of the microphones waits for what
+    /// the Mac played over its time.
     private func read(_ sound: SoundRecord, provenance: Provenance, shouldDefer: () -> Bool) async -> Outcome {
         let deletion = deletion
+        waitingForPlayback.remove(sound.id)
         guard let present = try? await library.soundAwaitingText(id: sound.id), present.relativePath == sound.relativePath else { return .done }
         let url = library.location.soundURL(relativePath: sound.relativePath)
         // A reading goes from the sound's start: the canceller's run over a stretch goes on
@@ -341,17 +368,30 @@ actor SpeechIndexer {
         if let kept = readings.removeValue(forKey: sound.id), kept.path == sound.relativePath {
             current = kept
         } else {
-            guard let ends = try? await library.transcribedEnds(ofSound: sound.id) else { return .done }
-            current = Reading(path: sound.relativePath, reading: SoundReading(), transcribed: ends, failed: nil)
+            guard let end = try? await library.transcribedEnd(ofSound: sound.id) else { return .done }
+            current = Reading(path: sound.relativePath, reading: SoundReading(isMicrophone: sound.track == .microphone), transcribed: end, failed: nil)
         }
-        // Whether all of the file that is on disk has been read.
+        let rate = Double(SoundTrack.sampleRate)
+        // Whether all of the file that is on disk, and of what was played over it, has been read.
         var readToDisk = false
         do {
             while true {
-                if current.failed != nil || current.reading.trackWithWindow != nil {
+                if current.failed != nil || current.reading.hasWindow {
                     guard !shouldDefer() else {
                         if deletion == self.deletion { readings[sound.id] = current }
                         return .deferred
+                    }
+                    if current.failed == nil, current.reading.isMicrophone {
+                        // The Mac's words over the time the window could hear them are known first.
+                        let start = sound.startDate.addingTimeInterval(Double(current.reading.next - EchoDelay.longest) / rate)
+                        let end = sound.startDate.addingTimeInterval(Double(current.reading.nextReach) / rate)
+                        guard try await library.isPlayedSpeechSettled(from: start, to: end) else {
+                            if deletion == self.deletion {
+                                readings[sound.id] = current
+                                waitingForPlayback.insert(sound.id)
+                            }
+                            return .waiting
+                        }
                     }
                     let engines: Engines
                     do {
@@ -365,10 +405,9 @@ actor SpeechIndexer {
                     if let failed = current.failed {
                         window = failed
                     } else {
-                        guard let track = current.reading.trackWithWindow else { break }
                         let taken: SoundReading.Window?
                         do {
-                            taken = try await current.reading.nextWindow(of: track, with: engines.echoCanceller)
+                            taken = try await current.reading.nextWindow(with: engines.echoCanceller)
                         } catch is CancellationError {
                             // A cleaning stopped part way is not gone on with: the sound is read
                             // again, from where its transcripts end, when its turn comes again.
@@ -380,14 +419,15 @@ actor SpeechIndexer {
                             return .failed
                         }
                         guard let next = taken else { break }
-                        guard next.range.upperBound > current.transcribed[track] ?? 0 else { continue }
+                        guard next.range.upperBound > current.transcribed else { continue }
                         window = next
                     }
                     switch try await store(window, of: sound, with: engines, provenance: provenance) {
                     case .done:
                         current.failed = nil
-                    case .notKept, .deferred:
-                        return .notKept
+                    case .notKept, .deferred, .waiting:
+                        // A sound deleted meanwhile is done with; otherwise the models changed.
+                        return try await library.soundAwaitingText(id: sound.id) == nil ? .done : .notKept
                     case .failed:
                         current.failed = window
                         if deletion == self.deletion { readings[sound.id] = current }
@@ -398,19 +438,44 @@ actor SpeechIndexer {
                 } else if readToDisk {
                     break
                 } else {
-                    let system = try await SoundFileReader.samples(
-                        of: .system, in: url, from: current.reading.end(of: .system), limit: Self.pieceLength
-                    )
-                    let microphone = try await SoundFileReader.samples(
-                        of: .microphone, in: url, from: current.reading.end(of: .microphone), limit: Self.pieceLength
-                    )
-                    let played = try await SoundFileReader.samplesOrSilence(
-                        of: .played, in: url, from: current.reading.end(of: .played), limit: Self.pieceLength, count: system.count
-                    )
-                    current.reading.append(system, to: .system)
-                    current.reading.append(microphone, to: .microphone)
-                    current.reading.append(played, to: .played)
-                    if system.count < Self.pieceLength && microphone.count < Self.pieceLength {
+                    let samples: [Float]
+                    do {
+                        samples = try await SoundFileReader.samples(
+                            ofTrack: sound.trackIndex, in: url, from: current.reading.end, limit: Self.pieceLength
+                        )
+                    } catch is CancellationError {
+                        return .deferred
+                    } catch {
+                        // Only the sound's own finished file can make it unreadable. A growing
+                        // file may have no finished fragment yet.
+                        if sound.endDate == nil { break }
+                        Self.logger.error("Could not read a sound: \(error.localizedDescription)")
+                        _ = try await library.setTextState(.unreadable, forSound: sound, provenance: provenance)
+                        return .done
+                    }
+                    var taken = samples.count
+                    if current.reading.isMicrophone, !samples.isEmpty {
+                        let start = current.reading.end
+                        let history = start == 0 ? EchoDelay.longest : 0
+                        let reference = try await played(over: sound, from: start - history, count: history + samples.count)
+                        taken = max(0, reference.system.count - history)
+                        if taken > 0 {
+                            current.reading.append(Array(samples.prefix(taken)), reference: reference.system, playback: reference.playback)
+                        }
+                        if taken < samples.count, deletion == self.deletion {
+                            if reference.needsTime {
+                                let until = sound.startDate.addingTimeInterval(Double(start + samples.count) / rate)
+                                settled.wake(sound.id, at: until) { [weak self] in self?.readRecordedSound(sound.id) }
+                            } else {
+                                waitingForPlayback.insert(sound.id)
+                            }
+                        }
+                    } else {
+                        current.reading.append(samples)
+                    }
+                    if taken < samples.count {
+                        readToDisk = true
+                    } else if samples.count < Self.pieceLength {
                         // Nothing more on disk: the file is complete, or more of it is to come.
                         if sound.endDate != nil {
                             current.reading.complete()
@@ -420,17 +485,55 @@ actor SpeechIndexer {
                     }
                 }
             }
+        } catch is CancellationError {
+            return .deferred
         } catch {
-            // A file still being written may not be readable yet: its first fragment is not
-            // on disk. A complete one that cannot be read never will be.
-            if sound.endDate != nil {
-                Self.logger.error("Could not read the speech of a sound: \(error.localizedDescription)")
-                _ = try? await library.setTextState(.unreadable, forSound: sound, provenance: provenance)
-                return .done
-            }
+            Self.logger.error("Could not index a sound: \(error.localizedDescription)")
+            return .failed
         }
         if deletion == self.deletion { readings[sound.id] = current }
         return .done
+    }
+
+    /// What the Mac played over `count` samples of a sound of the microphones from `start`, on
+    /// every track of what was played added together, lined up with the microphones' samples:
+    /// silence where nothing was played. It stops where that is not known yet: past the moment
+    /// the recorder's tracks are settled, or past the end on disk of a track still being written.
+    private func played(over microphone: SoundRecord, from start: Int, count: Int) async throws -> (system: [Float], playback: [Float], needsTime: Bool) {
+        let rate = Double(SoundTrack.sampleRate)
+        let from = microphone.startDate.addingTimeInterval(Double(start) / rate)
+        var known = min(count, max(0, Int((settled.current.timeIntervalSince(from) * rate).rounded())))
+        guard known > 0 else { return ([], [], true) }
+        let settledCount = known
+        var sum = [Float](repeating: 0, count: known)
+        var playback = sum
+        let to = from.addingTimeInterval(Double(known) / rate)
+        for sound in try await library.sounds(from: from, to: to) where sound.track.isPlayed {
+            // The sound's start, in the microphones' positions: both are on the recorder's whole seconds.
+            let offset = Int((sound.startDate.timeIntervalSince(microphone.startDate) * rate).rounded())
+            let first = max(start, offset)
+            let last = start + known
+            guard first < last else { continue }
+            let samples: [Float]
+            do {
+                samples = try await SoundFileReader.samples(
+                    ofTrack: sound.trackIndex, in: library.location.soundURL(relativePath: sound.relativePath), from: first - offset, limit: last - first
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A missing reference does not make the microphone unreadable. A growing
+                // file may not have its first fragment yet.
+                samples = []
+            }
+            if sound.track == .played {
+                for (index, sample) in samples.enumerated() { playback[first - start + index] += sample }
+            } else {
+                for (index, sample) in samples.enumerated() { sum[first - start + index] += sample }
+            }
+            if sound.endDate == nil, samples.count < last - first { known = first - start + samples.count }
+        }
+        return (Array(sum.prefix(known)), Array(playback.prefix(known)), known == settledCount && known < count)
     }
 
     /// Transcribes one window and stores what was said in it.
@@ -455,8 +558,7 @@ actor SpeechIndexer {
             deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
         }
         let kept = try await library.setSpeech(
-            heard, in: TranscribedWindow(track: window.track, range: window.range), of: sound, deviceID: deviceID ?? 0,
-            provenance: provenance, source: Self.sourceName
+            heard, in: window.range, of: sound, deviceID: deviceID ?? 0, provenance: provenance, source: Self.sourceName
         )
         if kept { storedSentenceCount.withLock { $0 += heard.count } }
         return kept ? .done : .notKept
@@ -490,7 +592,7 @@ actor SpeechIndexer {
         let rate = Double(SoundTrack.sampleRate)
         let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound - EchoDelay.longest) / rate)
         let end = sound.startDate.addingTimeInterval(Double(window.range.upperBound) / rate)
-        let system = try await library.speech(ofSound: sound.id, track: .system, from: start, to: end)
+        let system = try await library.playedSpeech(from: start, to: end)
         if EchoInTranscript.isRepeated(system, in: transcript.text) { return true }
         guard let played = window.played else { return false }
         var heard: [String] = []
@@ -521,7 +623,7 @@ actor SpeechIndexer {
             let end = windowStart + time.upperBound
             let samples = Int(start * rate)..<max(Int(start * rate) + 1, Int((end * rate).rounded(.up)))
             return HeardSpeech(
-                track: window.track, startDate: startDate.addingTimeInterval(start), endDate: startDate.addingTimeInterval(end),
+                startDate: startDate.addingTimeInterval(start), endDate: startDate.addingTimeInterval(end),
                 text: sentence.text, resolution: sentence.time == nil ? windowTime.upperBound : 0,
                 echoCanceller: cleaned.contains { $0.overlaps(samples) } ? canceller : nil
             )

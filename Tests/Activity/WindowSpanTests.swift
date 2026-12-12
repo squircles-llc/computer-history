@@ -359,6 +359,15 @@ import Testing
             #expect(stored == Set(try database.query("SELECT id FROM picture") { $0.integer(0) }))
             print("Pictures: \(stored.count)")
         }
+        // Every sound is a track of a file that is on disk, and every sentence names a track that is.
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        for sound in sounds {
+            #expect(FileManager.default.fileExists(atPath: location.soundURL(relativePath: sound.relativePath).path))
+        }
+        let speech = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        let kinds = Set(sounds.map(\.track.kind))
+        #expect(speech.allSatisfy { kinds.contains($0.identifier ?? "") })
+        print("Sounds: \(sounds.count) in \(Set(sounds.map(\.relativePath)).count) files, \(speech.count) sentences")
         print("Migrated library: \(seeds.frame) frames, \(windows.count) windows, \(applications.count) apps, \(layout.spans.count) bars, \(layout.gaps.count) gaps")
     }
 }

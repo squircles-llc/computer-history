@@ -395,16 +395,14 @@ import Testing
         let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
         let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
-        for _ in 0..<40 { try await writer.append([.system: tone, .microphone: tone]) }
+        for _ in 0..<40 { try await writer.append(tone) }
         _ = await writer.finish()
 
         let count = 3 * ProcessInfo.processInfo.activeProcessorCount
         let lengths = try await withThrowingTaskGroup(of: Int.self) { group in
             for index in 0..<count {
                 group.addTask(priority: .userInitiated) {
-                    try await SoundFileReader.samples(
-                        of: index % 2 == 0 ? .system : .microphone, in: url, from: (index % 20) * Self.rate, limit: 16 * Self.rate
-                    ).count
+                    try await SoundFileReader.samples(in: url, from: (index % 20) * Self.rate, limit: 16 * Self.rate).count
                 }
             }
             return try await group.reduce(into: []) { $0.append($1) }
@@ -416,9 +414,9 @@ import Testing
         let url = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString).m4a")
         let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
-        for _ in 0..<120 { try await writer.append([.system: tone]) }
+        for _ in 0..<120 { try await writer.append(tone) }
         _ = await writer.finish()
-        let reading = Task { try await SoundFileReader.samples(of: .system, in: url) }
+        let reading = Task { try await SoundFileReader.samples(in: url) }
         reading.cancel()
         await #expect(throws: CancellationError.self) { try await reading.value }
     }
@@ -543,22 +541,18 @@ import Testing
 
     // MARK: What the library gives
 
-    @Test(.timeLimit(.minutes(1))) func theLibrarysSoundIsBothTracksAtTheirMomentsWithoutExcludedApps() async throws {
+    @Test(.timeLimit(.minutes(1))) func theLibrarysSoundIsEveryTrackAtItsMomentWithoutExcludedApps() async throws {
         let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        // A recording that starts two seconds into a block: the Mac's sound for four
-        // seconds, with the microphone's from its third second on.
+        // A recording that starts two seconds into a block: what was played for four
+        // seconds, recorded before each app had a track of its own, with the microphones'
+        // from its third second on.
         let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
         let blockStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength))
         let soundStart = blockStart.addingTimeInterval(2)
-        let sound = try await library.beginSound(at: soundStart)
-        let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: sound.relativePath))
         let tone = Self.tone(sampleCount: Self.rate)
-        for second in 0..<4 {
-            try await writer.append(second < 2 ? [.system: tone] : [.system: tone, .microphone: tone])
-        }
-        let byteCount = await writer.finish()
-        try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(4), byteCount: byteCount)
+        try await library.recordTestSound(.mixed, at: soundStart, samples: Array([[Float]](repeating: tone, count: 4).joined()))
+        try await library.recordTestSound(.microphone, at: soundStart.addingTimeInterval(2), samples: tone + tone)
 
         func level(_ samples: [Float], seconds: ClosedRange<Double>) -> Float {
             let range = Int(seconds.lowerBound * Double(Self.rate))..<Int(seconds.upperBound * Double(Self.rate))
@@ -579,7 +573,7 @@ import Testing
 
         // An app played sound in the recording's second second, through a process of
         // another bundle that worked for it. Once the app is excluded, nothing of that
-        // stretch is heard, on either track; the rest is.
+        // stretch is heard of what holds every app together; the rest is.
         let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
         _ = try await library.insert(SpanRecord(
             kind: AudioStateSource.outputUseKind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(1),
@@ -646,17 +640,11 @@ import Testing
             let echo = (index >= 4_800 ? system[index - 4_800] : 0) + (index >= 1_920 ? played[index - 1_920] : 0)
             return echo / 2 + (index >= 12 * rate + rate / 2 && index < 15 * rate + rate / 2 ? voice[index] / 2 : 0)
         }
-        let sound = try await library.beginSound(at: soundStart)
-        let url = library.location.soundURL(relativePath: sound.relativePath)
-        let writer = try await SoundFileWriter(url: url)
-        for second in 0..<30 {
-            let range = (second * rate)..<((second + 1) * rate)
-            try await writer.append([.system: Array(system[range]), .microphone: Array(microphone[range]), .played: Array(played[range])])
-        }
-        try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(30), byteCount: await writer.finish())
-        // The tracks as the file gives them back, through the encoder.
-        let storedSystem = try await SoundFileReader.samples(of: .system, in: url)
-        let storedMicrophone = try await SoundFileReader.samples(of: .microphone, in: url)
+        let mac = try await library.recordTestSound(.system, at: soundStart, samples: system)
+        let mic = try await library.recordTestSound(.microphone, at: soundStart, samples: microphone)
+        try await library.recordTestSound(.played, at: soundStart, samples: played)
+        let storedSystem = try await SoundFileReader.samples(in: library.location.soundURL(relativePath: mac.relativePath))
+        let storedMicrophone = try await SoundFileReader.samples(in: library.location.soundURL(relativePath: mic.relativePath))
 
         let heard = LibrarySound(library: library, excludedBundleIDs: { [] }, canceller: { SubtractingCanceller(gain: 0.5) })
         let asRecorded = LibrarySound(library: library, excludedBundleIDs: { [] })
@@ -869,26 +857,20 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aFileOfTwoTracksIsHeardAsRecorded() async throws {
         // A file of the Mac's track and the microphone's, as files were before the track of
         // what this app played was kept, 2 s from a block's start.
-        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: directory))
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)"))
         let rate = Self.rate
         let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
         let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
-        let sound = try await library.beginSound(at: soundStart)
-        let url = library.location.soundURL(relativePath: sound.relativePath)
-        let writer = try await SoundFileWriter(url: url, tracks: [.system, .microphone])
         let noise = EchoCancellationTests.noise(count: 4 * rate, seed: 17).map { $0 / 2 }
         let tone = Self.tone(sampleCount: 4 * rate).map { $0 / 2 }
-        try await writer.append([.system: noise, .microphone: tone])
-        try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(4), byteCount: await writer.finish())
-
-        let silence = try await SoundFileReader.samplesOrSilence(of: .played, in: url, from: 0, limit: 100, count: 100)
-        #expect(silence == [Float](repeating: 0, count: 100))
-        await #expect(throws: SoundFileReader.ReadError.self) { try await SoundFileReader.samples(of: .played, in: url) }
+        let path = try await Library.recordEarlierFile(at: location, start: soundStart, played: noise, heard: tone)
+        let library = try Library(location: location)
+        let url = location.soundURL(relativePath: path)
+        await #expect(throws: SoundFileReader.ReadError.self) { try await SoundFileReader.samples(ofTrack: 2, in: url) }
         // Played with a canceller, it is the two tracks added up: the microphone did not hear
         // the Mac.
-        let system = try await SoundFileReader.samples(of: .system, in: url)
-        let microphone = try await SoundFileReader.samples(of: .microphone, in: url)
+        let system = try await SoundFileReader.samples(ofTrack: 0, in: url)
+        let microphone = try await SoundFileReader.samples(ofTrack: 1, in: url)
         let heard = try #require(await LibrarySound(library: library, excludedBundleIDs: { [] }, canceller: { MutingCanceller() }).block(block))
         let line = 2 * rate
         for position in 0..<(4 * rate - 2_000) {
@@ -910,6 +892,46 @@ import Testing
         #expect(log.take().map(\.hostTime) == [3_000])
         second.withUnsafeBufferPointer { log.add($0, at: 5_000) }
         #expect(log.take() == [PlayedSound(samples: second, hostTime: 5_000)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anExcludedAppsTrackIsNotHeardAndTheMicrophonesAreSilentOnlyWhileItListened() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
+        let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
+        let four = Array([[Float]](repeating: Self.tone(sampleCount: Self.rate), count: 4).joined())
+        try await library.recordTestSound(.application("com.example.call"), at: soundStart, samples: four)
+        try await library.recordTestSound(.application("com.example.player"), at: soundStart, samples: four.map { $0 / 2 })
+        try await library.recordTestSound(.microphone, at: soundStart, samples: four)
+        // The call app listened in the second second, and played all along.
+        let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
+        for (kind, start, end) in [(AudioStateSource.inputUseKind, 1.0, 2.0), (AudioStateSource.outputUseKind, 0.0, 4.0)] {
+            _ = try await library.insert(SpanRecord(
+                kind: kind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(start), endDate: soundStart.addingTimeInterval(end),
+                resolution: 0, identifier: "com.example.call", value: #"{"bundleID":"com.example.call"}"#, source: "test"
+            ))
+        }
+        func level(_ samples: [Float], seconds: ClosedRange<Double>) -> Float {
+            let range = Int(seconds.lowerBound * Double(Self.rate))..<Int(seconds.upperBound * Double(Self.rate))
+            return (samples[range].reduce(0) { $0 + $1 * $1 } / Float(range.count)).squareRoot()
+        }
+        let source = LibrarySound(library: library) { ["COM.Example.CALL"] }
+        let samples = try #require(await source.block(block))
+        // The player's track and the microphones' where the app did not listen: half and whole.
+        #expect(abs(level(samples, seconds: 2.2...2.9) - 0.53) < 0.1)
+        // While it listened, only the player's.
+        #expect(abs(level(samples, seconds: 3.1...3.9) - 0.18) < 0.05)
+        #expect(abs(level(samples, seconds: 4.2...5.8) - 0.53) < 0.1)
+        // A report made well outside the block can still cover it after accounting
+        // for the uncertainty of its times. The other app remains audible.
+        _ = try await library.insert(SpanRecord(
+            kind: AudioStateSource.inputUseKind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(30),
+            endDate: soundStart.addingTimeInterval(31), resolution: 27, identifier: "com.example.call",
+            value: #"{"bundleID":"com.example.call"}"#, source: "test"
+        ))
+        let widened = try #require(await source.block(block))
+        #expect(abs(level(widened, seconds: 4.1...4.9) - 0.53) < 0.1)
+        #expect(abs(level(widened, seconds: 5.1...5.9) - 0.18) < 0.05)
     }
 
     /// Plays the sounds of a library into files, as the app plays them: each sound from

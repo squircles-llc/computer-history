@@ -14,12 +14,16 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     /// Hosts as sites are kept (`SiteRecord.host(of:)`).
     var hosts: Set<String> = []
 
-    var isEmpty: Bool { bundleIDs.isEmpty && hosts.isEmpty }
+    /// A caller that cannot show records of excluded apps applies this before choosing
+    /// which occurrence of a reading to show. The nearest frame may belong to another app.
+    var excluded = ExcludedApps.none
 
-    /// The SQL that holds for a span of kind `window` or `windowContent`, named `span` in the
+    var isEmpty: Bool { bundleIDs.isEmpty && hosts.isEmpty && excluded.identifiers.isEmpty }
+
+    /// The SQL that holds for a window, its content or an app’s speech, named `span` in the
     /// statement, that is inside, with what it binds. The values are bound as JSON arrays, so
     /// that the statement is the same whatever their number; there is one parameter for each
-    /// kind asked for, numbered from `firstParameter` in the order apps, then sites. `1` when
+    /// kind asked for, numbered from `firstParameter` in the order apps, exclusions and sites. `1` when
     /// nothing is asked for.
     func sql(span: String, firstParameter: Int) -> (sql: String, bindings: [(any SQLiteBindable)?]) {
         var conditions: [String] = []
@@ -27,6 +31,10 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         if !bundleIDs.isEmpty {
             conditions.append("json_extract(\(span).value, '$.bundleID') IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
             bindings.append(Self.jsonArray(bundleIDs))
+        }
+        if !excluded.identifiers.isEmpty {
+            conditions.append("lower(COALESCE(json_extract(\(span).value, '$.bundleID'), '')) NOT IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+            bindings.append(Self.jsonArray(excluded.identifiers))
         }
         if !hosts.isEmpty {
             let hosts = "?\(firstParameter + bindings.count)"
