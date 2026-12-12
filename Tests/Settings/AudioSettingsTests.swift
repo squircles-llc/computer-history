@@ -64,6 +64,8 @@ import Testing
         // behind another does; with Shift too, the press extends the selection.
         func click(row: Int, modifiers: NSEvent.ModifierFlags) throws {
             let rect = table.rect(ofRow: row)
+            // The pane's illustrations put the list below the window's first screenful: a person scrolls to it first.
+            table.scrollToVisible(rect)
             let location = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
             func event(_ type: NSEvent.EventType) throws -> NSEvent {
                 try #require(NSEvent.mouseEvent(
