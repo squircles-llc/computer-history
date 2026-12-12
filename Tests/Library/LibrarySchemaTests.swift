@@ -24,7 +24,7 @@ struct LibrarySchemaTests {
             guard case Library.MigrationError.newerVersion(let found, let known) = error else { return false }
             return found == newer && known == Library.schemaVersion
                 && (error as? any LocalizedError)?.recoverySuggestion
-                == "The library is from a newer version of Computer History. Install the latest version of Computer History to open it."
+                == "The library is from a newer version of \(LocalizedText.appName). Install the latest version of \(LocalizedText.appName) to open it."
         }
 
         let database = try SQLiteDatabase(url: location.databaseURL)

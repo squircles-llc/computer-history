@@ -20,7 +20,7 @@ nonisolated final class LibraryLock: Sendable {
         case held
 
         var errorDescription: String? { "The library’s folder is held by another open library." }
-        var recoverySuggestion: String? { "The library is open in another copy of Computer History. Quit the other copy, then open this one again." }
+        var recoverySuggestion: String? { String(localized: "The library is open in another copy of \(LocalizedText.appName). Quit the other copy, then open this one again.", comment: "Under the alert that the app can’t open its library, when another copy of the app has it open. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.") }
     }
 
     /// Takes the folder, or throws `Failure.held` when an open library has it.

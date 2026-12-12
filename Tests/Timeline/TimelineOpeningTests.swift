@@ -287,4 +287,59 @@ import Testing
         #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         #expect(back.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
     }
+
+    /// In a language written from right to left the row of controls is mirrored, but what
+    /// shows time and playback is not: the timeline runs from the past at the left to the
+    /// present at the right, Play stays at the left of the time and the way to the present at
+    /// its right, and none of their symbols is drawn mirrored.
+    @Test(.timeLimit(.minutes(1))) func timeRunsLeftToRightInALanguageWrittenFromRightToLeft() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
+        // The test host's language is written from left to right: every view that takes the
+        // app's direction is given the other one, as the app's own language would give it.
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        let strip = try #require(views(in: overlay.controller.view).first { $0 is TimelineStripView })
+        let stripViews = Set(views(in: strip).map(ObjectIdentifier.init))
+        #expect(views(in: strip).allSatisfy { $0.userInterfaceLayoutDirection == .leftToRight })
+        for view in views(in: overlay.controller.view) where !stripViews.contains(ObjectIdentifier(view)) {
+            view.userInterfaceLayoutDirection = .rightToLeft
+        }
+        // Auto Layout reads which side is leading when a constraint is added.
+        let constraints = views(in: overlay.controller.view).flatMap(\.constraints)
+        NSLayoutConstraint.deactivate(constraints)
+        NSLayoutConstraint.activate(constraints)
+        overlay.draw()
+
+        let glass = views(in: overlay.controller.view).compactMap { $0 as? NSButton }.filter { $0.bezelStyle == .glass && !$0.isHiddenOrHasHiddenAncestor }
+        let play = try #require(glass.first { $0.accessibilityLabel() == "Play" })
+        let now = try #require(glass.first { $0.accessibilityLabel() == "Return to Now" })
+        let more = try #require(glass.first { $0.accessibilityLabel() == "More" })
+        let time = try #require(glass.first { $0.imagePosition == .imageTrailing })
+        func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: overlay.controller.view) }
+        #expect(frame(more).maxX < frame(time).minX, "The row is mirrored: More stands at the left.")
+        #expect(frame(time).minX - frame(play).maxX == 8)
+        #expect(frame(now).minX - frame(time).maxX == 8)
+
+        // A symbol is drawn mirrored where the system mirrors it for this direction.
+        func isDrawnMirrored(_ image: NSImage?) throws -> Bool {
+            let image = try #require(image)
+            func pixels(_ direction: NSUserInterfaceLayoutDirection) -> Data? {
+                let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
+                view.userInterfaceLayoutDirection = direction
+                view.image = image
+                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+                rep.map { view.cacheDisplay(in: view.bounds, to: $0) }
+                return rep?.tiffRepresentation
+            }
+            return pixels(.leftToRight) != pixels(.rightToLeft)
+        }
+        let gaps = [TimelineGapButton(direction: .backward), TimelineGapButton(direction: .forward)]
+        for button in [play, now] + gaps {
+            #expect(try !isDrawnMirrored(button.image), "\(button.accessibilityLabel() ?? "")")
+        }
+        #expect(try isDrawnMirrored(NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)), "The check sees a mirrored symbol.")
+    }
 }

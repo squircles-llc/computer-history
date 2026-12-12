@@ -140,7 +140,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .systemAudio: String(localized: "The sound the Mac plays is not being recorded.", comment: "What the app cannot do without the System Audio Recording permission.")
         case .fullDiskAccess: String(localized: "Activity that macOS reports from your devices is not being added.", comment: "What the app cannot do without the Full Disk Access permission.")
         case .contacts: String(localized: "People are shown by what each message or call named, not by your contacts.", comment: "What the app cannot do without the Contacts permission.")
-        case .notifications: String(localized: "Computer History cannot send you notifications.", comment: "What the app cannot do without the Notifications permission.")
+        case .notifications: String(localized: "\(LocalizedText.appName) cannot send you notifications.", comment: "What the app cannot do without the Notifications permission. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         }
     }
 
@@ -154,10 +154,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
             // The tap of Core Audio needs this permission of its own, whatever the app may do
             // with the screen: macOS keeps a list for apps that record sound without it.
             String(
-                localized: "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(Self.screenRecording.settingsPlace) because Computer History records sound separately from the screen.",
-                comment: "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed."
+                localized: "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(Self.screenRecording.settingsPlace) because \(LocalizedText.appName) records sound separately from the screen.",
+                comment: "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
             )
-        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message.", comment: "In Settings, what the Full Disk Access permission gives the app.")
+        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. \(LocalizedText.appName) reads only that activity, and never the text of a message.", comment: "In Settings, what the Full Disk Access permission gives the app. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts, and shows a person once for all the phone numbers and addresses their card lists.", comment: "In Settings, what the Contacts permission gives the app.")
         case .notifications: String(localized: "Sends you notifications, such as a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
         }
@@ -176,13 +176,13 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         switch self {
         case .fullDiskAccess where !state.isGranted:
             guard let list = SystemSettingsNames.filesAndFolders else {
-                return String(localized: "To allow it, click the Add button (+) below the list, choose Computer History, then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings.")
+                return String(localized: "To allow it, click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
             }
-            return String(localized: "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there.")
+            return String(localized: "To allow it, click the Add button (+) below the list in \(list), choose \(LocalizedText.appName), then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         case .notifications where state == .limited:
-            let shown = String(localized: "Notifications from Computer History are not shown on the desktop when they arrive.", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive.")
+            let shown = String(localized: "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive.", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
             guard let desktop = SystemSettingsNames.notificationsOnDesktop else { return shown }
-            return String(localized: "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select \(desktop) for Computer History in \(settingsPlace).", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane.")
+            return String(localized: "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive. To see them, select \(desktop) for \(LocalizedText.appName) in \(settingsPlace).", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         default:
             return nil
         }

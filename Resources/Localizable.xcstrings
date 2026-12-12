@@ -82,6 +82,51 @@
         }
       }
     },
+    "%@ cannot send you notifications." : {
+      "comment" : "What the app cannot do without the Notifications permission. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "%@ can’t open its library." : {
+      "comment" : "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "%@ does not allow external agents. Select %@ in %@ Settings, General." : {
+      "comment" : "Shown by an AI agent when it cannot use the app: the setting that allows agents is off. The second placeholder is the setting's title, quoted; the first and third are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. Settings and General are the names of the window and its pane.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+          }
+        }
+      }
+    },
+    "%@ has been paused since %@." : {
+      "comment" : "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ has been paused since %2$@."
+          }
+        }
+      }
+    },
+    "%@ has been paused." : {
+      "comment" : "The alert that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "%@ has not recorded anything on this Mac since %@." : {
+      "comment" : "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ has not recorded anything on this Mac since %2$@."
+          }
+        }
+      }
+    },
+    "%@ has not recorded anything on this Mac." : {
+      "comment" : "The notification that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "%@ in %@" : {
       "comment" : "A message, call or request, such as “Message from Anna”, and the app it was in, by its name.",
       "localizations" : {
@@ -96,11 +141,17 @@
     "%@ in front" : {
       "comment" : "A row of a moment's Your Devices: the app in front on a device, by its name."
     },
+    "%@ is not open. Open it, then start this server again." : {
+      "comment" : "Shown by an AI agent when it cannot reach the app because the app is not running. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "%@ is using the microphone." : {
       "comment" : "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."
     },
     "%@ is using the microphone. Recording stops when the microphone is no longer in use." : {
       "comment" : "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."
+    },
+    "%@ was not running" : {
+      "comment" : "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "%@ was using the microphone" : {
       "comment" : "Under a row of a moment's What Was Done about the offer to record audio: the app that used the microphone."
@@ -708,6 +759,9 @@
     "Address" : {
       "comment" : "A label in a moment's details: the address of the web page in front."
     },
+    "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. %@ reads only that activity, and never the text of a message." : {
+      "comment" : "In Settings, what the Full Disk Access permission gives the app. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "Adds the activity that macOS reports from your devices: the apps you used on your other devices, what was playing, Focus, notifications, and who you messaged or called. Computer History reads only that activity, and never the text of a message." : {
       "comment" : "In Settings, what the Full Disk Access permission gives the app."
     },
@@ -718,6 +772,9 @@
     },
     "Allow %@…" : {
       "comment" : "An item of the app's menu that asks for a permission. The placeholder is the permission's name in System Settings, such as Microphone."
+    },
+    "Allow external agents to use %@" : {
+      "comment" : "A switch in Settings that lets other apps' AI agents search and read what the app recorded. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "Allow external agents to use Computer History" : {
       "comment" : "A switch in Settings that lets other apps' AI agents search and read what the app recorded."
@@ -1349,6 +1406,20 @@
       "comment" : "A kind of activity macOS reports that could not be read for a stretch: notifications."
     },
     "Notifications are turned off for Computer History." : {},
+    "Notifications from %@ are not shown on the desktop when they arrive." : {
+      "comment" : "In Settings, when the app's notifications are allowed but not shown as they arrive. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
+    "Notifications from %@ are not shown on the desktop when they arrive. To see them, select %@ for %@ in %@." : {
+      "comment" : "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Notifications from %1$@ are not shown on the desktop when they arrive. To see them, select %2$@ for %3$@ in %4$@."
+          }
+        }
+      }
+    },
     "Notifications from Computer History are not shown on the desktop when they arrive." : {
       "comment" : "In Settings, when the app's notifications are allowed but not shown as they arrive."
     },
@@ -1525,6 +1596,9 @@
     "Quit %@" : {
       "comment" : "A command of the app's menu that quits the app. The placeholder is the app's name."
     },
+    "Quit %@?" : {
+      "comment" : "The question asked when the user quits the app while it records. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "Quit Computer History?" : {
       "comment" : "The question asked when the user quits the app while it records."
     },
@@ -1564,11 +1638,17 @@
     "Record" : {
       "comment" : "The button of the alert that offers to record audio, which records."
     },
+    "Record Audio with %@?" : {
+      "comment" : "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "Record Audio with Computer History?" : {
       "comment" : "The title of the notification that offers to record audio while an app uses the microphone."
     },
     "Record This Time Only" : {
       "comment" : "An action of the notification that offers to record audio: records while the app uses the microphone, then stops."
+    },
+    "Record audio with %@?" : {
+      "comment" : "The title of the alert that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "Record audio with Computer History?" : {
       "comment" : "The title of the alert that offers to record audio while an app uses the microphone."
@@ -1611,6 +1691,17 @@
     },
     "Records the microphone while Audio is on, so you can search what was said." : {
       "comment" : "In Settings, what the Microphone permission gives the app."
+    },
+    "Records the sound the Mac plays while Audio is on. macOS lists it apart from %@ because %@ records sound separately from the screen." : {
+      "comment" : "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Records the sound the Mac plays while Audio is on. macOS lists it apart from %1$@ because %2$@ records sound separately from the screen."
+          }
+        }
+      }
     },
     "Records the sound the Mac plays while Audio is on. macOS lists it apart from %@ because Computer History records sound separately from the screen." : {
       "comment" : "In Settings, what the System Audio Recording permission gives the app. The placeholder is the name of the list in System Settings where the screen is allowed."
@@ -1766,6 +1857,9 @@
     "Sleep Focus on" : {
       "comment" : "A row of a moment's Your Devices: the Focus Sleep was on, by its name in Control Center."
     },
+    "Some search results may not be available while %@ is indexing." : {
+      "comment" : "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+    },
     "Some search results may not be available while Computer History is indexing." : {
       "comment" : "A note at the foot of the search panel while recordings are still being prepared for search."
     },
@@ -1825,6 +1919,20 @@
     },
     "The library can’t be read." : {
       "comment" : "Under Unable to Load Timeline."
+    },
+    "The library is from a newer version of %@. Install the latest version of %@ to open it." : {
+      "comment" : "Under the alert that the app can’t open its library, when a newer version of the app made it. Both placeholders are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The library is from a newer version of %1$@. Install the latest version of %2$@ to open it."
+          }
+        }
+      }
+    },
+    "The library is open in another copy of %@. Quit the other copy, then open this one again." : {
+      "comment" : "Under the alert that the app can’t open its library, when another copy of the app has it open. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
     "The microphone is not being recorded." : {
       "comment" : "What the app cannot do without the Microphone permission."
@@ -1891,6 +1999,17 @@
     },
     "This cannot be undone." : {},
     "This will delete all data older than %@. Are you sure you want to proceed?" : {},
+    "To allow it, click the Add button (+) below the list in %@, choose %@, then turn on %@." : {
+      "comment" : "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "To allow it, click the Add button (+) below the list in %1$@, choose %2$@, then turn on %3$@."
+          }
+        }
+      }
+    },
     "To allow it, click the Add button (+) below the list in %@, choose Computer History, then turn on %@." : {
       "comment" : "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there.",
       "localizations" : {
@@ -1898,6 +2017,17 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "To allow it, click the Add button (+) below the list in %1$@, choose Computer History, then turn on %2$@."
+          }
+        }
+      }
+    },
+    "To allow it, click the Add button (+) below the list, choose %@, then turn on %@." : {
+      "comment" : "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "To allow it, click the Add button (+) below the list, choose %1$@, then turn on %2$@."
           }
         }
       }
@@ -2164,6 +2294,18 @@
     "music, media" : {},
     "notification, pause, resume, alert, reminder" : {
       "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "picture.fileName" : {
+      "comment" : "The name of a picture of the screen saved as a file, without its extension: the first placeholder is the app’s name as translated for the Finder, the second when the picture was taken, as numbers.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@"
+          }
+        }
+      }
     },
     "privacy, security, access, allow" : {
       "comment" : "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."

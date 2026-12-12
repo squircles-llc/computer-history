@@ -2,17 +2,15 @@
   "sourceLanguage" : "en",
   "strings" : {
     "CFBundleDisplayName" : {
-      "comment" : "The app's name, a product name: not translated.",
-      "extractionState" : "manual",
-      "shouldTranslate" : false
+      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: keep the character of the English, two plain, common words that say what the app keeps (the history of what happened on the computer), not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app.",
+      "extractionState" : "manual"
     },
     "CFBundleName" : {
-      "comment" : "The app's name, a product name: not translated.",
-      "extractionState" : "manual",
-      "shouldTranslate" : false
+      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: keep the character of the English, two plain, common words that say what the app keeps (the history of what happened on the computer), not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app. This one is the short name, at most 15 characters where your language allows.",
+      "extractionState" : "manual"
     },
     "NSAudioCaptureUsageDescription" : {
-      "comment" : "Shown by macOS when the app asks to record the sound the Mac plays.",
+      "comment" : "Shown by macOS when the app asks to record the sound the Mac plays. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -24,7 +22,7 @@
       }
     },
     "NSContactsUsageDescription" : {
-      "comment" : "Shown by macOS when the app asks to read the user's contacts.",
+      "comment" : "Shown by macOS when the app asks to read the user's contacts. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -41,7 +39,7 @@
       "shouldTranslate" : false
     },
     "NSMicrophoneUsageDescription" : {
-      "comment" : "Shown by macOS when the app asks to record the microphone.",
+      "comment" : "Shown by macOS when the app asks to record the microphone. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
         "en" : {
           "stringUnit" : {

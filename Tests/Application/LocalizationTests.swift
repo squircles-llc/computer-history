@@ -83,6 +83,15 @@ struct LocalizationTests {
         }
     }
 
+    /// The app's name is translated once, in the Info.plist's catalog; a sentence that names
+    /// the app takes it as a placeholder (`LocalizedText.appName`).
+    @Test func noSentenceSpellsOutTheAppsName() throws {
+        for (key, entry) in try Self.catalog("Localizable") {
+            let english = ((entry["localizations"] as? [String: Any])?["en"] as? [String: Any]).map { "\($0)" } ?? ""
+            #expect(!key.contains("Computer History") && !english.contains("Computer History"), "“\(key)”")
+        }
+    }
+
     @Test func everyEnglishValueTakesTheArgumentsOfItsKey() throws {
         for (key, entry) in try Self.catalog("Localizable") {
             guard let english = (entry["localizations"] as? [String: Any])?["en"] as? [String: Any] else { continue }
@@ -110,7 +119,7 @@ struct LocalizationTests {
             "accessibilityDescription:", "setAccessibilityLabel(", "setAccessibilityHelp(",
             "setAccessibilityValueDescription(", "setAccessibilityTitle(",
             ".title =", ".subtitle =", ".toolTip =", "toolTip =", ".stringValue =", "stringValue =", "placeholderString =",
-            "messageText =", "informativeText =", ".body =", "nameFieldStringValue =", "attributedTitle = NSAttributedString(string:",
+            "messageText =", "informativeText =", "recoverySuggestion: String? {", ".body =", "nameFieldStringValue =", "attributedTitle = NSAttributedString(string:",
         ]
         // A bare argument label stands after a call's parenthesis or comma, never after a dot
         // (`case .title:`) or as a queue's or a thread's name.
@@ -138,12 +147,18 @@ struct LocalizationTests {
     @Test func theInfoPlistsWordsAreInTheirCatalog() throws {
         let table = try Self.catalog("InfoPlist")
         let keys = Bundle.main.infoDictionary!.keys.filter { $0.hasSuffix("UsageDescription") }
-        // The app's name is a product name, and the copyright line is empty: in the catalog,
-        // so that Xcode's export does not add them again, and marked not to be translated.
-        let names = ["CFBundleDisplayName", "CFBundleName", "NSHumanReadableCopyright"]
-        #expect(Set(table.keys) == Set(keys + names))
-        for name in names { #expect(table[name]?["shouldTranslate"] as? Bool == false) }
-        for (key, entry) in table where !names.contains(key) {
+        // The app's name takes its English from the Info.plist, which a Debug build changes,
+        // and is translated. The copyright line is empty: in the catalog, so that Xcode's
+        // export does not add it again, and marked not to be translated.
+        let names = ["CFBundleDisplayName", "CFBundleName"]
+        let copyright = "NSHumanReadableCopyright"
+        #expect(Set(table.keys) == Set(keys + names + [copyright]))
+        #expect(table[copyright]?["shouldTranslate"] as? Bool == false)
+        for name in names {
+            #expect(table[name]?["shouldTranslate"] == nil, "\(name)")
+            #expect((table[name]?["comment"] as? String)?.contains("Translate it") == true, "\(name)")
+        }
+        for (key, entry) in table where !names.contains(key) && key != copyright {
             let english = (((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
             #expect(english == Bundle.main.object(forInfoDictionaryKey: key) as? String, "\(key)")
             #expect((entry["comment"] as? String)?.isEmpty == false, "\(key)")

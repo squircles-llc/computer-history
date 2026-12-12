@@ -123,12 +123,12 @@ extension PauseReminderTests {
         while test.set[PauseReminder.identifier] == nil { await Task.yield() }
         #expect(test.actionTitles(of: PauseReminder.identifier) == ["Resume Recording", "Remind Me in an Hour"])
         #expect(test.set[PauseReminder.identifier]?.content.title == "Resume Recording?")
-        #expect(test.set[PauseReminder.identifier]?.content.body == "Computer History has not recorded anything on this Mac since 2:14\u{202F}PM.")
+        #expect(test.set[PauseReminder.identifier]?.content.body == "\(LocalizedText.appName) has not recorded anything on this Mac since 2:14\u{202F}PM.")
 
         // The alert: Resume first, Keep Paused last.
         let content = await reminder.notice().alert()
         #expect(content.message == "Resume recording?")
-        #expect(content.informativeText == "Computer History has been paused since 2:14\u{202F}PM.")
+        #expect(content.informativeText == "\(LocalizedText.appName) has been paused since 2:14\u{202F}PM.")
         #expect(content.buttons.map(\.title) == ["Resume", "Remind Me in an Hour", "Keep Paused"])
 
         // "Remind Me in an Hour" sets it again; "Keep Paused" changes nothing; "Resume" resumes.
@@ -167,7 +167,7 @@ extension PauseReminderTests {
         )
         let delivery = try date(11, 15, 30)
         func body(_ start: Date) -> String { reminder.notice(pausedSince: start, deliveredAt: delivery).body }
-        let words = "Computer History has not recorded anything on this Mac since"
+        let words = "\(LocalizedText.appName) has not recorded anything on this Mac since"
         #expect(body(try date(11, 14, 14)) == "\(words) 2:14\u{202F}PM.")
         #expect(body(try date(10, 14, 14)) == "\(words) yesterday at 2:14\u{202F}PM.")
         #expect(body(try date(7, 14, 14)) == "\(words) Monday 2:14\u{202F}PM.")
@@ -189,7 +189,7 @@ extension PauseReminderTests {
         )
         preferences.isRecordingEnabled = false
         while test.set[PauseReminder.identifier] == nil { await Task.yield() }
-        #expect(test.set[PauseReminder.identifier]?.content.body == "Computer History has not recorded anything on this Mac since yesterday at 11:20\u{202F}PM.")
+        #expect(test.set[PauseReminder.identifier]?.content.body == "\(LocalizedText.appName) has not recorded anything on this Mac since yesterday at 11:20\u{202F}PM.")
         _ = reminder
     }
 }

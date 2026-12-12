@@ -281,15 +281,17 @@ final class TimelineViewController: NSViewController {
             infoButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             textButton.trailingAnchor.constraint(equalTo: infoButton.leadingAnchor, constant: -Self.controlSpacing),
             textButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            // Leftmost of the group, so its platter has room to open to the left.
+            // First of the group from the middle, so its platter has room to open toward it.
             zoomControl.trailingAnchor.constraint(equalTo: textButton.leadingAnchor, constant: -Self.controlSpacing),
             zoomControl.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             zoomControl.heightAnchor.constraint(equalTo: timePill.heightAnchor),
             // The time is the middle of the row, whatever stands beside it: Play at its
             // left and the way back to the present at its right, each the same space from it.
-            playButton.trailingAnchor.constraint(equalTo: timePill.leadingAnchor, constant: -Self.controlSpacing),
+            // These are playback controls, so like the timeline they keep left and right in a
+            // language written from right to left; the rest of the row is mirrored.
+            playButton.rightAnchor.constraint(equalTo: timePill.leftAnchor, constant: -Self.controlSpacing),
             playButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
-            nowButton.leadingAnchor.constraint(equalTo: timePill.trailingAnchor, constant: Self.controlSpacing),
+            nowButton.leftAnchor.constraint(equalTo: timePill.rightAnchor, constant: Self.controlSpacing),
             nowButton.centerYAnchor.constraint(equalTo: timePill.centerYAnchor),
             notRecordedLabel.centerXAnchor.constraint(equalTo: timePill.centerXAnchor),
             notRecordedLabel.bottomAnchor.constraint(equalTo: timePill.topAnchor, constant: -2 * Self.controlSpacing),
@@ -1185,7 +1187,7 @@ final class TimelineViewController: NSViewController {
         guard let image = frameView.image, let frame = currentFrame else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = String(localized: "Computer History \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted)))", comment: "The name of a picture of the screen saved as a file, without its extension: the app's name and when the picture was taken, as numbers.") + ".png"
+        panel.nameFieldStringValue = String(localized: "picture.fileName", defaultValue: "\(LocalizedText.appName) \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted)))", comment: "The name of a picture of the screen saved as a file, without its extension: the first placeholder is the app’s name as translated for the Finder, the second when the picture was taken, as numbers.") + ".png"
         // The save panel takes focus, which closes the overlay; the image is already in hand.
         beginSavePanel?(panel) { response in
             guard response == .OK, let url = panel.url,

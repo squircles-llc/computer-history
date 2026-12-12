@@ -23,7 +23,7 @@ enum QuitConfirmation {
     /// The alert, with the buttons in the order the choices are listed: the default first.
     static func makeAlert() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Quit Computer History?", comment: "The question asked when the user quits the app while it records.")
+        alert.messageText = String(localized: "Quit \(LocalizedText.appName)?", comment: "The question asked when the user quits the app while it records. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         alert.informativeText = String(localized: "Recording stops until you open it again.", comment: "Under the question asked when the user quits the app.")
         alert.addButton(withTitle: String(localized: "Keep Recording", comment: "The default button of the question asked when the user quits: the app stays open and records."))
         alert.addButton(withTitle: String(localized: "Quit", comment: "A button or a command that quits the app."))

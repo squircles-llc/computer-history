@@ -89,7 +89,8 @@ nonisolated struct AgentProtocol: Sendable {
 
     init(tools: AgentTools, bundle: Bundle = .main) {
         self.tools = tools
-        let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Agent Server"
+        // The server's name for agents stays the English one, whatever the app's language.
+        let name = bundle.infoDictionary?["CFBundleName"] as? String ?? "Agent Server"
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         serverInfo = ["name": .string(name), "version": .string(version)]
     }

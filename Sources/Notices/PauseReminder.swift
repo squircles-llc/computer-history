@@ -77,8 +77,8 @@ final class PauseReminder {
             identifier: Self.identifier,
             title: String(localized: "Resume Recording?", comment: "The title of the notification that reminds the user that recording is paused."),
             body: since.map {
-                String(localized: "Computer History has not recorded anything on this Mac since \($0).", comment: "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM.")
-            } ?? String(localized: "Computer History has not recorded anything on this Mac.", comment: "The notification that reminds the user that recording is paused, when it is not known since when."),
+                String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac since \($0).", comment: "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+            } ?? String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac.", comment: "The notification that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
             actions: [.init(choice: Self.resumeChoice, title: Self.resumeRecordingTitle), .init(choice: Self.remindLaterChoice, title: Self.remindLaterTitle)],
             playsSound: true,
             alert: { [pausedSince, formatter] in
@@ -86,8 +86,8 @@ final class PauseReminder {
                 return Notice.Alert(
                     message: String(localized: "Resume recording?", comment: "The title of the alert that reminds the user that recording is paused."),
                     informativeText: since.map {
-                        String(localized: "Computer History has been paused since \($0).", comment: "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM.")
-                    } ?? String(localized: "Computer History has been paused.", comment: "The alert that reminds the user that recording is paused, when it is not known since when."),
+                        String(localized: "\(LocalizedText.appName) has been paused since \($0).", comment: "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+                    } ?? String(localized: "\(LocalizedText.appName) has been paused.", comment: "The alert that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
                     buttons: [
                         .init(title: String(localized: "Resume", comment: "The button of the alert about paused recording that starts recording again."), role: .default, choice: Self.resumeChoice),
                         .init(title: Self.remindLaterTitle, role: .other, choice: Self.remindLaterChoice),

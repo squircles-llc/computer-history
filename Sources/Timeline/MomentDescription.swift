@@ -861,7 +861,7 @@ struct MomentDescription: Equatable {
         case "permissionMissing":
             String(localized: "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "paused": String(localized: "Paused", comment: "Why something was not recorded at a moment: the user paused recording.")
-        case "notRunning": String(localized: "Computer History was not running", comment: "Why nothing was recorded at a moment.")
+        case "notRunning": String(localized: "\(LocalizedText.appName) was not running", comment: "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         case "turnedOff": String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
         case "excludedApp": String(localized: "An excluded app was using a microphone", comment: "Why the microphone was not recorded at a moment: an app the user excluded from recording used it.")
         case "noInputDevice": String(localized: "No microphone", comment: "Why the microphone was not recorded at a moment: the Mac had none.")

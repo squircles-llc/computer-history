@@ -42,12 +42,11 @@ nonisolated enum AgentRelay {
 
     /// Why the app cannot be reached, as the agent shows it to the user.
     private static func unavailability() -> String {
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "The app"
         let isRunning = Bundle.main.bundleIdentifier.map {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).contains { $0.processIdentifier != getpid() }
         } ?? false
         return isRunning
-            ? "\(name) does not allow external agents. Select “\(AgentServer.allowTitle)” in \(name) Settings, General."
-            : "\(name) is not open. Open it, then start this server again."
+            ? String(localized: "\(LocalizedText.appName) does not allow external agents. Select \(LocalizedText.quoted(AgentServer.allowTitle)) in \(LocalizedText.appName) Settings, General.", comment: "Shown by an AI agent when it cannot use the app: the setting that allows agents is off. The second placeholder is the setting's title, quoted; the first and third are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. Settings and General are the names of the window and its pane.")
+            : String(localized: "\(LocalizedText.appName) is not open. Open it, then start this server again.", comment: "Shown by an AI agent when it cannot reach the app because the app is not running. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
     }
 }

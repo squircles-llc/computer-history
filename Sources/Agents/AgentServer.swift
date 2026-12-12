@@ -29,7 +29,7 @@ nonisolated final class AgentServer: Sendable {
 
     /// The setting that allows agents, as Settings names it.
     static var allowTitle: String {
-        String(localized: "Allow external agents to use Computer History", comment: "A switch in Settings that lets other apps' AI agents search and read what the app recorded.")
+        String(localized: "Allow external agents to use \(LocalizedText.appName)", comment: "A switch in Settings that lets other apps' AI agents search and read what the app recorded. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
     }
 
     /// The command that starts the app's executable as an agent's server (`AgentRelay`).

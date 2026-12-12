@@ -140,7 +140,7 @@ actor Library {
         var recoverySuggestion: String? {
             switch self {
             case .brokenReferences: nil
-            case .newerVersion: "The library is from a newer version of Computer History. Install the latest version of Computer History to open it."
+            case .newerVersion: String(localized: "The library is from a newer version of \(LocalizedText.appName). Install the latest version of \(LocalizedText.appName) to open it.", comment: "Under the alert that the app can’t open its library, when a newer version of the app made it. Both placeholders are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
             }
         }
     }

@@ -232,7 +232,7 @@ final class AudioOffer {
         let dontSuggest = Self.dontSuggestTitle(app.name)
         return Notice(
             identifier: Self.identifier,
-            title: String(localized: "Record Audio with Computer History?", comment: "The title of the notification that offers to record audio while an app uses the microphone."),
+            title: String(localized: "Record Audio with \(LocalizedText.appName)?", comment: "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
             body: String(localized: "\(app.name) is using the microphone.", comment: "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."),
             actions: [
                 .init(choice: Self.recordThisTimeOnly, title: Self.recordThisTimeOnlyTitle),
@@ -242,7 +242,7 @@ final class AudioOffer {
             reportsClosing: true,
             alert: {
                 Notice.Alert(
-                    message: String(localized: "Record audio with Computer History?", comment: "The title of the alert that offers to record audio while an app uses the microphone."),
+                    message: String(localized: "Record audio with \(LocalizedText.appName)?", comment: "The title of the alert that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
                     informativeText: String(localized: "\(app.name) is using the microphone. Recording stops when the microphone is no longer in use.", comment: "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."),
                     checkbox: String(localized: "Keep audio recording on afterward", comment: "A checkbox of the alert that offers to record audio: leaves audio recording on once the microphone is no longer in use."),
                     buttons: [

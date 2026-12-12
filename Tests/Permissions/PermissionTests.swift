@@ -127,7 +127,7 @@ import UserNotifications
         let list = try #require(SystemSettingsNames.filesAndFolders)
         #expect(list != SystemSettingsNames.filesAndFoldersSource.key)
         let name = try #require(Permission.fullDiskAccess.settingsName)
-        let steps = "To allow it, click the Add button (+) below the list in \(list), choose Computer History, then turn on \(name)."
+        let steps = "To allow it, click the Add button (+) below the list in \(list), choose \(LocalizedText.appName), then turn on \(name)."
         #expect(Permission.fullDiskAccess.advice(in: .refused) == steps && Permission.fullDiskAccess.advice(in: .notDecided) == steps)
         #expect(Permission.fullDiskAccess.advice(in: .allowed) == nil)
         #expect(Permission.allCases.filter { $0.advice(in: .refused) != nil } == [.fullDiskAccess])
@@ -158,7 +158,7 @@ import UserNotifications
         #expect(Permission.allCases.filter { !$0.isForRecording } == [.fullDiskAccess, .contacts, .notifications])
         let place = try #require(Permission.notifications.settingsName)
         let desktop = try #require(SystemSettingsNames.notificationsOnDesktop)
-        #expect(Permission.notifications.advice(in: .limited) == "Notifications from Computer History are not shown on the desktop when they arrive. To see them, select \(desktop) for Computer History in \(place).")
+        #expect(Permission.notifications.advice(in: .limited) == "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive. To see them, select \(desktop) for \(LocalizedText.appName) in \(place).")
         #expect(Permission.allCases.filter { $0.advice(in: .limited) != nil } == [.notifications])
         #expect(Permission.notifications.advice(in: .allowed) == nil && Permission.notifications.advice(in: .refused) == nil)
     }
@@ -229,7 +229,7 @@ import UserNotifications
     /// the screen's list, in a sentence each.
     @Test func theRowOfSystemAudioSaysWhatItRecordsAndWhyItIsListedApart() throws {
         let screen = try #require(Permission.screenRecording.settingsName)
-        #expect(Permission.systemAudio.purpose == "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(screen) because Computer History records sound separately from the screen.")
+        #expect(Permission.systemAudio.purpose == "Records the sound the Mac plays while Audio is on. macOS lists it apart from \(screen) because \(LocalizedText.appName) records sound separately from the screen.")
     }
 
     @Test(.timeLimit(.minutes(1))) func allowingActsOnWhatHoldsNow() async {

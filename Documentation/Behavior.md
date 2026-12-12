@@ -260,6 +260,14 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 - The About panel is the system's. Its credits are the notices of the open-source software in the app: each licence with the packages under it and its text, and the `NOTICE` files that packages ask to be passed on. They are made from the packages the build links, and a build with a package whose licence is not accepted fails.
 
+## Direction in a language written from right to left
+
+- What shows the passage of recorded time and its playback keeps left and right in every language: the timeline with its ticks, bars, gaps and playhead, the glide of a jump, Play at the left of the time and Return to Now at its right, and the buttons that jump over a gap at the left and right ends of a gap. The past is at the left and the present at the right. This is the system's rule for playback: UIKit's `UISemanticContentAttribute.playback` is "for playback controls such as Play/RW/FF buttons and playhead scrubbers", and for it `userInterfaceLayoutDirection(for:relativeTo:)` gives left to right when the layout is right to left; SF Symbols draws `play`, `backward`, `forward`, `backward.end` and `forward.end` the same in both directions. AppKit has no such attribute, so these views set `userInterfaceLayoutDirection` to left to right themselves.
+- Their symbols are not mirrored: Return to Now is `arrow.right`, toward the present on the timeline; the gap buttons are `backward.end.fill` and `forward.end.fill`.
+- The arrow keys and the scroll gesture move the timeline the way they point and the way the fingers move: the Left Arrow key goes to the past, at the left. The Human Interface Guidelines keep "the direction of a control that refers to an actual direction".
+- Everything else is mirrored, as the Human Interface Guidelines ask: the row of controls (the search field at the trailing edge, More at the leading edge), the moment info, the menus, Settings, the calendar of Jump to Date, whose week runs from the right as Calendar's does, and its Previous Month and Next Month chevrons (`chevron.backward`, `chevron.forward`); the zoom slider, which the system mirrors as it does every slider. Lists from earlier to later (the search results, the moment info's rows) run from top to bottom in every language.
+- The app's mark in the menu bar and the Marker symbols are not mirrored: the guidelines ask not to flip logos and marks, and their symbol files give no direction.
+
 ## Copywriting precedents
 
 The precedent found for each user-visible string, as `AGENTS.md` asks.

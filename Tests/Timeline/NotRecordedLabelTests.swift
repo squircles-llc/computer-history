@@ -74,7 +74,7 @@ import Testing
         let asleep = span(SessionStateSource.asleepKind, from: 0, to: 1)
         let displays = span(SessionStateSource.displaysAsleepKind, from: 0, to: 1)
         let screen = span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: Permission.screenRecording.identifier, reason: "captureFailed")
-        #expect(line([notRunning]) == "Computer History was not running")
+        #expect(line([notRunning]) == "\(LocalizedText.appName) was not running")
         #expect(line([displays, asleep]) == "Mac asleep")
         #expect(line([screen, displays]) == "Displays asleep")
         #expect(line([screen]) == "Screen could not be captured")

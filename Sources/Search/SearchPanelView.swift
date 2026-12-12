@@ -255,7 +255,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
-        let indexingLabel = NSTextField(labelWithString: String(localized: "Some search results may not be available while Computer History is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search."))
+        let indexingLabel = NSTextField(labelWithString: String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."))
         indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         indexingLabel.textColor = .secondaryLabelColor
         indexingLabel.lineBreakMode = .byTruncatingTail

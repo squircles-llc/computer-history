@@ -35,7 +35,7 @@ import Testing
 
     @Test func theAlertAsksAndOffersToKeepRecording() throws {
         let alert = QuitConfirmation.makeAlert()
-        #expect(alert.messageText == "Quit Computer History?")
+        #expect(alert.messageText == "Quit \(LocalizedText.appName)?")
         #expect(alert.informativeText == "Recording stops until you open it again.")
         #expect(alert.buttons.map(\.title) == ["Keep Recording", "Quit", "Cancel"])
         #expect(alert.buttons.first?.keyEquivalent == "\r")
