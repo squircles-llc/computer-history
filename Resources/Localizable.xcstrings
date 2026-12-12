@@ -127083,265 +127083,265 @@
         }
       }
     },
-    "The screen and window titles are not being recorded." : {
-      "comment" : "What the app cannot do without the Screen Recording permission.",
+    "%@ doesn’t have permission to record the screen." : {
+      "comment" : "What the app is missing while the Screen Recording permission is refused: on the timeline before the Allow… button, under that item of the app’s menu, and in the help tag of its icon in the menu bar. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "لا يجري تسجيل الشاشة وعناوين النوافذ."
+            "value" : "ليس لدى %@ إذن بتسجيل الشاشة."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No s’estan gravant la pantalla ni els títols de les finestres."
+            "value" : "%@ no té permís per gravar la pantalla."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka a názvy oken se nezaznamenávají."
+            "value" : "%@ nemá oprávnění k záznamu obrazovky."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skærmen og vinduestitler bliver ikke optaget."
+            "value" : "%@ har ikke tilladelse til at optage skærmen."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bildschirm und Fenstertitel werden nicht aufgenommen."
+            "value" : "%@ hat keine Berechtigung, den Bildschirm aufzunehmen."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Δεν γίνεται εγγραφή της οθόνης και των τίτλων παραθύρων."
+            "value" : "Η εφαρμογή %@ δεν έχει άδεια εγγραφής της οθόνης."
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "The screen and window titles are not being recorded."
+            "value" : "%@ doesn’t have permission to record the screen."
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "The screen and window titles are not being recorded."
+            "value" : "%@ doesn’t have permission to record the screen."
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "The screen and window titles are not being recorded."
+            "value" : "%@ doesn’t have permission to record the screen."
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "The screen and window titles are not being recorded."
+            "value" : "%@ doesn’t have permission to record the screen."
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "The screen and window titles are not being recorded."
+            "value" : "%@ doesn’t have permission to record the screen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No se están grabando la pantalla ni los títulos de las ventanas."
+            "value" : "%@ no tiene permiso para grabar la pantalla."
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No se están grabando la pantalla ni los títulos de las ventanas."
+            "value" : "%@ no tiene permiso para grabar la pantalla."
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No se están grabando la pantalla ni los títulos de las ventanas."
+            "value" : "%@ no tiene permiso para grabar la pantalla."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Näyttöä ja ikkunoiden otsikoita ei tallenneta."
+            "value" : "Apilla %@ ei ole lupaa tallentaa näyttöä."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’écran et le titre des fenêtres ne sont pas enregistrés."
+            "value" : "%@ n’a pas l’autorisation d’enregistrer l’écran."
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’écran et le titre des fenêtres ne sont pas enregistrés."
+            "value" : "%@ n’a pas l’autorisation d’enregistrer l’écran."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "המסך וכותרות החלונות לא מוקלטים."
+            "value" : "ל־%@ אין הרשאה להקליט את המסך."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "स्क्रीन और विंडो के शीर्षक रिकॉर्ड नहीं किए जा रहे हैं।"
+            "value" : "%@ के पास स्क्रीन रिकॉर्ड करने की अनुमति नहीं है।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon i naslovi prozora ne snimaju se."
+            "value" : "%@ nema dopuštenje za snimanje zaslona."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A képernyő és az ablakcímek nincsenek rögzítve."
+            "value" : "A(z) %@ nem rendelkezik engedéllyel a képernyő rögzítéséhez."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Layar dan judul jendela tidak direkam."
+            "value" : "%@ tidak memiliki izin untuk merekam layar."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Lo schermo e i titoli delle finestre non vengono registrati."
+            "value" : "%@ non ha il permesso di registrare lo schermo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "画面とウインドウのタイトルは記録されていません。"
+            "value" : "“%@”には画面を収録する許可がありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "화면과 윈도우 제목을 기록하고 있지 않습니다."
+            "value" : "%@에 화면을 기록할 권한이 없습니다."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skrin dan tajuk tetingkap tidak dirakam."
+            "value" : "%@ tidak mempunyai keizinan untuk merakam skrin."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skjermen og vindustitlene blir ikke tatt opp."
+            "value" : "%@ har ikke tillatelse til å ta opp skjermen."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Het scherm en de venstertitels worden niet opgenomen."
+            "value" : "%@ heeft geen toestemming om het scherm op te nemen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran i tytuły okien nie są nagrywane."
+            "value" : "%@ nie ma pozwolenia na nagrywanie ekranu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A tela e os títulos das janelas não estão sendo gravados."
+            "value" : "%@ não tem permissão para gravar a tela."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O ecrã e os títulos das janelas não estão a ser gravados."
+            "value" : "%@ não tem permissão para gravar o ecrã."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ecranul și titlurile ferestrelor nu sunt înregistrate."
+            "value" : "%@ nu are permisiunea de a înregistra ecranul."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Экран и названия окон не записываются."
+            "value" : "У приложения %@ нет разрешения на запись экрана."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka a názvy okien sa nenahrávajú."
+            "value" : "%@ nemá povolenie nahrávať obrazovku."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon in naslovi oken se ne snemajo."
+            "value" : "%@ nima dovoljenja za snemanje zaslona."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skärmen och fönstertitlarna spelas inte in."
+            "value" : "%@ har inte behörighet att spela in skärmen."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ไม่ได้บันทึกหน้าจอและชื่อหน้าต่าง"
+            "value" : "%@ ไม่ได้รับอนุญาตให้บันทึกหน้าจอ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran ve pencere başlıkları kaydedilmiyor."
+            "value" : "%@ uygulamasının ekranı kaydetme izni yok."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Екран і назви вікон не записуються."
+            "value" : "%@ не має дозволу на запис екрана."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Màn hình và tiêu đề cửa sổ hiện không được ghi."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未在录制屏幕和窗口标题。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未錄製螢幕和視窗標題。"
+            "value" : "%@ không có quyền ghi màn hình."
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "未有錄製螢幕和視窗標題。"
+            "value" : "“%@”沒有錄製螢幕的權限。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”没有录制屏幕的权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”沒有錄製螢幕的權限。"
           }
         }
       }
