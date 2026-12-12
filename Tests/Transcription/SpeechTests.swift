@@ -430,6 +430,62 @@ import os
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
     }
 
+    /// A transcriber that notes the length of each window it is given and the priority it
+    /// runs at, and at its first window does `atFirst` and waits for `release`.
+    private final class PriorityTranscriber: Transcriber, Sendable {
+        let windows = OSAllocatedUnfairLock<[(count: Int, priority: TaskPriority)]>(initialState: [])
+        let atFirst = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+            let isFirst = windows.withLock { windows in
+                windows.append((samples.count, Task.currentPriority))
+                return windows.count == 1
+            }
+            if isFirst, let atFirst = atFirst.withLock({ $0 }) { await atFirst() }
+            return Transcript(text: "A window.", words: [.init(text: "A", start: 0.5, end: 0.6)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRaiseReadsTheRecentSoundsFirstAtTheAskersPriority() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        func record(seconds: Int, at date: Date) async throws {
+            let sound = try await library.beginSound(at: date)
+            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let samples = (0..<(seconds * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
+            try await writer.append([.system: samples])
+            try await library.endSound(id: sound.id, at: date.addingTimeInterval(Double(seconds)), byteCount: await writer.finish())
+        }
+        // Two sounds that wait from long ago, and one of the last minutes.
+        try await record(seconds: 4, at: start)
+        try await record(seconds: 5, at: start.addingTimeInterval(100))
+        try await record(seconds: 6, at: start.addingTimeInterval(10_000))
+        let transcriber = PriorityTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        // Search opens while the first of the sounds that wait is in work, at background priority.
+        let raise = OSAllocatedUnfairLock<Task<Int, Never>?>(initialState: nil)
+        transcriber.atFirst.withLock {
+            $0 = {
+                let task = Task(priority: .userInitiated) { await indexer.raise(since: self.start.addingTimeInterval(5_000)) }
+                raise.withLock { $0 = task }
+                while !indexer.isRaised { await Task.yield() }
+            }
+        }
+        let waiting = Task(priority: .background) { await indexer.readWaitingSounds(shouldDefer: { false }) }
+        #expect(await waiting.value)
+        // The sentences stored from the raise on: the window in work's and the recent sound's.
+        #expect(try await #require(raise.withLock { $0 }).value == 2)
+        // The window in work is finished, the recent sound comes next, at the priority of the
+        // search, and the sounds that wait go on after it.
+        let windows = transcriber.windows.withLock { $0 }
+        #expect(windows.map(\.count) == [4 * rate, 6 * rate, 5 * rate])
+        #expect(windows[1].priority >= .userInitiated)
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+    }
+
     /// A transcriber that writes what the Mac played for loud samples and what the user said
     /// for quiet ones, and counts what it is given.
     private final class LevelTranscriber: Transcriber, Sendable {

@@ -148,17 +148,67 @@ import Testing
         await player.fill()
 
         let heard = output.samples
-        let hop = SoundPlayer.hop
+        let fade = PlaybackTime.fadeLength
         // After the fade-in, the sound as recorded with the silence at its length, up to
         // the limit and no further.
         #expect(heard.count == Self.rate * 5 / 2)
-        #expect(zip(heard[hop...], samples[hop...]).allSatisfy { $0 == $1 })
+        #expect(zip(heard[fade...], samples[fade...]).allSatisfy { $0 == $1 })
         #expect(abs(heard[0]) < 0.01)
         // The moment heard is the limit, and stays there.
         #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(2.5), turn: 1, hasEnded: true))
 
         await player.perform(.stop)
+        for _ in 0..<SoundPlayer.turnsBeforeStop { await player.turn() }
         #expect(!output.isStarted)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func stoppingLetsTheFadeBeHeardBeforeTheOutputStops() async throws {
+        let tone = Self.tone(sampleCount: 5 * Self.rate)
+        let output = HeldOutput()
+        let player = SoundPlayer(source: MemorySource(first: Int(PlaybackTime.sample(at: Self.start)), samples: tone), output: output, clock: TestClock())
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(5), turn: 1))
+        await Self.play(player, into: output, seconds: 0.5)
+        #expect(output.waitingSampleCount > 0)
+
+        // Sound waits: it is let go of with its fade, and the output stays started until
+        // nothing has waited in it for `turnsBeforeStop` turns of the loop in a row.
+        await player.perform(.stop)
+        #expect(output.flushCount == 1)
+        #expect(output.isStarted)
+        #expect(player.playing(at: 0) == nil)
+        await player.turn()
+        #expect(output.isStarted)
+        // The fade is still waiting: the count starts over.
+        output.enqueue([Float](repeating: 0, count: PlaybackTime.fadeLength))
+        for _ in 0..<SoundPlayer.turnsBeforeStop { await player.turn() }
+        #expect(output.isStarted)
+        output.hearAll()
+        for _ in 1..<SoundPlayer.turnsBeforeStop {
+            await player.turn()
+            #expect(output.isStarted)
+        }
+        await player.turn()
+        #expect(!output.isStarted)
+
+        // An output that never says it is empty is stopped all the same.
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(5), turn: 2))
+        await Self.play(player, into: output, seconds: 0.2)
+        await player.perform(.stop)
+        output.enqueue([Float](repeating: 0, count: 1))
+        for _ in 1..<SoundPlayer.stopTurnLimit { await player.turn() }
+        #expect(output.isStarted)
+        await player.turn()
+        #expect(!output.isStarted)
+
+        // A play while the output stops keeps it.
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(5), turn: 3))
+        await Self.play(player, into: output, seconds: 0.2)
+        await player.perform(.stop)
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(5), turn: 4))
+        for _ in 0...SoundPlayer.turnsBeforeStop { output.hearAll(); await player.turn() }
+        #expect(output.isStarted)
+        #expect(player.playing(at: 0)?.turn == 4)
+        await player.perform(.stop)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [0, 3, 30])
@@ -175,8 +225,8 @@ import Testing
         await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(40), turn: 1))
         await Self.play(player, into: output, seconds: 39)
         let heard = output.samples
-        let hop = SoundPlayer.hop
-        let wrong = zip(heard[hop..<(39 * Self.rate)], samples[hop...]).enumerated().first { $1.0 != $1.1 }?.offset
+        let fade = PlaybackTime.fadeLength
+        let wrong = zip(heard[fade..<(39 * Self.rate)], samples[fade...]).enumerated().first { $1.0 != $1.1 }?.offset
         #expect(wrong == nil)
         #expect(source.counts.withLock { $0.mostAtOnce } == 1)
         await player.perform(.stop)
@@ -357,6 +407,42 @@ import Testing
         await #expect(throws: CancellationError.self) { try await reading.value }
     }
 
+    /// The largest step between two samples in a row: a click is a step far larger than the
+    /// sound's own.
+    private static func largestStep(_ samples: ArraySlice<Float>) -> Float {
+        zip(samples, samples.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+    }
+
+    @Test(.timeLimit(.minutes(1))) func soundLetGoOfFadesOutInsteadOfStoppingAtOnce() throws {
+        // A tone at full scale through the engine at a device's rate; the output lets go of it
+        // in the middle of a wave, where the tone is near its peak.
+        let rate = 48_000.0
+        let output = EngineSoundOutput(destination: .rendering(sampleRate: rate))
+        try output.start()
+        let tone = Self.tone(sampleCount: Self.rate).map { $0 * 2 }
+        output.enqueue(tone)
+        let before = try output.render(frameCount: 4_800 + 27)
+        #expect(abs(try #require(before.last)) > 0.3)
+        output.flush()
+        let after = try output.render(frameCount: 4_800)
+        let sound = before + after
+        // The sound's own largest step, at 220 Hz: 2π × 220 / 48,000 of full scale.
+        let toneStep = Self.largestStep(before[1_000...])
+        #expect(toneStep < 0.035)
+        // Across the cut and the fade, no step is much larger than the tone's own (a cut near
+        // the peak is a step of about 1), and the sound has come to silence within the fade,
+        // which is 10 ms, 480 samples at this rate, and the converter's few samples.
+        let cut = before.count
+        #expect(Self.largestStep(sound[(cut - 100)..<(cut + 1_000)]) <= toneStep * 1.2)
+        let fade = Int(rate) * PlaybackTime.fadeLength / Self.rate
+        #expect(after[(fade + 100)...].allSatisfy { abs($0) < 1e-4 })
+        // Its level falls through the fade.
+        let first = after[0..<(fade / 2)].map { abs($0) }.max() ?? 0
+        let second = after[(fade / 2)..<fade].map { abs($0) }.max() ?? 0
+        #expect(first > second)
+        #expect(first > 0.3)
+    }
+
     @Test(.timeLimit(.minutes(1))) func theEnginePlaysWhatItIsGivenAndCountsWhatWasHeard() throws {
         // The engine as the app uses it, except that it renders at 48 kHz into memory
         // where the app's plays on a device.
@@ -388,14 +474,18 @@ import Testing
         #expect(abs(level - 0.354) < 0.02)
         #expect(rendered[50_000...].allSatisfy { abs($0) < 1e-4 })
 
-        // What waits is let go of, and the engine goes on with what it is given next.
+        // What waits is let go of but for its fade, and the engine goes on with what it is
+        // given next.
         output.enqueue(tone)
         #expect(output.waitingSampleCount == Self.rate)
         output.flush()
-        #expect(output.waitingSampleCount == 0)
+        #expect(output.waitingSampleCount == PlaybackTime.fadeLength)
         #expect(output.heardSampleCount(at: 0) == 0)
-        #expect(try output.render(frameCount: 4_800).allSatisfy { abs($0) < 1e-4 })
-        // The silence the engine made meanwhile is not sound that was given.
+        let faded = try output.render(frameCount: 4_800)
+        #expect(output.waitingSampleCount == 0)
+        #expect(faded[1_000...].allSatisfy { abs($0) < 1e-4 })
+        // The fade is not of the sound given after it, and neither is the silence the engine
+        // made meanwhile.
         #expect(output.heardSampleCount(at: 0) == 0)
         output.enqueue(Array(tone[..<8_000]))
         #expect(output.waitingSampleCount == 8_000)

@@ -6,7 +6,7 @@
 // time what plays changes, and once at the start: the app that plays, whether it plays, what
 // it plays and the item's artwork. A change of the time alone is not written. It keeps no
 // state that matters: started again, it writes what plays now. It ends when its parent ends
-// or its output is closed.
+// (`endWithParent`) or its output is closed.
 //
 // A line holds the keys that the system gave, under these names: `bundleID`, `parentBundleID`,
 // `isPlaying`, `title`, `artist`, `album`, `genre`, `duration` (seconds), `mediaType`,
@@ -127,16 +127,33 @@ static void readSoon(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), queue, ^{ readNowPlaying(); });
 }
 
+/// The watch on the parent's exit. A dispatch source is let go of, and stops, when the last
+/// reference to it goes, so it is kept here for the life of the process.
+static dispatch_source_t parentExit;
+
+/// Ends this process when its parent, the app, ends, however it ends: a helper whose app is
+/// gone has no one to write to. The kernel tells of the exit (`kqueue`'s `NOTE_EXIT`, through
+/// a dispatch source); nothing is polled. On a queue of its own, so that it works whatever the
+/// main thread does.
+__attribute__((visibility("default"))) void endWithParent(void) {
+    pid_t parent = getppid();
+    // The app ended before this began: this process already belongs to launchd.
+    if (parent == 1) _exit(0);
+    parentExit = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)parent, DISPATCH_PROC_EXIT, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)
+    );
+    dispatch_source_set_event_handler(parentExit, ^{ _exit(0); });
+    dispatch_resume(parentExit);
+    // A parent that ended before the watch began is not told of; this process then belongs to
+    // another parent already.
+    if (getppid() != parent) _exit(0);
+}
+
 /// The entry point that the loading program calls. It does not return.
 __attribute__((visibility("default"))) void run(void) {
     @autoreleasepool {
         queue = dispatch_get_main_queue();
-        // A helper whose app is gone has no one to write to.
-        pid_t parent = getppid();
-        if (parent == 1) exit(0);
-        dispatch_source_t parentExit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)parent, DISPATCH_PROC_EXIT, queue);
-        dispatch_source_set_event_handler(parentExit, ^{ exit(0); });
-        dispatch_resume(parentExit);
+        endWithParent();
 
         void *framework = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
         if (!framework) fail(@"MediaRemote could not be loaded");

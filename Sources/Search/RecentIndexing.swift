@@ -3,11 +3,12 @@ import Foundation
 /// Has what was recorded in the last minutes indexed soon, for as long as search is open.
 ///
 /// All indexing of what is recorded runs at background priority, which the system serves only
-/// when nothing else wants the processor. On a busy Mac the newest frames therefore wait, and
-/// a search would not find what was on screen a minute ago. While search is open, the frames
-/// captured within `reach` are raised to user-initiated priority (`FrameWorkQueue`), those that wait
-/// in the library too, and once they are done the words and the vectors of what they said
-/// are indexed.
+/// when nothing else wants the processor. On a busy Mac the newest frames and sounds therefore
+/// wait, and a search would not find what was on screen or said a minute ago. While search is
+/// open, the frames captured within `reach` are raised to user-initiated priority
+/// (`FrameWorkQueue`), those that wait in the library too, and so are the sounds recorded
+/// within it (`SpeechIndexer.raise(since:)`); once both are done the words and the vectors of
+/// what they said are indexed.
 final class RecentIndexing {
     /// How far back the raise reaches: the time between two starts of the work that waits. A
     /// frame older than that has had its turn in that work, which goes through everything
@@ -15,8 +16,13 @@ final class RecentIndexing {
     static let reach = WaitingWork.interval
 
     private let capture: CaptureController
+    private let speech: SpeechIndexer
     private let library: Library
     private let semanticIndex: SemanticIndex
+    /// Called when what was said in the last minutes was transcribed after search opened and
+    /// no frame waited: a search answered meanwhile lacked it, and `isLacking` did not say so,
+    /// since whether a sound holds a window to transcribe is known only once it is read.
+    var speechDidIndex: (() -> Void)?
     /// The work begun when search opened; `nil` while search is closed.
     private var work: Task<Void, Never>?
     private var since = Date.distantPast
@@ -24,8 +30,9 @@ final class RecentIndexing {
     private var mostWaiting = 0
     private var isWorking = false
 
-    init(capture: CaptureController, library: Library, semanticIndex: SemanticIndex) {
+    init(capture: CaptureController, speech: SpeechIndexer, library: Library, semanticIndex: SemanticIndex) {
         self.capture = capture
+        self.speech = speech
         self.library = library
         self.semanticIndex = semanticIndex
     }
@@ -41,14 +48,17 @@ final class RecentIndexing {
         self.since = since
         mostWaiting = 0
         isWorking = true
-        work = Task(priority: .userInitiated) { [capture, library, semanticIndex] in
+        work = Task(priority: .userInitiated) { [capture, speech, library, semanticIndex] in
             mostWaiting = await capture.framesAwaiting(since: since)
+            async let heard = speech.raise(since: since)
             _ = await capture.raise(since: since)
+            let sentenceCount = await heard
             guard !Task.isCancelled else { return }
             try? await library.indexWords()
             await semanticIndex.indexRecent()
             guard !Task.isCancelled else { return }
             isWorking = false
+            if sentenceCount > 0, mostWaiting == 0 { speechDidIndex?() }
         }
     }
 

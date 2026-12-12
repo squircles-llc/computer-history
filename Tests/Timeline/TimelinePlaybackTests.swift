@@ -186,6 +186,14 @@ import Testing
         await overlay.player.performed()
     }
 
+    /// Has the player's loop turn until it has stopped the output, which it does once the
+    /// sound let go of has faded out. The test's output has nothing waiting after a flush.
+    private func stopped(_ overlay: Overlay) async {
+        await performed(overlay)
+        for _ in 0..<SoundPlayer.turnsBeforeStop { await overlay.player.turn() }
+        #expect(!overlay.output.isStarted)
+    }
+
     /// Moves the clock on by `duration`, a hop of the player's turns at a time, with a
     /// refresh after each. While sound plays, each hop waits until the player has made the
     /// sound `lead` ahead, as it does in time on a Mac that is not busy: the output never
@@ -239,8 +247,7 @@ import Testing
         ))
         #expect(overlay.controller.performKey(with: space))
         #expect(button.accessibilityLabel() == "Play")
-        await performed(overlay)
-        #expect(!overlay.output.isStarted)
+        await stopped(overlay)
         #expect(!overlay.controller.isFollowingPlayback)
         // Refreshes later on find the timeline where the sound left it.
         let paused = overlay.strip.playheadOffset
@@ -262,8 +269,7 @@ import Testing
         overlay.controller.willClose(animated: true)
         #expect(button.accessibilityLabel() == "Play")
         #expect(!overlay.controller.isFollowingPlayback)
-        await performed(overlay)
-        #expect(!overlay.output.isStarted)
+        await stopped(overlay)
 
         // Whatever opening the overlay asked of the player has been done.
         await overlay.controller.prepare(on: nil, opening: .resumed)

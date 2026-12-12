@@ -4160,6 +4160,15 @@ actor Library {
         ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
     }
 
+    /// Up to `limit` of the sounds that wait to be transcribed and were recorded at `date` or
+    /// later, or are still being recorded, in the order of their identifiers after `after`.
+    func soundsAwaitingText(since date: Date, after: Int64 = 0, limit: Int) throws -> [SoundRecord] {
+        try database.query(
+            "SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id > ? AND (endDate IS NULL OR endDate >= ?) ORDER BY id LIMIT ?",
+            [after, date, limit]
+        ) { SoundRecord(id: $0.integer(0), relativePath: $0.text(1), startDate: $0.date(2), endDate: $0.isNull(3) ? nil : $0.date(3)) }
+    }
+
     /// The sound `id`, when it waits to be transcribed.
     func soundAwaitingText(id: Int64) throws -> SoundRecord? {
         try database.query("SELECT id, relativePath, startDate, endDate FROM sound WHERE textState = 0 AND id = ?", [id]) {

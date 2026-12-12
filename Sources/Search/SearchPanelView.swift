@@ -199,6 +199,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         observers.append(center.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.peopleAccessDidChange() }
         })
+        // What was said in the last minutes, transcribed after the search was answered.
+        recentIndexing.speechDidIndex = { [weak self] in
+            guard let self, !query.isEmpty else { return }
+            queryDidChange(debounced: false)
+        }
         searchModelDidChange()
     }
 

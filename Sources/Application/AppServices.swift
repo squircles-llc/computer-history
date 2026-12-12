@@ -146,7 +146,7 @@ final class AppServices {
         }
         let semanticIndex = SemanticIndex(library: library)
         self.semanticIndex = semanticIndex
-        recentIndexing = RecentIndexing(capture: capture, library: library, semanticIndex: semanticIndex)
+        recentIndexing = RecentIndexing(capture: capture, speech: speechIndexer, library: library, semanticIndex: semanticIndex)
         // Each model is used from the moment its files are in the library's folder, and
         // no longer once they are deleted. What is stored from a model is kept under its
         // provenance, so new files or new code make it again.

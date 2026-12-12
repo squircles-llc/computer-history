@@ -11,8 +11,11 @@ import Synchronization
 /// later, however long the recording goes on. The other sounds that wait are those whose
 /// recording ended with a window not transcribed, and every sound when new models or new code
 /// make the speech again. They are read oldest first when the system has the work that waits
-/// done (`WaitingWork`), and that reading stops before its next window when asked to or when
-/// a sound was just written, which is read first. All of it runs at background priority.
+/// done (`WaitingWork`), and that reading stops before its next window when asked to, when
+/// a sound was just written, which is read first, or for a raise. All of it runs at background
+/// priority but while someone looks for what was said in the last minutes (`raise(since:)`):
+/// the sounds recorded since then are read at the priority of whoever asked, before the
+/// sounds that wait.
 /// A microphone window whose transcript repeats what
 /// the Mac played over its time (`EchoInTranscript`) is transcribed again cleaned of what it
 /// heard of the Mac's own sound (`EchoCancellation`); elsewhere it is kept exactly as heard.
@@ -105,6 +108,11 @@ actor SpeechIndexer {
     /// meanwhile is read once, so a reading slower than the recorder's notices does not fall
     /// behind them.
     private let written = Mutex<Set<Int64>>([])
+    /// The raises that wait for their sounds to be read: the reading of the sounds that wait
+    /// gives way to them. A raise whose waiter is cancelled leaves, and its reading stops.
+    private let raises = Mutex<Set<UUID>>([])
+    /// How many sentences this indexer has stored, for a raise to say whether it found any.
+    private let storedSentenceCount = Mutex(0)
     /// The sounds the recorder writes in this run. While one is still being recorded, the
     /// reading of the sounds that wait leaves it to the reading the recorder asks for.
     private var recorded: Set<Int64> = []
@@ -175,6 +183,30 @@ actor SpeechIndexer {
         }
     }
 
+    /// Transcribes the windows that the files on disk settle of the sounds recorded since
+    /// `date`, after the piece of work in hand and before the sounds that wait, at the
+    /// priority of the task that awaits this: the wait raises the work it waits for
+    /// (`OrderedTasks`). Returns how many sentences were stored from the call on, by it or by
+    /// the work before it. The part of a sound still being recorded that is not on disk yet is
+    /// read when it is; a window that fails, and what is left when the task that waits is
+    /// cancelled, are read with the sounds that wait.
+    nonisolated func raise(since date: Date) async -> Int {
+        let raise = UUID()
+        let before = storedSentenceCount.withLock { $0 }
+        raises.withLock { _ = $0.insert(raise) }
+        let isWanted = { @Sendable in self.raises.withLock { $0.contains(raise) } }
+        await withTaskCancellationHandler {
+            await work.add { await self.readSounds(since: date, while: isWanted) }.value
+        } onCancel: {
+            _ = raises.withLock { $0.remove(raise) }
+        }
+        _ = raises.withLock { $0.remove(raise) }
+        return storedSentenceCount.withLock { $0 } - before
+    }
+
+    /// Whether a raise waits for its sounds to be read.
+    nonisolated var isRaised: Bool { raises.withLock { !$0.isEmpty } }
+
     /// Returns once everything asked for so far is done.
     nonisolated func drain() async {
         await work.add {}.value
@@ -228,7 +260,7 @@ actor SpeechIndexer {
     private func readSoundsThatWait(shouldDefer: @escaping @Sendable () -> Bool) async -> WaitingOutcome {
         guard let installed else { return .finished }
         defer { if engines != nil { scheduleLettingGo() } }
-        let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } }
+        let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } || self.isRaised }
         var after: Int64 = 0
         var waiting: Set<Int64> = []
         while let sounds = try? await library.soundsAwaitingText(after: after, limit: Self.batchSize), let last = sounds.last {
@@ -252,6 +284,26 @@ actor SpeechIndexer {
         readings = readings.filter { waiting.contains($0.key) }
         recorded.formIntersection(waiting)
         return readings.values.contains { $0.failed != nil } ? .stopped : .finished
+    }
+
+    /// Reads the sounds recorded since `date`, as far as their files on disk go, while
+    /// `isWanted` says so.
+    private func readSounds(since date: Date, while isWanted: @escaping @Sendable () -> Bool) async {
+        await readRecordedSounds()
+        guard let installed else { return }
+        defer { if engines != nil { scheduleLettingGo() } }
+        var after: Int64 = 0
+        while isWanted(), let sounds = try? await library.soundsAwaitingText(since: date, after: after, limit: Self.batchSize), let last = sounds.last {
+            for sound in sounds {
+                switch await read(sound, provenance: installed.provenance, shouldDefer: { !isWanted() }) {
+                case .done, .failed: continue
+                // Speech that the library no longer keeps (its models changed meanwhile) is not
+                // stored; what is not read now is read with the sounds that wait.
+                case .notKept, .deferred: return
+                }
+            }
+            after = last.id
+        }
     }
 
     /// The engines, loaded if they are not. Each call counts as work that keeps them loaded.
@@ -382,6 +434,7 @@ actor SpeechIndexer {
             heard, in: TranscribedWindow(track: window.track, range: window.range), of: sound, deviceID: deviceID ?? 0,
             provenance: provenance, source: Self.sourceName
         )
+        if kept { storedSentenceCount.withLock { $0 += heard.count } }
         return kept ? .done : .notKept
     }
 

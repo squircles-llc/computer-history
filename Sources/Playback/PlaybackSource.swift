@@ -13,6 +13,11 @@ nonisolated protocol PlaybackSource: Sendable {
 nonisolated enum PlaybackTime {
     /// 16.4 s: long enough that a file is opened seldom, short enough to be read at once.
     static let blockLength = 1 << 18
+    /// How many samples a sound fades in over where it begins, and out over where it is let
+    /// go of: 10 ms. Sound that begins or ends in the middle of a wave clicks; a linear ramp
+    /// this long makes no click and is short enough that the sound starts and ends when the
+    /// user asks.
+    static let fadeLength = SoundTrack.sampleRate / 100
 
     static func sample(at date: Date) -> Double {
         date.timeIntervalSinceReferenceDate * Double(SoundTrack.sampleRate)

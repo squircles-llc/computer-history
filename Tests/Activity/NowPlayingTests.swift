@@ -312,3 +312,57 @@ import Testing
         #expect(try database.query("SELECT value FROM property WHERE name = 'orphanedRowsLeft'") { $0.text(0) } == ["1"])
     }
 }
+
+/// The helper ends when the app that started it ends, however the app ends.
+@Suite(.timeLimit(.minutes(1))) struct NowPlayingHelperTests {
+    @Test func theHelperEndsWhenItsParentIsKilled() async throws {
+        let library = try #require(NowPlayingHelperProcess.library)
+        // A shell stands for the app: it starts the system's perl, which loads the helper's
+        // library and calls only its watch on the parent, so that nothing of the system's
+        // media service is asked, and waits for it (a helper that fails ends the shell and
+        // its output); then the shell is killed, as a crash ends the app.
+        let script = """
+            use DynaLoader;
+            my $library = DynaLoader::dl_load_file($ARGV[0], 0) or die DynaLoader::dl_error();
+            my $watch = DynaLoader::dl_find_symbol($library, "endWithParent") or die DynaLoader::dl_error();
+            DynaLoader::dl_install_xsub("main::endWithParent", $watch);
+            main::endWithParent();
+            $| = 1;
+            print "watching\\n";
+            sleep 600;
+            """
+        let parent = Process()
+        parent.executableURL = URL(filePath: "/bin/sh")
+        parent.arguments = ["-c", "\(NowPlayingHelperProcess.program.path) -e \"$0\" \"$1\" & echo $!; wait", script, library.path]
+        let output = Pipe()
+        parent.standardOutput = output
+        parent.standardError = FileHandle.nullDevice
+        parent.standardInput = FileHandle.nullDevice
+        try parent.run()
+        defer { if parent.isRunning { parent.terminate() } }
+
+        // The helper's process number, and its word that it watches, in either order.
+        var helperID: pid_t?
+        var isWatching = false
+        for try await line in output.fileHandleForReading.bytes.lines {
+            if let number = pid_t(line) { helperID = number }
+            if line == "watching" { isWatching = true }
+            if helperID != nil, isWatching { break }
+        }
+        let helper = try #require(helperID)
+        #expect(isWatching)
+        let ended = AsyncStream<Void> { continuation in
+            let source = DispatchSource.makeProcessSource(identifier: helper, eventMask: .exit, queue: .global())
+            source.setEventHandler { continuation.yield() }
+            continuation.onTermination = { _ in source.cancel() }
+            source.resume()
+            // The helper may have ended before the watch began.
+            if kill(helper, 0) != 0 { continuation.yield() }
+        }
+        #expect(kill(helper, 0) == 0)
+        kill(parent.processIdentifier, SIGKILL)
+        // The kernel says the helper ended; the suite's time limit fails a helper that lives on.
+        var iterator = ended.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+}

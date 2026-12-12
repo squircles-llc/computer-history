@@ -4,9 +4,12 @@ import Foundation
 /// The app gives the Mac's sound output; a test gives its own, so that it makes no sound.
 nonisolated protocol SoundOutput: AnyObject, Sendable {
     func start() throws
-    /// Stops the output; what waits is not heard.
+    /// Stops the output at once; what waits is not heard. Stop it once what waits is heard,
+    /// after a `flush`, so that the sound ends faded.
     func stop()
-    /// Lets go of what waits, which is not heard; the output stays started.
+    /// Lets go of what waits, but for its first `PlaybackTime.fadeLength` samples, which are
+    /// heard faded out to silence: sound cut in the middle of a wave would click. The output
+    /// stays started, and its count of what is heard starts over after the fade.
     func flush()
     /// Has `samples` heard after everything given before.
     func enqueue(_ samples: [Float])
@@ -19,3 +22,4 @@ nonisolated protocol SoundOutput: AnyObject, Sendable {
     /// more than was given.
     func heardSampleCount(at hostTime: TimeInterval) -> Double
 }
+

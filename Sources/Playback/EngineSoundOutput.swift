@@ -94,7 +94,7 @@ nonisolated final class EngineSoundOutput: SoundOutput {
     }
 
     func flush() {
-        queue.reset()
+        queue.fadeOut(over: PlaybackTime.fadeLength)
     }
 
     func enqueue(_ samples: [Float]) {
@@ -131,7 +131,9 @@ private nonisolated final class SampleQueue: Sendable {
         /// What was given; what the engine took is before `taken`, dropped when more is given.
         var samples: [Float] = []
         var taken = 0
-        /// How many samples the engine took since the output was started or last flushed.
+        /// How many samples the engine took since the output was started or last flushed,
+        /// less the fade that a flush kept of what waited: the count is below zero until the
+        /// fade has been taken.
         var takenCount = 0
         /// The last render that took samples: how many had been taken before it, and when it
         /// played on the host's clock, in seconds (`nil` for an engine that renders into
@@ -157,6 +159,19 @@ private nonisolated final class SampleQueue: Sendable {
     /// Lets go of what waits and starts the counts over.
     func reset() {
         state.withLock { $0 = State() }
+    }
+
+    /// Lets go of what waits but for its first `length` samples, which fade out to silence
+    /// over a linear ramp, and starts the counts over after them.
+    func fadeOut(over length: Int) {
+        state.withLock { state in
+            var fade = Array(state.samples[state.taken...].prefix(length))
+            for index in fade.indices { fade[index] *= Float(fade.count - 1 - index) / Float(fade.count) }
+            state = State()
+            state.samples = fade
+            state.takenCount = -fade.count
+            state.renderStart = -fade.count
+        }
     }
 
     var waitingCount: Int {

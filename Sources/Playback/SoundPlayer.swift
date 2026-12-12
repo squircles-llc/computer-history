@@ -16,6 +16,13 @@ actor SoundPlayer {
     static let lead: TimeInterval = 0.1
     /// The sound given to the output at a time: 10 ms.
     static let hop = SoundTrack.sampleRate / 100
+    /// How many turns of the loop (10 ms each) in a row nothing must wait in the output before
+    /// it is stopped: the fade (`PlaybackTime.fadeLength`) is in the device's buffers for a
+    /// while after the output has taken it, and stopping the device cuts what is there.
+    static let turnsBeforeStop = 5
+    /// The most turns of the loop the output is kept for after a stop: one whose device has
+    /// gone (made again after a change of device, and failed) never says that it is empty.
+    static let stopTurnLimit = 50
     /// How long before the sound comes to a block the block is read.
     private static let readAhead = 2 * SoundTrack.sampleRate
 
@@ -27,7 +34,8 @@ actor SoundPlayer {
         case play(from: Date, until: Date, turn: Int)
         /// Nothing is heard until the next `play`; the output stays open.
         case pause
-        /// Nothing is heard, and nothing is kept open.
+        /// Nothing is heard, and nothing is kept open: the output is stopped once the sound
+        /// that was let go of has faded out.
         case stop
         /// What the source gives has changed (the apps excluded): what was read is read again.
         case sourceDidChange
@@ -56,7 +64,7 @@ actor SoundPlayer {
         /// The sample at which playing stops.
         let limit: Int
         let turn: Int
-        /// Whether nothing of this place was given to the output yet: the first hop fades in.
+        /// Whether nothing of this place was given to the output yet: its sound fades in.
         var isBeginning = true
     }
 
@@ -75,6 +83,9 @@ actor SoundPlayer {
     /// actor's own state so that the moment heard can be read at any time, from anywhere.
     private let course = Mutex<Course?>(nil)
     private var isOutputStarted = false
+    /// While the output is to stop once the fade of the sound let go of has been heard: the
+    /// turns of the loop since the stop, and how many of the last found nothing waiting.
+    private var stopping: (turns: Int, emptyTurns: Int)?
     /// The blocks read; `nil` inside for a block with nothing to hear.
     private var blocks: [Int: [Float]?] = [:]
     /// The block wanted that is being read, if any.
@@ -122,12 +133,12 @@ actor SoundPlayer {
         case .stop:
             place = nil
             course.withLock { $0 = nil }
-            loop?.cancel()
-            loop = nil
             giveUpReading()
             blocks = [:]
-            if isOutputStarted { output.stop() }
-            isOutputStarted = false
+            guard isOutputStarted, stopping == nil else { return }
+            output.flush()
+            stopping = (0, 0)
+            startLoop()
         case .sourceDidChange:
             giveUpReading()
             blocks = [:]
@@ -149,17 +160,30 @@ actor SoundPlayer {
         } else {
             output.flush()
         }
+        stopping = nil
         place = Place(position: position, limit: limit, turn: turn)
         course.withLock { $0 = Course(start: position, limit: limit, turn: turn) }
-        if loop == nil {
-            loop = Task(priority: .userInitiated) { [weak self, clock] in
-                while !Task.isCancelled {
-                    await self?.fill()
-                    try? await clock.sleep(for: .milliseconds(10))
-                }
+        startLoop()
+        fill()
+    }
+
+    /// Starts the loop that makes sound as the output hears it, unless it runs.
+    private func startLoop() {
+        guard loop == nil else { return }
+        loop = Task(priority: .userInitiated) { [weak self, clock] in
+            while !Task.isCancelled {
+                await self?.turn()
+                try? await clock.sleep(for: .milliseconds(10))
             }
         }
-        fill()
+    }
+
+    private func stopOutput() {
+        loop?.cancel()
+        loop = nil
+        stopping = nil
+        output.stop()
+        isOutputStarted = false
     }
 
     /// The moment heard at a time on the host's clock (seconds, as `CACurrentMediaTime`
@@ -185,9 +209,22 @@ actor SoundPlayer {
         PlaybackTime.date(ofSample: min(Double(start) + max(heardSampleCount, 0), Double(max(limit, start))))
     }
 
-    /// Makes sound until `lead` seconds of it wait in the output, as far as the blocks
-    /// read allow, and has the block read that the sound needs next. Where the sound's
-    /// block is not read yet, nothing is made until it is: the sound waits for it.
+    /// One turn of the loop: makes sound for the output, or, while the player stops, stops
+    /// the output once the fade has been heard.
+    func turn() {
+        guard var stopping else { return fill() }
+        stopping.turns += 1
+        stopping.emptyTurns = output.waitingSampleCount == 0 ? stopping.emptyTurns + 1 : 0
+        if stopping.emptyTurns >= Self.turnsBeforeStop || stopping.turns >= Self.stopTurnLimit {
+            stopOutput()
+        } else {
+            self.stopping = stopping
+        }
+    }
+
+    /// Makes sound until `lead` seconds of it wait in the output, as far as the blocks read
+    /// allow, and has the block read that the sound needs next. Where the sound's block is
+    /// not read yet, nothing is made until it is: the sound waits for it.
     func fill() {
         guard var place else { return }
         defer { self.place = place }
@@ -201,8 +238,8 @@ actor SoundPlayer {
             }
             var samples = Self.samples(from: place.position, count: count, in: blocks)
             if place.isBeginning {
-                // Sound that begins in the middle of a wave would click.
-                for index in samples.indices { samples[index] *= Float(index) / Float(samples.count) }
+                let fade = min(PlaybackTime.fadeLength, samples.count)
+                for index in 0..<fade { samples[index] *= Float(index) / Float(fade) }
                 place.isBeginning = false
             }
             output.enqueue(samples)
