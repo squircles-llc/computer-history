@@ -220,6 +220,23 @@ import Testing
         #expect(try measure(icon).centre == glass.centre)
     }
 
+    /// The field's placeholder and the text typed start at its leading edge: its alignment is
+    /// the natural one, which AppKit resolves by the app's language, to the right in a language
+    /// written from right to left. A field made by `init(frame:)` is aligned left in every
+    /// language.
+    @Test func theFieldsTextStartsAtItsLeadingEdge() async throws {
+        let (panel, window) = try await makePanel()
+        defer { close(window) }
+        panel.layoutSubtreeIfNeeded()
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        #expect(field.alignment == .natural)
+        for text in ["", "Screen"] {
+            field.stringValue = text
+            let ink = try #require(try Self.ink(of: field), "the field drew its placeholder or its text").box
+            #expect(ink.minX < 12, "“\(text)” starts \(ink.minX) from the leading edge")
+        }
+    }
+
     /// The opacity-weighted centre of what a view draws and the box around it, in points
     /// from the view's bottom left, on a render at 8×; nil when it draws nothing.
     private static func ink(of view: NSView) throws -> (centre: CGPoint, box: CGRect)? {

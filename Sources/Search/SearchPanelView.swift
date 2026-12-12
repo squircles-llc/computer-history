@@ -69,7 +69,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// matching words, and this is where to change that.
     private let modelButton = TitledButton(title: SearchPanelView.searchModelTitle, target: nil, action: nil)
     private let modelPopover = PopoverPlace()
-    private let field = NSTextField()
+    /// Made by AppKit's text field initializer, which sets the natural alignment: a field made
+    /// by `init(frame:)` keeps the cell's left alignment and stays left in a language written
+    /// from right to left.
+    private let field = NSTextField(string: "")
     private let glass = NSGlassEffectView()
     private let content = NSView()
     private let appsButton = TitledButton(title: SearchPanelView.appsTitle, target: nil, action: nil)
@@ -182,7 +185,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
         field.delegate = self
         if TextFieldTokens.isAvailable { field.suggestionsDelegate = self }
 
