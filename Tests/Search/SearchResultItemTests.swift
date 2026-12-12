@@ -106,4 +106,24 @@ import Testing
         #expect(note().map(\.isHidden) == true)
         await item.thumbnailSettled()
     }
+
+    /// A message in a group names the group as well as the sender, so that a group message
+    /// found through one member is not taken for a message from that member alone.
+    @Test func aGroupMessageNamesItsGroup() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        func message(_ direction: String, group: String?) -> SearchResult {
+            var entities = [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: "+15550001", name: "Sam Rivera", handleType: "phone")]
+            if let group { entities.append(InteractionValue.Entity(role: "speakableGroupName", type: "MessageGroup", name: group)) }
+            let value = InteractionValue(type: "INSendMessageIntent", bundleID: "com.apple.MobileSMS", direction: direction, entities: entities)
+            return SearchResult(interaction: InteractionRecord(row: .event(1), deviceID: 2, date: Date(timeIntervalSinceReferenceDate: 800_000_000), endDate: nil, value: value), frame: nil)
+        }
+        item.configure(with: message("received", group: "Climbing Club"), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Message from Sam Rivera in Climbing Club")
+        item.configure(with: message("sent", group: "Climbing Club"), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Message to Climbing Club")
+        item.configure(with: message("received", group: nil), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Message from Sam Rivera")
+        await item.thumbnailSettled()
+    }
 }

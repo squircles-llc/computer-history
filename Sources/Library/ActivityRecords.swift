@@ -361,6 +361,17 @@ nonisolated extension InteractionValue {
         }
     }
 
+    /// The title with the group the interaction was in, when it was in a named one: "Message
+    /// from Sam in Family", "Message to Family", so that a group message is not taken for one
+    /// with its sender alone.
+    var titleWithGroup: String {
+        guard let group = groupName, type == "INSendMessageIntent" else { return title }
+        if direction == "sent" { return String(localized: "message.toGroup", defaultValue: "Message to \(group)", comment: "A message the user sent to a group, named by the group's name.") }
+        let names = counterparts.compactMap { $0.name ?? $0.identifier }
+        guard !names.isEmpty else { return String(localized: "message.inGroup", defaultValue: "Message in \(group)", comment: "A message in a group, named by the group's name, when no sender is named.") }
+        return String(localized: "message.fromInGroup", defaultValue: "Message from \(names.formatted(.list(type: .and))) in \(group)", comment: "A message the user received in a group: the people it was from, a list, then the group's name.")
+    }
+
     /// The title with the app the system named.
     /// - Parameter appName: The name of an app by its bundle identifier.
     func summary(appName: (String) -> String) -> String {

@@ -107,7 +107,7 @@ final class SearchResultItem: NSCollectionViewItem {
         } else {
             iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
         }
-        nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
+        nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         // Why it was found, where the picture does not mark the words.
