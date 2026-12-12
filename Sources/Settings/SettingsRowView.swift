@@ -16,7 +16,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The space between the title and the note under it.
     private static let noteGap: CGFloat = 2
     /// The empty space after the chevrons of a pop-up button without a bezel.
-    private static let popUpMargin: CGFloat = 6
     /// The least space under the controls.
     private static let controlEdge: CGFloat = 7
 
@@ -37,7 +36,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         return label
     }()
     private lazy var valueLabel: NSTextField = {
-        let label = NSTextField(labelWithString: "")
+        let label = SettingsValueLabel(labelWithString: "")
         label.textColor = .secondaryLabelColor
         // A count that changes keeps its width, so nothing beside it moves.
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -53,6 +52,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private(set) var controls: NSStackView?
     /// The frames of the title and of the note, in the row, for tests.
     var titleFrame: NSRect { frame(of: titleLabel) }
+    var titleText: String { titleLabel.stringValue }
     var noteFrame: NSRect { hasNote && !noteLabel.isHidden ? frame(of: noteLabel) : .zero }
     /// The frame of the words of a row's state.
     var valueFrame: NSRect { valueLabel.isHidden ? .zero : frame(of: valueLabel) }
@@ -68,12 +68,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private(set) var actionButtons: [NSButton] = []
     private var actions: [SettingsPage.Action] = []
     private var progressWidth: NSLayoutConstraint?
-    /// The areas of a row's state and of its buttons, which a group makes as wide as its widest.
-    private(set) var areas: (state: NSView, actions: NSView)?
-    /// The space before the buttons, kept only while the row has one.
-    private var actionGap: NSLayoutConstraint?
     /// The widths of a bar and of a circle of progress.
-    private static let barWidth: CGFloat = 120
     private static let circleWidth: CGFloat = 16
     private var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
@@ -117,10 +112,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.toggle = toggle
             trailing.append(toggle)
         case .popUp(let options, _, _):
-            // As in a form of System Settings: the value and the chevrons without a bezel.
-            let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
-            popUp.isBordered = false
-            popUp.addItems(withTitles: options)
+            // As in a grouped form of System Settings.
+            let popUp = SettingsPopUpButton(options: options)
             popUp.target = self
             popUp.action = #selector(popUpChanged)
             popUp.setAccessibilityLabel(row.title)
@@ -167,19 +160,19 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 button.tag = index
                 return button
             }
-            for view in [stateSymbol, valueLabel, progress] + actionButtons {
-                view.setContentCompressionResistancePriority(.required, for: .horizontal)
-                view.setContentHuggingPriority(.required, for: .horizontal)
-            }
-            // Two areas, each at the trailing edge of its own width, which a group makes as
-            // wide as its widest: the state, then its buttons. So a state stands at one place
-            // in every row of a group, whether the row has a button now or not.
-            let (stateArea, _) = Self.area(of: [stateSymbol, valueLabel, progress])
-            let (actionArea, actionStack) = Self.area(of: actionButtons)
-            let gap = actionStack.leadingAnchor.constraint(greaterThanOrEqualTo: actionArea.leadingAnchor, constant: 8)
-            actionGap = gap
-            areas = (stateArea, actionArea)
-            trailing += [stateArea, actionArea]
+            // One line at the row's own trailing edge, as System Settings draws it: the symbol
+            // right before the value it qualifies, then progress, then the buttons.
+            trailing += [stateSymbol, valueLabel, progress] + actionButtons
+        case .progress:
+            // A bar under the text, across the row.
+            let bar = NSProgressIndicator()
+            bar.style = .bar
+            bar.controlSize = .small
+            bar.minValue = 0
+            bar.maxValue = 1
+            bar.isIndeterminate = false
+            progress = bar
+            below = bar
         case .view(let make):
             below = make()
             content = below
@@ -203,6 +196,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         column.spacing = Self.noteGap
         if hasNote { column.setCustomSpacing(6, after: noteLabel) }
         if !hasNote, below != nil { column.setCustomSpacing(4, after: titleLabel) }
+        if case .progress = row.control { column.setCustomSpacing(6, after: titleLabel) }
         column.translatesAutoresizingMaskIntoConstraints = false
         column.setHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(column)
@@ -229,17 +223,16 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         if trailing.isEmpty {
             constraints.append(column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset))
         } else {
-            // At the trailing edge of their area, which a group makes as wide as its widest.
+            // One line that hugs the row's trailing edge, as wide as what it holds.
             let controls = NSStackView()
             for view in trailing { controls.addView(view, in: .trailing) }
             controls.orientation = .horizontal
             controls.alignment = .centerY
-            // The areas of a state keep their own space before the buttons.
-            controls.spacing = areas == nil ? 8 : 0
+            controls.spacing = 8
+            if trailing.contains(stateSymbol) { controls.setCustomSpacing(4, after: stateSymbol) }
             controls.translatesAutoresizingMaskIntoConstraints = false
-            // As wide as what it holds, unless its group asks for more.
-            controls.setHuggingPriority(.defaultHigh + 1, for: .horizontal)
-            for view in trailing where areas == nil {
+            controls.setHuggingPriority(.required, for: .horizontal)
+            for view in trailing {
                 view.setContentCompressionResistancePriority(.required, for: .horizontal)
                 view.setContentHuggingPriority(.required, for: .horizontal)
             }
@@ -257,7 +250,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.controls = controls
             constraints += [
                 // A pop-up button without a bezel keeps the bezel's margin after its chevrons.
-                controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset + (popUp == nil ? 0 : Self.popUpMargin)),
+                controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
                 controls.leadingAnchor.constraint(greaterThanOrEqualTo: column.trailingAnchor, constant: 8),
                 controls.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2),
                 bottomAnchor.constraint(greaterThanOrEqualTo: controls.bottomAnchor, constant: Self.controlEdge),
@@ -330,8 +323,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             if let progress {
                 progress.isHidden = state.progress == nil
                 switch state.progress {
-                case .bar(let fraction):
-                    show(fraction, as: .bar, in: progress)
                 case .circle(let fraction):
                     show(fraction, as: .spinning, in: progress)
                 case .spinning:
@@ -344,7 +335,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 }
             }
             actions = state.actions
-            actionGap?.isActive = !actions.isEmpty
             for (index, button) in actionButtons.enumerated() {
                 button.isHidden = index >= actions.count
                 guard index < actions.count else { continue }
@@ -352,6 +342,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 button.hasDestructiveAction = actions[index].isDestructive
                 button.setAccessibilityLabel(Self.label(of: actions[index].title, in: row))
             }
+        case .progress(let read):
+            let (text, fraction) = read()
+            titleLabel.stringValue = text
+            valueText = text
+            progress?.isHidden = fraction == nil
+            progress?.doubleValue = fraction ?? 0
         case .none, .button, .textField, .view:
             break
         }
@@ -366,34 +362,11 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         view.contentTintColor = color
     }
 
-    /// A view that holds views in a line at its trailing edge, as wide as they are unless a
-    /// group asks for more.
-    private static func area(of views: [NSView]) -> (NSView, NSStackView) {
-        let stack = NSStackView(views: views)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let area = NSView()
-        area.translatesAutoresizingMaskIntoConstraints = false
-        area.addSubview(stack)
-        let fit = area.widthAnchor.constraint(equalToConstant: 0)
-        fit.priority = .defaultHigh + 1
-        NSLayoutConstraint.activate([
-            stack.trailingAnchor.constraint(equalTo: area.trailingAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: area.leadingAnchor),
-            stack.topAnchor.constraint(equalTo: area.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: area.bottomAnchor),
-            fit,
-        ])
-        return (area, stack)
-    }
-
-    /// Shows how far work has come, as a bar or as a circle that fills.
+    /// Shows how far work has come, as a circle that fills.
     private func show(_ fraction: Double, as style: NSProgressIndicator.Style, in progress: NSProgressIndicator) {
         progress.stopAnimation(nil)
         progress.style = style
-        progressWidth?.constant = style == .bar ? Self.barWidth : Self.circleWidth
+        progressWidth?.constant = Self.circleWidth
         progress.isIndeterminate = false
         progress.doubleValue = fraction
     }

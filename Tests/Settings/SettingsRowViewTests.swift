@@ -6,9 +6,10 @@ import Testing
 /// The one layout of a row of Settings where the row shows a state or takes a text, and the
 /// plate and the line between rows measured against a grouped form of the system.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SettingsRowViewTests {
-    /// The state of every row of a group stands in one place: on the title's line, in one
-    /// line, in an area as wide as the widest state, so that all the text wraps at one column.
-    @Test func statesStandInOneColumnAndNeverWrap() async throws {
+    /// The state of each row stands in one line at the row's own trailing edge, as System
+    /// Settings draws it: the value, then the buttons, hugging the edge; no column is shared
+    /// across rows, and the title and the note take the rest of the width.
+    @Test func eachStateHugsItsRowsTrailingEdgeAndNeverWraps() async throws {
         @MainActor final class Record { var opened: [Permission?] = [] }
         let record = Record()
         var system = SystemSources.test()
@@ -26,20 +27,30 @@ import Testing
         let rows = try #require(pane.groupViews.first).rowViews
         #expect(rows.map(\.valueText) == ["Allowed", "Not Allowed", "Not Asked", "Allowed", "Not Allowed", "Allowed", "Allowed"])
         // A button only where it does something: what is not allowed is allowed with it.
-        #expect(rows.map { $0.actionButtons.filter { !$0.isHidden }.map(\.title) } == [[], ["Allow…"], ["Allow…"], [], ["Allow…"], [], []])
-        let areas = try rows.map { try #require($0.controls).frame }
+        #expect(rows.map { $0.actionButtons.filter { !$0.isHidden }.map(\.title) } == [[], ["Allow…"], ["Allow…"], [], ["Allow…"], [], ["Options…"]])
         let line = NSFont.systemFont(ofSize: NSFont.systemFontSize).boundingRectForFont.height
-        for (row, area) in zip(rows, areas) {
-            // One line, at the middle of the title's line, at the trailing edge.
+        for row in rows {
+            let controls = try #require(row.controls)
+            let stack = controls.frame
+            // One line, at the middle of the title's line.
             #expect(row.valueFrame.height <= line && abs(row.valueFrame.midY - (row.bounds.maxY - SettingsRowView.minimumHeight / 2)) <= 1.5, "\(row.row.id)")
-            #expect(abs(area.maxX - (row.bounds.maxX - SettingsRowView.inset)) <= 0.5)
-            // The title and the note end before the state's area, at the same place in every row.
-            #expect(area.width == areas[0].width && area.minX == areas[0].minX)
-            #expect(row.titleFrame.maxX <= area.minX - 8 + 0.5 && row.noteFrame.maxX <= area.minX - 8 + 0.5 && row.noteFrame.minX == rows[0].noteFrame.minX)
+            // The stack ends at the row's content edge and is as wide as what it shows, so
+            // its last part, a button or the value, stands at that edge.
+            #expect(abs(stack.maxX - (row.bounds.maxX - SettingsRowView.inset)) <= 0.5, "\(row.row.id)")
+            #expect(abs(stack.width - controls.fittingSize.width) <= 0.5, "\(row.row.id)")
+            let last = try #require(controls.arrangedSubviews.last { !$0.isHidden })
+            #expect(abs(row.convert(last.alignmentRect(forFrame: last.frame), from: controls).maxX - stack.maxX) <= 0.5, "\(row.row.id)")
+            // Nothing between the text and the stack: the text ends where the stack's own
+            // margin begins, or before it only where it is shorter than the room.
+            #expect(row.titleFrame.maxX <= stack.minX - 8 + 0.5 && row.noteFrame.maxX <= stack.minX - 8 + 0.5, "\(row.row.id)")
         }
-        // The longest note wraps, before the column of the states.
+        // A note that wraps uses the room up to its own row's stack.
         let longest = try #require(rows.max { $0.noteFrame.height < $1.noteFrame.height })
-        #expect(longest.noteFrame.height > 20 && longest.noteFrame.maxX > areas[0].minX - 60)
+        let longestStack = try #require(longest.controls).frame
+        #expect(longest.noteFrame.maxX > longestStack.minX - 8 - 60)
+        // Every note is one or two lines.
+        let noteLine = NSLayoutManager().defaultLineHeight(for: .preferredFont(forTextStyle: .subheadline))
+        for row in rows { #expect(row.noteFrame.height <= 2 * noteLine + 1, "\(row.row.id)") }
 
         // The pane's one button opens where a permission that is given is taken away.
         let settings = try #require(pane.rowView("permissions.settings"))

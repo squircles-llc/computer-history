@@ -35,13 +35,6 @@ nonisolated enum SystemSettingsNames {
     /// Where the name of the Files & Folders list is read.
     static let filesAndFoldersSource = Source(location: .path(privacyPath), table: "Localizable", key: "FILE_ACCESS_COMBINED")
 
-    /// The name of the checkbox on an app's page in Notifications that shows its
-    /// notifications on the desktop as they arrive; `nil` when the system has none.
-    static var notificationsOnDesktop: String? { names.notificationsOnDesktop }
-
-    /// Where the name of that checkbox is read.
-    static let notificationsOnDesktopSource = Source(location: .path(notificationsPath), table: "Localizable", key: "Desktop")
-
     /// Where each permission's list name is read.
     static func source(of permission: Permission) -> Source {
         func list(_ key: String) -> Source { Source(location: .path(privacyPath), table: "Localizable", key: key) }
@@ -64,7 +57,6 @@ nonisolated enum SystemSettingsNames {
         let systemSettings: String
         let privacyAndSecurity: String?
         let filesAndFolders: String?
-        let notificationsOnDesktop: String?
         let lists: [Permission: String?]
     }
 
@@ -89,7 +81,6 @@ nonisolated enum SystemSettingsNames {
             systemSettings: settings ?? settingsURL.deletingPathExtension().lastPathComponent,
             privacyAndSecurity: pane,
             filesAndFolders: string(filesAndFoldersSource),
-            notificationsOnDesktop: string(notificationsOnDesktopSource),
             lists: Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, string(source(of: $0))) })
         )
     }()

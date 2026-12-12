@@ -51,7 +51,7 @@ import Testing
 
         // Not shown on the desktop: reminders still reach Notification Center.
         set(.limited)
-        #expect(toggle.isEnabled && row.noteText == Permission.notifications.advice(in: .limited))
+        #expect(toggle.isEnabled && row.noteText == "Notifications from \(LocalizedText.appName) aren’t shown on the desktop.")
         button.sendAction(button.action, to: button.target)
         #expect(record.opened == [.notifications, .notifications])
 
@@ -81,7 +81,7 @@ import Testing
             pane.viewWillAppear()
             pane.view.layoutSubtreeIfNeeded()
             for row in pane.rowViews {
-                #expect(row.popUp?.isBordered != true, "\(row.row.id)")
+                #expect(row.popUp == nil || row.popUp is SettingsPopUpButton, "\(row.row.id)")
                 guard let controls = row.controls else { continue }
                 let title = row.titleFrame, note = row.noteFrame, control = controls.frame
                 // The control is at the middle of the title's first line, inside the row.
@@ -98,6 +98,6 @@ import Testing
                 #expect(gap >= 0 && gap <= 4, "\(row.row.id)")
             }
         }
-        #expect(Set(["storage.retention", "general.agents", "general.agentCommand", "general.reminder", "audio.record", "permissions.microphone", "audio.microphone"]).isSubset(of: Set(checked)), "\(checked)")
+        #expect(Set(["storage.retention", "general.agents", "general.agentCommand", "general.reminder", "permissions.microphone", "audio.microphone"]).isSubset(of: Set(checked)), "\(checked)")
     }
 }

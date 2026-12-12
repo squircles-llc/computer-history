@@ -37,13 +37,22 @@ import Testing
         let (pane, window) = settingsPane(.search, services: services)
         defer { window.close() }
         pane.viewWillAppear()
+        // Two groups, each under a heading of what it holds.
+        #expect(pane.groupViews.map(\.group.title) == ["Models", "Indexing"])
         let status = try #require(pane.rowView("search.status"))
-        while status.valueText != "Preparing…" { await Task.yield() }
+        while status.valueText != "Preparing recordings for search…" { await Task.yield() }
         let kinds = ["text", "speech", "words", "meaning", "pictures"].compactMap { pane.rowView("search.status.\($0)") }
         #expect(kinds.map(\.row.title) == ["Text on Screen", "Speech", "Search Index", "Similar Wording", "Picture Contents"])
         #expect(kinds.map(\.valueText) == ["1 picture left", "Model Not Downloaded", "Up to Date", "Model Not Downloaded", "Model Not Downloaded"])
+        // The state in place of a title, and the bar under it across the row; no time is guessed.
+        #expect(status.titleText == "Preparing recordings for search…" && status.controls == nil)
         #expect(status.progress?.isHidden == false && status.progress?.style == .bar && status.progress?.doubleValue == 2.0 / 3)
-        #expect(status.noteText == "Estimating time remaining…")
+        pane.view.layoutSubtreeIfNeeded()
+        let bar = try #require(status.progress)
+        let barFrame = status.convert(bar.frame, from: bar.superview)
+        // What is being done over the bar, and nothing under it: the kinds' rows say how much is left.
+        #expect(barFrame.maxY <= status.titleFrame.minY && abs(barFrame.width - (status.bounds.width - 2 * SettingsRowView.inset)) <= 1)
+        #expect(status.noteText.isEmpty)
         // Search finds the status as one row.
         let entries = SettingsCatalog(services: services).entries
         #expect(entries.contains { $0.destination.row == "search.status" } && !entries.contains { $0.destination.row?.hasPrefix("search.status.") == true })
@@ -59,10 +68,8 @@ import Testing
             meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .needsModel
         )
         let readiness = SearchReadiness(working)
-        #expect(readiness.value == "Preparing…" && readiness.note == nil)
+        #expect(readiness.value == "Preparing recordings for search…" && readiness.note == nil)
         #expect(SearchReadiness.Kind.allCases.map(readiness.value(of:)) == ["1,476 pictures left", "2 recordings left", "Up to Date", "812 passages left", "Model Not Downloaded"])
-        #expect(SearchReadiness(working, secondsRemaining: 275).note == "About 5 minutes remaining")
-        #expect(SearchReadiness(working, isEstimating: true).note == "Estimating time remaining…")
         let done = IndexingProgress(
             text: .init(done: 26_576, total: 26_576), speech: .counted(.init(done: 14, total: 14)), words: .init(done: 9_812, total: 9_812),
             meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .counted(.init(done: 26_576, total: 26_576))
@@ -81,34 +88,16 @@ import Testing
         // Before the first reading nothing is counted.
         #expect(SearchReadiness.checking.value == "Checking…" && SearchReadiness.checking.note == nil && SearchReadiness.checking.value(of: .text) == "Checking…")
 
-        // The time left comes from how fast the stages went, the slowest of them.
-        var estimate = SearchReadinessEstimate()
-        let start = Date(timeIntervalSinceReferenceDate: 0)
-        #expect(estimate.update(working, at: start) == (nil, true) as (TimeInterval?, Bool))
-        var later = working
-        later.text = .init(done: 25_200, total: 26_576)
-        later.speech = .counted(.init(done: 13, total: 14))
-        later.meaning = .counted(.init(done: 9_400, total: 9_812))
-        let (seconds, _) = estimate.update(later, at: start.addingTimeInterval(20))
-        // Text: 100 in 20 s, 1,376 left: 275 s. Speech: 1 in 20 s, 1 left: 20 s. Meaning: 400 in 20 s, 412 left.
-        #expect(seconds.map { abs($0 - 275.2) < 0.1 } == true)
-        #expect(SearchReadiness.duration(275) == "About 5 minutes remaining")
-        #expect(SearchReadiness.duration(20) == "Less than a minute remaining")
-        // A stage that did not move cannot be told.
-        var stalled = SearchReadinessEstimate()
-        _ = stalled.update(working, at: start)
-        #expect(stalled.update(working, at: start.addingTimeInterval(20)) == (nil, false) as (TimeInterval?, Bool))
-
-        // The reader says a change once, and keeps the estimate between readings.
+        // The reader says a change once.
         let reader = SearchReadinessReader(clock: ContinuousClock()) { nil }
         @MainActor final class Count { var value = 0 }
         let count = Count()
         let observer = NotificationCenter.default.addObserver(forName: .searchReadinessDidChange, object: reader, queue: nil) { _ in MainActor.assumeIsolated { count.value += 1 } }
         defer { NotificationCenter.default.removeObserver(observer) }
-        reader.take(working, at: start)
-        reader.take(working, at: start.addingTimeInterval(1))
-        #expect(count.value == 1 && reader.readiness.note == "Estimating time remaining…")
-        reader.take(later, at: start.addingTimeInterval(20))
-        #expect(count.value == 2 && reader.readiness.note == "About 5 minutes remaining")
+        reader.take(working)
+        reader.take(working)
+        #expect(count.value == 1)
+        reader.take(done)
+        #expect(count.value == 2 && reader.readiness.note == "Everything recorded can be searched.")
     }
 }

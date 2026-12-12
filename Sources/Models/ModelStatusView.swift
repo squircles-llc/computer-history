@@ -28,6 +28,17 @@ final class ModelStatusView: NSView {
             }
         }
 
+        /// What the model adds to search, in Settings, whatever its state: the row's value
+        /// says whether it is on this Mac and its size.
+        var purpose: String {
+            switch self {
+            case .search: String(localized: "Finds text with a similar meaning to your search.", comment: "In Settings, Search: what the search model adds to search, under its name.")
+            case .pictures: String(localized: "Finds pictures by what they show.", comment: "In Settings, Search: what the picture model adds to search, under its name.")
+            case .ranking: String(localized: "Shows the results that best answer your search first.", comment: "In Settings, Search: what the ranking model adds to search, under its name.")
+            case .transcription: String(localized: "Finds what was said in recorded audio.", comment: "In Settings, Search: what the transcription model adds to search, under its name.")
+            }
+        }
+
         /// What the alert asks before the model is deleted.
         var deleteQuestion: String {
             switch self {
@@ -80,10 +91,10 @@ final class ModelStatusView: NSView {
                 }
             case .unavailable:
                 switch self {
-                case .search: String(localized: "The search model could not be downloaded. Please try again later.", comment: "When the search model could not be downloaded.")
-                case .pictures: String(localized: "The picture model could not be downloaded. Please try again later.", comment: "When the picture model could not be downloaded.")
-                case .ranking: String(localized: "The ranking model could not be downloaded. Please try again later.", comment: "When the ranking model could not be downloaded.")
-                case .transcription: String(localized: "The transcription model could not be downloaded. Please try again later.", comment: "When the transcription model could not be downloaded.")
+                case .search: String(localized: "The search model could not be downloaded. Try again later.", comment: "When the search model could not be downloaded.")
+                case .pictures: String(localized: "The picture model could not be downloaded. Try again later.", comment: "When the picture model could not be downloaded.")
+                case .ranking: String(localized: "The ranking model could not be downloaded. Try again later.", comment: "When the ranking model could not be downloaded.")
+                case .transcription: String(localized: "The transcription model could not be downloaded. Try again later.", comment: "When the transcription model could not be downloaded.")
                 }
             case .damaged:
                 switch self {
@@ -111,6 +122,18 @@ final class ModelStatusView: NSView {
     private let button = NSButton(title: "", target: nil, action: nil)
     /// Lets a download paused for the network's limits go on over it.
     private let resumeButton = NSButton(title: ModelStatusView.resumeTitle, target: nil, action: nil)
+
+    /// Why a download ended without the model, in a few words, for a row of Settings that
+    /// names the model already.
+    static func shortMessage(for error: ModelDownloadError) -> String {
+        switch error {
+        case .insufficientSpace: String(localized: "There isn’t enough disk space.", comment: "In Settings, Search: under a model’s name, when it could not be downloaded for want of disk space.")
+        case .unavailable: String(localized: "The download failed. Try again later.", comment: "In Settings, Search: under a model’s name, when it could not be downloaded.")
+        case .damaged: String(localized: "The download was damaged. Try again.", comment: "In Settings, Search: under a model’s name, when the downloaded model is not the one expected.")
+        // The system's description of the failure, in the user's language.
+        case .failed(let description): description
+        }
+    }
 
     /// The words that are the same for every model.
     static var resumeTitle: String { String(localized: "download.resume", defaultValue: "Resume", comment: "A button that goes on with a download paused to save network data.") }

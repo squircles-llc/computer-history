@@ -65,6 +65,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         let size = NSSize(width: Self.sidebarWidth + Self.detailWidth, height: 640)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
+        // Its width is fixed: the green button zooms its height, as System Settings' does.
+        window.collectionBehavior.insert(.fullScreenNone)
+        window.tabbingMode = .disallowed
         window.contentMinSize = NSSize(width: size.width, height: Self.minimumHeight)
         window.contentMaxSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
         split.view.frame = NSRect(origin: .zero, size: size)

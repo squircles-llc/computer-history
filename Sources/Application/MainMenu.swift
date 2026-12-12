@@ -6,6 +6,11 @@ import AppKit
 /// app's windows at any time.
 enum MainMenu {
     static func make(target: AnyObject, aboutAction: Selector, settingsAction: Selector) -> NSMenu {
+        // No window of the app takes tabs or a full screen of its own, so the system adds
+        // to the View menu none of its items for them ("Show Tab Bar", "Show All Tabs",
+        // "Enter Full Screen"), which would do nothing here.
+        NSWindow.allowsAutomaticWindowTabbing = false
+        UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu(title: LocalizedText.appName)

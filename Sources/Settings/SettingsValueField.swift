@@ -27,6 +27,9 @@ final class SettingsValueField: NSTextField {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// The text, not the cell's margin beside it, stands at the row's trailing edge.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2) }
+
     override var intrinsicContentSize: NSSize {
         let size = super.intrinsicContentSize
         // The text as it is now, also while it is being typed.
@@ -36,4 +39,10 @@ final class SettingsValueField: NSTextField {
         // The cell keeps two points beside its text, and the insertion point needs one.
         return NSSize(width: max(width.rounded(.up) + 6, Self.minimumWidth), height: size.height)
     }
+}
+
+/// A value in a row of Settings: its text, not the cell's margin beside it, stands at the
+/// row's trailing edge, as a value does in System Settings.
+final class SettingsValueLabel: NSTextField {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2) }
 }

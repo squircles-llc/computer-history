@@ -33,12 +33,12 @@ import Testing
         // Empty, the list says so; "+" can be pressed and "−" cannot.
         #expect(list.table.applications.isEmpty && table.isHidden && !list.placeholder.isHidden && list.placeholder.text == "No Apps")
         #expect(list.addButton.isEnabled && !list.removeButton.isEnabled && !list.addButton.isHiddenOrHasHiddenAncestor)
-        // The line is at the middle of the space of one row, over the line of buttons, and the two are all the group's plate holds.
+        // The line is at the middle of the space of one row, over the line of buttons, and the two are all the list holds.
         pane.view.layoutSubtreeIfNeeded()
-        let plate = try #require(list.view.superview)
+        let plate = list.view
         #expect(plate.frame.height == SettingsRowView.minimumHeight + SettingsAppList.barHeight)
         let line = plate.convert(list.placeholder.bounds, from: list.placeholder)
-        #expect(line.width == plate.bounds.width && line.height == SettingsRowView.minimumHeight && abs(line.maxY - plate.bounds.maxY) <= 0.5)
+        #expect(line.width == plate.bounds.width && line.height == SettingsRowView.minimumHeight && abs((plate.isFlipped ? line.minY : plate.bounds.maxY - line.maxY)) <= 0.5)
         // The buttons are at the leading edge, "+" then "−", as under a list of System Settings.
         func place(_ button: NSButton) -> NSRect { plate.convert(button.alignmentRect(forFrame: button.frame), from: button.superview) }
         let add = place(list.addButton), remove = place(list.removeButton)
@@ -177,42 +177,34 @@ import Testing
     }
 
     @Test func thePaneHoldsEverythingAboutAudioAndGeneralNothingOfIt() async throws {
-        let (pane, window, preferences, catalog) = try await makePane()
+        let (pane, window, _, catalog) = try await makePane()
         defer { window.close() }
-        #expect(catalog.pages.map(\.id) == [.general, .excludedApps, .screen, .audio, .storage, .search, .devices, .permissions, .shortcuts])
+        #expect(catalog.pages.map(\.id) == [.general, .audio, .storage, .search, .devices, .permissions, .shortcuts])
         #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform")
-        #expect(pane.groupViews.map(\.group.id) == ["audio.local", "audio.recording", "audio.suggestion", "audio.notSuggested", "audio.permissions"])
-        #expect(pane.rowViews.map(\.row.id) == ["audio.local", "audio.record", "audio.excludedApps", "audio.suggestion", "audio.microphone", "audio.systemSound"])
+        #expect(pane.groupViews.map(\.group.id) == ["audio.local", "audio.excludedApps", "audio.suggestion", "audio.permissions"])
+        #expect(pane.rowViews.map(\.row.id) == ["audio.local", "audio.excludedApps", "audio.suggestion", "audio.microphone", "audio.systemSound"])
         for group in catalog.page(.general).groups {
             guard case .rows(let rows) = group.content else { continue }
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")
         }
 
-        // Record Audio is the menu's Audio switch: the same setting.
-        let record = try #require(pane.rowView("audio.record"))
-        let toggle = try #require(record.toggle)
-        #expect(toggle.state == .off && toggle.isEnabled && record.noteText == "The sound your Mac plays and what the microphone hears. What is said is transcribed on this Mac and found by search.")
-        toggle.performClick(nil)
-        #expect(preferences.audioRecording == .on)
-        preferences.audioRecording = .thisTimeOnly
-        #expect(toggle.state == .on && record.noteText.hasSuffix("Recording stops when the microphone is no longer in use."))
-        toggle.performClick(nil)
-        #expect(preferences.audioRecording == .off && toggle.state == .off)
-        // While recording is paused the switch is dimmed and keeps its state.
-        preferences.audioRecording = .on
-        preferences.isRecordingEnabled = false
-        #expect(!toggle.isEnabled && toggle.state == .on)
-        preferences.isRecordingEnabled = true
-        #expect(toggle.isEnabled)
+        // Audio is turned on and off in the menu alone: the pane has no switch for it, and
+        // its first line says what is done with what is recorded.
+        #expect(pane.rowViews.allSatisfy { $0.row.id == "audio.suggestion" || $0.toggle == nil })
+        #expect(pane.rowView("audio.local")?.row.title == "What is said in audio recordings is transcribed on this Mac for search.")
 
-        // The list says what it is for, between its title and its rows; the short groups keep their notes under them.
+        // The switch and its list are one group under one title: the switch first, then a
+        // line, then the list, in one plate, with the sentence on the law under it.
         pane.view.layoutSubtreeIfNeeded()
-        let list = try #require(pane.groupViews.first { $0.group.id == "audio.notSuggested" })
-        let description = try #require(list.descriptionLabel)
-        #expect(description.stringValue.hasSuffix("doesn’t suggest recording audio when these apps use the microphone."))
-        #expect(description.frame.minY >= list.plate.frame.maxY + 8 - 0.5 && description.alignmentRect(forFrame: description.frame).minX == SettingsRowView.inset && list.footerLabel == nil)
         let suggestion = try #require(pane.groupViews.first { $0.group.id == "audio.suggestion" })
-        #expect(suggestion.descriptionLabel == nil && suggestion.footerLabel?.stringValue == "Follow the laws on recording other people where you and they are.")
+        #expect(suggestion.group.title == "Recording Suggestions" && suggestion.descriptionLabel == nil)
+        let switchRow = try #require(suggestion.rowViews.first)
+        let apps = try #require(suggestion.apps)
+        #expect(switchRow.row.id == "audio.suggestion" && switchRow.noteText == "Not for the apps in the list below.")
+        let switchFrame = suggestion.plate.convert(switchRow.frame, from: switchRow.superview)
+        let listFrame = suggestion.plate.convert(apps.view.frame, from: apps.view.superview)
+        #expect(switchFrame.minY > listFrame.maxY && suggestion.plate.bounds.contains(switchFrame) && suggestion.plate.bounds.contains(listFrame))
+        #expect(suggestion.footerLabel?.stringValue == "Follow the laws on recording other people where you and they are.")
         #expect((suggestion.footerLabel?.frame.maxY ?? .infinity) <= suggestion.plate.frame.minY - 8 + 0.5)
 
         // The permissions for sound are the Permissions pane's rows; search finds them there.
@@ -220,7 +212,6 @@ import Testing
         #expect(microphone.row.title == Permission.microphone.settingsPlace && microphone.valueText == "Allowed" && microphone.actionButtons.allSatisfy(\.isHidden))
         let entries = catalog.entries
         #expect(!entries.contains { $0.destination.row == "audio.microphone" } && entries.contains { $0.destination.row == "permissions.microphone" })
-        #expect(entries.first { $0.destination.row == "audio.record" }?.title == "Record Audio")
         #expect(entries.first { $0.destination.row == "audio.suggestion" }?.title == "Audio Recording Suggestions")
     }
 }

@@ -16,7 +16,7 @@ nonisolated struct SettingsDestination: Hashable, Sendable {
 /// tests all read this.
 struct SettingsPage {
     nonisolated enum ID: String, CaseIterable, Sendable {
-        case general, excludedApps, screen, audio, storage, search, devices, permissions, shortcuts
+        case general, audio, storage, search, devices, permissions, shortcuts
     }
 
     /// What a row holds besides its title and note.
@@ -35,6 +35,11 @@ struct SettingsPage {
         case textField(value: String, placeholder: String, commit: (String) async -> Void)
         /// What the app reads of something, with what can be done about it now.
         case state(() -> State)
+        /// Work in progress, as System Settings shows it: in place of the title, what the
+        /// work is doing ("Preparing…"); the note under it; and, while its end can be told,
+        /// a bar under them across the row (`fraction`, 0 to 1). The title is the row's
+        /// name in search.
+        case progress(() -> (text: String, fraction: Double?))
         /// A view of the app's own under the title.
         case view(() -> NSView)
     }
@@ -52,8 +57,6 @@ struct SettingsPage {
 
     /// How far work has come.
     enum Progress: Equatable {
-        /// A bar, for the work of a whole group: 0 to 1.
-        case bar(Double)
         /// A circle that fills, for one thing being fetched: 0 to 1.
         case circle(Double)
         /// Work whose end cannot be told.
@@ -131,6 +134,9 @@ struct SettingsPage {
         var icons: AppCatalog
         /// The words of the list's own controls, and the language its search works in.
         var strings: SettingsStrings
+        /// The list's name where the group's title names more than the list, as when the
+        /// list follows the switch it belongs to; VoiceOver reads it.
+        var title: String?
     }
 
     enum Content {
@@ -138,8 +144,18 @@ struct SettingsPage {
         /// Rows read when the pane is shown. `empty` is said when there are none; without it
         /// the group is not shown then.
         case loaded(() async -> [Row], empty: String?)
-        /// A list of the apps the user chose, with the buttons that add and remove.
-        case apps(AppList)
+        /// A list of the apps the user chose, with the buttons that add and remove; `above`
+        /// are rows in the same plate before it, such as the switch the list belongs to.
+        case apps(AppList, above: [Row] = [])
+
+        /// The rows declared in the group, whatever else it shows.
+        var declaredRows: [Row] {
+            switch self {
+            case .rows(let rows): rows
+            case .apps(_, let above): above
+            case .loaded: []
+            }
+        }
     }
 
     struct Group {
@@ -151,6 +167,9 @@ struct SettingsPage {
         /// A note under a short group, read after its rows.
         var footer: String?
         var content: Content
+        /// Words a group is found by under its own title, as a pane is: for a list that is a
+        /// place of its own within its pane. Without them search finds only its rows.
+        var keywords: [String]?
     }
 
     let id: ID

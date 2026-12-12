@@ -6,13 +6,12 @@ extension Notification.Name {
 }
 
 /// Reads how far the recordings are prepared for search, again and again while something
-/// shows it, and keeps the last reading with the estimate of the time left.
+/// shows it, and keeps the last reading.
 @MainActor final class SearchReadinessReader {
     /// The last reading; nothing counted before the first.
     private(set) var readiness = SearchReadiness.checking
     private let read: () async -> IndexingProgress?
     private let clock: any Clock<Duration>
-    private var estimate = SearchReadinessEstimate()
     private var reading: Task<Void, Never>?
     /// How often the counts are read again.
     private static let interval: Duration = .seconds(2)
@@ -40,11 +39,9 @@ extension Notification.Name {
         reading = nil
     }
 
-    /// Takes a reading of the indexes; readings that follow each other give the estimate
-    /// of the time left.
-    func take(_ progress: IndexingProgress, at date: Date = .now) {
-        let (seconds, isEstimating) = estimate.update(progress, at: date)
-        let new = SearchReadiness(progress, secondsRemaining: seconds, isEstimating: isEstimating)
+    /// Takes a reading of the indexes.
+    func take(_ progress: IndexingProgress) {
+        let new = SearchReadiness(progress)
         guard new != readiness else { return }
         readiness = new
         NotificationCenter.default.post(name: .searchReadinessDidChange, object: self)

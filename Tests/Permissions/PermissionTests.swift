@@ -24,7 +24,6 @@ import UserNotifications
             #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
             #expect(SystemSettingsNames.filesAndFolders == "Files & Folders")
             #expect(Permission.notifications.settingsName == "Notifications")
-            #expect(SystemSettingsNames.notificationsOnDesktop == "Desktop")
             #expect(SystemSettingsNames.systemSettings == "System Settings")
         }
     }
@@ -127,10 +126,9 @@ import UserNotifications
         let list = try #require(SystemSettingsNames.filesAndFolders)
         #expect(list != SystemSettingsNames.filesAndFoldersSource.key)
         let name = try #require(Permission.fullDiskAccess.settingsName)
-        let steps = "To allow it, click the Add button (+) below the list in \(list), choose \(LocalizedText.appName), then turn on \(name)."
-        #expect(Permission.fullDiskAccess.advice(in: .refused) == steps && Permission.fullDiskAccess.advice(in: .notDecided) == steps)
-        #expect(Permission.fullDiskAccess.advice(in: .allowed) == nil)
-        #expect(Permission.allCases.filter { $0.advice(in: .refused) != nil } == [.fullDiskAccess])
+        #expect(Permission.fullDiskAccessSteps == "In \(list), click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(name).")
+        // The steps are the alert's, not the row's: no permission's row says how to give it.
+        #expect(Permission.allCases.allSatisfy { $0.advice(in: .refused) == nil && $0.advice(in: .notDecided) == nil })
     }
 
     /// Notifications are a permission like the others: their state is what the system's
@@ -156,9 +154,7 @@ import UserNotifications
 
         // Nothing is recorded with them, so only Settings says they are missing.
         #expect(Permission.allCases.filter { !$0.isForRecording } == [.fullDiskAccess, .contacts, .notifications])
-        let place = try #require(Permission.notifications.settingsName)
-        let desktop = try #require(SystemSettingsNames.notificationsOnDesktop)
-        #expect(Permission.notifications.advice(in: .limited) == "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive. To see them, select \(desktop) for \(LocalizedText.appName) in \(place).")
+        #expect(Permission.notifications.advice(in: .limited) == "It isn’t shown on the desktop.")
         #expect(Permission.allCases.filter { $0.advice(in: .limited) != nil } == [.notifications])
         #expect(Permission.notifications.advice(in: .allowed) == nil && Permission.notifications.advice(in: .refused) == nil)
     }
@@ -199,8 +195,8 @@ import UserNotifications
         notifications = .limited
         services.permissions.check()
         #expect(services.permissions.missing.isEmpty && services.permissions.isGranted(.notifications))
-        // What is allowed has no button: the pane's one button opens where it is taken away.
-        #expect(rows[index].valueText == "Allowed" && button.isHidden)
+        // Its button opens the app's page in Notifications, where they are shown.
+        #expect(rows[index].valueText == "Allowed" && !button.isHidden && button.title == "Options…")
         #expect(rows[index].noteText == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
 
         // Turned off: the button opens the app's page in Notifications.
@@ -232,7 +228,7 @@ import UserNotifications
         for permission in Permission.allCases {
             #expect(permission.purpose.count <= 160 && permission.purpose.split(separator: ". ").count <= 2, "\(permission)")
         }
-        #expect(Permission.systemAudio.purpose == "Records the sound your Mac plays while Record Audio is on.")
+        #expect(Permission.systemAudio.purpose == "Records the sound your Mac plays while Audio is on in the menu.")
     }
 
     @Test(.timeLimit(.minutes(1))) func allowingActsOnWhatHoldsNow() async {

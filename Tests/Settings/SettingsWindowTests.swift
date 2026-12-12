@@ -26,9 +26,9 @@ import Testing
         #expect(catalog.pages.map(\.id) == SettingsPage.ID.allCases)
         let entries = catalog.entries + (await catalog.loadedEntries())
         let destinations = entries.map(\.destination)
-        // Each row is one place. The apps that are not excluded all lead to one: the list they are added to.
-        let rows = destinations.filter { $0 != SettingsDestination(.excludedApps, row: "excludedApps.list") }
-        #expect(Set(rows).count == rows.count && rows.count == destinations.count - 2)
+        // Each row is one place. The list of excluded apps is one, and the apps that are not excluded all lead to it.
+        let rows = destinations.filter { $0 != SettingsDestination(.general, row: "general.excludedApps") }
+        #expect(Set(rows).count == rows.count && rows.count == destinations.count - 3)
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
         for entry in entries {
             #expect(index.results(for: entry.title, limit: .max).contains { $0.destination == entry.destination }, "\(entry.title)")
@@ -49,7 +49,7 @@ import Testing
         await controller.indexed()
         let index = controller.sidebar.index
         // An app that is not excluded leads to the list it can be added to.
-        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.list")])
+        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps")])
         #expect(index.results(for: "microphone").first?.destination == SettingsDestination(.permissions, row: "permissions.\(Permission.microphone.rawValue)"))
         #expect(index.results(for: "shortcut").first?.destination == SettingsDestination(.shortcuts))
     }
@@ -178,7 +178,7 @@ import Testing
         #expect(index.results(for: "control option scroll").first?.title == "Open with Scroll")
         // What only informs is not a result; its pane is found by its words.
         #expect(index.results(for: "never leave this Mac").isEmpty)
-        #expect(index.results(for: "cloud").map(\.destination) == [SettingsDestination(.screen)])
+        #expect(index.results(for: "cloud").isEmpty)
         #expect(index.results(for: AgentServer.command()).isEmpty)
     }
 

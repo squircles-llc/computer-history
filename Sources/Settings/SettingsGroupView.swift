@@ -70,10 +70,21 @@ final class SettingsGroupView: NSView {
             content = rows
             // Nothing is known of its rows until they are read.
             isHidden = true
-        case .apps(let list):
-            let apps = SettingsAppList(list: list, title: group.title ?? pageTitle)
+        case .apps(let list, let above):
+            let apps = SettingsAppList(list: list, title: list.title ?? group.title ?? pageTitle)
             self.apps = apps
-            content = apps.view
+            if above.isEmpty {
+                content = apps.view
+            } else {
+                // The rows the list belongs to, then a line, then the list, in one plate.
+                show(above)
+                let stack = NSStackView(views: [rows, Self.makeSeparator(), apps.view])
+                stack.orientation = .vertical
+                stack.alignment = .leading
+                stack.spacing = 0
+                NSLayoutConstraint.activate(stack.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor) })
+                content = stack
+            }
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         plate.addSubview(content)
@@ -115,15 +126,6 @@ final class SettingsGroupView: NSView {
             rows.addArrangedSubview(view)
         }
         NSLayoutConstraint.activate(rows.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: rows.widthAnchor) })
-        // The rows that show a state keep one width for it and one for its buttons, the
-        // widest's, so that every state stands at one place and the text of every such row of
-        // the group wraps at the same place.
-        let areas = rowViews.compactMap(\.areas)
-        if let first = areas.first {
-            NSLayoutConstraint.activate(areas.dropFirst().flatMap {
-                [$0.state.widthAnchor.constraint(equalTo: first.state.widthAnchor), $0.actions.widthAnchor.constraint(equalTo: first.actions.widthAnchor)]
-            })
-        }
     }
 
     /// What is said of a group over or under its plate, in the secondary colour.

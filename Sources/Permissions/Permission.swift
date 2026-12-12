@@ -149,39 +149,33 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         switch self {
         case .screenRecording: String(localized: "Records what is on the screen and the titles of windows.", comment: "In Settings, what the Screen Recording permission gives the app.")
         case .accessibility: String(localized: "Records what you type, click and select, the text of windows and the addresses of web pages.", comment: "In Settings, what the Accessibility permission gives the app.")
-        case .microphone: String(localized: "Records the microphone while Record Audio is on.", comment: "In Settings, what the Microphone permission gives the app. Record Audio is the name of a switch in Settings.")
+        case .microphone: String(localized: "Records the microphone while Audio is on in the menu.", comment: "In Settings, what the Microphone permission gives the app. Audio is the name of a switch in the app’s menu in the menu bar.")
         // The tap of Core Audio needs this permission of its own, whatever the app may do
         // with the screen: macOS keeps a list for apps that record sound without it.
-        case .systemAudio: String(localized: "Records the sound your Mac plays while Record Audio is on.", comment: "In Settings, what the System Audio Recording permission gives the app. Record Audio is the name of a switch in Settings.")
-        case .fullDiskAccess: String(localized: "Adds the activity that macOS reports from your other devices, such as the apps you used and who you messaged or called. The text of messages is never read.", comment: "In Settings, what the Full Disk Access permission gives the app.")
+        case .systemAudio: String(localized: "Records the sound your Mac plays while Audio is on in the menu.", comment: "In Settings, what the System Audio Recording permission gives the app. Audio is the name of a switch in the app’s menu in the menu bar.")
+        case .fullDiskAccess: String(localized: "Adds the activity macOS reports from your other devices. Message text is never read.", comment: "In Settings, what the Full Disk Access permission gives the app.")
         case .contacts: String(localized: "Shows the people you messaged or called with the names and pictures in your contacts.", comment: "In Settings, what the Contacts permission gives the app.")
-        case .notifications: String(localized: "Sends you notifications, such as a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
+        case .notifications: String(localized: "Sends a reminder when recording has been paused for an hour.", comment: "In Settings, what the Notifications permission gives the app.")
         }
     }
 
-    /// What the user does in System Settings about the permission in a state, where its
-    /// row has more to say than what it is for.
-    ///
-    /// Full Disk Access not given: the system has no request for it, so the app is not in a
-    /// list until the user adds it. The steps are those of the page `settingsURL` opens:
-    /// a list of apps that says of each what it may read, with an Add button under it.
-    ///
-    /// Notifications allowed without being shown: what the user does not see, and the
-    /// checkbox of the app's page in Notifications that shows them.
+    /// What a permission's row says beside what it is for, in a state where it is given
+    /// but works only in part: notifications allowed without being shown on the desktop.
     func advice(in state: PermissionState) -> String? {
-        switch self {
-        case .fullDiskAccess where !state.isGranted:
-            guard let list = SystemSettingsNames.filesAndFolders else {
-                return String(localized: "To allow it, click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The placeholder is the permission's name in System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-            }
-            return String(localized: "To allow it, click the Add button (+) below the list in \(list), choose \(LocalizedText.appName), then turn on \(settingsPlace).", comment: "In Settings, how to give the Full Disk Access permission. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-        case .notifications where state == .limited:
-            let shown = String(localized: "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive.", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-            guard let desktop = SystemSettingsNames.notificationsOnDesktop else { return shown }
-            return String(localized: "Notifications from \(LocalizedText.appName) are not shown on the desktop when they arrive. To see them, select \(desktop) for \(LocalizedText.appName) in \(settingsPlace).", comment: "In Settings, when the app's notifications are allowed but not shown as they arrive. The first placeholder is the name of the checkbox in System Settings; the second is the name of the Notifications pane. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-        default:
-            return nil
+        guard self == .notifications, state == .limited else { return nil }
+        return String(localized: "It isn’t shown on the desktop.", comment: "In Settings, Permissions: after the sentence that the app sends a reminder, when the app's notifications are allowed but not shown on the desktop as they arrive.")
+    }
+
+    /// How the user gives Full Disk Access: the system has no request for it, so the app is
+    /// not in a list until the user adds it. The steps are those of the page `settingsURL`
+    /// opens: a list of apps that says of each what it may read, with an Add button under it.
+    /// Said by the alert that Allow… shows before it opens the page.
+    static var fullDiskAccessSteps: String {
+        let place = Permission.fullDiskAccess.settingsPlace
+        guard let list = SystemSettingsNames.filesAndFolders else {
+            return String(localized: "Click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(place).", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The placeholder is the permission's name in System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         }
+        return String(localized: "In \(list), click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(place).", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the name of the list in System Settings, such as Files & Folders; the second is the permission's name there. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
     }
 
     /// The list in System Settings where the permission is given, by the anchor System

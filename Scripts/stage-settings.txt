@@ -1,5 +1,7 @@
 # Settings: every pane, the search, each list of apps empty and with apps, the sheet that
 # adds apps, every state of a permission, of a model and of the preparing for search.
+# The app gives the stage its actions a moment after it launches.
+wait 3
 apps excluded
 apps notsuggested
 settings
@@ -10,14 +12,14 @@ wait 1.2
 shot general-notifications-off
 permission notifications allowed
 wait 0.5
-settings excludedApps
+settings general general.excludedApps
 wait 2
 shot excluded-empty
 apps excluded com.apple.Safari com.apple.MobileSMS com.example.unknown
 wait 1.5
 shot excluded
 # The sheet that adds apps: opened, searching, several selected, and what it added selected in the list.
-press excludedApps.add
+press general.excludedApps.add
 wait 2.5
 shot excluded-add
 type ma
@@ -30,7 +32,7 @@ shot excluded-add-selected
 press Add
 wait 1.5
 shot excluded-added
-press excludedApps.add
+press general.excludedApps.add
 wait 2
 type zzzz
 wait 1
@@ -38,9 +40,6 @@ shot excluded-add-no-results
 press Cancel
 wait 1
 apps excluded
-settings screen
-wait 2
-shot screen
 settings audio
 wait 2
 shot audio-empty
@@ -50,11 +49,18 @@ shot audio
 press audio.suggestion
 wait 1
 shot audio-suggestion-off
-press audio.suggestion
 apps notsuggested
+wait 1
+shot audio-suggestion-off-empty
+press audio.suggestion
 settings storage
 wait 2
 shot storage
+# The pop-up button under the pointer.
+hover 1020 276
+wait 0.8
+shot storage-popup-hover
+hover 400 600
 # Search: each model in a state, then in another, and the preparing for search in each state.
 model search installed
 model pictures downloading

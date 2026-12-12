@@ -21,7 +21,7 @@ import Testing
         await apps.restore(from: library, sources: system.applications)
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludeAppsTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
-        let (pane, window) = settingsPane(.excludedApps, services: services, apps: apps)
+        let (pane, window) = settingsPane(.general, services: services, apps: apps)
         await pane.loaded()
         return (pane, window, preferences, try #require(pane.groupViews.compactMap(\.apps).first), SettingsCatalog(services: services, apps: apps))
     }
@@ -48,11 +48,11 @@ import Testing
         let (pane, window, preferences, list, _) = try await makePane()
         defer { window.close() }
         pane.view.layoutSubtreeIfNeeded()
-        // What the list is for stands over the list; the pane's title is the list's.
-        let group = try #require(pane.groupViews.first { $0.group.id == "excludedApps.list" })
+        // The list is a group of General, under its title, with what it is for over it.
+        let group = try #require(pane.groupViews.first { $0.group.id == "general.excludedApps" })
         let description = try #require(group.descriptionLabel)
-        #expect(pane.page.title == "Excluded Apps" && group.group.title == nil && list.tableView.accessibilityLabel() == "Excluded Apps")
-        #expect(description.stringValue.hasSuffix("leaves these apps out of everything it records: their windows, their sound, and what you do in them. While one of them uses the microphone, the microphone isn’t recorded. What was recorded before you added an app is kept."))
+        #expect(pane.page.title == "General" && group.group.title == "Excluded Apps" && list.tableView.accessibilityLabel() == "Excluded Apps")
+        #expect(description.stringValue.hasSuffix("leaves these apps out of what it records: their windows, their sound, what you do in them, and the microphone while they use it. Earlier recordings are kept."))
         #expect(description.frame.minY >= group.plate.frame.maxY + 8 - 0.5 && group.footerLabel == nil)
         // With nothing excluded the list says so, at the middle of the space of one row.
         #expect(list.tableView.isHidden && list.placeholder.text == "No Apps" && !list.placeholder.isHidden && !list.removeButton.isEnabled)
@@ -133,14 +133,40 @@ import Testing
         preferences.excludedBundleIDs = ["com.example.mail"]
         let entries = await catalog.loadedEntries()
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
-        #expect(index.results(for: "mail").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.com.example.mail")])
-        #expect(index.results(for: "calendar").map(\.destination) == [SettingsDestination(.excludedApps, row: "excludedApps.list")])
-        #expect(entries.first { $0.title == "Calendar" }?.place == ["Excluded Apps"])
-        await pane.reveal("excludedApps.com.example.mail")
+        #expect(index.results(for: "mail").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps.com.example.mail")])
+        #expect(index.results(for: "calendar").map(\.destination) == [SettingsDestination(.general, row: "general.excludedApps")])
+        #expect(entries.first { $0.title == "Calendar" }?.place == ["General", "Excluded Apps"])
+        // The list itself is found by its title and its words, as a pane is.
+        let words = SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale)
+        #expect(words.results(for: "excluded apps").first?.destination == SettingsDestination(.general, row: "general.excludedApps"))
+        #expect(words.results(for: "incognito").first?.destination == SettingsDestination(.general, row: "general.excludedApps"))
+        await pane.reveal("general.excludedApps.com.example.mail")
         let cell = try #require(list.tableView.view(atColumn: 0, row: 0, makeIfNecessary: false) as? SettingsListCellView)
         #expect(cell.isMarked)
         await clock.advance(by: .seconds(1))
         while cell.isMarked { await Task.yield() }
-        await pane.reveal("excludedApps.list")
+        await pane.reveal("general.excludedApps")
+    }
+
+    /// Audio's line leads to the list in General, and back leads to Audio.
+    @Test func audioLeadsToTheExcludedApps() async throws {
+        let (_, window, preferences, _, _) = try await makePane()
+        defer { window.close() }
+        let directory = TemporaryFolder.current.appending(path: "ExcludeAppsTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        let controller = SettingsWindowController(services: services, apps: AppCatalog())
+        defer { controller.close() }
+        #expect(controller.catalog.pages.map(\.id).prefix(2) == [.general, .audio])
+        controller.open(SettingsDestination(.audio))
+        let line = try #require(controller.pageController(.audio).rowView("audio.excludedApps"))
+        let button = try #require(line.button)
+        #expect(line.row.title == "Apps you exclude are left out of audio recordings." && button.title == "Excluded Apps…")
+        // The line says something and leads elsewhere: search finds the list itself.
+        #expect(!controller.catalog.entries.contains { $0.destination.row == "audio.excludedApps" })
+        button.performClick(nil)
+        #expect(controller.destination == SettingsDestination(.general, row: "general.excludedApps") && controller.window?.title == "General")
+        controller.goBack(nil)
+        #expect(controller.destination == SettingsDestination(.audio))
     }
 }
