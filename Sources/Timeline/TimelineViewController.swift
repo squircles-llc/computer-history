@@ -1125,7 +1125,7 @@ final class TimelineViewController: NSViewController {
         // As Final Cut Pro names its items.
         add(hasMarker ? Self.deleteMarkerTitle : Self.addMarkerTitle, #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
-            shortcut: services.preferences.markerShortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
+            shortcut: GlobalShortcut.marker.shortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
         add(String(localized: "Save Image…", comment: "A command that saves the picture of the screen shown as a file."), #selector(saveImage), isEnabled: hasFrame)
         add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), shortcut: .copyImage, isEnabled: hasFrame)
         add(Self.getInfoTitle, #selector(showMomentInfo), shortcut: .getInfo, isEnabled: !isAtNow)

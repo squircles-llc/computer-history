@@ -72,6 +72,7 @@ final class Preferences {
             defaults.set(value, forKey: present)
             defaults.removeObject(forKey: former)
         }
+        GlobalShortcut.migrate(from: defaults)
         defaults.register(defaults: [
             Key.isRecordingEnabled: true,
             Key.captureInterval: 2.0,
@@ -81,8 +82,6 @@ final class Preferences {
             Key.recordsClipboard: true,
             Key.remindsWhenPaused: true,
             Key.suggestsAudioRecording: true,
-            Key.timelineShortcut: Shortcut.defaultTimeline.storedValue,
-            Key.markerShortcut: Shortcut.defaultMarker.storedValue,
         ])
     }
 
@@ -94,8 +93,6 @@ final class Preferences {
         static let retentionPeriod = "retentionPeriod"
         static let showsInDock = "showsInDock"
         static let opensWithScrollGesture = "opensWithScrollGesture"
-        static let timelineShortcut = "timelineShortcut"
-        static let markerShortcut = "markerShortcut"
         static let searchPanelOrigin = "searchPanelOrigin"
         static let timelineZoom = "timelineZoom"
         static let recordsTypedText = "recordsTypedText"
@@ -108,7 +105,7 @@ final class Preferences {
         static let audioNotSuggestedBundleIDs = "audioNotSuggestedBundleIDs"
         /// Each setting that was stored under another name, with that name.
         static let formerNames = [
-            ("isCaptureEnabled", isRecordingEnabled), ("starShortcut", markerShortcut),
+            ("isCaptureEnabled", isRecordingEnabled),
         ]
         /// The names Audio was stored under as a yes or no.
         static let formerAudioNames = ["isAudioCaptureEnabled", "isAudioRecordingEnabled"]
@@ -194,16 +191,6 @@ final class Preferences {
         set { set(newValue, for: Key.remindsWhenPaused) }
     }
 
-    var timelineShortcut: Shortcut? {
-        get { Shortcut(storedValue: defaults.string(forKey: Key.timelineShortcut)) }
-        set { set(newValue?.storedValue ?? "", for: Key.timelineShortcut) }
-    }
-
-    var markerShortcut: Shortcut? {
-        get { Shortcut(storedValue: defaults.string(forKey: Key.markerShortcut)) }
-        set { set(newValue?.storedValue ?? "", for: Key.markerShortcut) }
-    }
-
     // View state, saved without notifying observers.
 
     var searchPanelOrigin: CGPoint? {
@@ -228,6 +215,12 @@ final class Preferences {
     var stoppedModels: Set<String> {
         get { Set(defaults.stringArray(forKey: Key.stoppedModels) ?? []) }
         set { defaults.set(newValue.sorted(), forKey: Key.stoppedModels) }
+    }
+
+    /// Says that a global shortcut changed: KeyboardShortcuts stores the shortcuts, and what
+    /// shows them reads them again on this notice like on any other change of a setting.
+    func shortcutsDidChange() {
+        NotificationCenter.default.post(name: .preferencesDidChange, object: self)
     }
 
     private func set(_ value: Any, for key: String) {

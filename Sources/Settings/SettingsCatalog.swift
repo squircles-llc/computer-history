@@ -682,12 +682,12 @@ final class SettingsCatalog {
                 SettingsPage.Row(
                     "shortcuts.search", s(.init("Search \(LocalizedText.appName)", comment: "In Settings, Shortcuts: the label of the keyboard shortcut that opens the app’s timeline and search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")),
                     keywords: k(.init("hotkey, keyboard, open, timeline, overlay", comment: "Search words for the shortcut that opens the timeline in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
-                    control: .shortcut(get: { preferences.timelineShortcut }, set: { preferences.timelineShortcut = $0 }, default: .defaultTimeline)
+                    control: .shortcut(GlobalShortcut.timeline.name, changed: preferences.shortcutsDidChange)
                 ),
                 SettingsPage.Row(
                     "shortcuts.marker", s(.init("Add Marker", comment: "A command that adds a marker at the moment shown, to find it again.")),
                     keywords: k(.init("hotkey, keyboard, bookmark, flag, mark", comment: "Search words for the shortcut Add Marker in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
-                    control: .shortcut(get: { preferences.markerShortcut }, set: { preferences.markerShortcut = $0 }, default: .defaultMarker)
+                    control: .shortcut(GlobalShortcut.marker.name, changed: preferences.shortcutsDidChange)
                 ),
             ])),
             SettingsPage.Group(id: "shortcuts.scroll", content: .rows([

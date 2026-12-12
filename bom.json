@@ -933,6 +933,46 @@
           ]
         }
       ]
+    },
+    {
+      "bom-ref": "keyboard-shortcuts",
+      "type": "library",
+      "name": "KeyboardShortcuts",
+      "version": "3.1.0",
+      "description": "Records, stores and registers the global shortcuts, and warns when a menu item or the system uses the keys. A Swift package that the project file takes by version; its pin is in App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved.",
+      "purl": "pkg:github/sindresorhus/keyboardshortcuts@3.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT",
+            "url": "Scripts/Acknowledgments/PackageLicenses/KeyboardShortcuts.txt"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/sindresorhus/KeyboardShortcuts"
+        },
+        {
+          "type": "build-meta",
+          "url": "App.xcodeproj/project.xcproj"
+        },
+        {
+          "type": "build-meta",
+          "url": "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        },
+        {
+          "type": "license",
+          "url": "Scripts/Acknowledgments/PackageLicenses/KeyboardShortcuts.txt",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+            }
+          ]
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -949,7 +989,8 @@
         "ranking-model",
         "transcription-model",
         "echo-canceller",
-        "cyclonedx-cli"
+        "cyclonedx-cli",
+        "keyboard-shortcuts"
       ]
     }
   ],

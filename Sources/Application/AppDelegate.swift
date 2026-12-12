@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -127,6 +128,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: return false
                 }
                 return true
+            },
+            setShortcut: { [preferences] name, keys in
+                guard let shortcut = ["timeline": GlobalShortcut.timeline, "marker": .marker][name] else { return false }
+                switch keys {
+                case "other": KeyboardShortcuts.setShortcut(.init(.j, modifiers: [.control, .option]), for: shortcut.name)
+                case "reset": KeyboardShortcuts.reset(shortcut.name)
+                default: return false
+                }
+                preferences.shortcutsDidChange()
+                return true
             }
         )
         #endif
@@ -196,17 +207,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyRetention()
     }
 
-    /// Brings the global shortcuts and the scroll gesture in line with the preferences.
+    /// Brings the scroll gesture in line with the preferences, and gives the global shortcuts
+    /// their actions once: KeyboardShortcuts registers whatever keys each has from then on.
     private func applyShortcuts() {
-        let preferences = services.preferences
-        GlobalShortcutCenter.shared.set(preferences.timelineShortcut, for: .toggleTimeline) { [weak self] in
-            self?.timelineWindowController.toggle()
+        if !handlesShortcuts {
+            handlesShortcuts = true
+            KeyboardShortcuts.onKeyDown(for: GlobalShortcut.timeline.name) { [weak self] in self?.timelineWindowController.toggle() }
+            KeyboardShortcuts.onKeyDown(for: GlobalShortcut.marker.name) { [weak self] in self?.timelineWindowController.toggleMarker() }
         }
-        GlobalShortcutCenter.shared.set(preferences.markerShortcut, for: .toggleMarker) { [weak self] in
-            self?.timelineWindowController.toggleMarker()
-        }
-        scrollGestureMonitor.isEnabled = preferences.opensWithScrollGesture
+        scrollGestureMonitor.isEnabled = services.preferences.opensWithScrollGesture
     }
+    private var handlesShortcuts = false
 
     /// Has the words and the meaning of text recorded since the last pass indexed, at
     /// background priority, as all indexing of what is recorded.

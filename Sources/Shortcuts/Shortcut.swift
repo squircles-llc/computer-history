@@ -6,10 +6,6 @@ struct Shortcut: Equatable {
     var keyCode: UInt32
     var modifiers: NSEvent.ModifierFlags
 
-    // Not the original's ⇧⌘Space and ⇧⌘S: the system now reserves ⇧⌘Space for Siri, and
-    // the original, when it runs, still registers both.
-    static let defaultTimeline = Shortcut(keyCode: UInt32(kVK_Space), modifiers: [.control, .option])
-    static let defaultMarker = Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: [.control, .option])
     static let closeOverlay = Shortcut(keyCode: UInt32(kVK_Escape), modifiers: [])
     static let find = Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: [.command])
     static let copyImage = Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: [.shift, .command])
@@ -20,23 +16,6 @@ struct Shortcut: Equatable {
     init(keyCode: UInt32, modifiers: NSEvent.ModifierFlags) {
         self.keyCode = keyCode
         self.modifiers = modifiers.intersection([.command, .shift, .option, .control])
-    }
-
-    init?(storedValue: String?) {
-        let parts = storedValue?.split(separator: ":").compactMap { UInt32($0) } ?? []
-        guard parts.count == 2 else { return nil }
-        self.init(keyCode: parts[0], modifiers: NSEvent.ModifierFlags(rawValue: UInt(parts[1])))
-    }
-
-    var storedValue: String { "\(keyCode):\(modifiers.rawValue)" }
-
-    var carbonModifiers: UInt32 {
-        var result = 0
-        if modifiers.contains(.command) { result |= cmdKey }
-        if modifiers.contains(.shift) { result |= shiftKey }
-        if modifiers.contains(.option) { result |= optionKey }
-        if modifiers.contains(.control) { result |= controlKey }
-        return UInt32(result)
     }
 
     /// The combination as shown in menus, for example "⌃⌥S".
@@ -53,7 +32,7 @@ struct Shortcut: Equatable {
     ///
     /// The space bar is given as the open-box glyph: a real space makes the menu spell out
     /// "Space", which does not line up with the single-glyph keys of other items. The
-    /// shortcuts shown this way are global hot keys, so the menu only has to display them.
+    /// shortcuts shown this way are global shortcuts, so the menu only has to display them.
     var menuKeyEquivalent: String {
         switch Int(keyCode) {
         case kVK_Space: "␣"

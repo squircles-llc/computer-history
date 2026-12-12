@@ -143,7 +143,6 @@ final class StatusItemController: NSObject {
             items.append(item)
             return item
         }
-        let preferences = services.preferences
         let sound = services.audio.status.current
         if sound.isOn, sound.microphonePermission == .allowed, sound.microphones.isEmpty {
             add(String(localized: "No Microphone", comment: "A line of the app's menu while Audio is on and the Mac has no microphone."), nil).isEnabled = false
@@ -160,8 +159,8 @@ final class StatusItemController: NSObject {
             item.representedObject = permission.rawValue
         }
         if !missing.isEmpty { items.append(.separator()) }
-        add(String(localized: "Search \(LocalizedText.appName)…", comment: "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), #selector(openTimeline), shortcut: preferences.timelineShortcut)
-        let addMarker = add(String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker), shortcut: preferences.markerShortcut)
+        add(String(localized: "Search \(LocalizedText.appName)…", comment: "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), #selector(openTimeline), shortcut: GlobalShortcut.timeline.shortcut)
+        let addMarker = add(String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker), shortcut: GlobalShortcut.marker.shortcut)
         addMarker.image = MarkerSymbol.add
         // AppKit hides an item's image unless the item asks for it.
         addMarker.preferredImageVisibility = .visible

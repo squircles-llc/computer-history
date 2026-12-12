@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 
 /// A place in Settings: a pane, or a row of a pane.
 nonisolated struct SettingsDestination: Hashable, Sendable {
@@ -29,8 +30,9 @@ struct SettingsPage {
         /// A value the app reads, shown at the trailing edge.
         case value(() async -> String)
         case button(title: String, isDestructive: Bool, action: (NSView) -> Void)
-        /// A shortcut, recorded in place, with a button that restores the default.
-        case shortcut(get: () -> Shortcut?, set: (Shortcut?) -> Void, default: Shortcut)
+        /// A global shortcut, recorded in place, with a button that restores the default;
+        /// `changed` is called after either changes it.
+        case shortcut(KeyboardShortcuts.Name, changed: () -> Void)
         /// A text the user gives, shown as a value until it is clicked; `commit` stores it.
         case textField(value: String, placeholder: String, commit: (String) async -> Void)
         /// What the app reads of something, with what can be done about it now.

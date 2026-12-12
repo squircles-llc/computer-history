@@ -117,6 +117,10 @@ shot permissions-allowed
 settings shortcuts
 wait 2
 shot shortcuts
+shortcut marker other
+wait 1
+shot shortcuts-changed
+shortcut marker reset
 settings general
 wait 0.8
 click 460 222

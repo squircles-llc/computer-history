@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 
 /// One row of a group in Settings: a title with a note under it in one column, and at the
 /// trailing edge, on the title's line, the control the row's declaration names, or what the
@@ -60,7 +61,9 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private(set) var toggle: NSSwitch?
     private(set) var popUp: NSPopUpButton?
     private(set) var button: NSButton?
-    private(set) var recorder: ShortcutRecorderButton?
+    private(set) var recorder: KeyboardShortcuts.RecorderCocoa?
+    /// The symbol button beside a recorder that puts the app's own shortcut back.
+    private(set) var restore: NSButton?
     private(set) var field: SettingsValueField?
     /// How far the work of a row's state has come.
     private(set) var progress: NSProgressIndicator?
@@ -126,20 +129,21 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             button.setAccessibilityLabel(row.isCode ? title : Self.label(of: title, in: row))
             self.button = button
             trailing.append(button)
-        case .shortcut(let get, let set, _):
-            let recorder = ShortcutRecorderButton(shortcut: get(), onChange: set)
+        case .shortcut(let name, let changed):
+            let recorder = KeyboardShortcuts.RecorderCocoa(for: name) { [weak self] _ in
+                self?.refresh()
+                changed()
+            }
             recorder.setAccessibilityLabel(row.title)
-            let restoreTitle = String(localized: "Restore Default", comment: "In Settings, Shortcuts: a button that sets a keyboard shortcut back to the one the app comes with.")
-            let restore = NSButton(title: restoreTitle, target: self, action: #selector(restoreDefault))
+            let restoreTitle = String(localized: "Restore Default", comment: "In Settings, Shortcuts: the help tag and VoiceOver label of the button with an arrow that turns back, beside a keyboard shortcut, which sets the shortcut back to the one the app comes with.")
+            let restore = NSButton(image: NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil) ?? NSImage(), target: self, action: #selector(restoreDefault))
+            restore.title = ""
+            restore.bezelStyle = .circular
+            restore.toolTip = restoreTitle
             restore.setAccessibilityLabel(Self.label(of: restoreTitle, in: row))
-            // Under the title, as a note's button is, so that the title keeps the row's width
-            // in a language whose words for it and for the button are long.
-            restore.controlSize = .small
-            restore.setContentHuggingPriority(.required, for: .horizontal)
             self.recorder = recorder
-            button = restore
-            trailing.append(recorder)
-            below = restore
+            self.restore = restore
+            trailing += [recorder, restore]
         case .textField(let value, let placeholder, _):
             let field = SettingsValueField(string: value)
             field.placeholderString = placeholder
@@ -305,8 +309,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 self?.valueLabel.stringValue = value
                 self?.valueText = value
             }
-        case .shortcut(let get, _, _):
-            recorder?.shortcut = get()
+        case .shortcut(let name, _):
+            // Dimmed rather than hidden while the shortcut is the app's own, so that the
+            // recorder keeps its place.
+            restore?.isEnabled = isEnabled && KeyboardShortcuts.getShortcut(for: name) != name.initialShortcut
         case .state(let read):
             let state = read()
             switch (state.symbol, state.progress) {
@@ -393,9 +399,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func restoreDefault() {
-        guard case .shortcut(_, let set, let defaultShortcut) = row.control else { return }
-        recorder?.shortcut = defaultShortcut
-        set(defaultShortcut)
+        guard case .shortcut(let name, let changed) = row.control else { return }
+        KeyboardShortcuts.reset(name)
+        refresh()
+        changed()
     }
 
     /// Escape puts the stored text back and ends the editing, as in a form of the system.

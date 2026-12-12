@@ -84,7 +84,8 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Shortcuts
 
-- ⌃⌥Space opens the timeline, ⌃⌥S adds a marker (or, with the overlay open, deletes the one under the playhead), and ⌃⌥-scroll opens the timeline by scrolling.
+- ⌃⌥Space opens the timeline, ⌃⌥M adds a marker (or, with the overlay open, deletes the one under the playhead), and ⌃⌥-scroll opens the timeline by scrolling. A build that stored ⌃⌥S for the marker, the earlier default, gives ⌃⌥M; a shortcut the user chose is kept.
+- Settings, Shortcuts, has a row for each global shortcut: the system-style recorder field, which records the next keys typed and warns when a menu item or the system uses them, and after it a round button with the symbol `arrow.counterclockwise` and no title, "Restore Default" as its help tag and VoiceOver label, which gives the shortcut back the app's own keys. The button is dimmed while the shortcut is the default, so the recorder never moves. The menus show a shortcut as it is now.
 - Inside the overlay: ⇧⌘C copies, ⌘F searches, ⌘I shows the moment's info, ⌘+ and ⌘− zoom. They are offered through the panel's `performKeyEquivalent`, so they work while the search field has focus. Space plays and pauses; it is a key press like the arrow keys, so in the search field it types a space.
 
 ## Capture
