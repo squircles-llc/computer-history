@@ -13,7 +13,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     nonisolated private static var appsTitle: String {
         String(localized: "Apps", comment: "A button of the search panel that keeps the search to chosen apps, and a heading of the suggestions under the search field.")
     }
-    nonisolated private static var noResults: String { String(localized: "No results", comment: "Shown in the search panel when nothing was found.") }
 
     var onSelectResult: ((SearchResult) -> Void)?
     /// Called when the user presses the collapse button: the panel should shrink to its pill.
@@ -85,7 +84,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let markedButton = NSButton(title: String(localized: "Marked", comment: "A button of the search panel that keeps the results to moments the user added markers at."), target: nil, action: nil)
     private let collectionView = SearchResultsGrid()
     private let scrollView = NSScrollView()
-    private let emptyLabel = NSTextField(labelWithString: SearchPanelView.noResults)
+    /// What the panel says when a search found nothing: a title, a line under it, and Clear
+    /// Filters while filters keep the search to part of what was recorded.
+    private let emptyView = NSStackView()
+    private let emptyTitle = NSTextField(wrappingLabelWithString: "")
+    private let emptyDetail = NSTextField(wrappingLabelWithString: "")
+    private let clearFiltersButton = NSButton(title: String(localized: "Clear Filters", comment: "A button of the search panel under No Results: removes the apps, websites, days, people and Marked that keep the search to part of what was recorded, and keeps the words typed."), target: nil, action: nil)
     /// Spins from the moment the query changes until the results shown are final.
     private let searchIndicator = NSProgressIndicator()
     /// Shown along the panel's bottom edge while a search is answered without part of what
@@ -273,8 +277,22 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
         // The bottom line comes and goes with the indexing row.
         resultsBottomEdge.alphaValue = 0
-        emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.isHidden = true
+        emptyTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        emptyDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        for label in [emptyTitle, emptyDetail] {
+            label.textColor = .secondaryLabelColor
+            label.alignment = .center
+            label.preferredMaxLayoutWidth = 0
+        }
+        clearFiltersButton.controlSize = .small
+        clearFiltersButton.target = self
+        clearFiltersButton.action = #selector(clearFilters)
+        emptyView.orientation = .vertical
+        emptyView.alignment = .centerX
+        emptyView.spacing = 4
+        emptyView.setViews([emptyTitle, emptyDetail, clearFiltersButton], in: .top)
+        emptyView.setCustomSpacing(Self.rowSpacing, after: emptyDetail)
+        emptyView.isHidden = true
 
         let indexingLabel = NSTextField(wrappingLabelWithString: String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."))
         indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -297,7 +315,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         indexingRow.setViews([indexingProgress], in: .trailing)
         indexingRow.isHidden = true
         indexingRow.alphaValue = 0
-        for subview in [fieldRow, filterRow, scrollView, resultsTopEdge, resultsBottomEdge, emptyLabel, indexingRow] {
+        for subview in [fieldRow, filterRow, scrollView, resultsTopEdge, resultsBottomEdge, emptyView, indexingRow] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(subview)
         }
@@ -335,8 +353,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             indexingProgress.widthAnchor.constraint(equalToConstant: 120),
             resultsTopEdge.topAnchor.constraint(equalTo: scrollView.topAnchor),
             resultsBottomEdge.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            emptyLabel.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding + 48),
+            emptyView.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            emptyView.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Self.padding),
+            emptyView.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding + 48),
         ])
         let bottom = yielding(scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor))
         resultsBottom = bottom
@@ -845,10 +864,43 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             }
             guard !Task.isCancelled else { return }
             setSearching(false)
-            emptyLabel.stringValue = found == nil ? String(localized: "Search isn’t available right now.", comment: "Shown in the search panel when the search failed.") : Self.noResults
-            emptyLabel.isHidden = !results.isEmpty || query.isEmpty
+            showEmpty(failed: found == nil, of: query)
             followIndexing(wasIncomplete: lacksRecentFrames)
         }
+    }
+
+    /// Says that the search found nothing, or failed, while the list is empty. With filters it
+    /// names the ones that keep the search to part of what was recorded and offers Clear
+    /// Filters; without, it names the words searched for and what to try.
+    private func showEmpty(failed: Bool, of query: SearchQuery) {
+        emptyView.isHidden = !results.isEmpty || query.isEmpty
+        guard !emptyView.isHidden else { return }
+        let filters = filterNames
+        clearFiltersButton.isHidden = failed || filters.isEmpty
+        emptyDetail.isHidden = failed
+        if failed {
+            emptyTitle.stringValue = String(localized: "Search isn’t available right now.", comment: "Shown in the search panel when the search failed.")
+        } else if !filters.isEmpty {
+            emptyTitle.stringValue = String(localized: "search.noResults", defaultValue: "No Results", comment: "The title the search panel shows when nothing was found with filters.")
+            emptyDetail.stringValue = String(localized: "Filtered by \(filters.formatted(.list(type: .and)))", comment: "Under No Results in the search panel: what keeps the search to part of what was recorded. The placeholder is a list of apps, websites, days, people and “Marked”, written as the language writes a list.")
+        } else {
+            emptyTitle.stringValue = String(localized: "search.noResultsFor", defaultValue: "No Results for “\(query.text)”", comment: "The title the search panel shows when the words typed found nothing. The placeholder is the words; use the quotation marks of your language.")
+            emptyDetail.stringValue = String(localized: "search.checkSpelling", defaultValue: "Check the spelling or try a new search.", comment: "Under the title that says the search panel found nothing for the words typed.")
+        }
+    }
+
+    /// The names of the filters that keep the search to part of what was recorded: the
+    /// tokens in the field's order, then Marked.
+    private var filterNames: [String] {
+        let formatter = MomentFormatter()
+        return tokens.map { $0.title(formatter: formatter, appName: appName) } + (markedButton.state == .on ? [markedButton.title] : [])
+    }
+
+    /// Clear Filters: the tokens and Marked go, the words stay, and the field has the keyboard.
+    @objc private func clearFilters() {
+        markedButton.state = .off
+        setTokens([])
+        window?.makeFirstResponder(field)
     }
 
     /// Starts or stops the indicator. "No results" is an answer, so it stands only once the
@@ -857,7 +909,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         isSearching = searching
         if searching {
             searchIndicator.startAnimation(nil)
-            emptyLabel.isHidden = true
+            emptyView.isHidden = true
         } else {
             searchIndicator.stopAnimation(nil)
         }

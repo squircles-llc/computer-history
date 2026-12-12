@@ -164,6 +164,39 @@ import Testing
         #expect(!panel.tokens.contains { $0.kind == .person })
     }
 
+    /// With filters, No Results names them and offers Clear Filters, which takes them away and
+    /// keeps the words; without filters it names the words and what to try.
+    @Test func noResultsNamesTheFiltersAndClearsThem() async throws {
+        let (panel, window, _) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        let marked = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Marked" })
+        func label(_ prefix: String) -> NSTextField? {
+            panel.descendants(ofType: NSTextField.self).first { $0.stringValue.hasPrefix(prefix) && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        func clearFilters() -> NSButton? {
+            panel.descendants(ofType: NSButton.self).first { $0.title == "Clear Filters" && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        panel.showAtRest()
+        await type("budget", in: field, of: panel)
+        marked.performClick(nil)
+        await panel.settled()
+        #expect(label("No Results")?.stringValue == "No Results")
+        #expect(label("Filtered by")?.stringValue == "Filtered by Marked")
+        let button = try #require(clearFilters())
+        button.performClick(nil)
+        await panel.settled()
+        #expect(marked.state == .off)
+        #expect(TextFieldTokens.text(in: field) == "budget")
+        #expect(label("No Results") == nil)
+
+        await type("zebra", in: field, of: panel)
+        await panel.settled()
+        #expect(label("No Results")?.stringValue == "No Results for “zebra”")
+        #expect(label("Check the spelling") != nil)
+        #expect(clearFilters() == nil)
+    }
+
     /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
     /// results with the first selected, the arrow keys move the selection, Return opens the
     /// result selected, and Up Arrow from the first row gives the keyboard back to the field.
@@ -620,19 +653,21 @@ import Testing
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         _ = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first { $0.style == .spinning })
-        let empty = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.stringValue == "No results" })
+        // The title that says nothing was found, whatever it names.
+        func empty() -> NSTextField? { descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("No Results") } }
         #expect(!panel.isSearching)
 
         field.stringValue = "zebra"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
-        #expect(panel.isSearching && empty.isHidden)
+        #expect(panel.isSearching && empty()?.isHiddenOrHasHiddenAncestor != false)
         await clock.advance(by: .milliseconds(200))
         await panel.settled()
-        #expect(!panel.isSearching && !empty.isHidden)
+        #expect(!panel.isSearching && empty()?.isHiddenOrHasHiddenAncestor == false)
+        #expect(empty()?.stringValue == "No Results for “zebra”")
 
         field.stringValue = "budget"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
-        #expect(panel.isSearching && empty.isHidden)
+        #expect(panel.isSearching && empty()?.isHiddenOrHasHiddenAncestor != false)
         await clock.advance(by: .milliseconds(200))
         await panel.settled()
         #expect(!panel.isSearching)
@@ -647,7 +682,7 @@ import Testing
             try PreviewImage.write(panel, appearance: appearance, name: "search-searching-\(name)")
         }
         await panel.settled()
-        #expect(!panel.isSearching && empty.isHidden)
+        #expect(!panel.isSearching && empty()?.isHiddenOrHasHiddenAncestor != false)
         #expect(collectionView.numberOfItems(inSection: 0) == 3)
     }
 
