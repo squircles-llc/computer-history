@@ -151,7 +151,7 @@ import Testing
         let list = try #require(pane.groupViews.compactMap(\.apps).first)
         let table = list.tableView
         pane.view.layoutSubtreeIfNeeded()
-        #expect(table.accessibilityLabel() == "Don’t Suggest For")
+        #expect(table.accessibilityLabel() == "Don’t Suggest Recording For")
         #expect(list.addButton.accessibilityLabel() == "Add" && list.removeButton.accessibilityLabel() == "Remove")
         // The icons are drawn away from the main thread, and come to the rows once drawn.
         _ = table.view(atColumn: 0, row: 0, makeIfNecessary: true)
@@ -166,7 +166,7 @@ import Testing
         // Search finds each app, in its group, and the pane shows its row.
         let entries = await catalog.loadedEntries()
         let entry = try #require(entries.first { $0.destination.row == "audio.notSuggested.com.example.b" })
-        #expect(entry.title == "com.example.b" && entry.place == ["Audio", "Don’t Suggest For"])
+        #expect(entry.title == "com.example.b" && entry.place == ["Audio", "Don’t Suggest Recording For"])
         await pane.reveal("audio.notSuggested.com.example.b")
         #expect(list.row(withID: "audio.notSuggested.com.example.b") == 1)
         // The row is marked, for a second.

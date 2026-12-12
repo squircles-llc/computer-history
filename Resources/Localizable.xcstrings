@@ -132,7 +132,7 @@
       }
     },
     "%@ doesn’t suggest recording audio when these apps use the microphone." : {
-      "comment" : "In Settings, Audio: the description of the list of apps under Don’t Suggest For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder."
+      "comment" : "In Settings, Audio: the description of the list of apps under Don’t Suggest Recording For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder."
     },
     "%@ Focus on" : {
       "comment" : "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated."
@@ -929,11 +929,11 @@
     "Document" : {
       "comment" : "A label in a moment's details: the file of the document in front."
     },
-    "Don’t Suggest For" : {
-      "comment" : "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio."
-    },
     "Don’t Suggest for %@" : {
       "comment" : "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name."
+    },
+    "Don’t Suggest Recording For" : {
+      "comment" : "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio."
     },
     "Double-clicked" : {
       "comment" : "A row of a moment's What Was Done."
@@ -1878,7 +1878,7 @@
       "comment" : "In Settings, Screen: the sentence at the top of the sheet that adds apps to the list of apps to exclude."
     },
     "Select apps to stop audio recording suggestions for." : {
-      "comment" : "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest For."
+      "comment" : "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For."
     },
     "Selected" : {
       "comment" : "A row of a moment's Text: the text the user had selected."

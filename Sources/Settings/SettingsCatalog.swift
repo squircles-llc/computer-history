@@ -228,7 +228,7 @@ final class SettingsCatalog {
             rowPrefix: "audio.notSuggested.", chosen: { preferences.audioNotSuggestedBundleIDs },
             add: { preferences.audioNotSuggestedBundleIDs.formUnion($0) }, remove: { preferences.audioNotSuggestedBundleIDs.subtract($0) },
             isEnabled: { preferences.suggestsAudioRecording }, empty: s(Self.noApps),
-            prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest For.")),
+            prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For.")),
             icons: apps, strings: strings
         )
         let permissions = [Permission.microphone, .systemAudio].map { permission in
@@ -252,8 +252,8 @@ final class SettingsCatalog {
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")), content: .rows([suggestion])
                 ),
                 SettingsPage.Group(
-                    id: "audio.notSuggested", title: s(.init("Don’t Suggest For", comment: "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio.")),
-                    description: s(.init("\(LocalizedText.appName) doesn’t suggest recording audio when these apps use the microphone.", comment: "In Settings, Audio: the description of the list of apps under Don’t Suggest For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder.")),
+                    id: "audio.notSuggested", title: s(.init("Don’t Suggest Recording For", comment: "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio.")),
+                    description: s(.init("\(LocalizedText.appName) doesn’t suggest recording audio when these apps use the microphone.", comment: "In Settings, Audio: the description of the list of apps under Don’t Suggest Recording For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder.")),
                     content: .apps(notSuggested)
                 ),
                 SettingsPage.Group(
