@@ -213,7 +213,7 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 
 **Popovers and menus.** Popovers are standard `NSPopover`s with no backgrounds of their own. Menus are plain `NSMenu`s; the menu bar item uses a template symbol.
 
-**Settings.** An `NSTabViewController` with toolbar tabs, standard controls at default sizes; the window cannot be minimized.
+**Settings.** An `NSSplitViewController` with a sidebar item (full-height glass sidebar, a search field as its top accessory, a source list) and a unified toolbar with a navigational Back and Forward control; the pane is grouped rows on plates of `quaternarySystemFill` with a continuous 12-point corner, mini switches and standard controls; the window cannot be minimized.
 
 **Accessibility settings.** Reduce Motion turns off the search morph and the tick trail. Reduce Transparency turns the soft edge into a nearly solid veil. Increase Contrast has not been checked.
 
@@ -232,6 +232,6 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 9. **Control metrics.** No source gave point values for the 26/27 control heights.
 10. **Scroll edge effect in custom views.** AppKit exposes `NSScrollEdgeEffectStyle` only through titlebar and split-item accessory controllers. No AppKit equivalent of UIKit's `UIScrollEdgeElementContainerInteraction` was found in the SDK. Found since: its private parts work in any view; see the scroll edge entry in `Lessons.md`.
 11. **"Show borders".** The State of the Union summary mentions a "show borders" environment value supported on macOS 27 for custom controls. No AppKit property with that name was found in `NSWorkspace.h` or `NSAccessibility.h`.
-12. **Settings tabs and the new roles.** Whether `NSTabViewController` with `tabStyle = .toolbar` adopts the 27 `tabs` role appearance automatically was not found.
+12. **Grouped rows in AppKit.** AppKit has no public view for the grouped form that System Settings shows; the app draws the plates itself (measures in `SettingsGroupView` and `SettingsRowView`).
 13. **Popover morphing.** The design describes buttons morphing into popovers. Whether `NSPopover` shown from a `.glass` button in a borderless panel gets that transition was not verified.
 14. **A dedicated WWDC26 design session on the Liquid Glass refinements** was not found; the refinements were described in sessions 102 and 289 only. Session 250, "Principles of great design", was listed but not read.
