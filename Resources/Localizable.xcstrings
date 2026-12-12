@@ -7209,7 +7209,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tietokoneen historia ei ollut käynnissä"
+            "value" : "%@ ei ollut käynnissä"
           }
         },
         "fr" : {

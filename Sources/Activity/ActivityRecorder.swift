@@ -16,6 +16,10 @@ actor ActivityRecorder {
     /// are ended at the last checkpoint, so this is how exact that end can be.
     static let checkpointInterval: TimeInterval = 60
     private static let sourceName = "ActivityRecorder"
+    /// Every source the log writes rows under: its own, and the ways what plays is read,
+    /// which name the spans of what played (`StateReading.method`).
+    nonisolated static let writtenSources = [sourceName] + otherSources
+    private nonisolated static let otherSources = NowPlayingSource.Method.allCases.map(\.rawValue)
     /// The identifier of a span of kind `unavailable` during which the log itself was not
     /// written: paused, or the app not running.
     nonisolated static let logIdentifier = "activity"
@@ -262,7 +266,7 @@ actor ActivityRecorder {
                 self.deviceID = deviceID
                 try await library.resumeActivity(
                     at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName,
-                    application: application
+                    otherSources: Self.otherSources, application: application
                 )
                 isRunning = true
                 updateListeners()

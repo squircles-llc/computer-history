@@ -44,7 +44,7 @@ nonisolated final class NowPlayingSource: StateSource {
     }
 
     /// A way of reading what plays.
-    enum Method: String, Sendable {
+    enum Method: String, Sendable, CaseIterable {
         case helper = "NowPlayingHelper"
         case script = "NowPlayingScript"
     }

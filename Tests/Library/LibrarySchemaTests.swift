@@ -292,40 +292,65 @@ struct LibrarySchemaTests {
     }
 
     /// A stretch the log was not written that began at a checkpoint begins at the last thing
-    /// the run before wrote within the checkpoint's resolution, and the spans the run left open
-    /// end there. A frame later in the stretch is the next run's, which began before it. A
-    /// pause the run left open is kept as it was.
+    /// the run before wrote, and the spans the run left open end there. What the next run
+    /// wrote before its log began is told apart by the order of the rows: a span stored after
+    /// the stretch, a frame of a window stored after it, and a frame without a window or an
+    /// event past the checkpoint's resolution are the next run's, and a frame of the next run
+    /// ends the stretch. A pause the run left open is kept as it was, a stretch already stored
+    /// is never one of the run's spans, a stretch is a pause when the run ended paused and the
+    /// next began paused, and a span of what played left open ends with its run.
     @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingRanUntilTheLastThingItWrote() throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         let notRunning = #"{"reason":"notRunning"}"#, paused = #"{"reason":"paused"}"#
+        let recorder = "ActivityRecorder", helper = NowPlayingSource.Method.helper.rawValue
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
             try Library.migrate(database, at: location, from: 0, to: 44, device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
-            let rows: [(id: Int64, kind: String, identifier: String, start: Double, end: Double, resolution: Double, value: String)] = [
-                (1, "window", "1", 0, 100, 60, "{}"), (2, "unavailable", "activity", 100, 1000, 60, notRunning),
-                (3, "unavailable", "activity", 2000, 2010, 0, notRunning),
-                (4, "unavailable", "activity", 3000, 3100, 60, paused), (5, "unavailable", "activity", 3100, 4000, 60, notRunning),
+            let rows: [(id: Int64, kind: String, identifier: String, start: Double, end: Double?, resolution: Double, value: String, source: String)] = [
+                // The run wrote a frame after its checkpoint; the next run's frame came before its log.
+                (1, "window", "1", 0, 100, 60, "{}", recorder), (2, "unavailable", "activity", 100, 1000, 60, notRunning, recorder),
+                (3, "unavailable", "activity", 2000, 2010, 0, notRunning, recorder),
+                // A pause the run left open.
+                (4, "unavailable", "activity", 3000, 3100, 60, paused, recorder), (5, "unavailable", "activity", 3100, 4000, 60, notRunning, recorder),
+                // A run that ended within a minute of its launch, which was its first checkpoint.
+                (6, "unavailable", "activity", 5000, 6000, 60, notRunning, recorder), (7, "unavailable", "activity", 6000, 7000, 60, notRunning, recorder),
+                // A pause begun after the checkpoint, and the next run began paused.
+                (8, "unavailable", "activity", 8020, 8020, 60, paused, recorder), (9, "unavailable", "activity", 8000, 9000, 60, notRunning, recorder),
+                (10, "unavailable", "activity", 9000, 9500, 0, paused, recorder),
+                // The next run's window, dated back, and its frame, before its log began.
+                (11, "unavailable", "activity", 10000, 11000, 60, notRunning, recorder), (12, "window", "2", 10040, 11500, 0, "{}", recorder),
+                // A track that began after the checkpoint and was left open.
+                (13, "nowPlaying", "3", 12010, nil, 0, "{}", helper), (14, "unavailable", "activity", 12000, 13000, 60, notRunning, recorder),
             ]
-            for (id, kind, identifier, start, end, resolution, value) in rows {
+            for (id, kind, identifier, start, end, resolution, value, source) in rows {
                 try database.run(
-                    "INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid) VALUES (?, ?, 9, ?, ?, ?, ?, ?, 'ActivityRecorder', ?)",
-                    id, kind, start, end, resolution, identifier, value, UUID().uuidString
+                    "INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid) VALUES (?, ?, 9, ?, ?, ?, ?, ?, ?, ?)",
+                    id, kind, start, end, resolution, identifier, value, source, UUID().uuidString
                 )
             }
             try database.run("INSERT INTO chunk (id, relativePath, displayID, width, height, startDate) VALUES (1, '1.mov', 1, 10, 10, 0)")
-            for (index, date) in [130.0, 990, 2005, 3050].enumerated() {
-                try database.run("INSERT INTO frame (date, chunkID, chunkIndex) VALUES (?, 1, ?)", date, Int64(index))
+            let frames: [(date: Double, window: Int64?)] = [(130, nil), (990, nil), (2005, nil), (3050, nil), (10010, nil), (10040, 12)]
+            for (index, frame) in frames.enumerated() {
+                try database.run(
+                    "INSERT INTO frame (date, chunkID, chunkIndex, windowSpanID) VALUES (?, 1, ?, ?)", frame.date, Int64(index), frame.window
+                )
             }
+            try database.run("INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('test', 9, 6015, NULL, '{}', ?)", recorder)
             try Library.migrate(database, at: location, from: 44, to: 45, device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         let spans = try database.query("SELECT startDate, endDate, resolution FROM span ORDER BY id") { [$0.double(0), $0.double(1), $0.double(2)] }
-        #expect(spans == [[0, 130, 30], [130, 990, 30], [2000, 2005, 0], [3000, 3100, 60], [3100, 4000, 60]])
+        #expect(spans == [
+            [0, 130, 30], [130, 990, 30], [2000, 2005, 0], [3000, 3100, 60], [3100, 4000, 60], [5000, 6000, 60], [6015, 7000, 45],
+            [8020, 8020, 60], [8020, 9000, 40], [9000, 9500, 0], [10010, 10040, 50], [10040, 11500, 0], [12010, 12010, 50], [12010, 13000, 50],
+        ])
         // Each stretch the app did not run names the app that keeps the library; a pause names none.
         let named = StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current))
-        #expect(try database.query("SELECT value FROM span WHERE kind = 'unavailable' ORDER BY id") { $0.text(0) } == [named, named, paused, named])
+        #expect(try database.query("SELECT value FROM span WHERE kind = 'unavailable' ORDER BY id") { $0.text(0) } == [
+            named, named, paused, named, named, named, paused, paused, paused, named, named,
+        ])
     }
 }
 

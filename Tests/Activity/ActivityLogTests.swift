@@ -33,7 +33,8 @@ import Testing
     private final class HeldSource: StateSource, @unchecked Sendable {
         let kinds: Set<String> = ["test"]
         let release = DispatchSemaphore(value: 0)
-        func setExcludedBundleIDs(_ bundleIDs: Set<String>) { release.wait() }
+        /// Called by the recorder while it applies a change of the excluded apps.
+        func setExcludedApps(_ apps: ExcludedApps) { release.wait() }
         func read() async -> [StateReading] { [] }
     }
 
@@ -166,8 +167,33 @@ import Testing
         #expect(gap.resolution == 30)
     }
 
+    /// A span of what played is the log's, under the way it was read: a run that ended
+    /// without closing it ran until it began, and it ends where the run ended.
+    @Test(.timeLimit(.minutes(1))) func aSpanOfWhatPlayedLeftOpenEndsWithItsRun() async throws {
+        let (library, _) = try makeLibrary()
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
+        let method = NowPlayingSource.Method.helper.rawValue
+        _ = try await library.insert(SpanRecord(
+            kind: "nowPlaying", deviceID: deviceID, startDate: start.addingTimeInterval(140), endDate: nil, resolution: 0, identifier: nil,
+            value: "{}", source: method
+        ))
+
+        try await library.resumeActivity(
+            at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", otherSources: [method], application: .current
+        )
+
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        let played = try #require(spans.first { $0.kind == "nowPlaying" })
+        #expect(played.endDate == start.addingTimeInterval(140))
+        let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
+        #expect(gap.startDate == start.addingTimeInterval(140))
+    }
+
     /// The run begins when the log is asked to start, not when the command is done: a frame
-    /// captured in between is not in the stretch the app did not run.
+    /// captured in between is not in the stretch the app did not run. The frame's date and the
+    /// stretch's end are both compared as the library holds them.
     @Test(.timeLimit(.minutes(1))) func aRunBeginsWhenItsLogIsAskedToStart() async throws {
         let (library, _) = try makeLibrary()
         let first = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
@@ -176,16 +202,20 @@ import Testing
         let held = HeldSource()
         let second = ActivityRecorder(library: library, sources: [held], device: device, clock: TestClock()) { false }
         // The start waits behind a command that is held, as it waits behind other work at a launch.
-        second.configure(isPaused: false, excludedBundleIDs: [])
+        second.configure(isPaused: false, excludedBundleIDs: ["com.example.held"])
         second.start()
-        let started = Date()
+        // Capture goes on meanwhile: a frame of the new run.
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: Date()))
+        try await library.insert(FrameRecord(id: 1, date: Date(), chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
         held.release.signal()
         await second.drain()
         await second.stop()
 
+        let frame = try #require(try await library.frame(id: 1))
         let gap = try #require(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.unavailableKind])
             .first { $0.identifier == ActivityRecorder.logIdentifier })
-        #expect(try #require(gap.endDate) <= started)
+        #expect(try #require(gap.endDate) <= frame.date)
     }
 
     /// The time the app did not run is a pause when recording was paused at the quit and is

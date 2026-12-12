@@ -992,34 +992,78 @@ actor Library {
         // A run of the log that ended without closing its spans ended at the last thing it
         // wrote, not at its last checkpoint before that (`resumeActivity`). Each stretch the
         // log was not written that began at a checkpoint (its resolution is not zero) begins
-        // instead at the last frame, event or span start within that resolution, and the
-        // spans of the run ended at the checkpoint end there too. Within the resolution, and
-        // before the stretch ends, what was written is the run's own: the next run had not
-        // begun. A pause the run left open and that was ended at the checkpoint is not such a
-        // stretch: one with its resolution, written after it, begins at its end. Then a frame
-        // still within a stretch the app did not run was captured by the next run before its
-        // log began, which it now begins before: the stretch ends at the first such frame.
+        // instead at the last thing the run wrote after it, and the spans of the run ended at
+        // the checkpoint end there too. What the run wrote is told from what the next run
+        // wrote before its log began by the order of the rows: a span of the run was stored
+        // before the stretch, and a frame of the run shows a window the run stored. A frame
+        // with no window, and an event, are the run's only within the checkpoint's
+        // resolution, when the next run had not begun. A pause the run left open and that
+        // was ended at the checkpoint is not such a stretch: one with its resolution, written
+        // after it, begins at its end. A stretch already stored is never one of the run's
+        // spans. The start keeps the coarser of its uncertainty and what is left of the
+        // checkpoint's, and the start's own was at most the polling interval.
+        //
+        // Then the stretch is a pause when recording was paused at its new start and the next
+        // run began paused; a frame of the next run within a stretch the app did not run ends
+        // it; and a span of what played that a run left open, which the log closed only under
+        // its own source before, ends where the next stretch without the log begins: a pause
+        // or a quit would have closed it.
         """
-        CREATE TEMP TABLE runEnd AS
+        CREATE TEMP TABLE logGap AS
         SELECT gap.id, gap.deviceID, gap.source, gap.startDate AS checkpoint, gap.resolution AS checkpointResolution,
-            \(lastWritten(after: "gap.startDate", before: "MIN(gap.startDate + gap.resolution, gap.endDate)", deviceID: "gap.deviceID", source: "gap.source")) AS endDate
+            \(lastWritten(
+                after: "gap.startDate", before: "gap.endDate", deviceID: "gap.deviceID", sources: writtenSources,
+                run: (id: "gap.id", horizon: "gap.startDate + gap.resolution")
+            )) AS endDate
         FROM span AS gap
         WHERE gap.kind = 'unavailable' AND gap.identifier = 'activity' AND gap.resolution > 0 AND gap.endDate IS NOT NULL
             AND NOT (json_extract(gap.value, '$.reason') = 'paused' AND EXISTS (
                 SELECT 1 FROM span AS after WHERE after.kind = 'unavailable' AND after.identifier = 'activity' AND after.deviceID = gap.deviceID
                     AND after.source = gap.source AND after.id > gap.id AND after.startDate = gap.endDate AND after.resolution = gap.resolution
             ));
-        DELETE FROM temp.runEnd WHERE endDate <= checkpoint;
-        UPDATE span SET endDate = MAX(run.endDate, span.startDate), resolution = MAX(run.checkpoint + run.checkpointResolution - run.endDate, 0)
+        CREATE TEMP TABLE runEnd AS SELECT * FROM temp.logGap WHERE endDate > checkpoint;
+        UPDATE span SET endDate = MAX(run.endDate, span.startDate),
+            resolution = MAX(run.checkpoint + run.checkpointResolution - run.endDate, \(ActivityRecorder.pollingInterval))
         FROM temp.runEnd AS run
-        WHERE span.deviceID = run.deviceID AND span.source = run.source AND span.id < run.id AND span.resolution = run.checkpointResolution
-            AND span.endDate = MAX(run.checkpoint, span.startDate) AND span.startDate <= run.endDate AND span.id NOT IN (SELECT id FROM temp.runEnd);
+        WHERE span.deviceID = run.deviceID AND span.source IN \(writtenSources) AND span.id < run.id
+            AND span.resolution = run.checkpointResolution AND span.endDate = MAX(run.checkpoint, span.startDate) AND span.startDate <= run.endDate
+            AND span.id NOT IN (SELECT id FROM temp.logGap)
+            AND NOT (span.kind = 'unavailable' AND span.identifier = 'activity' AND json_extract(span.value, '$.reason') = 'notRunning');
         UPDATE span SET startDate = run.endDate, resolution = MAX(run.checkpoint + run.checkpointResolution - run.endDate, 0)
         FROM temp.runEnd AS run WHERE span.id = run.id;
+        UPDATE span SET value = '{"reason":"paused"}'
+        WHERE id IN (SELECT id FROM temp.runEnd) AND json_extract(value, '$.reason') = 'notRunning'
+            AND EXISTS (
+                SELECT 1 FROM span AS pause WHERE pause.kind = 'unavailable' AND pause.identifier = 'activity' AND pause.deviceID = span.deviceID
+                    AND pause.source = span.source AND pause.id < span.id AND json_extract(pause.value, '$.reason') = 'paused'
+                    AND pause.startDate <= span.startDate AND pause.endDate >= span.startDate
+            )
+            AND EXISTS (
+                SELECT 1 FROM span AS pause WHERE pause.kind = 'unavailable' AND pause.identifier = 'activity' AND pause.deviceID = span.deviceID
+                    AND pause.source = span.source AND pause.id > span.id AND json_extract(pause.value, '$.reason') = 'paused'
+                    AND pause.startDate = span.endDate
+            );
         DROP TABLE temp.runEnd;
-        UPDATE span SET endDate = (SELECT MIN(date) FROM frame WHERE date > span.startDate AND date < span.endDate)
-        WHERE kind = 'unavailable' AND identifier = 'activity' AND json_extract(value, '$.reason') = 'notRunning'
-            AND EXISTS (SELECT 1 FROM frame WHERE date > span.startDate AND date < span.endDate);
+        DROP TABLE temp.logGap;
+        UPDATE span SET endDate = (
+            SELECT MIN(date) FROM frame WHERE date > span.startDate AND date < span.endDate AND (windowSpanID IS NULL OR windowSpanID > span.id)
+        )
+        WHERE kind = 'unavailable' AND identifier = 'activity' AND json_extract(value, '$.reason') = 'notRunning' AND EXISTS (
+            SELECT 1 FROM frame WHERE date > span.startDate AND date < span.endDate AND (windowSpanID IS NULL OR windowSpanID > span.id)
+        );
+        UPDATE span SET (endDate, resolution) = (
+            SELECT MAX(gap.startDate, span.startDate), MAX(span.resolution, gap.resolution) FROM span AS gap
+            WHERE gap.kind = 'unavailable' AND gap.identifier = 'activity' AND gap.deviceID = span.deviceID AND gap.id > span.id
+                AND json_extract(gap.value, '$.reason') IN ('notRunning', 'paused') AND gap.startDate >= span.startDate
+                AND gap.endDate IS NOT NULL
+            ORDER BY gap.id LIMIT 1
+        )
+        WHERE endDate IS NULL AND source IN \(nowPlayingSources) AND EXISTS (
+            SELECT 1 FROM span AS gap
+            WHERE gap.kind = 'unavailable' AND gap.identifier = 'activity' AND gap.deviceID = span.deviceID AND gap.id > span.id
+                AND json_extract(gap.value, '$.reason') IN ('notRunning', 'paused') AND gap.startDate >= span.startDate
+                AND gap.endDate IS NOT NULL
+        );
         """,
     ]
 
@@ -1162,7 +1206,11 @@ actor Library {
         23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
         28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
         32: { database, _ in try cutImportedWhilePaused(database) }, 37: { database, _ in try describePlays(database) },
-        45: { database, _ in try nameTheAppNotRunning(database, application: .current) },
+        // A stretch that schema 45 found to be a pause leaves out what the system reported then.
+        45: { database, _ in
+            try nameTheAppNotRunning(database, application: .current)
+            try cutImportedWhilePaused(database)
+        },
     ]
 
     /// Names in each stretch the app did not run the app that keeps the log: the app migrating
@@ -4241,8 +4289,8 @@ actor Library {
 
     /// Puts the log in order when the app starts writing it again at `date`. The run before
     /// ended at the latest of its last checkpoint and the last thing it wrote: a frame it
-    /// captured, an event or the start of a span of the log's own (`source`) after that
-    /// checkpoint shows that it still ran then. Its spans left open are ended there, and the
+    /// captured, an event or the start of a span the log wrote (under `source` or
+    /// `otherSources`) after that checkpoint shows that it still ran then. Its spans left open are ended there, and the
     /// stretch from there to `date` is stored as one during which the log was not available,
     /// so that it does not read as a stretch where nothing happened: `paused` when recording
     /// was paused when the app stopped and is paused now (`isPaused`), since the setting does
@@ -4251,28 +4299,37 @@ actor Library {
     ///
     /// The run ended within the checkpoint's resolution after it, so what it wrote later
     /// narrows that: the end keeps the part of it that is left.
+    /// - Parameter otherSources: The other sources the log writes rows under (the ways what
+    ///   plays is read, which name the spans of what played).
     func resumeActivity(
-        at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String, application: ApplicationIdentity
+        at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String, otherSources: [String] = [],
+        application: ApplicationIdentity
     ) throws {
         try change {
             let checkpoint = try activityCheckpoint()
-            // A switch still off at launch also covers reports dated while the
-            // app did not run. A clean quit closed its span at the checkpoint.
+            // A switch still off at launch also covers reports dated while the app did not
+            // run. A quit closed its span at the checkpoint it wrote then, of no resolution;
+            // a span ended at a checkpoint of the run's ended with the switch.
             for setting in turnedOff.intersection(RecordingSwitch.imported) {
                 try database.run(
                     """
                     UPDATE span SET endDate = MAX(startDate, ?)
                     WHERE deviceID = ? AND source = ? AND kind = ? AND identifier = ?
-                        AND json_extract(value, '$.reason') = ? AND (endDate IS NULL OR endDate = ?)
+                        AND json_extract(value, '$.reason') = ? AND (endDate IS NULL OR (endDate = ? AND ? = 0))
                     """,
-                    date, deviceID, source, SpanRecord.unavailableKind, setting.logIdentifier, RecordingSwitch.turnedOffReason, checkpoint?.date
+                    date, deviceID, source, SpanRecord.unavailableKind, setting.logIdentifier, RecordingSwitch.turnedOffReason, checkpoint?.date,
+                    checkpoint?.resolution
                 )
             }
+            let sources = [source] + otherSources
             guard let checkpoint else {
-                try database.run("UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ? AND source = ?", deviceID, source)
+                try database.run(
+                    "UPDATE span SET endDate = startDate WHERE endDate IS NULL AND deviceID = ? AND source IN (SELECT value FROM json_each(?))",
+                    deviceID, StateReading.encoded(sources)
+                )
                 return
             }
-            let end = try lastWritten(after: checkpoint.date, before: date, deviceID: deviceID, source: source)
+            let end = try lastWritten(after: checkpoint.date, before: date, deviceID: deviceID, sources: sources)
             let resolution = max(checkpoint.date.addingTimeInterval(checkpoint.resolution).timeIntervalSince(end), 0)
             // A pause held at the end when its span was still open or ended there.
             let wasPaused = try !database.query(
@@ -4286,9 +4343,9 @@ actor Library {
             try database.run(
                 """
                 UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
-                WHERE endDate IS NULL AND deviceID = ? AND source = ?
+                WHERE endDate IS NULL AND deviceID = ? AND source IN (SELECT value FROM json_each(?))
                 """,
-                end, resolution, deviceID, source
+                end, resolution, deviceID, StateReading.encoded(sources)
             )
             guard date > end else { return }
             let value = wasPaused && isPaused
@@ -4305,25 +4362,48 @@ actor Library {
         }
     }
 
-    /// The last moment after `checkpoint` and before `date` at which the log of `source` on
-    /// a device, or screen capture, wrote something; `checkpoint` when they wrote nothing then.
-    private func lastWritten(after checkpoint: Date, before date: Date, deviceID: Int64, source: String) throws -> Date {
+    /// The last moment after `checkpoint` and before `date` at which the log on a device
+    /// (under any of `sources`), or screen capture, wrote something; `checkpoint` when they
+    /// wrote nothing then.
+    private func lastWritten(after checkpoint: Date, before date: Date, deviceID: Int64, sources: [String]) throws -> Date {
         try database.query(
-            "SELECT \(Self.lastWritten(after: "?1", before: "?2", deviceID: "?3", source: "?4"))",
-            [checkpoint, date, deviceID, source], map: { $0.date(0) }
+            "SELECT \(Self.lastWritten(after: "?1", before: "?2", deviceID: "?3", sources: "(SELECT value FROM json_each(?4))"))",
+            [checkpoint, date, deviceID, StateReading.encoded(sources)], map: { $0.date(0) }
         ).first ?? checkpoint
     }
 
-    /// The SQL expression of `lastWritten(after:before:deviceID:source:)`, of the expressions
+    /// The SQL expression of `lastWritten(after:before:deviceID:sources:)`, of the expressions
     /// given, for a statement and for the migration that put the stored log in order by it.
-    private static func lastWritten(after checkpoint: String, before date: String, deviceID: String, source: String) -> String {
-        """
+    /// - Parameter run: For a run whose next run had already written when this is asked: the
+    ///   stretch stored at the next run's start (`id`), and when the next run may have begun
+    ///   (`horizon`). A span stored before the stretch, and a frame of a window stored before
+    ///   it, are the run's; a frame without a window and an event are the run's only before
+    ///   the horizon.
+    private static func lastWritten(
+        after checkpoint: String, before date: String, deviceID: String, sources: String, run: (id: String, horizon: String)? = nil
+    ) -> String {
+        let frameOwner = run.map { "AND (windowSpanID < \($0.id) OR (windowSpanID IS NULL AND date < \($0.horizon)))" } ?? ""
+        let eventOwner = run.map { "AND date < \($0.horizon)" } ?? ""
+        let spanOwner = run.map { "AND id < \($0.id)" } ?? ""
+        return """
         (SELECT COALESCE(MAX(written), \(checkpoint)) FROM (
-            SELECT MAX(date) AS written FROM frame WHERE date > \(checkpoint) AND date < \(date)
-            UNION ALL SELECT MAX(date) FROM event WHERE date > \(checkpoint) AND date < \(date) AND deviceID = \(deviceID) AND source = \(source)
-            UNION ALL SELECT MAX(startDate) FROM span WHERE startDate > \(checkpoint) AND startDate < \(date) AND deviceID = \(deviceID) AND source = \(source)
+            SELECT MAX(date) AS written FROM frame WHERE date > \(checkpoint) AND date < \(date) \(frameOwner)
+            UNION ALL SELECT MAX(date) FROM event
+            WHERE date > \(checkpoint) AND date < \(date) AND deviceID = \(deviceID) AND source IN \(sources) \(eventOwner)
+            UNION ALL SELECT MAX(startDate) FROM span
+            WHERE startDate > \(checkpoint) AND startDate < \(date) AND deviceID = \(deviceID) AND source IN \(sources) \(spanOwner)
         ))
         """
+    }
+
+    /// Every source the log writes rows under, as an SQL list, for the migrations.
+    private static let writtenSources = sqlList(ActivityRecorder.writtenSources)
+
+    /// The sources of the spans of what played (`NowPlayingSource.Method`), as an SQL list.
+    private static let nowPlayingSources = sqlList(NowPlayingSource.Method.allCases.map(\.rawValue))
+
+    private static func sqlList(_ values: [String]) -> String {
+        "(" + values.map { "'" + $0.replacingOccurrences(of: "'", with: "''") + "'" }.joined(separator: ", ") + ")"
     }
 
     /// The spans that held at any time within a range, in order of their start.
