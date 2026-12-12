@@ -16,14 +16,23 @@ import Testing
         return event
     }
 
-    @Test func onlyAQuitFromTheAppIsAskedAbout() {
+    /// Every quit the user starts is asked about: ⌘Q, the Quit commands and the Dock's Quit.
+    /// The system's quits, to log out, restart or shut down, and a quit from any other
+    /// program, a script included, are not.
+    @Test func onlyAQuitTheUserStartsIsAskedAbout() {
         // ⌘Q and the Quit commands come without an event.
         #expect(QuitConfirmation.asks(about: nil))
-        // The system quitting every app, the Dock and scripts send the quit event, with or
-        // without a reason.
+        // The Dock's Quit is the quit event sent by the Dock.
+        #expect(QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .dock })
+        // A script, `osascript` or another program sends the same event, from itself; a sender
+        // that cannot be told is not taken for the user.
+        #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .other })
+        #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .unknown })
+        // This test's own process is not the Dock.
         #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)))
+        // The system's quits carry a reason, whoever sends them.
         for reason in [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown].map({ OSType($0) }) {
-            #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: reason)))
+            #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: reason)) { _ in .dock })
         }
         // An event that is not a quit, such as one a menu command runs inside, still asks.
         let other = NSAppleEventDescriptor(

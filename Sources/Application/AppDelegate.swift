@@ -281,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// that belongs to a click on a notification opens nothing: the click opens its alert.
     /// Which it is, is decided before anything is drawn.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        let sender = ReopenSender(NSAppleEventManager.shared().currentAppleEvent)
+        let sender = AppleEventSender(NSAppleEventManager.shared().currentAppleEvent)
         switch notices.reopened(by: sender, open: { [weak self] in self?.openForReopen() }) {
         case .click, .undecided: return false
         case .user:

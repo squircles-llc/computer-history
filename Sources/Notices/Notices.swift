@@ -12,7 +12,7 @@ import UserNotifications
 /// the notice still holds. The response and the reopen come in an order that is not
 /// documented (the response first, 26 ms before the reopen, when it was measured), so what a
 /// reopen belongs to is decided by the reopen itself, before anything is drawn: by its sender
-/// (`ReopenSender`), and by a click's response that came within `pairing` before it. Only a
+/// (`AppleEventSender`), and by a click's response that came within `pairing` before it. Only a
 /// reopen whose sender cannot be told waits, for `pairing`, for a click that would take it.
 final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// What notifications are set and taken back with: the system's notification centre, or a
@@ -136,7 +136,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// Decides what a reopen of the app belongs to, from its sender and from a click's response
     /// just before it. For `.undecided`, `open` is called once `pairing` has passed, unless a
     /// click's response comes first and takes the reopen.
-    func reopened(by sender: ReopenSender, open: @escaping @MainActor () -> Void) -> Reopen {
+    func reopened(by sender: AppleEventSender, open: @escaping @MainActor () -> Void) -> Reopen {
         let now = clock()
         if sender == .notifications {
             lastClick = nil

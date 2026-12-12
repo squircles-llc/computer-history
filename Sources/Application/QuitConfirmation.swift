@@ -10,14 +10,18 @@ enum QuitConfirmation {
         case cancel
     }
 
-    /// Whether a quit is one to ask about: one the user chose in this app, with ⌘Q or a
-    /// Quit command, which reaches the app as a call and not as an Apple event. A quit
-    /// another program asks for comes as an Apple event and is not held up: the system's,
-    /// to log out, restart or shut down, which no app may delay, the Dock's, and a
-    /// script's, which has no one to answer.
-    static func asks(about event: NSAppleEventDescriptor?) -> Bool {
-        guard let event else { return true }
-        return !(event.eventClass == AEEventClass(kCoreEventClass) && event.eventID == AEEventID(kAEQuitApplication))
+    /// Whether a quit is one to ask about: one the user started. ⌘Q and the app's Quit
+    /// commands reach the app as a call, not as an Apple event. Every other quit comes as the
+    /// quit event (`aevt/quit`), and is told by the system's own marks on it: the system
+    /// logging out, restarting or shutting down gives it a reason (`kAEQuitReason`) and is
+    /// never held up; the Dock's Quit is sent by the Dock (`AppleEventSender`) and is the
+    /// user's; a quit from any other program, a script or `osascript`, has no one to answer
+    /// and never asks. Force Quit sends no event: it ends the process, and nothing can ask.
+    /// - Parameter sender: Who sent an event; tests give their own.
+    static func asks(about event: NSAppleEventDescriptor?, sender: (NSAppleEventDescriptor) -> AppleEventSender = { AppleEventSender($0) }) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEQuitApplication) else { return true }
+        guard event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) == nil else { return false }
+        return sender(event) == .dock
     }
 
     /// Whether to ask before this quit: the Recording switch is on, so quitting stops what it

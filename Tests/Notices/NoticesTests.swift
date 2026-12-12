@@ -205,13 +205,14 @@ import UserNotifications
     /// The sender is the process that asked Launch Services for the reopen; the notification
     /// daemon is told by its executable.
     @Test func theSenderIsToldByItsExecutable() {
-        #expect(ReopenSender(executable: "/usr/sbin/usernoted") == .notifications)
-        #expect(ReopenSender(executable: "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock") == .other)
-        #expect(ReopenSender(executable: nil) == .unknown)
-        #expect(ReopenSender(nil) == .unknown)
+        #expect(AppleEventSender(executable: "/usr/sbin/usernoted") == .notifications)
+        #expect(AppleEventSender(executable: "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock") == .dock)
+        #expect(AppleEventSender(executable: "/usr/bin/osascript") == .other)
+        #expect(AppleEventSender(executable: nil) == .unknown)
+        #expect(AppleEventSender(nil) == .unknown)
         // A running process is told by its executable; this one is not the daemon.
-        #expect(ReopenSender(pid: ProcessInfo.processInfo.processIdentifier) == .other)
-        #expect(ReopenSender(pid: 0) == .unknown)
+        #expect(AppleEventSender(pid: ProcessInfo.processInfo.processIdentifier) == .other)
+        #expect(AppleEventSender(pid: 0) == .unknown)
     }
 
     /// A click that started the app comes before the notice is made again; it opens the alert
