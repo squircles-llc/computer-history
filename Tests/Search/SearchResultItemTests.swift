@@ -185,7 +185,8 @@ import Testing
         #expect(labels.contains { $0.stringValue == "Speech · On Studio Display" })
         item.displayName = nil
         #expect(labels.contains { $0.stringValue == "Speech" })
-        #expect(SearchPanelView.name(ofDisplay: 4_000_000_001) == "Display 4000000001")
+        #expect(SearchPanelView.name(ofDisplay: 7, among: [(7, "Studio Display")]) == "Studio Display")
+        #expect(SearchPanelView.name(ofDisplay: 8, among: [(7, "Studio Display")]) == "Display 8")
         await item.thumbnailSettled()
     }
 }

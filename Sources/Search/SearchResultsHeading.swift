@@ -27,7 +27,7 @@ final class SearchResultsHeading: NSView, NSCollectionViewElement {
     /// Shows the note, when no result was judged close, or hides it.
     func show(noneClose: Bool) {
         note.isHidden = !noneClose
-        setAccessibilityLabel(noneClose ? "\(note.stringValue), \(Self.title)" : Self.title)
+        setAccessibilityLabel(noneClose ? LocalizedText.names([note.stringValue, Self.title]) : Self.title)
     }
 
     /// The line separates the results above from those below. At the top of the grid, with

@@ -159,9 +159,15 @@ import Testing
 
         allowed.withLock { $0 = false }
         NotificationCenter.default.post(name: .permissionsDidChange, object: nil)
+        #expect(!panel.tokens.contains { $0.kind == .person })
+        // At once, before the catalog is read again: nothing offered, and a suggestion offered
+        // before makes no token.
+        TextFieldTokens.setText("Sam", in: field)
+        #expect(offered().isEmpty)
+        panel.textField(field, didSelect: person)
+        #expect(!panel.tokens.contains { $0.kind == .person })
         await panel.settled()
         #expect(offered().isEmpty)
-        #expect(!panel.tokens.contains { $0.kind == .person })
     }
 
     /// With filters, No Results names them and offers Clear Filters, which takes them away and
@@ -209,7 +215,13 @@ import Testing
         #expect(clear.isHidden)
         marked.performClick(nil)
         #expect(!clear.isHidden)
-        await type("budget", in: field, of: panel)
+        // A day's token, chosen from the suggestions.
+        await type("today", in: field, of: panel)
+        var day: SearchPanelView.Item?
+        panel.textField(field, provideUpdatedSuggestions: { response in day = response.itemSections.flatMap(\.items).first { $0.representedValue.token.kind == .period } })
+        panel.textField(field, didSelect: try #require(day))
+        #expect(panel.tokens.count == 1)
+        await type(" budget", in: field, of: panel)
         #expect(!clear.isHidden)
         clear.performClick(nil)
         #expect(TextFieldTokens.text(in: field).isEmpty && panel.tokens.isEmpty && marked.state == .off)
@@ -243,6 +255,40 @@ import Testing
         let row = try #require(note.superview as? NSStackView)
         #expect(row.views(in: .trailing).contains(note) && !row.views(in: .leading).contains(note))
         #expect(row.views(in: .leading).contains(marked))
+    }
+
+    /// A click opens the result it began and ended on; a press dragged off the result opens
+    /// nothing, also when the result is already selected.
+    @Test func aClickOpensTheResultItBeganAndEndedOn() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
+        _ = library
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        panel.showAtRest()
+        // The panel grows with a query, and the grid makes the items it shows.
+        await type("budget", in: field, of: panel)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        grid.layoutSubtreeIfNeeded()
+        var opened: [IndexPath] = []
+        grid.onOpen = { opened.append($0) }
+        let frame = try #require(grid.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
+        let inside = grid.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+        let outside = grid.convert(NSPoint(x: frame.maxX + 10, y: frame.midY), to: nil)
+        func click(upAt up: NSPoint) throws {
+            window.postEvent(try mouseEvent(.leftMouseUp, x: up.x, y: up.y, in: window), atStart: false)
+            grid.mouseDown(with: try mouseEvent(.leftMouseDown, x: inside.x, y: inside.y, in: window))
+            // A release the collection view did not read while tracking comes to the grid.
+            if let release = window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                grid.mouseUp(with: release)
+            }
+        }
+        #expect(grid.indexPathForItem(at: grid.convert(inside, from: nil)) == IndexPath(item: 0, section: 0))
+        try click(upAt: inside)
+        #expect(opened == [IndexPath(item: 0, section: 0)])
+        try click(upAt: outside)
+        #expect(opened.count == 1)
     }
 
     /// A new order of the results shown waits while the pointer is over them, so that no
@@ -882,6 +928,8 @@ import Testing
             #expect(heading.alphaValue == 1 && heading.frame.height == SearchResultsHeading.height(noneClose: closeCount == 0))
             #expect(collectionView.numberOfItems(inSection: 0) == closeCount)
             #expect(heading.descendants(ofType: NSBox.self).first?.isHidden == (closeCount == 0))
+            // The heading shown, kept from the list before, says whether any result is close.
+            #expect(heading.accessibilityLabel() == (closeCount == 0 ? "No Close Matches, Other Results" : "Other Results"))
             for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try PreviewImage.write(panel, appearance: appearance, name: "\(name)-\(appearanceName)")
             }

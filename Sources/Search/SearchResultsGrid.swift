@@ -14,19 +14,25 @@ final class SearchResultsGrid: NSCollectionView {
     /// Called when the pointer leaves the grid.
     var onPointerExit: (() -> Void)?
 
+    /// Follows the pointer over the whole grid, whatever its size, so it is added once.
+    private lazy var pointerArea: NSTrackingArea = {
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        return area
+    }()
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self && area.userInfo?["grid"] != nil { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: ["grid": true]))
+        _ = pointerArea
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard (event.trackingArea?.userInfo?["grid"]) != nil else { return super.mouseEntered(with: event) }
+        guard event.trackingArea === pointerArea else { return super.mouseEntered(with: event) }
         pointerDidEnter()
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard (event.trackingArea?.userInfo?["grid"]) != nil else { return super.mouseExited(with: event) }
+        guard event.trackingArea === pointerArea else { return super.mouseExited(with: event) }
         pointerDidExit()
     }
 
@@ -52,14 +58,37 @@ final class SearchResultsGrid: NSCollectionView {
 
     override func mouseDown(with event: NSEvent) {
         let clicked = indexPathForItem(at: convert(event.locationInWindow, from: nil))
-        // Pressed while the button is down: the collection view tracks the click until it is up.
+        // Pressed while the button is down.
         let pressed = clicked.flatMap { item(at: $0) as? SearchResultItem }
         pressed?.isPressed = true
+        pressedItem = pressed
+        pressedPath = clicked
         super.mouseDown(with: event)
-        pressed?.isPressed = false
-        // The collection view selects the result clicked; one outside every result, or a
-        // drag that ends elsewhere, opens nothing.
-        if let clicked, selectionIndexPaths.contains(clicked) { onOpen?(clicked) }
+        // Where the collection view tracks the click itself, the release it read is the
+        // application's current event; an older one belongs to an earlier click.
+        if let up = NSApp.currentEvent, up.type == .leftMouseUp, up !== lastRelease { release(at: up) }
+    }
+
+    /// The result the button went down on, until it is up.
+    private var pressedPath: IndexPath?
+    private weak var pressedItem: SearchResultItem?
+    /// The release that ended the last click.
+    private var lastRelease: NSEvent?
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        release(at: event)
+    }
+
+    /// A click opens the result it began and ended on; one outside every result, or a drag
+    /// that ends elsewhere, opens nothing.
+    private func release(at event: NSEvent) {
+        lastRelease = event
+        pressedItem?.isPressed = false
+        pressedItem = nil
+        guard let clicked = pressedPath else { return }
+        pressedPath = nil
+        if indexPathForItem(at: convert(event.locationInWindow, from: nil)) == clicked { onOpen?(clicked) }
     }
 
     /// Whether no result stands above the one at `indexPath`: the first section's first row,

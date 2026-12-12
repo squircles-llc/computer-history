@@ -2673,7 +2673,12 @@ actor Library {
             let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
             let readingSources = try sources(ofReadings: readings.map(\.readingID))
-            let foundByWords = Set(byWords)
+            // Whether an entry holds the words is asked of the word index for every entry shown,
+            // not read from the word order's first entries alone, which a cut-off leaves out.
+            let meaningOnly = Set(readings.map(\.entryID)).subtracting(byWords)
+            let alsoByWords = meaningOnly.isEmpty ? []
+                : try await wordIndex.entries(rankedBy: terms, limit: meaningOnly.count, among: IdentifierSet(meaningOnly), in: self)
+            let foundByWords = Set(byWords).union(alsoByWords)
             let found = readings.compactMap { reading in
                 shownMoments[reading.readingID].map {
                     (

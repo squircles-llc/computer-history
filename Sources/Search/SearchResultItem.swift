@@ -51,9 +51,14 @@ final class SearchResultItem: NSCollectionViewItem {
         updateSelection()
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
-        for label in [dateLabel, reasonLabel] {
-            label.font = .systemFont(ofSize: 11)
-            label.textColor = .secondaryLabelColor
+        for label in [nameLabel, dateLabel, reasonLabel] {
+            if label !== nameLabel {
+                label.font = .systemFont(ofSize: 11)
+                label.textColor = .secondaryLabelColor
+            }
+            // A line cut short shows itself whole under the pointer, as Finder's names do.
+            label.lineBreakMode = .byTruncatingTail
+            label.allowsExpansionToolTips = true
         }
         // By leading and trailing edges, so that the icon comes first in a language written
         // from right to left too.
@@ -134,6 +139,7 @@ final class SearchResultItem: NSCollectionViewItem {
     /// - Parameter displayName: The display the moment was recorded on, when it is not the
     ///   overlay's.
     func configure(with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil, imageProvider: FrameImageProvider) {
+        let previous = self.result
         self.result = result
         self.namesWindow = namesWindow
         self.displayName = displayName
@@ -148,11 +154,15 @@ final class SearchResultItem: NSCollectionViewItem {
         } else {
             iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
         }
-        iconView.setAccessibilityLabel(result.frame.map(Self.appName(of:)))
+        // The app the icon shows: an interaction's own app, or the frame's.
+        iconView.setAccessibilityLabel(result.interaction?.value.bundleID.map { AppCatalog.shared.name(for: $0) } ?? result.frame.map(Self.appName(of:)))
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         // Why it was found, where the picture does not mark the words.
         updateReason()
+        // The same picture with the same marks is not drawn again, for a result given anew.
+        if let frame = result.frame, previous?.frame?.id == frame.id, previous?.matches == result.matches,
+           previous?.pictureBox == result.pictureBox, thumbnailState != nil { return }
         thumbnailTask?.cancel()
         tileNote.isHidden = result.frame != nil
         guard let frame = result.frame else {
@@ -287,10 +297,16 @@ final class SearchResultItem: NSCollectionViewItem {
             onLayout?()
         }
 
+        /// Follows the pointer over the whole view, whatever its size, so it is added once.
+        private lazy var hoverArea: NSTrackingArea = {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            return area
+        }()
+
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            for area in trackingAreas { removeTrackingArea(area) }
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+            _ = hoverArea
         }
 
         override func mouseEntered(with event: NSEvent) { onHoverChange?(true) }
@@ -310,6 +326,7 @@ final class SearchResultItem: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         thumbnailTask?.cancel()
+        result = nil
         isEmphasized = false
         isHovered = false
         isPressed = false

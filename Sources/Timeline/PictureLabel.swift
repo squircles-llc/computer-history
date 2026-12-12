@@ -95,7 +95,7 @@ final class PictureLabel: NSView {
             titleLabel.stringValue = content.text
             noteLabel.stringValue = content.note ?? ""
             noteLabel.isHidden = content.note == nil
-            setAccessibilityLabel([content.text, content.note].compactMap { $0 }.joined(separator: ", "))
+            setAccessibilityLabel(LocalizedText.names([content.text, content.note].compactMap { $0 }))
         }
         isHidden = false
     }

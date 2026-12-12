@@ -28,6 +28,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// What the field offers as tokens while a query is typed, read from the library each time
     /// the field gets the keyboard.
     private var catalog = SearchSuggestions()
+    /// The registrations for the notifications the panel follows, removed with it.
+    private var observers: [any NSObjectProtocol] = []
     /// The reading of `catalog` in progress. A new one replaces it, so that an older reading
     /// that ends later is never kept.
     private var catalogTask: Task<Void, Never>?
@@ -179,21 +181,26 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         glass.frame = bounds
         addSubview(glass)
         buildSubviews()
-        NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: .modelStateDidChange, object: searchModel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.searchModelDidChange() }
-        }
+        })
         // The names and icons of apps known only to Apple's lookup arrive after the tokens
         // that show them.
-        NotificationCenter.default.addObserver(forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main) { [weak self] notification in
+        observers.append(center.addObserver(forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main) { [weak self] notification in
             let changed = notification.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []
             MainActor.assumeIsolated { self?.appsDidChange(Set(changed)) }
-        }
+        })
         // People are offered only while the app may read the contacts; the field follows a
         // change of the permission at once.
-        NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: .permissionsDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.peopleAccessDidChange() }
-        }
+        })
         searchModelDidChange()
+    }
+
+    isolated deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     @available(*, unavailable)
@@ -671,7 +678,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Puts these tokens in the field, and the text after them when given, with the insertion
     /// point at the end, and searches.
     private func setTokens(_ newTokens: [SearchToken], text: String? = nil) {
-        tokens = newTokens
+        // A person is kept to only while the contacts may be read, whatever offered them.
+        tokens = people.mayReadContacts() ? newTokens : newTokens.filter { $0.kind != .person }
         showTokens()
         if let text { TextFieldTokens.setText(text, in: field) }
         if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0) }
@@ -701,8 +709,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// The contacts were allowed or refused: people are offered again or no more, and a person
     /// in the field goes with the permission.
     private func peopleAccessDidChange() {
-        if !people.mayReadContacts(), tokens.contains(where: { $0.kind == .person }) {
-            setTokens(tokens.filter { $0.kind != .person })
+        if !people.mayReadContacts() {
+            // At once, not when the catalog is read again: no person is offered from here on.
+            catalog.people = []
+            peopleByHandle = [:]
+            if tokens.contains(where: { $0.kind == .person }) { setTokens(tokens) }
         }
         loadCatalog()
     }
@@ -982,10 +993,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// - Parameter closeCount: How many of the results, from the first, a model judged to
     ///   answer the query, once the second stage has judged them; `nil` before.
     func show(_ newResults: [SearchResult], of query: SearchQuery, closeCount newCloseCount: Int?) {
-        if resultsQuery != query { heldResults = nil }
         let oldResults = results
         let oldSplit = split
         let isSameQuery = resultsQuery == query && !oldResults.isEmpty && !newResults.isEmpty
+        let newSplit = newCloseCount.map { min($0, newResults.count) } ?? newResults.count
+        // A new list of the same results waits while the pointer is over them, so that no
+        // result moves under it; it is shown once the pointer leaves. Only results added after
+        // the last, with the heading where it was, move nothing.
+        let movesNothing = newResults.starts(with: oldResults, by: { $0.id == $1.id }) && newSplit == oldSplit && oldSplit == oldResults.count
+            && (newCloseCount == nil) == (closeCount == nil)
+        if isSameQuery, collectionView.isPointerInside, !movesNothing {
+            heldResults = (newResults, query, newCloseCount)
+            return
+        }
+        heldResults = nil
         resultsQuery = query
         scrollView.isHidden = newResults.isEmpty
         for edge in [resultsTopEdge, resultsBottomEdge] { edge.isHidden = newResults.isEmpty }
@@ -997,14 +1018,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             return
         }
         let changes = Self.changes(from: oldResults.map(\.id), to: newResults.map(\.id))
-        // A new order of the same results waits while the pointer is over them, so that no
-        // result moves under it; it is shown once the pointer leaves.
-        if collectionView.isPointerInside, changes.moved.contains(where: { $0.from != $0.to }) || !changes.deleted.isEmpty {
-            heldResults = (newResults, query, newCloseCount)
-            return
-        }
-        heldResults = nil
-        let newSplit = newCloseCount.map { min($0, newResults.count) } ?? newResults.count
         animate(duration: 0.3) {
             // The list the view counts from is the old one until the changes are made, so
             // the new one takes its place inside them.
@@ -1020,11 +1033,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 }
             }
         }
-        // A result already shown keeps its item; whether its app is shared may have changed.
+        // A result already shown keeps its item, which is given the result anew: its marks,
+        // its reasons and whether its app is shared may have changed.
         for indexPath in collectionView.indexPathsForVisibleItems() {
             guard let item = collectionView.item(at: indexPath) as? SearchResultItem else { continue }
-            item.namesWindow = namesWindow(results[place(of: indexPath)])
-            item.displayName = displayName(of: results[place(of: indexPath)])
+            configure(item, with: results[place(of: indexPath)])
         }
         // A heading already shown keeps its view too; whether any result is close may have changed.
         for view in collectionView.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader) {
@@ -1055,11 +1068,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// the name the system gives it while it is connected, or its number.
     private func displayName(of result: SearchResult) -> String? {
         guard let displayID = result.frame?.displayID, let shownDisplayID, displayID != shownDisplayID else { return nil }
-        return Self.name(ofDisplay: displayID)
+        return Self.name(ofDisplay: displayID, among: NSScreen.screens.compactMap { screen in screen.displayID.map { ($0, screen.localizedName) } })
     }
 
-    static func name(ofDisplay displayID: UInt32) -> String {
-        NSScreen.screens.first { $0.displayID == displayID }?.localizedName
+    /// A display's name among the displays connected, by identifier, or its number.
+    nonisolated static func name(ofDisplay displayID: UInt32, among connected: [(id: UInt32, name: String)]) -> String {
+        connected.first { $0.id == displayID }?.name
             ?? String(localized: "Display \(String(displayID))", comment: "A display the system no longer names, by the number the system gave it.")
     }
 
@@ -1182,12 +1196,17 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
         item.isEmphasized = self.collectionView.isEmphasized
-        let result = results[place(of: indexPath)]
+        configure(item, with: results[place(of: indexPath)])
+        return item
+    }
+
+    /// Gives an item its result and what the panel knows of it: the one way an item is set,
+    /// made or kept.
+    private func configure(_ item: SearchResultItem, with result: SearchResult) {
         item.configure(
             with: result, person: result.interaction.flatMap(person(in:)), namesWindow: namesWindow(result), displayName: displayName(of: result),
             imageProvider: imageProvider
         )
-        return item
     }
 
     func collectionView(
