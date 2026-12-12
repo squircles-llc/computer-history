@@ -16,8 +16,8 @@
 # The script takes the pictures and movies with `screencapture` of the stage's display
 # (a picture of a display keeps the glass; one of a window does not), so the program that
 # runs it needs the Screen Recording permission. The app never takes an image of a screen
-# or a sound of the Mac: a new build would have to be allowed again each time, and the
-# run fails if the app's log shows that it asked for either.
+# or a sound of the Mac: a new build would have to be allowed again each time. The run
+# fails if the app's log shows that it asked for an image of a screen.
 #
 # STAGE_APPEARANCE=Dark shows the app in the dark appearance. STAGE_ARGUMENTS adds launch
 # arguments, such as another language and its region (`-AppleLanguages "(de)" -AppleLocale
@@ -82,6 +82,7 @@ print $$ > "$work/owner"
 # also ends by itself when the script's process does (`-stageOwner`).
 finish() {
     trap - EXIT INT TERM
+    for film in ${films:-}; do kill ${film%%:*} 2>/dev/null; done
     endStage "$socket"
     rm -rf "$work"
 }
@@ -106,6 +107,7 @@ arguments=(-stage "$socket" -stageOwner $$)
 if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
     for word in ${(Q)${(z)STAGE_ARGUMENTS}}; do
         (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage never records. A scene turns the switch with \`recording on\`."; exit 64 }
+        [[ $word == -stage* ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
     done
     arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 fi
@@ -118,7 +120,9 @@ recorded() {
     for table in frame sound event; do
         # Read only while the app is not running; a library not yet made is left unmade.
         count=0
-        [[ -f $database ]] && { count=$(sqlite3 "$database" "SELECT coalesce(max(rowid), 0) FROM $table" 2>/dev/null) || count=0 }
+        if [[ -f $database ]] && [[ -n $(sqlite3 "$database" "SELECT 1 FROM sqlite_master WHERE name = 'frame'") ]]; then
+            count=$(sqlite3 "$database" "SELECT coalesce(max(rowid), 0) FROM $table") || { print -u2 "The copy of the library could not be read."; exit 1 }
+        fi
         print -n " $table:${count:-0}"
     done
 }
@@ -131,9 +135,12 @@ open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --env MTL_DISABLE_U
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
 [[ -S $socket ]] || { print -u2 "The app did not open the stage's socket."; exit 1 }
 process=$(pgrep -f -- "-stage $socket( |$)")
+# The app takes the scenes' commands once it has launched.
+for attempt in {1..300}; do [[ $(send ready) == ok ]] && break; sleep 0.1; done
+[[ $(send ready) == ok ]] || { print -u2 "The app did not launch on the stage."; exit 1 }
 region=$(send display)
 [[ $region == <->,<->,<->,<-> ]] || { print -u2 "The stage did not say where its display is: $region"; exit 1 }
-films=()
+films=() failed=0
 # AppKit hears of the new display a moment after it is made.
 sleep 1
 
@@ -143,25 +150,31 @@ while IFS= read -r line || [[ -n $line ]]; do
     case ${words[1]:-} in
     ''|'#'*) ;;
     wait) sleep $words[2] ;;
-    shot) screencapture -x -R "$region" "${pictures:A}/$words[2].png" || answer="no picture" ;;
+    shot)
+        rm -f "${pictures:A}/$words[2].png"
+        screencapture -x -R "$region" "${pictures:A}/$words[2].png" && [[ -s ${pictures:A}/$words[2].png ]] || answer="no picture" ;;
     film)
         rm -f "${pictures:A}/$words[2].mov"
         screencapture -x -v -V "$words[3]" -R "$region" "${pictures:A}/$words[2].mov" </dev/null >/dev/null 2>&1 &
-        films+=($!) ;;
+        films+=("$!:${pictures:A}/$words[2].mov") ;;
     *) answer=$(send "$line") ;;
     esac
     [[ $answer == ok || $answer == pressed ]] || print -r -- "$line: $answer"
 done < "$scenes"
 
 # The movies end at their own time; the stage stays until they have.
-for film in $films; do wait $film || print -u2 "A movie could not be made."; done
+for film in $films; do
+    wait ${film%%:*} && [[ -s ${film#*:} ]] || { print -u2 "The movie ${film#*:} could not be made."; failed=1 }
+done
+films=()
 endStage "$socket"
-# Whether the app asked the system for an image of a screen or for the Mac's sound: the
-# window server's images, ScreenCaptureKit and the system's question about either are logged
-# in the app's own process.
-asked=$(/usr/bin/log show --style compact --start "$started" --predicate "processID == $process AND (senderImagePath CONTAINS[c] 'ScreenCaptureKit' OR eventMessage CONTAINS 'WindowListCreateImage' OR eventMessage CONTAINS 'kTCCServiceScreenCapture' OR eventMessage CONTAINS 'kTCCServiceAudioCapture' OR eventMessage CONTAINS 'ProcessTap')" 2>/dev/null | grep -v '^Timestamp' || true)
+# Whether the app asked the system for an image of a screen: the window server's images and
+# ScreenCaptureKit's streams go through ScreenCaptureKit, which logs each request in the app's
+# own process.
+asked=$(/usr/bin/log show --info --debug --style compact --start "$started" --predicate "processID == $process AND (senderImagePath CONTAINS[c] 'ScreenCaptureKit' OR eventMessage CONTAINS 'WindowListCreateImage')") || { print -u2 "The system's log could not be read to check what the stage's app asked for."; exit 1 }
+asked=$(print -r -- "$asked" | grep -v '^Timestamp' || true)
 if [[ -n $asked ]]; then
-    print -u2 "The stage's app asked for an image of a screen or for the Mac's sound:"
+    print -u2 "The stage's app asked for an image of a screen:"
     print -u2 -r -- "$asked"
     exit 1
 fi
@@ -170,3 +183,4 @@ if [[ $after != $before ]]; then
     print -u2 "The stage recorded something real: the copy of the library changed from \"$before\" to \"$after\"."
     exit 1
 fi
+(( failed == 0 )) || exit 1

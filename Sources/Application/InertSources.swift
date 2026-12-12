@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 
-#if DEBUG
 // The parts of a Mac that record nothing: the stage's, so that a look at the interface never
 // records the user's screen, sound or activity, and the unit tests'.
 
@@ -57,10 +56,12 @@ extension NowPlayingSource.Methods {
 
 extension SystemSources {
     /// These sources with nothing to record: no display to take images of, no sound in or
-    /// out, no window, input or state of the Mac, and none of the system's records of the
-    /// user's devices. The rest (the permissions, the apps, the clock, the interface) is kept.
+    /// out, no window, input or state of the Mac, no announcement of the system's (apps that
+    /// launch or quit, sleep, displays), and none of the system's records of the user's
+    /// devices. The rest (the permissions, the apps, the clock, the interface) is kept.
     func recordingNothing() -> SystemSources {
         var system = self
+        system.announcements = SystemAnnouncements(application: NotificationCenter(), workspace: NotificationCenter(), distributed: NotificationCenter())
         system.screen = ScreenSource(displays: { _ in [] }, areDisplaysAsleep: { false })
         let hostTime = sound.hostTime
         system.sound = SoundSources(
@@ -79,4 +80,3 @@ extension SystemSources {
         return system
     }
 }
-#endif

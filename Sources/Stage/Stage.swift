@@ -60,6 +60,9 @@ final class Stage {
     }
 
     var actions: Actions?
+    /// Where the app keeps its settings on the stage: a store of the stage's own, empty at each
+    /// launch, so that a scene never changes the settings of the Debug build itself.
+    let preferencesStore: UserDefaults
     private let display: StageDisplay
     private let logger = Logger(subsystem: "Stage", category: "Stage")
     /// Watches the process the stage belongs to, which may end without saying so.
@@ -82,6 +85,9 @@ final class Stage {
 
     private init(display: StageDisplay, socketPath: String) {
         self.display = display
+        let storeName = (Bundle.main.bundleIdentifier ?? "app") + ".stage"
+        preferencesStore = UserDefaults(suiteName: storeName) ?? .standard
+        preferencesStore.removePersistentDomain(forName: storeName)
         installKeyAppearanceAnswers()
         // AppKit takes the appearance from the user's settings, not from a launch argument
         // that names it (`-AppleInterfaceStyle Dark` left the windows light on macOS 27.3).
@@ -317,16 +323,23 @@ final class Stage {
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
     permission <name> <state>  read a permission as allowed, limited, refused or notDecided
+    ready                 ok once the app has launched and takes every command; until then, not ready
     quit                  quit the app
     """
+
+    /// The commands answered before the app has launched; every other waits for its actions.
+    private static let commandsBeforeLaunch: Set<String> = ["help", "ready", "display", "quit"]
 
     private func run(_ line: String) -> String {
         let words = line.split(separator: " ", maxSplits: 1).map(String.init)
         let rest = words.count > 1 ? words[1] : ""
         let numbers = rest.split(separator: " ").compactMap { Double($0) }
+        if actions == nil, !Self.commandsBeforeLaunch.contains(words.first ?? "") { return "not ready" }
         switch words.first {
         case "help":
             return Self.help
+        case "ready":
+            return actions == nil ? "not ready" : "ok"
         case "timeline":
             actions?.openTimeline()
         case "marker":

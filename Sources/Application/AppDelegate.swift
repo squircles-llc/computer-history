@@ -47,7 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func launch() async {
+        #if DEBUG
+        let preferences = Preferences(defaults: stage?.preferencesStore ?? .standard)
+        #else
         let preferences = Preferences()
+        #endif
         do {
             let library = try Library(location: .standard)
             await ChunkRecovery.sealInterruptedChunks(in: library)
