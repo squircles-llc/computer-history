@@ -2,11 +2,11 @@
   "sourceLanguage" : "en",
   "strings" : {
     "CFBundleDisplayName" : {
-      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: keep the character of the English, two plain, common words that say what the app keeps (the history of what happened on the computer), not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app.",
+      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: join your language's words for Computer, as the Finder's Go menu says it, and History, as Safari's History menu says it, the way your language joins two such nouns; keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app.",
       "extractionState" : "manual"
     },
     "CFBundleName" : {
-      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: keep the character of the English, two plain, common words that say what the app keeps (the history of what happened on the computer), not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app. This one is the short name, at most 15 characters where your language allows.",
+      "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it: join your language's words for Computer, as the Finder's Go menu says it, and History, as Safari's History menu says it, the way your language joins two such nouns; keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app. The same as the display name.",
       "extractionState" : "manual"
     },
     "NSAudioCaptureUsageDescription" : {

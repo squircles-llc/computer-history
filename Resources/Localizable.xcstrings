@@ -59,6 +59,9 @@
     "%@ Focus on" : {
       "comment" : "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated."
     },
+    "%@ after" : {
+      "comment" : "Under the first line of a moment's info: how long after the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds."
+    },
     "%@ and %lld more" : {
       "comment" : "Under a person's name: their most recent phone number, address or user name, and how many more their contact card holds.",
       "localizations" : {
@@ -81,6 +84,9 @@
           }
         }
       }
+    },
+    "%@ before" : {
+      "comment" : "Under the first line of a moment's info: how long before the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds."
     },
     "%@ cannot send you notifications." : {
       "comment" : "What the app cannot do without the Notifications permission. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
@@ -372,6 +378,29 @@
         }
       }
     },
+    "%lld actions within %@" : {
+      "comment" : "The summary of a moment's What Was Done: how many actions that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld action within %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld actions within %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld actions within %lld seconds" : {
       "comment" : "The summary of a moment's What Was Done: how many actions that many seconds or less from the moment.",
       "localizations" : {
@@ -471,6 +500,29 @@
         }
       }
     },
+    "%lld more actions within %@" : {
+      "comment" : "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more action within %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more actions within %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld more actions within %lld seconds" : {
       "comment" : "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that many seconds or less from the moment.",
       "localizations" : {
@@ -524,6 +576,29 @@
         }
       }
     },
+    "%lld more quotes within %@" : {
+      "comment" : "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more quote within %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more quotes within %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld more quotes within %lld seconds" : {
       "comment" : "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that many seconds or less from the moment.",
       "localizations" : {
@@ -570,6 +645,29 @@
                       "value" : "%arg seconds"
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld quotes within %@" : {
+      "comment" : "The summary of a moment's What Was Said: how many things were said that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld quote within %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld quotes within %@"
                 }
               }
             }
@@ -703,6 +801,9 @@
     },
     "About %@" : {
       "comment" : "A command of the app's menu that shows the app's name, version and copyright. The placeholder is the app's name."
+    },
+    "About %@ remaining" : {
+      "comment" : "In Settings: about how long preparing for search still takes. The placeholder is a length of time, such as 12 minutes or 3 hours."
     },
     "About %lld hours remaining" : {
       "comment" : "In Settings: about how long preparing for search still takes.",

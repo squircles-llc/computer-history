@@ -426,12 +426,13 @@ struct MomentDescription: Equatable {
     /// than the headline shows. A group the headline is taken from counts only the rest.
     var groups: [Group] {
         var groups: [Group] = []
+        let reach = Self.length(seconds: reachSeconds)
         // A group the headline is taken from counts only the rest, and calls them more.
         let said = quotes.count - (headline?.group == .said ? 1 : 0)
         if said > 0 {
             let summary = headline?.group == .said
-                ? String(localized: "\(said) more quotes within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that many seconds or less from the moment.")
-                : String(localized: "\(said) quotes within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Said: how many things were said that many seconds or less from the moment.")
+                ? String(localized: "\(said) more quotes within \(reach)", comment: "The summary of a moment's What Was Said: how many more things were said, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
+                : String(localized: "\(said) quotes within \(reach)", comment: "The summary of a moment's What Was Said: how many things were said that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
             groups.append(Group(kind: .said, summary: summary, canOpen: true))
         } else if let speechNote {
             groups.append(Group(kind: .said, summary: speechNote, canOpen: false))
@@ -439,8 +440,8 @@ struct MomentDescription: Equatable {
         let done = actions.count - (headline?.group == .done ? 1 : 0)
         if done > 0 {
             let summary = headline?.group == .done
-                ? String(localized: "\(done) more actions within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that many seconds or less from the moment.")
-                : String(localized: "\(done) actions within \(reachSeconds) seconds", comment: "The summary of a moment's What Was Done: how many actions that many seconds or less from the moment.")
+                ? String(localized: "\(done) more actions within \(reach)", comment: "The summary of a moment's What Was Done: how many more actions, besides the one in the first line, that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
+                : String(localized: "\(done) actions within \(reach)", comment: "The summary of a moment's What Was Done: how many actions that long or less from the moment. The second placeholder is a length of time, such as 30 seconds.")
             groups.append(Group(kind: .done, summary: summary, canOpen: true))
         }
         let names = texts.compactMap(\.name)
@@ -489,9 +490,15 @@ struct MomentDescription: Equatable {
     static func distance(_ offset: TimeInterval) -> String {
         let seconds = Int(abs(offset).rounded())
         guard seconds > 0 else { return String(localized: "At this moment", comment: "Under the first line of a moment's info: what it says happened at the moment itself.") }
+        let length = length(seconds: seconds)
         return offset < 0
-            ? String(localized: "\(seconds) seconds before", comment: "Under the first line of a moment's info: how long before the moment what it says happened.")
-            : String(localized: "\(seconds) seconds after", comment: "Under the first line of a moment's info: how long after the moment what it says happened.")
+            ? String(localized: "\(length) before", comment: "Under the first line of a moment's info: how long before the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
+            : String(localized: "\(length) after", comment: "Under the first line of a moment's info: how long after the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds.")
+    }
+
+    /// A length of time in whole seconds, in the locale's words: "12 seconds", "1 minute, 5 seconds".
+    static func length(seconds: Int) -> String {
+        Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2))
     }
 
     /// How long a quote is shown before it offers the rest.

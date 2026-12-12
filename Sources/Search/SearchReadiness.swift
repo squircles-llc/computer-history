@@ -105,9 +105,10 @@ nonisolated struct SearchReadiness: Equatable {
     static func duration(_ seconds: TimeInterval) -> String {
         let minutes = Int((seconds / 60).rounded())
         if minutes < 1 { return String(localized: "Less than a minute remaining", comment: "In Settings: how long preparing for search still takes.") }
-        if minutes < 90 { return String(localized: "About \(minutes) minutes remaining", comment: "In Settings: about how long preparing for search still takes.") }
-        let hours = Int((seconds / 3600).rounded())
-        return String(localized: "About \(hours) hours remaining", comment: "In Settings: about how long preparing for search still takes.")
+        // Whole minutes under an hour and a half, then whole hours, in the locale's words.
+        let rounded: Duration = minutes < 90 ? .seconds(minutes * 60) : .seconds(Int((seconds / 3600).rounded()) * 3600)
+        let length = rounded.formatted(.units(allowed: [.hours, .minutes], width: .wide, maximumUnitCount: 1))
+        return String(localized: "About \(length) remaining", comment: "In Settings: about how long preparing for search still takes. The placeholder is a length of time, such as 12 minutes or 3 hours.")
     }
 }
 
