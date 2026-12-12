@@ -5,8 +5,7 @@ extension SettingsCatalog {
         let preferences = services.preferences
         let monitor = services.permissions
         let s = strings, k = strings.words
-        let apps = apps
-        let recording = SettingsPage.Row(
+                let recording = SettingsPage.Row(
             "audio.recording", s(.init("settings.audioRecording", defaultValue: "Audio Recording", comment: "In Settings, Audio: the switch that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in the app’s menu.")),
             keywords: k(.init("record audio, sound, microphone, on, off", comment: "Search words for the switch Audio Recording in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             control: .toggle(isOn: { preferences.audioRecording != .off }) { isOn, _ in preferences.audioRecording = isOn ? .on : .off }
@@ -14,21 +13,17 @@ extension SettingsCatalog {
         let suggestion = SettingsPage.Row(
             "audio.suggestion", s(.init("Suggest recording audio when an app uses the microphone", comment: "In Settings, Audio: a switch. While it is on, the app offers to record audio when another app starts to use the microphone.")),
             searchTitle: s(.init("Audio Recording Suggestions", comment: "In Settings, Audio: the short name of the switch that offers to record audio when an app uses the microphone, shown as a search result.")),
-            note: s(.init("Not for the apps in the list below.", comment: "In Settings, Audio: the note under the switch that suggests recording audio; the list under it holds the apps for which it is not suggested.")),
             keywords: k(.init("microphone, call, meeting, offer, suggest, sound, record audio", comment: "Search words for the switch that offers to record audio in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             control: .toggle(isOn: { preferences.suggestsAudioRecording }) { isOn, _ in preferences.suggestsAudioRecording = isOn }
         )
-        // The apps the user answered "Don’t Suggest" for, and those added here. While the
-        // suggestion is off, or cannot be sent, the list cannot be changed and keeps its apps.
-        var notSuggested = SettingsPage.AppList(
-            rowPrefix: "audio.notSuggested.", chosen: { preferences.audioNotSuggestedBundleIDs },
-            add: { preferences.audioNotSuggestedBundleIDs.formUnion($0) }, remove: { preferences.audioNotSuggestedBundleIDs.subtract($0) },
-            isEnabled: { [notificationsAreUsable] in preferences.suggestsAudioRecording && notificationsAreUsable() }, empty: s(Self.noApps),
-            prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For.")),
-            icons: apps, strings: strings,
-            title: s(.init("Don’t Suggest Recording For", comment: "In Settings, Audio: the name of the list of apps for which the app no longer suggests recording audio, read by VoiceOver."))
+        // The apps it leaves out are a page of their own, opened by a row that is dimmed with
+        // the switch, as System Settings opens a list that belongs to a setting.
+        var notSuggested = SettingsPage.Row(
+            "audio.notSuggested", s(Self.notSuggestedTitle),
+            keywords: k(.init("apps, exceptions, don’t suggest, list", comment: "Search words for the list of apps that the app does not suggest recording audio for, in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            control: .subpage(.audioNotSuggested)
         )
-        notSuggested.ask = services.settingsSystem.ask
+        notSuggested.isEnabled = notSuggestedIsEnabled
         return SettingsPage(
             id: .audio, title: s(.init("settings.audio", defaultValue: "Audio", comment: "The name of the Audio pane of Settings, which holds the settings about recording audio, in its sidebar and its window’s title.")), symbolName: "waveform",
             section: .recording,
@@ -36,14 +31,51 @@ extension SettingsCatalog {
             groups: [
                 about("audio.about", s(.init("Audio recording records the sound your Mac plays and what the microphone hears while it is on. What is said is transcribed on this Mac for search.", comment: "In Settings, Audio: the line at the top of the pane that says what audio recording is."))),
                 SettingsPage.Group(id: "audio.switch", content: .rows([recording])),
-                // The switch and the apps it leaves out, in one plate under one title, as System
-                // Settings shows a switch with its own list.
                 SettingsPage.Group(
                     id: "audio.suggestion", title: s(.init("Recording Suggestions", comment: "In Settings, Audio: the title of the group with the switch that suggests recording audio when an app uses the microphone, and the list of apps it is not suggested for.")),
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")),
-                    content: .apps(notSuggested, above: notificationRows(for: suggestion))
+                    content: .rows(notificationRows(for: suggestion) + [notSuggested])
                 ),
                 permissionsGroup("audio.permissions", [.microphone, .systemAudio]),
+            ],
+            refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
+        )
+    }
+
+    // MARK: - Don’t Suggest Recording For
+
+    static let notSuggestedTitle = LocalizedStringResource("Don’t Suggest Recording For", comment: "In Settings, Audio: the row that opens the list of apps for which the app does not suggest recording audio, the title of that page, and the list’s name read by VoiceOver.")
+
+    /// The list can be changed while suggestions are on and can be sent.
+    private var notSuggestedIsEnabled: () -> Bool {
+        { [preferences = services.preferences, notificationsAreUsable] in preferences.suggestsAudioRecording && notificationsAreUsable() }
+    }
+
+    /// The apps the user answered "Don’t Suggest" for, and those added here: a page of Audio.
+    /// While the suggestion is off, or cannot be sent, the list cannot be changed and keeps its apps.
+    var audioNotSuggested: SettingsPage {
+        let preferences = services.preferences, monitor = services.permissions
+        let s = strings
+        var list = SettingsPage.AppList(
+            rowPrefix: "audio.notSuggested.", chosen: { preferences.audioNotSuggestedBundleIDs },
+            add: { preferences.audioNotSuggestedBundleIDs.formUnion($0) }, remove: { preferences.audioNotSuggestedBundleIDs.subtract($0) },
+            isEnabled: notSuggestedIsEnabled, empty: s(Self.noApps),
+            prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For.")),
+            icons: apps, strings: strings,
+            title: s(Self.notSuggestedTitle)
+        )
+        list.ask = services.settingsSystem.ask
+        return SettingsPage(
+            id: .audio, title: s(Self.notSuggestedTitle), symbolName: "waveform", section: .recording,
+            groups: [
+                SettingsPage.Group(
+                    id: "audio.notSuggested.list",
+                    description: s(.init(
+                        "\(LocalizedText.appName) doesn’t suggest recording audio when these apps use the microphone.",
+                        comment: "In Settings, Audio, Don’t Suggest Recording For: the description over the list of apps for which the app does not suggest recording audio. The placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+                    )),
+                    content: .apps(list)
+                ),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

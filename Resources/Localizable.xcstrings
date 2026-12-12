@@ -4740,6 +4740,269 @@
         }
       }
     },
+    "%@ doesn’t suggest recording audio when these apps use the microphone." : {
+      "comment" : "In Settings, Audio, Don’t Suggest Recording For: the description over the list of apps for which the app does not suggest recording audio. The placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "لا يقترح %@ تسجيل الصوت عندما تستخدم هذه التطبيقات الميكروفون."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no suggereix gravar l’àudio quan aquestes apps fan servir el micròfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nenavrhuje nahrávání zvuku, když tyto aplikace používají mikrofon."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ foreslår ikke at optage lyd, når disse apps bruger mikrofonen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ schlägt keine Audioaufnahme vor, wenn diese Apps das Mikrofon verwenden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Η εφαρμογή %@ δεν προτείνει εγγραφή ήχου όταν αυτές οι εφαρμογές χρησιμοποιούν το μικρόφωνο."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t suggest recording audio when these apps use the microphone."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t suggest recording audio when these apps use the microphone."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t suggest recording audio when these apps use the microphone."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t suggest recording audio when these apps use the microphone."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t suggest recording audio when these apps use the microphone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no sugiere grabar audio cuando estas apps usan el micrófono."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no sugiere grabar audio cuando estas apps usan el micrófono."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no sugiere grabar audio cuando estas apps usan el micrófono."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ei ehdota äänen tallentamista, kun nämä apit käyttävät mikrofonia."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ne suggère pas d’enregistrer l’audio lorsque ces apps utilisent le micro."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ne suggère pas d’enregistrer l’audio lorsque ces apps utilisent le micro."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ לא מציע להקליט שמע כשהיישומים האלה משתמשים במיקרופון."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "जब ये ऐप्स माइक्रोफ़ोन का उपयोग करते हैं, तब %@ ऑडियो रिकॉर्ड करने का सुझाव नहीं देता।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ne predlaže snimanje zvuka kada ove aplikacije koriste mikrofon."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A(z) %@ nem javasol hangfelvételt, amikor ezek az appok használják a mikrofont."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak menyarankan perekaman audio saat app ini menggunakan mikrofon."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ non suggerisce di registrare l’audio quando queste app usano il microfono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "これらのアプリがマイクを使用しているとき、%@はオーディオの録音を提案しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "이 앱들이 마이크를 사용할 때 %@에서 오디오 녹음을 제안하지 않습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak mencadangkan rakaman audio apabila app ini menggunakan mikrofon."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ foreslår ikke å ta opp lyd når disse appene bruker mikrofonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ stelt niet voor om audio op te nemen wanneer deze apps de microfoon gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nie proponuje nagrywania dźwięku, gdy te aplikacje używają mikrofonu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não sugere gravar áudio quando estes apps usam o microfone."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não sugere gravar áudio quando estas apps usam o microfone."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nu sugerează înregistrarea audio când aceste aplicații folosesc microfonul."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ не предлагает записывать звук, когда эти приложения используют микрофон."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nenavrhuje nahrávanie zvuku, keď tieto aplikácie používajú mikrofón."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ne predlaga snemanja zvoka, ko te aplikacije uporabljajo mikrofon."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ föreslår inte ljudinspelning när de här apparna använder mikrofonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ จะไม่แนะนำให้บันทึกเสียงเมื่อแอปเหล่านี้ใช้ไมโครโฟน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bu uygulamalar mikrofonu kullandığında %@ ses kaydı önermez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ не пропонує записувати звук, коли ці програми використовують мікрофон."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ không gợi ý ghi âm khi các ứng dụng này sử dụng micrô."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "當這些 App 使用咪高風時，%@ 不會建議錄音。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "这些 App 使用麦克风时，%@ 不会建议录音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "當這些 App 使用麥克風時，%@ 不會建議錄音。"
+          }
+        }
+      }
+    },
     "%@ has not recorded anything on this Mac since %@." : {
       "comment" : "The notification and the alert that remind the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
@@ -31769,6 +32032,269 @@
         }
       }
     },
+    "apps, exceptions, don’t suggest, list" : {
+      "comment" : "Search words for the list of apps that the app does not suggest recording audio for, in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تطبيقات, استثناءات, عدم الاقتراح, قائمة"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, excepcions, no suggerir, llista"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplikace, výjimky, nenavrhovat, seznam"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, undtagelser, foreslå ikke, liste"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Apps, Ausnahmen, nicht vorschlagen, Liste"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "εφαρμογές, εξαιρέσεις, να μην προτείνεται, λίστα"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, don’t suggest, list"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, don’t suggest, list"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, don’t suggest, list"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, don’t suggest, list"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, don’t suggest, list"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, excepciones, no sugerir, lista"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, excepciones, no sugerir, lista"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, excepciones, no sugerir, lista"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apit, poikkeukset, ei ehdotuksia, luettelo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, ne pas suggérer, liste"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceptions, ne pas suggérer, liste"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "יישומים, חריגים, ללא הצעה, רשימה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ऐप्स, अपवाद, सुझाव न दें, सूची"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplikacije, iznimke, ne predlaži, popis"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "appok, kivételek, nincs javaslat, lista"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "app, pengecualian, jangan sarankan, daftar"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "app, eccezioni, non suggerire, elenco"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "アプリ, 例外, 提案しない, リスト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "앱, 예외, 제안 안 함, 목록"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "app, pengecualian, jangan cadangkan, senarai"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apper, unntak, ikke foreslå, liste"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, uitzonderingen, niet voorstellen, lijst"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplikacje, wyjątki, nie proponuj, lista"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceções, não sugerir, lista"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "apps, exceções, não sugerir, lista"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplicații, excepții, fără sugestii, listă"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "приложения, исключения, не предлагать, список"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplikácie, výnimky, nenavrhovať, zoznam"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "aplikacije, izjeme, ne predlagaj, seznam"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "appar, undantag, föreslå inte, lista"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "แอป, ข้อยกเว้น, ไม่ต้องแนะนำ, รายการ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "uygulamalar, istisnalar, önerme, liste"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "програми, винятки, не пропонувати, список"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ứng dụng, ngoại lệ, không gợi ý, danh sách"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "App, 例外, 不建議, 列表"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "App, 例外, 不建议, 列表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "App, 例外, 不建議, 列表"
+          }
+        }
+      }
+    },
     "Are you sure you want to delete all %@ recordings?" : {
       "comment" : "In Settings, General: an alert shown before all recordings are deleted. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
@@ -57634,7 +58160,7 @@
       }
     },
     "Don’t Suggest Recording For" : {
-      "comment" : "In Settings, Audio: the name of the list of apps for which the app no longer suggests recording audio, read by VoiceOver.",
+      "comment" : "In Settings, Audio: the row that opens the list of apps for which the app does not suggest recording audio, the title of that page, and the list’s name read by VoiceOver.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -88932,269 +89458,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "未在「%@」中獲允許"
-          }
-        }
-      }
-    },
-    "Not for the apps in the list below." : {
-      "comment" : "In Settings, Audio: the note under the switch that suggests recording audio; the list under it holds the apps for which it is not suggested.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ليس للتطبيقات الموجودة في القائمة أدناه."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Excepte per a les apps de la llista de sota."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kromě aplikací v seznamu níže."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ikke for apps på listen nedenfor."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nicht für die Apps in der Liste unten."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Όχι για τις εφαρμογές της παρακάτω λίστας."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not for the apps in the list below."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not for the apps in the list below."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not for the apps in the list below."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not for the apps in the list below."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not for the apps in the list below."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Excepto para las apps de la lista de abajo."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No para las apps de la lista de abajo."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No para las apps de la lista de abajo."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ei alla olevan luettelon apeille."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sauf pour les apps de la liste ci-dessous."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sauf pour les apps de la liste ci-dessous."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "לא עבור היישומים ברשימה שלמטה."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "नीचे दी गई सूची के ऐप्स के लिए नहीं।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Osim za aplikacije s popisa ispod."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Az alábbi listában szereplő appoknál nem."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tidak untuk app dalam daftar di bawah."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tranne che per le app nell’elenco qui sotto."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "下のリストにあるアプリは除きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "아래 목록에 있는 앱은 제외됩니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bukan untuk app dalam senarai di bawah."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ikke for appene i listen nedenfor."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Niet voor de apps in de lijst hieronder."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Z wyjątkiem aplikacji z poniższej listy."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Exceto para os apps da lista abaixo."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Exceto para as aplicações da lista abaixo."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nu pentru aplicațiile din lista de mai jos."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Кроме приложений из списка ниже."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Okrem apiek v zozname nižšie."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Razen za aplikacije na spodnjem seznamu."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Inte för apparna i listan nedan."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ยกเว้นแอปในรายการด้านล่าง"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aşağıdaki listede bulunan uygulamalar için değil."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Крім програм зі списку нижче."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Không áp dụng cho các ứng dụng trong danh sách bên dưới."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "不适用于下方列表中的App。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "不適用於下方列表中的App。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "不適用於下方列表中的App。"
           }
         }
       }

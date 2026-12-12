@@ -12,7 +12,8 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioSettingsTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock))
-        let (pane, window) = settingsPane(.audio, services: services, apps: apps)
+        // The list is a page of Audio, opened by its row.
+        let (pane, window) = try settingsSubpage(.audioNotSuggested, services: services, apps: apps)
         await pane.loaded()
         return (pane, window, services, SettingsCatalog(services: services, apps: apps))
     }
@@ -128,13 +129,18 @@ import Testing
         defer { window.close() }
         let list = try #require(pane.groupViews.compactMap(\.apps).first)
         let table = list.tableView
-        let toggle = try #require(pane.rowView("audio.suggestion")?.toggle)
-        #expect(toggle.state == .on)
+        let (audio, audioWindow) = settingsPane(.audio, services: services, apps: apps)
+        defer { audioWindow.close() }
+        let toggle = try #require(audio.rowView("audio.suggestion")?.toggle)
+        let row = try #require(audio.rowView("audio.notSuggested"))
+        #expect(toggle.state == .on && row.row.isEnabled())
         preferences.audioNotSuggestedBundleIDs = ["com.example.a", "com.example.b"]
         table.selectRowIndexes([0], byExtendingSelection: false)
 
         toggle.performClick(nil)
         #expect(!preferences.suggestsAudioRecording && list.table.applications.count == 2)
+        // The row that opens the list is dimmed with the switch, and opens nothing.
+        #expect(!row.row.isEnabled() && row.titleColor == .disabledControlTextColor && !row.accessibilityPerformPress())
         #expect(!table.isEnabled && table.selectedRowIndexes.isEmpty && table.alphaValue < 1)
         #expect(!list.removeButton.isEnabled && !list.addButton.isEnabled)
         table.selectRowIndexes([0], byExtendingSelection: false)
@@ -207,12 +213,14 @@ import Testing
     }
 
     @Test func thePaneHoldsEverythingAboutAudioAndGeneralNothingOfIt() async throws {
-        let (pane, window, services, catalog) = try await makePane()
+        let (list, listWindow, services, catalog) = try await makePane()
+        listWindow.close()
+        let (pane, window) = settingsPane(.audio, services: services, apps: apps)
         defer { window.close() }
         #expect(catalog.pages.map(\.id) == [.general, .search, .shortcuts, .screen, .appsAndWindows, .audio, .keyboardAndClicks, .clipboard, .nowPlaying, .otherDevices, .about])
         #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform" && catalog.page(.audio).section == .recording)
         #expect(pane.groupViews.map(\.group.id) == ["audio.about", "audio.switch", "audio.suggestion", "audio.permissions"])
-        #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.suggestion.notifications", "audio.permissions.microphone", "audio.permissions.systemSound"])
+        #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.suggestion.notifications", "audio.notSuggested", "audio.permissions.microphone", "audio.permissions.systemSound"])
         for group in catalog.page(.general).groups {
             guard case .rows(let rows) = group.content else { continue }
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")
@@ -228,17 +236,18 @@ import Testing
         toggle.sendAction(toggle.action, to: toggle.target)
         #expect(services.preferences.audioRecording == .off)
 
-        // The switch and its list are one group under one title: the switch first, then a
-        // line, then the list, in one plate, with the sentence on the law under it.
+        // The switch, its permission and the row that opens its list are one group under one
+        // title, with the sentence on the law under it; the list is a page with its own description.
         pane.view.layoutSubtreeIfNeeded()
         let suggestion = try #require(pane.groupViews.first { $0.group.id == "audio.suggestion" })
-        #expect(suggestion.group.title == "Recording Suggestions" && suggestion.descriptionLabel == nil)
+        #expect(suggestion.group.title == "Recording Suggestions" && suggestion.descriptionLabel == nil && suggestion.apps == nil)
         let switchRow = try #require(suggestion.rowViews.first)
-        let apps = try #require(suggestion.apps)
-        #expect(switchRow.row.id == "audio.suggestion" && switchRow.noteText == "Not for the apps in the list below.")
-        let switchFrame = suggestion.plate.convert(switchRow.frame, from: switchRow.superview)
-        let listFrame = suggestion.plate.convert(apps.view.frame, from: apps.view.superview)
-        #expect(switchFrame.minY > listFrame.maxY && suggestion.plate.bounds.contains(switchFrame) && suggestion.plate.bounds.contains(listFrame))
+        #expect(switchRow.row.id == "audio.suggestion" && switchRow.noteText.isEmpty)
+        let opener = try #require(suggestion.rowViews.last)
+        #expect(opener.row.id == "audio.notSuggested" && opener.row.title == "Don’t Suggest Recording For" && opener.chevron != nil)
+        if case .subpage(let subpage, _) = opener.row.control { #expect(subpage == .audioNotSuggested) } else { Issue.record("The row opens no page.") }
+        #expect(catalog.page(.audioNotSuggested)?.title == "Don’t Suggest Recording For")
+        #expect(list.groupViews.first?.descriptionLabel?.stringValue == "\(LocalizedText.appName) doesn’t suggest recording audio when these apps use the microphone.")
         #expect(suggestion.footerLabel?.stringValue == "Follow the laws on recording other people where you and they are.")
         #expect((suggestion.footerLabel?.frame.maxY ?? .infinity) <= suggestion.plate.frame.minY - 8 + 0.5)
 

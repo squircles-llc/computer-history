@@ -49,7 +49,7 @@ final class SettingsCatalog {
             (subpage == nil ? [SettingsSearchIndex.Entry(destination: SettingsDestination(page.id), title: page.title, keywords: page.keywords, page: page.title)] : [])
                 + page.groups.flatMap { group -> [SettingsSearchIndex.Entry] in
                     let own = group.keywords.flatMap { keywords in
-                        group.title.map { SettingsSearchIndex.Entry(destination: SettingsDestination(page.id, row: group.id, subpage: subpage), title: $0, keywords: keywords, page: page.title) }
+                        group.title.map { SettingsSearchIndex.Entry(destination: SettingsDestination(page.id, row: group.id, subpage: subpage), title: $0, keywords: keywords, page: place(of: page, subpage: subpage).page) }
                     }
                     return [own].compactMap { $0 } + group.content.declaredRows.compactMap { entry(for: $0, in: group, of: page, subpage: subpage) }
                 }
@@ -58,7 +58,7 @@ final class SettingsCatalog {
 
     /// The panes, and the pages of Settings' own that their rows open.
     private var places: [(page: SettingsPage, subpage: SettingsSubpage?)] {
-        var places: [(page: SettingsPage, subpage: SettingsSubpage?)] = pages.map { ($0, nil) } + [(devices, .devices)]
+        var places: [(page: SettingsPage, subpage: SettingsSubpage?)] = pages.map { ($0, nil) } + [(devices, .devices), (audioNotSuggested, .audioNotSuggested)]
         if let acknowledgments {
             places.append((AcknowledgmentsPages.list(acknowledgments, strings: strings), .acknowledgments))
         }
@@ -80,6 +80,7 @@ final class SettingsCatalog {
     func page(_ subpage: SettingsSubpage) -> SettingsPage? {
         switch subpage {
         case .devices: devices
+        case .audioNotSuggested: audioNotSuggested
         case .acknowledgments: acknowledgments.map { AcknowledgmentsPages.list($0, strings: strings) }
         case .component(let id): acknowledgments.flatMap { all in all.component(id).map { AcknowledgmentsPages.component($0, in: all, strings: strings) } }
         case .license: nil
@@ -100,8 +101,8 @@ final class SettingsCatalog {
                     let chosen = list.chosen()
                     entries += chosen.map {
                         SettingsSearchIndex.Entry(
-                            destination: SettingsDestination(page.id, row: list.rowPrefix + $0), title: list.icons.name(for: $0), keywords: [$0],
-                            group: list.title ?? group.title, page: page.title
+                            destination: SettingsDestination(page.id, row: list.rowPrefix + $0, subpage: subpage), title: list.icons.name(for: $0), keywords: [$0],
+                            group: place(of: page, subpage: subpage, group: list.title ?? group.title).group, page: place(of: page, subpage: subpage).page
                         )
                     }
                     // An app that is not on the list is found too, as the command that adds it: the
@@ -110,8 +111,8 @@ final class SettingsCatalog {
                     let applications = await list.icons.applications()
                     entries += list.additions(applications).accepted.map {
                         SettingsSearchIndex.Entry(
-                            destination: SettingsDestination(page.id, row: list.addRowID($0.bundleID)), title: addTitle($0.name), keywords: [$0.name, $0.bundleID],
-                            group: list.title ?? group.title, page: page.title
+                            destination: SettingsDestination(page.id, row: list.addRowID($0.bundleID), subpage: subpage), title: addTitle($0.name), keywords: [$0.name, $0.bundleID],
+                            group: place(of: page, subpage: subpage, group: list.title ?? group.title).group, page: place(of: page, subpage: subpage).page
                         )
                     }
                 }
@@ -124,10 +125,18 @@ final class SettingsCatalog {
     /// what else is said of it. `nil` for a row that only informs.
     private func entry(for row: SettingsPage.Row, in group: SettingsPage.Group, of page: SettingsPage, subpage: SettingsSubpage? = nil) -> SettingsSearchIndex.Entry? {
         guard row.isSearchable else { return nil }
+        let place = place(of: page, subpage: subpage, group: group.title)
         return SettingsSearchIndex.Entry(
-            destination: SettingsDestination(page.id, row: row.id, subpage: subpage), title: row.searchTitle ?? row.title, keywords: row.keywords, group: group.title,
-            page: page.title,
+            destination: SettingsDestination(page.id, row: row.id, subpage: subpage), title: row.searchTitle ?? row.title, keywords: row.keywords, group: place.group,
+            page: place.page,
             note: [row.searchTitle == nil || row.isCode ? nil : row.title, row.note(), group.description, group.footer].compactMap { $0 }.joined(separator: "\n")
         )
+    }
+
+    /// Where a search result is, as the user goes there: a pane's row is in the pane and its
+    /// group; a row of a page that a row opens is in that pane, then that page.
+    private func place(of page: SettingsPage, subpage: SettingsSubpage?, group: String? = nil) -> (page: String, group: String?) {
+        guard let subpage else { return (page.title, group) }
+        return (self.page(subpage.page).title, page.title)
     }
 }

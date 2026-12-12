@@ -332,6 +332,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         // switch that is on changes little when it is dimmed.
         titleLabel.textColor = isEnabled ? .labelColor : .disabledControlTextColor
         if hasNote { noteLabel.textColor = isEnabled ? .secondaryLabelColor : .tertiaryLabelColor }
+        if let chevron {
+            chevron.contentTintColor = isEnabled ? .tertiaryLabelColor : .quaternaryLabelColor
+            setAccessibilityEnabled(isEnabled)
+        }
 
         switch row.control {
         case .toggle(let isOn, _):
@@ -448,12 +452,13 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func openSubpage() {
-        guard case .subpage(let subpage, _) = row.control else { return }
+        guard case .subpage(let subpage, _) = row.control, row.isEnabled() else { return }
         openPage(SettingsDestination(subpage.page, subpage: subpage), row.title, self)
     }
 
     override func accessibilityPerformPress() -> Bool {
         guard case .subpage = row.control else { return super.accessibilityPerformPress() }
+        guard row.isEnabled() else { return false }
         openSubpage()
         return true
     }

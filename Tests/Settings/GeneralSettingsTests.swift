@@ -32,7 +32,9 @@ import Testing
         let permission = try #require(group.rowViews.first { $0.row.id == place })
         let button = try #require(permission.actionButtons.first)
 
-        let list = try #require(audio.groupViews.compactMap(\.apps).first)
+        let (listPane, listWindow) = try settingsSubpage(.audioNotSuggested, services: services)
+        defer { listWindow.close() }
+        let list = try #require(listPane.groupViews.compactMap(\.apps).first)
 
         // Not decided: the request comes at the first pause, so the switch can be used.
         pane.viewWillAppear()

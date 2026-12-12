@@ -48,22 +48,27 @@ wait 1
 apps excluded
 settings audio
 wait 2
-shot audio-empty
+shot audio
+# The apps not suggested for, a page of Audio: empty, then with apps.
+press audio.notSuggested
+wait 1.5
+shot audio-not-suggested-empty
 apps notsuggested com.apple.FaceTime com.apple.Safari com.example.unknown
 wait 1.5
-shot audio
+shot audio-not-suggested
 permission notifications refused
 wait 1.2
+shot audio-not-suggested-notifications-off
+settings audio
+wait 1.5
 shot audio-notifications-off
 permission notifications allowed
 wait 0.5
 press audio.suggestion
 wait 1
 shot audio-suggestion-off
-apps notsuggested
-wait 1
-shot audio-suggestion-off-empty
 press audio.suggestion
+apps notsuggested
 settings general general.storage
 wait 2
 shot storage

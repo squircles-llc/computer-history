@@ -14,10 +14,11 @@ nonisolated struct SettingsDestination: Hashable, Sendable {
 }
 
 /// A page that a row of a pane opens, one level in, as a row with a chevron does in System
-/// Settings: the list of other devices, the acknowledgments of About, one of their
-/// components, and one licence of a component.
+/// Settings: the list of other devices, the apps that Audio does not suggest recording for,
+/// the acknowledgments of About, one of their components, and one licence of a component.
 nonisolated enum SettingsSubpage: Hashable, Sendable {
     case devices
+    case audioNotSuggested
     case acknowledgments
     /// A component, by its identifier.
     case component(String)
@@ -28,6 +29,7 @@ nonisolated enum SettingsSubpage: Hashable, Sendable {
     var page: SettingsPage.ID {
         switch self {
         case .devices: .otherDevices
+        case .audioNotSuggested: .audio
         case .acknowledgments, .component, .license: .about
         }
     }
