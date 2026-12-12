@@ -89,6 +89,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let emptyView = NSStackView()
     private let emptyTitle = NSTextField(wrappingLabelWithString: "")
     private let emptyDetail = NSTextField(wrappingLabelWithString: "")
+    /// Takes the words, the tokens and Marked away, as a search field's own clear button takes
+    /// its text; shown while there is any of them.
+    private let clearButton = NSButton()
     private let clearFiltersButton = NSButton(title: String(localized: "Clear Filters", comment: "A button of the search panel under No Results: removes the apps, websites, days, people and Marked that keep the search to part of what was recorded, and keeps the words typed."), target: nil, action: nil)
     /// Spins from the moment the query changes until the results shown are final.
     private let searchIndicator = NSProgressIndicator()
@@ -232,6 +235,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         markedButton.setButtonType(.pushOnPushOff)
         appsButton.isHidden = !offersTokens
 
+        // The system search field's clear button: a filled circle with a cross, in the
+        // tertiary colour, at the end of the text.
+        let clearTitle = String(localized: "Clear", comment: "What VoiceOver says of the button at the end of the search field that takes away the words, the tokens and Marked, and its help tag.")
+        clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: clearTitle)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+        clearButton.toolTip = clearTitle
+        clearButton.isBordered = false
+        clearButton.imagePosition = .imageOnly
+        clearButton.contentTintColor = .tertiaryLabelColor
+        clearButton.setContentHuggingPriority(.required, for: .horizontal)
+        clearButton.target = self
+        clearButton.action = #selector(clearPressed)
+        clearButton.isHidden = true
+
         searchIndicator.style = .spinning
         searchIndicator.controlSize = .small
         searchIndicator.isIndeterminate = true
@@ -241,7 +258,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
         fieldRow.setViews([searchIcon, field], in: .leading)
         // The collapse button ends the row whether the indicator shows or not.
-        fieldRow.setViews([searchIndicator, collapseButton], in: .trailing)
+        fieldRow.setViews([clearButton, searchIndicator, collapseButton], in: .trailing)
         fieldRow.spacing = 8
         filterRow.setViews([appsButton, markedButton, modelButton], in: .leading)
         filterRow.spacing = 8
@@ -607,6 +624,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// The query of what the field and the Marked button hold.
     private func updateQuery() {
         query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isLimitedToMarked: markedButton.state == .on)
+        clearButton.isHidden = query.isEmpty && TextFieldTokens.text(in: field).isEmpty
     }
 
     /// The search in one line, as the search button says it while the panel is put away: the
@@ -760,6 +778,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     @objc private func collapseButtonPressed() {
         onCollapse?()
+    }
+
+    /// The clear button: the words, the tokens and Marked go, and the field keeps the keyboard.
+    @objc private func clearPressed() {
+        clear()
+        window?.makeFirstResponder(field)
     }
 
     @objc private func toggleMarked() {

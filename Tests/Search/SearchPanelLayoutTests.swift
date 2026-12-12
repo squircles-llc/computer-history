@@ -197,6 +197,27 @@ import Testing
         #expect(clearFilters() == nil)
     }
 
+    /// The clear button at the field's end shows while there are words, tokens or Marked, and
+    /// takes them all away; the field keeps the keyboard.
+    @Test func theClearButtonTakesAwayTheWordsTheTokensAndMarked() async throws {
+        let (panel, window) = try await makePanel()
+        defer { close(window) }
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        let marked = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Marked" })
+        let clear = try #require(panel.descendants(ofType: NSButton.self).first { $0.image?.accessibilityDescription == "Clear" })
+        panel.showAtRest()
+        #expect(clear.isHidden)
+        marked.performClick(nil)
+        #expect(!clear.isHidden)
+        await type("budget", in: field, of: panel)
+        #expect(!clear.isHidden)
+        clear.performClick(nil)
+        #expect(TextFieldTokens.text(in: field).isEmpty && panel.tokens.isEmpty && marked.state == .off)
+        #expect(clear.isHidden)
+        #expect(field.currentEditor() != nil)
+        await panel.settled()
+    }
+
     /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
     /// results with the first selected, the arrow keys move the selection, Return opens the
     /// result selected, and Up Arrow from the first row gives the keyboard back to the field.
