@@ -5,10 +5,76 @@
       "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it as macOS names its own apps in your language: the system's word for the computer and its word for a history of what happened (as Activity Monitor's GPU History window says it), joined the way your language joins two such nouns. Keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de l’Ordinador"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerverlauf"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Computer History"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial del Ordenador"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historique de l’ordinateur"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historique de l’ordinateur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cronologia Computer"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer­geschiedenis"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Histórico do Computador"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Histórico do Computador"
           }
         }
       }
@@ -17,10 +83,76 @@
       "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it as macOS names its own apps in your language: the system's word for the computer and its word for a history of what happened (as Activity Monitor's GPU History window says it), joined the way your language joins two such nouns. Keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app. The same as the display name.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de l’Ordinador"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerverlauf"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Computer History"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial del Ordenador"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historique de l’ordinateur"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historique de l’ordinateur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cronologia Computer"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer­geschiedenis"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Histórico do Computador"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Histórico do Computador"
           }
         }
       }
@@ -29,10 +161,76 @@
       "comment" : "Shown by macOS when the app asks to record the sound the Mac plays. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "extractionState" : "manual",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mentre “Àudio” està activat, l’app Historial de l’Ordinador grava i transcriu el so que reprodueix el Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Während „Audio“ eingeschaltet ist, nimmt Computerverlauf den Ton auf, den dein Mac wiedergibt, und transkribiert ihn."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial del Ordenador graba y transcribe el sonido que reproduce el Mac."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe el sonido que reproduce tu Mac."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe el sonido que reproduce tu Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lorsque l’option Audio est activée, Historique de l’ordinateur enregistre et transcrit le son émis par votre Mac."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit le son que votre Mac diffuse."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mentre Audio è attivo, Cronologia Computer registra e trascrive il suono riprodotto dal Mac."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Terwijl Audio aan staat, neemt Computer­geschiedenis het geluid op dat je Mac afspeelt en zet het om in tekst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enquanto o Áudio estiver ativado, o Histórico do Computador grava e transcreve o som que o Mac reproduz."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o som reproduzido pelo Mac."
           }
         }
       }
@@ -40,10 +238,76 @@
     "NSContactsUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to read the user's contacts. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app Historial de l’Ordinador fa servir els contactes per mostrar els noms i les fotos de les persones a qui has enviat missatges o has trucat."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerverlauf verwendet „Kontakte“, um die Namen und Bilder der Personen anzuzeigen, mit denen du Nachrichten ausgetauscht oder telefoniert hast."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial del Ordenador usa Contactos para mostrar los nombres y las fotos de las personas con quienes te has escrito o has hablado por teléfono."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora usa Contactos para mostrar los nombres y las fotos de las personas con las que intercambiaste mensajes o llamadas."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historial de la Computadora usa Contactos para mostrar los nombres y las fotos de las personas con las que intercambiaste mensajes o llamadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Historique de l’ordinateur utilise Contacts pour afficher le nom et la photo des personnes à qui vous avez écrit ou que vous avez appelées."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app Historique de l’ordinateur utilise Contacts pour afficher le nom et la photo des personnes avec qui vous avez échangé des messages ou des appels."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cronologia Computer usa Contatti per mostrare i nomi e le foto delle persone che hai contattato con messaggi o chiamate."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer­geschiedenis gebruikt Contacten om de namen en afbeeldingen te tonen van de personen aan wie je een bericht hebt gestuurd of die je hebt gebeld."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O Histórico do Computador usa os Contatos para mostrar os nomes e as fotos das pessoas com quem você trocou mensagens ou fez ligações."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O Histórico do Computador usa os Contactos para mostrar os nomes e as imagens das pessoas a quem enviou mensagens ou ligou."
           }
         }
       },
@@ -53,10 +317,76 @@
       "comment" : "The app’s copyright line, shown in Settings, About. Keep the year and the name as they are; write the rest as Apple’s apps write their copyright line in your language.",
       "extractionState" : "manual",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Tots els drets reservats."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Alle Rechte vorbehalten."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Todos los derechos reservados."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Todos los derechos reservados."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Todos los derechos reservados."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Tous droits réservés."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Tous droits réservés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Tutti i diritti riservati."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Alle rechten voorbehouden."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Todos os direitos reservados."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Todos os direitos reservados."
           }
         }
       }
@@ -64,10 +394,76 @@
     "NSMicrophoneUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to record the microphone. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mentre “Àudio” està activat, l’app Historial de l’Ordinador grava i transcriu el que capta el micròfon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Während „Audio“ eingeschaltet ist, nimmt Computerverlauf auf, was dein Mikrofon hört, und transkribiert es."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial del Ordenador graba y transcribe lo que capta el micrófono."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe lo que capta tu micrófono."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe lo que capta tu micrófono."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lorsque l’option Audio est activée, Historique de l’ordinateur enregistre et transcrit ce que capte votre micro."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit ce que votre micro capte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mentre Audio è attivo, Cronologia Computer registra e trascrive ciò che sente il microfono."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Terwijl Audio aan staat, neemt Computer­geschiedenis op wat je microfoon hoort en zet het om in tekst."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enquanto o Áudio estiver ativado, o Histórico do Computador grava e transcreve o que o microfone capta."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o que o microfone capta."
           }
         }
       },
