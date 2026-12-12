@@ -16,13 +16,15 @@ class Walkthrough: XCTestCase {
         launchedApplication().launch()
     }
 
-    /// The app as a test launches it: into this test's library, and without adding to Metal's
-    /// record of shader archives, which nothing empties while it is in use (`Documentation/Lessons.md`,
-    /// "Metal's record of shader archives").
+    /// The app as a test launches it: owned by the test's process, into this test's library,
+    /// and without adding to Metal's record of shader archives, which nothing empties while it
+    /// is in use (`Documentation/Lessons.md`, "Metal's record of shader archives").
     @MainActor private func launchedApplication() -> XCUIApplication {
         let application = XCUIApplication()
         application.launchEnvironment["LIBRARY_DIRECTORY"] = libraryDirectory?.path(percentEncoded: false)
         application.launchEnvironment["MTL_DISABLE_UPGRADER_DAEMON"] = "1"
+        // A Debug build runs only for a process that owns its launch, and ends with it.
+        application.launchArguments = ["-launchOwner", String(ProcessInfo.processInfo.processIdentifier)]
         return application
     }
 
@@ -31,7 +33,7 @@ class Walkthrough: XCTestCase {
     /// left as it is.
     @MainActor func relaunch(dark: Bool) {
         let application = launchedApplication()
-        application.launchArguments = ["-AppleInterfaceStyle", dark ? "Dark" : "Light"]
+        application.launchArguments += ["-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         application.launch()
     }
 

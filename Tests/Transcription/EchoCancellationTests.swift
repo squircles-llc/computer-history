@@ -165,17 +165,28 @@ struct EchoCancellationTests {
         let delay = 4_800
         // Through speakers: the echo, at a tenth of the level of the microphone's own sound.
         let echoed = (0..<count).map { ($0 >= delay ? reference[$0 - delay] / 20 : 0) + own[$0] / 2 }
-        #expect(EchoCoherence.isHeard(echoed[...], reference: reference[...]))
+        #expect(EchoCoherence.heardDelay(echoed[...], reference: reference[...]) == delay)
         // Through headphones: only the microphone's own sound.
-        #expect(!EchoCoherence.isHeard(own[...], reference: reference[...]))
-        // Two steady tones of their own, each with noise of its own, keep a phase to each other
-        // at every move: not an echo.
+        #expect(EchoCoherence.heardDelay(own[...], reference: reference[...]) == nil)
+        // Two steady tones of their own, each with noise of its own: not an echo.
         func tone(_ frequency: Double, seed: UInt64) -> [Float] {
             zip(0..<count, Self.noise(count: count, seed: seed)).map { Float(0.1 * sin(2 * Double.pi * frequency * Double($0) / Double(rate))) + $1 / 50 }
         }
-        #expect(!EchoCoherence.isHeard(tone(440, seed: 8)[...], reference: tone(690, seed: 9)[...]))
+        #expect(EchoCoherence.heardDelay(tone(440, seed: 8)[...], reference: tone(690, seed: 9)[...]) == nil)
+        // Sound of their own that starts and stops in both at once, as two people who take
+        // turns, in silence: not an echo, however short the stretches they share.
+        for length in [rate / 4, rate] {
+            let gate = (0..<count).map { $0 % (3 * rate) < length ? Float(1) : 0 }
+            let first = zip(Self.noise(count: count, seed: 10), gate).map(*)
+            let second = zip(Self.noise(count: count, seed: 11), gate).map(*)
+            #expect(EchoCoherence.heardDelay(first[...], reference: second[...]) == nil)
+        }
+        // An echo only at the stretch's end is heard.
+        let late = (0..<count).map { own[$0] / 2 + ($0 >= count - 3 * rate ? reference[$0 - delay] / 4 : 0) }
+        #expect(EchoCoherence.heardDelay(late[...], reference: reference[...]) == delay)
         // Too short to be tested: not heard, even when the microphone holds the reference itself.
-        #expect(!EchoCoherence.isHeard(reference.prefix(7 * rate), reference: reference.prefix(7 * rate)))
+        let short = BlockFFT.length * (EchoCoherence.leastSegments - 1)
+        #expect(EchoCoherence.heardDelay(reference.prefix(short), reference: reference.prefix(short)) == nil)
     }
 
     @Test func aReferenceThatEndsFirstGoesOnInSilence() async throws {

@@ -54,7 +54,8 @@ actor SpeechIndexer {
         case done
         /// The library did not keep it: its models changed meanwhile.
         case notKept
-        /// The model failed on it, or did not finish in time.
+        /// The model failed on it, or did not finish in time, or the canceller failed on its
+        /// sound.
         case failed
         /// It was not tried: the work was asked to stop, or the models could not be loaded.
         case deferred
@@ -263,13 +264,16 @@ actor SpeechIndexer {
         let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } || self.isRaised }
         var after: Int64 = 0
         var waiting: Set<Int64> = []
+        var failed = false
         while let sounds = try? await library.soundsAwaitingText(after: after, limit: Self.batchSize), let last = sounds.last {
             for sound in sounds {
                 waiting.insert(sound.id)
                 if sound.endDate == nil, recorded.contains(sound.id) { continue }
                 switch await read(sound, provenance: installed.provenance, shouldDefer: shouldStop) {
-                case .done, .failed:
+                case .done:
                     continue
+                case .failed:
+                    failed = true
                 case .notKept:
                     // Speech that the library no longer keeps (its models changed meanwhile)
                     // is not stored; the next model's sounds are read at the next request.
@@ -283,7 +287,7 @@ actor SpeechIndexer {
         // A sound deleted while it was being recorded waits no more.
         readings = readings.filter { waiting.contains($0.key) }
         recorded.formIntersection(waiting)
-        return readings.values.contains { $0.failed != nil } ? .stopped : .finished
+        return failed || readings.values.contains { $0.failed != nil } ? .stopped : .finished
     }
 
     /// Reads the sounds recorded since `date`, as far as their files on disk go, while
@@ -365,13 +369,15 @@ actor SpeechIndexer {
                         let taken: SoundReading.Window?
                         do {
                             taken = try await current.reading.nextWindow(of: track, with: engines.echoCanceller)
-                        } catch {
+                        } catch is CancellationError {
                             // A cleaning stopped part way is not gone on with: the sound is read
                             // again, from where its transcripts end, when its turn comes again.
-                            if !(error is CancellationError) {
-                                Self.logger.error("Could not take the Mac's sound out of the microphone's: \(error.localizedDescription)")
-                            }
                             return .deferred
+                        } catch {
+                            // Nor is one that failed; the other sounds go first, and this one is
+                            // tried again, from where its transcripts end, at the next request.
+                            Self.logger.error("Could not take the Mac's sound out of the microphone's: \(error.localizedDescription)")
+                            return .failed
                         }
                         guard let next = taken else { break }
                         guard next.range.upperBound > current.transcribed[track] ?? 0 else { continue }

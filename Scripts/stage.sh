@@ -92,7 +92,7 @@ work=$(mktemp -d /tmp/stage.XXXXXX)
 socket=$work/socket
 print $$ > "$work/owner"
 # The app, its display and the folder never outlive the script, however it ends; the app
-# also ends by itself when the script's process does (`-stageOwner`).
+# also ends by itself when the script's process does (`-launchOwner`).
 finish() {
     trap - EXIT INT TERM
     for film in ${films:-}; do kill ${film%%:*} 2>/dev/null; done
@@ -115,12 +115,12 @@ fi
 send() { print -r -- "$*" | nc -U "$socket" }
 
 recordingKeys=(isRecordingEnabled audioRecording recordsTypedText recordsClipboard allowsAgents)
-arguments=(-stage "$socket" -stageOwner $$)
+arguments=(-stage "$socket" -launchOwner $$)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
 if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
     for word in ${(Q)${(z)STAGE_ARGUMENTS}}; do
         (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage never records. A scene turns the switch with \`recording on\`."; exit 64 }
-        [[ $word == (-stage|-stageOwner|-stageAppearance) ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
+        [[ $word == (-stage|-launchOwner|-stageAppearance) ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
     done
     arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 fi

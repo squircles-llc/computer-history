@@ -31,7 +31,7 @@ run() {
     print -l -- ${(s:;:)1} > "$scenes"
     "$repository/Scripts/stage.sh" "$scenes" "$pictures" >/dev/null 2>&1 &
     local script=$!
-    for attempt in {1..600}; do pgrep -f -- "-stageOwner $script " >/dev/null && break; sleep 0.5; done
+    for attempt in {1..600}; do pgrep -f -- "-launchOwner $script " >/dev/null && break; sleep 0.5; done
     sleep $2
     kill -$3 $script
     wait $script 2>/dev/null

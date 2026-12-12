@@ -20,8 +20,6 @@ final class Stage {
     static let argument = "stage"
     /// The launch argument that names the appearance the app is shown in: `Light` or `Dark`.
     static let appearanceArgument = "stageAppearance"
-    /// The launch argument that names the process the stage belongs to: the stage ends with it.
-    static let ownerArgument = "stageOwner"
     /// The launch argument that reads permissions in states from the start, as the
     /// `permission` command reads them later: `screen=refused contacts=notDecided`. What the
     /// app does at launch, such as starting to record, then sees them already.
@@ -65,8 +63,6 @@ final class Stage {
     let preferencesStore: UserDefaults
     private let display: StageDisplay
     private let logger = Logger(subsystem: "Stage", category: "Stage")
-    /// Watches the process the stage belongs to, which may end without saying so.
-    private var ownerExit: (any DispatchSourceProcess)?
     /// The tracking areas the last `hover` was inside, each with its window.
     private var hovered: [(area: NSTrackingArea, window: NSWindow)] = []
     /// The permissions that the `permission` command gave a state, in place of the system's.
@@ -110,24 +106,6 @@ final class Stage {
         } catch {
             logger.fault("The stage could not listen: \(error)")
             exit(EXIT_FAILURE)
-        }
-        // The display must not outlive whoever works the stage, however that ends.
-        let owner = UserDefaults.standard.integer(forKey: Self.ownerArgument)
-        if owner > 0 {
-            let source = DispatchSource.makeProcessSource(identifier: pid_t(owner), eventMask: .exit, queue: .main)
-            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.quit() } }
-            source.resume()
-            ownerExit = source
-            if kill(pid_t(owner), 0) != 0 { exit(EXIT_SUCCESS) }
-        }
-    }
-
-    /// Quits the app, also while an alert or a menu runs: an alert's session is ended first,
-    /// since AppKit does not quit from inside one.
-    private func quit() {
-        later {
-            if NSApp.modalWindow != nil { NSApp.abortModal() }
-            self.later { NSApp.terminate(nil) }
         }
     }
 
@@ -455,7 +433,7 @@ final class Stage {
             return "ok"
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.
-            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { self.quit() } }
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { LaunchOwnerWatch.quit() } }
             CFRunLoopWakeUp(CFRunLoopGetMain())
         default:
             return "unknown command; try help"

@@ -648,7 +648,7 @@ import Testing
         }
         let sound = try await library.beginSound(at: soundStart)
         let url = library.location.soundURL(relativePath: sound.relativePath)
-        let writer = try SoundFileWriter(url: url)
+        let writer = try await SoundFileWriter(url: url)
         for second in 0..<30 {
             let range = (second * rate)..<((second + 1) * rate)
             try await writer.append([.system: Array(system[range]), .microphone: Array(microphone[range]), .played: Array(played[range])])
@@ -876,7 +876,7 @@ import Testing
         let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
         let sound = try await library.beginSound(at: soundStart)
         let url = library.location.soundURL(relativePath: sound.relativePath)
-        let writer = try SoundFileWriter(url: url, tracks: [.system, .microphone])
+        let writer = try await SoundFileWriter(url: url, tracks: [.system, .microphone])
         let noise = EchoCancellationTests.noise(count: 4 * rate, seed: 17).map { $0 / 2 }
         let tone = Self.tone(sampleCount: 4 * rate).map { $0 / 2 }
         try await writer.append([.system: noise, .microphone: tone])

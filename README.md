@@ -25,16 +25,11 @@ DEVELOPMENT_TEAM = <your team ID>
 macOS ties the Screen Recording permission to the signing identity, so keep the same team from build to build or the permission has to be granted again.
 
 ```bash
-xcodebuild build -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build
+xcodebuild build -project App.xcodeproj -scheme App -configuration Release -derivedDataPath build
+open "build/Build/Products/Release/Computer History.app"
 ```
 
-```bash
-open "build/Build/Products/Debug/Computer History Debug.app"
-```
-
-Or open `App.xcodeproj` in Xcode and run the `App` scheme.
-
-A Debug build is named Computer History Debug and has its own bundle identifier (`llc.squircles.computer-history.debug`), so it has its own library, settings and privacy permissions, and it runs beside an installed Computer History without touching it.
+A Debug build (Computer History Debug, bundle identifier `llc.squircles.computer-history.debug`, with its own library, settings and privacy permissions) is for development: it records nothing, whatever its switches say, and it runs only to host the unit tests, under a debugger (run the `App` scheme in Xcode), or for the process whose identifier it is given with `-launchOwner <pid>`, and quits when that process ends. Launched any other way, it quits at once.
 
 On first launch macOS asks for **Screen Recording** permission (System Settings → Privacy & Security → Screen & System Audio Recording). Granting **Accessibility** as well lets the app record the web address of browser windows. Turning on **Audio Recording** in the menu asks for the **Microphone** permission, and the first recording of the Mac's sound for **System Audio Recording** (in the same place as Screen Recording).
 
@@ -48,7 +43,7 @@ xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derived
 
 Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries, never start capture, show nothing on screen, and read nothing of the Mac they run on that needs a permission.
 
-The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. They need Computer History Debug to have the Screen Recording and Accessibility permissions.
+The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. The app they launch records nothing, so its timeline holds only what the test's library holds.
 
 ## License
 

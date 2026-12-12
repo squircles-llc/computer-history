@@ -347,7 +347,7 @@ import os
         try await library.prepareSpeech(for: testSpeechProvenance)
         let rate = SoundTrack.sampleRate
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         let count = 12 * rate
         let noise = EchoCancellationTests.noise(count: count, seed: 11)
         let played = (0..<count).map { $0 >= 2 * rate && $0 < 8 * rate ? noise[$0] * 0.3 : 0 }
@@ -408,7 +408,7 @@ import os
         let (library, location) = try makeLibrary()
         try await library.prepareSpeech(for: testSpeechProvenance)
         let sound = try await library.beginSound(at: start)
-        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath), tracks: [.system, .microphone])
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath), tracks: [.system, .microphone])
         let tone = (0..<(3 * SoundTrack.sampleRate)).map { Float(sin(Double($0) * 0.3)) * 0.5 }
         try await writer.append([.system: tone, .microphone: tone.reversed()])
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(3), byteCount: await writer.finish())
@@ -563,7 +563,7 @@ import os
         let rate = SoundTrack.sampleRate
         func record(seconds: Int, at date: Date) async throws {
             let sound = try await library.beginSound(at: date)
-            let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
             let samples = (0..<(seconds * rate)).map { Float(sin(Double($0) * 2 * .pi * 220 / Double(rate))) * 0.3 }
             try await writer.append([.system: samples])
             try await library.endSound(id: sound.id, at: date.addingTimeInterval(Double(seconds)), byteCount: await writer.finish())

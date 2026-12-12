@@ -24,6 +24,8 @@ nonisolated struct LibrarySound: PlaybackSource {
     /// 8 s before it took out within 4.8 dB of the echo that the cleaning of the whole recording
     /// took out, and at least 23 dB; from 4 s before, within 20 dB.
     static let leadIn = 8 * SoundTrack.sampleRate
+    /// The least stretch tested for an echo: 4 s, 125 segments of the test.
+    static let leastTested = 4 * SoundTrack.sampleRate
     private static let logger = Logger(subsystem: "Playback", category: "LibrarySound")
 
     let library: Library
@@ -82,9 +84,9 @@ nonisolated struct LibrarySound: PlaybackSource {
     /// read.
     private func heardSamples(in url: URL, from: Int, count: Int) async -> [Float] {
         let canceller = await canceller()
-        // The canceller's lead-in, and the stretch the delays are found over, which ends at
-        // the samples' end.
-        let context = canceller == nil ? 0 : max(Self.leadIn + EchoDelay.longest, TranscriptionWindows.length)
+        // The canceller's lead-in, and before it as much of the references as the longest
+        // delay of an echo reaches back.
+        let context = canceller == nil ? 0 : Self.leadIn + EchoDelay.longest
         let readFrom = max(0, from - context)
         // The canceller's output is whole only up to its settling length before the input's
         // end, given whole steps from where its run starts; so the run is given that much more.
@@ -132,19 +134,19 @@ nonisolated struct LibrarySound: PlaybackSource {
         // A file still being written may hold less than was asked for.
         guard from < end else { return microphone }
         let runFrom = runStart(from: from, start: start)
-        // What the canceller runs over: the samples asked for and their lead-in.
-        let run = (runFrom - start)..<microphone.count
-        let recent = max(0, microphone.count - TranscriptionWindows.length)..<microphone.count
+        // What is tested for an echo: the samples asked for, and before them as much of the
+        // lead-in as makes `leastTested`. The rest of the lead-in only readies the canceller: an
+        // echo heard only there, as through speakers before headphones were put on, does not
+        // count for what is heard after it.
+        let tested = (min(from, max(runFrom, end - leastTested)) - start)..<microphone.count
         var echoes: [EchoReference] = []
         for samples in references {
             try Task.checkCancellation()
             // A reference that ends first goes on in silence.
             let lined = Array(samples.prefix(microphone.count)) + [Float](repeating: 0, count: max(0, microphone.count - samples.count))
-            // Left out when the microphone did not hear it over the run, as with headphones:
-            // the microphone is then heard as it was recorded. An echo heard only before the
-            // run, as through speakers before headphones were put on, does not count.
-            let isHeard = EchoCoherence.isHeard(microphone[run], reference: lined[run])
-            let delay = isHeard ? EchoDelay.delay(of: microphone[recent], behind: lined[recent]) : nil
+            // Left out when the microphone did not hear it, as with headphones: the microphone
+            // is then heard as it was recorded. Taken out at the delay the test found it at.
+            let delay = EchoCoherence.heardDelay(microphone[tested], reference: lined[tested])
             echoes.append(EchoReference(samples: TrackSamples(start: start, samples: lined), delay: delay))
         }
         var cleaning = EchoCancellation(from: runFrom)

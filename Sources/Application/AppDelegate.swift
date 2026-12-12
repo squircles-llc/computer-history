@@ -57,12 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await SoundRecorder.endInterruptedSounds(in: library)
             var system = SystemSources.real
             #if DEBUG
-            // The stage records nothing real, whatever its switches say: its recorders have no
-            // screen, sound or activity to read.
-            if let stage {
-                system = system.recordingNothing()
-                system.permissions = stage.permissionSystem
-            }
+            // A Debug build records nothing real, however it was launched and whatever its
+            // switches say: its recorders have no screen, sound or activity to read.
+            system = system.recordingNothing()
+            if let stage { system.permissions = stage.permissionSystem }
             #endif
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             // The menu opens Settings and About, which need the services.
@@ -359,8 +357,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
-        // Quitting stops recording, so the user who quits from the app is asked first.
-        if QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, while: services.recording) {
+        // Quitting stops recording, so the user who quits from the app is asked first; a Debug
+        // build whose owner has ended asks no one.
+        #if DEBUG
+        let isOwnersEnd = DebugLaunch.ownerHasEnded.withLock { $0 }
+        #else
+        let isOwnersEnd = false
+        #endif
+        if !isOwnersEnd, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, while: services.recording) {
             switch QuitConfirmation.ask(through: foreground) {
             case .quit: break
             case .keepRecording: return .terminateCancel
@@ -373,7 +377,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.beginTermination()
         // The app's windows are closed by the system as it exits; the overlay is closed first,
         // with its popovers, whose windows only the popovers may close.
-        timelineWindowController.close(animated: false)
+        // A quit while the app starts can come before the overlay is made.
+        timelineWindowController?.close(animated: false)
         // The open movie and sound files are finished and the open spans are ended before exiting,
         // so nothing recorded is lost. The frames that wait for their text or pictures are
         // given up, the frame in work too, and stay waiting; and the whole of it has a time limit:
