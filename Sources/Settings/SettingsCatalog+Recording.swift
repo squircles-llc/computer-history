@@ -1,0 +1,112 @@
+import AppKit
+
+extension SettingsCatalog {
+    /// What a page of a source says first, in one or two lines: what the source records.
+    func about(_ id: String, _ text: String) -> SettingsPage.Group {
+        var row = SettingsPage.Row(id, text)
+        // It says something and sets nothing: the page is found by its words.
+        row.isSearchable = false
+        return SettingsPage.Group(id: id, content: .rows([row]))
+    }
+
+    /// The switch of a source of recording, which stops it at once while it is off.
+    func recordingSwitch(_ source: RecordingSwitch, id: String, title: String, note: String? = nil, keywords: [String] = []) -> SettingsPage.Row {
+        let preferences = services.preferences
+        return SettingsPage.Row(
+            id, title, note: note, keywords: keywords,
+            control: .toggle(isOn: { preferences.records(source) }) { isOn, _ in preferences.setRecords(source, isOn) }
+        )
+    }
+
+    /// A group of the permissions a source needs, under the heading System Settings gives them.
+    func permissionsGroup(_ id: String, _ permissions: [Permission]) -> SettingsPage.Group {
+        SettingsPage.Group(
+            id: id, title: strings(.init("Permissions", comment: "In Settings: the title of the group of the permissions of macOS that a page’s source of recording needs.")),
+            content: .rows(permissions.map { permissionRow($0, id: "\(id).\($0.rawValue)") })
+        )
+    }
+
+    /// A permission's row: its name in System Settings, what it is for, whether it is
+    /// allowed, and, while it is not, the button that asks for it or opens where it is given.
+    /// It is on the page of the source that needs it, and the same permission on two pages
+    /// is the same row in each.
+    func permissionRow(_ permission: Permission, id: String) -> SettingsPage.Row {
+        let monitor = services.permissions, ask = services.settingsSystem.ask
+        let s = strings
+        var row = SettingsPage.Row(
+            id, permission.settingsPlace,
+            note: LocalizedText.sentences([permission.purpose, permission.advice(in: monitor.state(of: permission))].compactMap { $0 }),
+            keywords: permissionKeywords(permission),
+            control: .state {
+                switch monitor.state(of: permission) {
+                case .allowed:
+                    return SettingsPage.State(value: s(.init("Allowed", comment: "In Settings: beside a permission’s name, when the user has given it.")))
+                case .limited:
+                    // Allowed, but not shown as they arrive: the button opens the app's page in
+                    // Notifications, where they are shown on the desktop.
+                    return SettingsPage.State(
+                        value: s(.init("Allowed", comment: "In Settings: beside a permission’s name, when the user has given it.")),
+                        actions: [SettingsPage.Action(title: s(.init("notifications.options", defaultValue: "Options…", comment: "In Settings: a button beside Notifications while they are allowed but not shown on the desktop; it opens the app’s page in the Notifications settings, as the Options menu of a notification does."))) { _ in monitor.allow(permission) }]
+                    )
+                case .refused:
+                    return SettingsPage.State(
+                        symbol: ("exclamationmark.triangle.fill", .systemOrange),
+                        value: s(.init("Not Allowed", comment: "In Settings: beside a permission’s name, when the user has not given it.")),
+                        actions: [Self.allow(permission, monitor: monitor, ask: ask, strings: s)]
+                    )
+                case .notDecided:
+                    return SettingsPage.State(
+                        value: s(.init("Not Asked", comment: "In Settings: beside a permission’s name, when macOS has not asked the user about it yet.")),
+                        actions: [Self.allow(permission, monitor: monitor, ask: ask, strings: s)]
+                    )
+                }
+            }
+        )
+        // Notifications that are not shown on the desktop are said only while they are not.
+        row.noteVaries = true
+        return row
+    }
+
+    /// The words a permission's row is found by.
+    private func permissionKeywords(_ permission: Permission) -> [String] {
+        let k = strings.words
+        return switch permission {
+        case .screenRecording: k(.init("privacy, security, access, allow, permission, capture, screenshot, screen", comment: "Search words for the Screen Recording permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .accessibility: k(.init("privacy, security, access, allow, permission, keyboard, typing, clicks, accessibility", comment: "Search words for the Accessibility permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .microphone: k(.init("privacy, security, access, allow, permission, mic, audio, sound, voice", comment: "Search words for the Microphone permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .systemAudio: k(.init("privacy, security, access, allow, permission, sound, audio, speaker", comment: "Search words for the System Audio Recording permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .fullDiskAccess: k(.init("privacy, security, access, allow, permission, files, folders, devices", comment: "Search words for the Full Disk Access permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .contacts: k(.init("privacy, security, access, allow, permission, people, names, address book", comment: "Search words for the Contacts permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        case .notifications: k(.init("privacy, security, access, allow, permission, alerts, banner, reminder", comment: "Search words for the Notifications permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
+        }
+    }
+
+    /// The pane and row where a permission is given: the first page of a source that needs it.
+    static func destination(of permission: Permission) -> SettingsDestination {
+        let (page, group): (SettingsPage.ID, String) = switch permission {
+        case .screenRecording: (.screen, "screen.permissions")
+        case .accessibility: (.appsAndWindows, "appsAndWindows.permissions")
+        case .microphone, .systemAudio: (.audio, "audio.permissions")
+        case .fullDiskAccess: (.otherDevices, "otherDevices.permissions")
+        case .contacts: (.search, "search.people")
+        case .notifications: (.general, "general.reminder")
+        }
+        return SettingsDestination(page, row: "\(group).\(permission.rawValue)")
+    }
+
+    /// Allowing shows the system's request where it still shows one, else the list in
+    /// System Settings.
+    private static func allow(_ permission: Permission, monitor: PermissionMonitor, ask: @escaping SettingsSystem.Ask, strings s: SettingsStrings) -> SettingsPage.Action {
+        SettingsPage.Action(title: s(.init("Allow…", comment: "In Settings: a button beside a permission that is not given, which asks for it or opens where it is given."))) { view in
+            // The system has no request for Full Disk Access: the user adds the app to a list,
+            // so the steps are said before the list opens.
+            guard permission == .fullDiskAccess, let window = view.window else { return monitor.allow(permission) }
+            let alert = NSAlert()
+            alert.messageText = s(.init("Allow Full Disk Access in System Settings", comment: "The title of the alert shown before System Settings opens where Full Disk Access is given."))
+            alert.informativeText = Permission.fullDiskAccessSteps
+            alert.addButton(withTitle: s(.init("Open System Settings", comment: "The button of an alert that opens System Settings where a permission is given.")))
+            alert.addButton(withTitle: s(.cancel))
+            Task { if await ask(alert, window) == .alertFirstButtonReturn { monitor.allow(permission) } }
+        }
+    }
+}
