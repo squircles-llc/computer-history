@@ -61,7 +61,6 @@ final class Stage {
 
     var actions: Actions?
     private let display: StageDisplay
-    private let pictures: StagePictures
     private let logger = Logger(subsystem: "Stage", category: "Stage")
     /// Watches the process the stage belongs to, which may end without saying so.
     private var ownerExit: (any DispatchSourceProcess)?
@@ -83,7 +82,6 @@ final class Stage {
 
     private init(display: StageDisplay, socketPath: String) {
         self.display = display
-        pictures = StagePictures(displayID: display.id)
         installKeyAppearanceAnswers()
         // AppKit takes the appearance from the user's settings, not from a launch argument
         // that names it (`-AppleInterfaceStyle Dark` left the windows light on macOS 27.3).
@@ -297,8 +295,7 @@ final class Stage {
     // MARK: - Commands
 
     private static let help = """
-    shot <path>           save a picture of the display as PNG
-    film <seconds> <path> save a movie of the display; it is made meanwhile, and quit waits for it
+    display               where the stage's display is among the displays, in points: x,y,width,height, for a picture taken from outside the app
     timeline              open the overlay
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
@@ -416,13 +413,9 @@ final class Stage {
         case "type":
             guard let text = keyWindow?.firstResponder as? NSTextView else { return "no insertion point" }
             text.insertText(rest, replacementRange: text.selectedRange())
-        case "shot":
-            guard !rest.isEmpty else { return "shot needs a path" }
-            guard pictures.shoot(to: URL(filePath: rest)) else { return "no picture" }
-        case "film":
-            let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let seconds = Double(parts[0]), seconds > 0 else { return "film needs seconds and a path" }
-            pictures.film(to: URL(filePath: parts[1]), seconds: seconds)
+        case "display":
+            let bounds = CGDisplayBounds(display.id)
+            return [bounds.minX, bounds.minY, bounds.width, bounds.height].map { String(Int($0)) }.joined(separator: ",")
         case "permission":
             return setPermission(rest)
         case "apps":
@@ -453,10 +446,8 @@ final class Stage {
             return "ok"
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.
-            pictures.whenFilmsEnd {
-                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { self.quit() } }
-                CFRunLoopWakeUp(CFRunLoopGetMain())
-            }
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { self.quit() } }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
         default:
             return "unknown command; try help"
         }

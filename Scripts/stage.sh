@@ -10,9 +10,14 @@
 #   shot <name>             save <pictures folder>/<name>.png, a picture of the stage's display
 #   film <name> <seconds>   save <name>.mov, a movie of it; the lines after it run meanwhile
 #
-# The app takes the pictures itself, so the shell needs no Screen Recording permission.
 #   wait <seconds>
 #   # a comment
+#
+# The script takes the pictures and movies with `screencapture` of the stage's display
+# (a picture of a display keeps the glass; one of a window does not), so the program that
+# runs it needs the Screen Recording permission. The app never takes an image of a screen
+# or a sound of the Mac: a new build would have to be allowed again each time, and the
+# run fails if the app's log shows that it asked for either.
 #
 # STAGE_APPEARANCE=Dark shows the app in the dark appearance. STAGE_ARGUMENTS adds launch
 # arguments, such as another language and its region (`-AppleLanguages "(de)" -AppleLocale
@@ -22,7 +27,7 @@
 # colour is blue in place of Multicolor, or `-stagePermissions "screen=refused"` to read permissions in
 # states from launch on. The app quits at the end.
 #
-# The stage never records anything real: the app's recorders on the stage have no screen,
+# The stage never records anything real either: the app's recorders on the stage have no screen,
 # sound or activity to read, the switches are launched off and STAGE_ARGUMENTS may not set
 # them, and the run fails if the copy of the library gained a frame, a sound or an event.
 # A scene shows the states of recording with the stage's own `recording` and `capture`.
@@ -118,12 +123,17 @@ recorded() {
     done
 }
 before=$(recorded)
+started=$(date "+%Y-%m-%d %H:%M:%S")
 # Metal adds a record of Core Image's shader archives to a database of the Debug build's that
 # nothing empties while it is in use; the stage is not a use of the app, so it adds none
 # (`Documentation/Lessons.md`, "Metal's record of shader archives").
 open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --env MTL_DISABLE_UPGRADER_DAEMON=1 --args $arguments
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
 [[ -S $socket ]] || { print -u2 "The app did not open the stage's socket."; exit 1 }
+process=$(pgrep -f -- "-stage $socket( |$)")
+region=$(send display)
+[[ $region == <->,<->,<->,<-> ]] || { print -u2 "The stage did not say where its display is: $region"; exit 1 }
+films=()
 # AppKit hears of the new display a moment after it is made.
 sleep 1
 
@@ -133,14 +143,28 @@ while IFS= read -r line || [[ -n $line ]]; do
     case ${words[1]:-} in
     ''|'#'*) ;;
     wait) sleep $words[2] ;;
-    shot) answer=$(send "shot ${pictures:A}/$words[2].png") ;;
-    film) answer=$(send "film $words[3] ${pictures:A}/$words[2].mov") ;;
+    shot) screencapture -x -R "$region" "${pictures:A}/$words[2].png" || answer="no picture" ;;
+    film)
+        rm -f "${pictures:A}/$words[2].mov"
+        screencapture -x -v -V "$words[3]" -R "$region" "${pictures:A}/$words[2].mov" </dev/null >/dev/null 2>&1 &
+        films+=($!) ;;
     *) answer=$(send "$line") ;;
     esac
     [[ $answer == ok || $answer == pressed ]] || print -r -- "$line: $answer"
 done < "$scenes"
 
+# The movies end at their own time; the stage stays until they have.
+for film in $films; do wait $film || print -u2 "A movie could not be made."; done
 endStage "$socket"
+# Whether the app asked the system for an image of a screen or for the Mac's sound: the
+# window server's images, ScreenCaptureKit and the system's question about either are logged
+# in the app's own process.
+asked=$(/usr/bin/log show --style compact --start "$started" --predicate "processID == $process AND (senderImagePath CONTAINS[c] 'ScreenCaptureKit' OR eventMessage CONTAINS 'WindowListCreateImage' OR eventMessage CONTAINS 'kTCCServiceScreenCapture' OR eventMessage CONTAINS 'kTCCServiceAudioCapture' OR eventMessage CONTAINS 'ProcessTap')" 2>/dev/null | grep -v '^Timestamp' || true)
+if [[ -n $asked ]]; then
+    print -u2 "The stage's app asked for an image of a screen or for the Mac's sound:"
+    print -u2 -r -- "$asked"
+    exit 1
+fi
 after=$(recorded)
 if [[ $after != $before ]]; then
     print -u2 "The stage recorded something real: the copy of the library changed from \"$before\" to \"$after\"."
