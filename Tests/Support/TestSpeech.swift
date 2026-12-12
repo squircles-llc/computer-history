@@ -17,6 +17,6 @@ extension Library {
                 deviceID: deviceID, provenance: testSpeechProvenance, source: "test"
             )
         }
-        try finishSpeech(forSound: soundID, provenance: testSpeechProvenance)
+        try setTextState(.read, forSound: sound, provenance: testSpeechProvenance)
     }
 }

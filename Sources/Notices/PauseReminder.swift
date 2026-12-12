@@ -24,8 +24,7 @@ final class PauseReminder {
     private let formatter: () -> MomentFormatter
     /// Whether a reminder was wanted when last looked at: recording paused, and reminders on.
     private var wasWanted: Bool?
-    /// Whether notifications were allowed when last looked at.
-    private var wasAllowed = false
+    private var lastPermission: PermissionState?
     private var observers: [any NSObjectProtocol] = []
     /// The newest piece of work begun (a setting of the reminder, a request to the user),
     /// which waits for the one before it.
@@ -148,14 +147,14 @@ final class PauseReminder {
     /// Notifications allowed during a pause set it then, an hour ahead.
     private func update() {
         let isWanted = !preferences.isRecordingEnabled && preferences.remindsWhenPaused
-        let isAllowed = permissions.isGranted(.notifications)
-        defer { (wasWanted, wasAllowed) = (isWanted, isAllowed) }
-        guard isWanted else {
+        let permission = permissions.state(of: .notifications)
+        defer { (wasWanted, lastPermission) = (isWanted, permission) }
+        guard isWanted, permission != .refused else {
             notices.withdraw(Self.identifier)
             return
         }
         if wasWanted != true {
-            if isAllowed {
+            if permission.isGranted {
                 // At launch, a reminder set before is left as it is.
                 set(replacing: wasWanted != nil)
             } else {
@@ -163,8 +162,8 @@ final class PauseReminder {
                 // change of the permissions.
                 perform { [permissions] in await permissions.ask(.notifications) }
             }
-        } else if isAllowed, !wasAllowed {
-            set(replacing: false)
+        } else if permission.isGranted, lastPermission?.isGranted != true {
+            set(replacing: lastPermission == .refused)
         }
     }
 }

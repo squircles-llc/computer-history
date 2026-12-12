@@ -263,6 +263,13 @@ nonisolated struct EntryText: Sendable, Equatable {
 /// How an app looks: what stands for it when it is no longer installed on this Mac or on
 /// the user's other devices.
 nonisolated struct ApplicationAppearance: Sendable, Equatable {
+    /// Empty names from older window records and system or store lookups must leave
+    /// the next source of a display name available.
+    static func displayName(_ name: String?) -> String? {
+        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return name
+    }
+
     /// The app's name as the system gave it; `nil` in a look saved before names were.
     var name: String? = nil
     /// The app's icon as PNG data.

@@ -51,6 +51,7 @@ final class PermissionMonitor {
     /// The permissions not given, as last asked.
     private(set) var missing: Set<Permission>
     private let system: PermissionSystem
+    private var requests: [Permission: Task<PermissionState, Never>] = [:]
     private var timer: Timer?
     private var areSettingsOpen = false
     /// How often the timer asks now.
@@ -95,11 +96,16 @@ final class PermissionMonitor {
     /// request is up.
     @discardableResult
     func ask(_ permission: Permission) async -> PermissionState {
-        if state(of: permission) == .notDecided {
+        if let request = requests[permission] { return await request.value }
+        guard state(of: permission) == .notDecided else { return state(of: permission) }
+        let request = Task {
             await system.ask(permission)
             check()
+            requests[permission] = nil
+            return state(of: permission)
         }
-        return state(of: permission)
+        requests[permission] = request
+        return await request.value
     }
 
     /// Allows a permission: the system's request while the system still shows one, and
@@ -111,10 +117,7 @@ final class PermissionMonitor {
         for step in permission.steps(in: state(of: permission)) {
             switch step {
             case .ask:
-                Task {
-                    await system.ask(permission)
-                    check()
-                }
+                Task { await ask(permission) }
             case .openSettings:
                 system.openSettings(permission)
             }

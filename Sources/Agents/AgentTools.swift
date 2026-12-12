@@ -366,7 +366,7 @@ nonisolated struct AgentTools: Sendable {
         let recorded = try await library.applications()
         var found = Set<String>()
         for name in names {
-            let matches = recorded.filter { $0.bundleID == name || $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+            let matches = recorded.filter { $0.bundleID == name || $0.name?.localizedCaseInsensitiveCompare(name) == .orderedSame }
             guard !matches.isEmpty else { throw Refusal("No app named \(name) was recorded. The apps tool lists those that were.") }
             found.formUnion(matches.map(\.bundleID))
         }
@@ -545,7 +545,7 @@ nonisolated struct AgentTools: Sendable {
         for app in try await library.applications() where !app.bundleID.isEmpty && !excluded.contains(app.bundleID) {
             let last = try await library.date(of: .app(bundleID: app.bundleID))
             apps.append([
-                "app": .string(app.name), "bundleID": .string(app.bundleID), "link": link(.app(bundleID: app.bundleID)),
+                "app": .string(app.name ?? app.bundleID), "bundleID": .string(app.bundleID), "link": link(.app(bundleID: app.bundleID)),
                 "last": JSONValue(last.map(Self.format)),
             ])
         }

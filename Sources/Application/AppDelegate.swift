@@ -66,6 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             #endif
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+            do {
+                try await services.semanticIndex.finishRemovalIfNeeded()
+            } catch {
+                Logger(subsystem: "Library", category: "Deletion").error("Could not remove obsolete vectors: \(String(describing: error))")
+            }
             await AppCatalog.shared.restore(from: library, sources: system.applications)
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.
@@ -130,18 +135,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let services else { return false }
                 let done = IndexingProgress.Count(done: 26_576, total: 26_576)
                 switch name {
-                case "checking": services.stageIndexingProgress = IndexingProgress(text: done, speech: .checking, words: done, meaning: .checking, pictures: .checking)
+                case "checking", "missing": services.stageIndexingProgress = IndexingProgress(text: done, speech: .checking, words: done, meaning: .checking, pictures: .checking)
                 case "working":
                     services.stageIndexingProgress = IndexingProgress(
                         text: .init(done: 25_100, total: 26_576), speech: .counted(.init(done: 12, total: 14)), words: done,
                         meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .counted(.init(done: 23_576, total: 26_576))
                     )
-                case "missing": services.stageIndexingProgress = IndexingProgress(text: done, speech: .needsModel, words: done, meaning: .needsModel, pictures: .needsModel)
                 case "done":
                     services.stageIndexingProgress = IndexingProgress(text: done, speech: .counted(.init(done: 14, total: 14)), words: done, meaning: .counted(done), pictures: .counted(done))
                 case "library": services.stageIndexingProgress = nil
                 default: return false
                 }
+                services.stageMissingModels = name == "missing" ? [.speech, .pictures, .meaning, .ranking] : []
                 return true
             },
             setShortcut: { [preferences] name, keys in
@@ -197,8 +202,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await services.askForContactsOnceThereArePeople() }
 
         // Old recordings are removed at launch and then a few times a day.
+        services.startRetention()
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyRetention() }
+            MainActor.assumeIsolated { _ = self?.services.applyRetention() }
         }
         // Text recorded since the last pass is indexed in batches: its words, and its
         // vectors, so that the embedding model is loaded now and then instead of staying
@@ -214,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Brings shortcuts, the Dock icon, agents' access and retention in line with the preferences.
+    /// Brings shortcuts, the Dock icon and agents' access in line with the preferences.
     private func applyPreferences() {
         let preferences = services.preferences
         foreground.showsInDock = preferences.showsInDock
@@ -226,7 +232,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         services.agentExclusions.set(preferences.excludedBundleIDs)
         if preferences.allowsAgents { services.agents.start() } else { services.agents.stop() }
-        applyRetention()
     }
 
     /// Brings the scroll gesture in line with the preferences, and gives the global shortcuts
@@ -246,15 +251,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func indexRecordedText() {
         Task(priority: .background) { [library = services.library] in try? await library.indexWords() }
         Task(priority: .background) { [index = services.semanticIndex] in await index.indexRecent() }
-    }
-
-    private func applyRetention() {
-        guard let cutoff = services.preferences.retentionPeriod.cutoff() else { return }
-        Task { [library = services.library] in
-            try? await library.purge(before: cutoff)
-            try? await library.indexWords()
-            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
-        }
     }
 
     /// About is a pane of Settings, with the acknowledgments in it.
@@ -372,6 +368,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Agents are answered no more, and the socket goes with the app.
         services.agents.stop()
+        retentionTimer?.invalidate()
+        services.beginTermination()
         // The app's windows are closed by the system as it exits; the overlay is closed first,
         // with its popovers, whose windows only the popovers may close.
         timelineWindowController.close(animated: false)
@@ -386,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.replyToTermination() }
         }
         Task {
+            await services.finishDeletions()
             await services.capture.endCapture()
             await services.audio.stop()
             await services.activity.shutDown()

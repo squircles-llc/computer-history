@@ -15,21 +15,26 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
     static let iconPoints: CGFloat = 20
 
     let tableView: NSTableView = AppTableView()
-    /// The apps shown, in the order shown. The rows that stay keep their selection.
-    var applications: [AppCatalog.Application] = [] {
-        didSet {
-            guard applications != oldValue else { return }
-            let selected = Set(tableView.selectedRowIndexes.map { oldValue[$0].bundleID })
-            rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0) }) { first, _ in first }
-            let names = Dictionary(grouping: applications) { $0.name.localizedLowercase }
-            sharedNames = Set(names.filter { $0.value.count > 1 }.keys)
-            tableView.reloadData()
-            tableView.selectRowIndexes(IndexSet(applications.indices.filter { selected.contains(applications[$0].bundleID) }), byExtendingSelection: false)
-            drawIconsAhead()
-        }
-    }
+    private(set) var applications: [AppCatalog.Application] = []
     /// The parts of each app's name that a search matched, by bundle identifier, set heavier.
-    var matches: [String: [Range<String.Index>]] = [:]
+    private var matches: [String: [Range<String.Index>]] = [:]
+
+    /// Replacing the rows can send selection changes for the old indexes. Only selections
+    /// made after the new rows are in place are choices by the user.
+    func show(_ apps: [AppCatalog.Application], selecting selected: Set<String>, matches: [String: [Range<String.Index>]] = [:]) {
+        let notify = onSelectionChange
+        onSelectionChange = {}
+        defer { onSelectionChange = notify }
+        applications = apps
+        self.matches = matches
+        rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0) }) { first, _ in first }
+        let names = Dictionary(grouping: applications) { $0.name.localizedLowercase }
+        sharedNames = Set(names.filter { $0.value.count > 1 }.keys)
+        tableView.reloadData()
+        tableView.selectRowIndexes(IndexSet(selected.compactMap { rows[$0] }), byExtendingSelection: false)
+        drawIconsAhead()
+    }
+
     /// Called when the selection changed.
     var onSelectionChange: () -> Void = {}
     /// Called by the Delete key, alone or with Command, and by the Edit menu's Delete.

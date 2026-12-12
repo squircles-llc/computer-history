@@ -302,8 +302,13 @@ actor SoundRecorder {
     private func beginFile(at date: Date) async {
         do {
             let record = try await library.beginSound(at: date)
-            let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
-            file = OpenFile(record: record, writer: writer)
+            do {
+                let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
+                file = OpenFile(record: record, writer: writer)
+            } catch {
+                try await library.deleteEmptySound(record)
+                throw error
+            }
         } catch {
             logger.error("Could not begin a sound file: \(error.localizedDescription)")
         }
@@ -338,16 +343,31 @@ actor SoundRecorder {
     /// Ends the sounds whose files were being written when the app last stopped, keeping
     /// what reached disk, and deletes those of which nothing did.
     static func endInterruptedSounds(in library: Library) async {
-        guard let sounds = try? await library.unendedSounds() else { return }
-        for sound in sounds {
-            let url = library.location.soundURL(relativePath: sound.relativePath)
-            let duration = await SoundFileReader.duration(of: url)
-            let byteCount = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-            if duration > 0 {
-                try? await library.endSound(id: sound.id, at: sound.startDate.addingTimeInterval(duration), byteCount: byteCount)
-            } else {
-                try? await library.deleteSound(id: sound.id)
+        let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
+        do {
+            for sound in try await library.unendedSounds() {
+                let url = library.location.soundURL(relativePath: sound.relativePath)
+                do {
+                    let size: Int64
+                    do {
+                        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                        guard let length = attributes[.size] as? Int64 else { throw SoundFileReader.ReadError.failed(nil) }
+                        size = length
+                    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                        size = 0
+                    }
+                    let duration = size == 0 ? 0 : (try await SoundFileReader.duration(of: url))
+                    if duration > 0 {
+                        try await library.endSound(id: sound.id, at: sound.startDate.addingTimeInterval(duration), byteCount: size)
+                    } else {
+                        try await library.deleteEmptySound(sound)
+                    }
+                } catch {
+                    logger.error("Could not recover sound \(sound.id): \(String(describing: error))")
+                }
             }
+        } catch {
+            logger.error("Could not read unfinished sounds: \(String(describing: error))")
         }
     }
 }

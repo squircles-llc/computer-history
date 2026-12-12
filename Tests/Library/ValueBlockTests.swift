@@ -145,13 +145,13 @@ struct ValueBlockTests {
             END
             """
         )
-        await #expect(throws: (any Error).self) { try await library.purge(before: start.addingTimeInterval(500)) }
+        await #expect(throws: (any Error).self) { try await library.purge(before: start.addingTimeInterval(500)).requireComplete() }
         for screen in 1...60 { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
 
         // The library's transaction is ended, so that the trigger can be dropped.
         try await library.commit()
         try database.execute("DROP TRIGGER stop")
-        try await library.purge(before: start.addingTimeInterval(500))
+        try await library.purge(before: start.addingTimeInterval(500)).requireComplete()
         for screen in 1...60 {
             #expect(try await stored(Int64(screen), in: library) == (screen.isMultiple(of: 2) ? content(screen).reading : nil))
         }
@@ -180,7 +180,7 @@ struct ValueBlockTests {
         let lastKept = try #require(try database.query("SELECT readingID FROM frame WHERE id = 20") { $0.integer(0) }.first)
         #expect(try database.query("SELECT MAX(firstID) FROM readingLayoutBlock") { $0.integer(0) }.first ?? 0 > lastKept)
         try await library.sealChunk(id: 1, frameCount: 1000, byteCount: 1)
-        try await library.purge(before: start.addingTimeInterval(500))
+        try await library.purge(before: start.addingTimeInterval(500)).requireComplete()
         #expect(try database.query("SELECT MAX(id) FROM reading") { $0.integer(0) } == [lastKept])
 
         try await record(71...130, chunk: 2, firstFrame: 200)
@@ -241,7 +241,7 @@ struct ValueBlockTests {
         let before = try [BlockedColumn.passageText, .readingLayout].map { try blocks($0) }
         #expect(before.allSatisfy { $0.count >= 1 })
 
-        try await library.purge(before: start.addingTimeInterval(500))
+        try await library.purge(before: start.addingTimeInterval(500)).requireComplete()
         #expect(try await stored(200, in: library) == kept.reading)
         #expect(try await library.content(forFrame: 1) == nil)
         // No block holds a value of a row that is gone, and no block is empty.
@@ -261,7 +261,7 @@ struct ValueBlockTests {
             #expect(try database.query("SELECT COUNT(*) FROM \(column.recent) WHERE id NOT IN (SELECT id FROM \(owner))") { $0.integer(0) } == [0])
         }
 
-        try await library.deleteAll()
+        try await library.deleteAll().requireComplete()
         for table in ["passageText", "passageTextBlock", "readingLayout", "readingLayoutBlock"] {
             #expect(try database.query("SELECT COUNT(*) FROM \(table)") { $0.integer(0) } == [0])
         }
@@ -347,7 +347,7 @@ struct ValueBlockTests {
         try await library.commit()
         #expect(try database.query("SELECT id FROM passageText WHERE text = 'new text'") { $0.integer(0) } == [before.last!.id + 2])
         // A purge deletes passages without the constraint that the uses had on them.
-        try await library.purge(before: start.addingTimeInterval(1000))
+        try await library.purge(before: start.addingTimeInterval(1000)).requireComplete()
         for table in ["passage", "passageText", "passageTextBlock", "readingLayoutBlock"] {
             #expect(try database.query("SELECT COUNT(*) FROM \(table)") { $0.integer(0) } == [0])
         }

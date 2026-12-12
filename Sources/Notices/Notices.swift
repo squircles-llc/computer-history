@@ -271,14 +271,35 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
 }
 
 extension Notices.Center {
+    /// A withdrawal has to follow an addition even while the system is
+    /// checking the previous deadline or accepting the request.
+    final class Changes {
+        private var last: [String: (sequence: Int, task: Task<Void, Never>)] = [:]
+        private var sequence = 0
+
+        @discardableResult
+        func submit(_ identifier: String, _ change: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+            let previous = last[identifier]?.task
+            sequence += 1
+            let task = Task { [weak self, sequence] in
+                await previous?.value
+                await change()
+                if self?.last[identifier]?.sequence == sequence { self?.last[identifier] = nil }
+            }
+            last[identifier] = (sequence, task)
+            return task
+        }
+    }
+
     /// The system's notification centre.
     static var system: Self {
-        Self(
+        let changes = Changes()
+        return Self(
             setDelegate: { UNUserNotificationCenter.current().delegate = $0 },
             setCategories: { UNUserNotificationCenter.current().setNotificationCategories($0) },
             add: { request, replacing in
                 let identifier = request.identifier
-                Task {
+                changes.submit(identifier) {
                     let center = UNUserNotificationCenter.current()
                     if !replacing, await center.pendingNotificationRequests().contains(where: { $0.identifier == identifier }) { return }
                     do {
@@ -289,9 +310,11 @@ extension Notices.Center {
                 }
             },
             remove: { identifier in
-                let center = UNUserNotificationCenter.current()
-                center.removePendingNotificationRequests(withIdentifiers: [identifier])
-                center.removeDeliveredNotifications(withIdentifiers: [identifier])
+                changes.submit(identifier) {
+                    let center = UNUserNotificationCenter.current()
+                    center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+                }
             }
         )
     }

@@ -165,15 +165,19 @@ final class AudioOffer {
 
     /// Whether an offer can be made, and stand, now.
     private var canOffer: Bool {
-        guard preferences.isRecordingEnabled, preferences.audioRecording == .off, preferences.suggestsAudioRecording, !isScreenLocked else { return false }
+        guard preferences.isRecordingEnabled, preferences.audioRecording == .off, preferences.suggestsAudioRecording, !isScreenLocked,
+              // An offer is a notification: one standing when they are refused is taken back.
+              permissions.state(of: .notifications) != .refused
+        else { return false }
         // Accepting would record nothing.
         return !(permissions.state(of: .microphone) == .refused && permissions.state(of: .systemAudio) == .refused)
     }
 
     /// Whether the offer may name an app.
     private func mayOffer(for bundleID: String) -> Bool {
-        bundleID != Bundle.main.bundleIdentifier && !preferences.excludedBundleIDs.contains(bundleID)
-            && !preferences.audioNotSuggestedBundleIDs.contains(bundleID)
+        let id = bundleID.lowercased()
+        return id != Bundle.main.bundleIdentifier?.lowercased() && !preferences.excludedBundleIDs.appIdentifiers.contains(id)
+            && !preferences.audioNotSuggestedBundleIDs.appIdentifiers.contains(id)
     }
 
     /// Takes back an offer that no longer holds, and makes one that is due.
@@ -198,18 +202,14 @@ final class AudioOffer {
                 }
                 continue
             }
-            switch permissions.state(of: .notifications) {
-            case .notDecided:
+            if permissions.state(of: .notifications) == .notDecided {
                 // Asked at the first use that would make an offer; the answer comes back as a
                 // change of the permissions.
                 Task { [permissions] in await permissions.ask(.notifications) }
-                return
-            case .refused:
-                return
-            case .allowed, .limited:
+            } else {
                 offer(app, process: use.process, identifier: Self.identifier(app: bundleID, useStart: use.start))
-                return
             }
+            return
         }
     }
 
@@ -271,7 +271,7 @@ final class AudioOffer {
     /// Takes an answer to the offer `offer`. An answer to an offer that no longer stands is
     /// refused: its sentence is no longer true, and it was not given to the offer that stands.
     private func answer(_ choice: String?, at place: Notice.Place, for app: App, offer: String) {
-        guard let standing, standing.identifier == offer else { return }
+        guard let standing, standing.identifier == offer, canOffer, mayOffer(for: app.bundleID) else { return }
         let step = choice.flatMap(Event.Step.init(rawValue:)) ?? .closed
         system.record(Event(step: step, bundleID: app.bundleID, name: app.name, process: standing.process, place: place.rawValue))
         switch step {

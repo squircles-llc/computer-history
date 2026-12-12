@@ -6,6 +6,11 @@ import VisionKit
 final class AppServices {
     let preferences: Preferences
     let library: Library
+    private let deletions = OrderedTasks(priority: .background)
+    private var retentionTask: Task<Void, Never>?
+    private var requestedCutoff: Date?
+    private var deletingAll: Task<RecordingsDeletion, Never>?
+    private var isQuitting = false
     let capture: CaptureController
     let activity: ActivityController
     let imageProvider: FrameImageProvider
@@ -40,6 +45,7 @@ final class AppServices {
     #if DEBUG
     /// What the stage has Settings read of the indexes in place of the library's own counts.
     var stageIndexingProgress: IndexingProgress?
+    var stageMissingModels = Set<SearchReadiness.Kind>()
     #endif
     let agentExclusions = AgentExclusions()
     /// Reads what the system reported of the user's devices, while the system lets it.
@@ -121,11 +127,13 @@ final class AppServices {
             MainActor.assumeIsolated {
                 // Close the sample gates before the log timestamps the change. Looking
                 // up bundles and stopping devices can block.
-                audio?.retireInputsIfNeeded()
-                let round = capture?.retireRound()
-                activity?.applyPreferences()
-                if let round { capture?.restart(after: .zero, in: round) }
-                audio?.synchronize()
+                if let capture, !capture.isSuspended {
+                    audio?.retireInputsIfNeeded()
+                    let round = capture.retireRound()
+                    activity?.applyPreferences()
+                    capture.restart(after: .zero, in: round)
+                    audio?.synchronize()
+                }
                 if preferences.retentionPeriod != retention {
                     retention = preferences.retentionPeriod
                     importer.readSoon()
@@ -247,5 +255,138 @@ final class AppServices {
             { shouldDefer in await capture.lookAtWaitingFrames(shouldDefer: shouldDefer) },
             { shouldDefer in await speechIndexer.readWaitingSounds(shouldDefer: shouldDefer) },
         ])
+    }
+
+    func startRetention() {
+        preferences.retentionDidChange = { [weak self] cutoff in
+            self?.requestRetention(before: cutoff)
+        }
+        applyRetention()
+    }
+
+    @discardableResult
+    func applyRetention() -> Task<Void, Never> {
+        if let retentionTask, requestedCutoff != nil { return retentionTask }
+        return requestRetention(before: preferences.retentionPeriod.cutoff())
+    }
+
+    /// Changes while a pass runs replace the next cutoff. The whole pass, including
+    /// the index write, runs in the same order as manual deletions.
+    @discardableResult
+    private func requestRetention(before cutoff: Date?) -> Task<Void, Never> {
+        guard !isQuitting else { return Task {} }
+        requestedCutoff = cutoff
+        if let retentionTask { return retentionTask }
+        guard cutoff != nil else { return Task {} }
+        let task = deletions.add { await self.purgeOldRecordings() }
+        retentionTask = task
+        return task
+    }
+
+    private func purgeOldRecordings() async {
+        defer { retentionTask = nil }
+        while !isQuitting, let cutoff = requestedCutoff {
+            requestedCutoff = nil
+            var deletion = await library.purge(before: cutoff)
+            if deletion.deleted.sounds > 0 { await speechIndexer.discardDeletedSounds() }
+            await finishEntryRemoval(&deletion)
+            announce(deletion)
+        }
+    }
+
+    func deleteRecordings(ofApps apps: Set<String>) async -> RecordingsDeletion {
+        await deletions.add {
+            await self.deleteAppRecordings(apps)
+        }.value
+    }
+
+    private func deleteAppRecordings(_ apps: Set<String>) async -> RecordingsDeletion {
+        guard !isQuitting else { return .failed(CancellationError()) }
+        await capture.sealForViewing()
+        var deletion = await library.deleteRecordings(ofApps: apps)
+        await finishEntryRemoval(&deletion)
+        announce(deletion)
+        return deletion
+    }
+
+    /// Stop accepting samples before yielding to a previous deletion, a permission
+    /// callback or a display change. A second request shares the operation in flight.
+    func deleteAllRecordings(retrying previous: RecordingsDeletion? = nil) async -> RecordingsDeletion {
+        guard !isQuitting else { return .failed(CancellationError()) }
+        if let deletingAll { return await deletingAll.value }
+        if let previous, previous.commit == .complete {
+            return await deletions.add { await self.retryCleanup(after: previous) }.value
+        }
+        suspendRecording()
+        let task = deletions.add { await self.deleteAll() }
+        deletingAll = task
+        return await task.value
+    }
+
+    private func suspendRecording() {
+        capture.isSuspended = true
+        audio.isSuspended = true
+        importer.configure(turnedOff: [.reportedActivity])
+    }
+
+    private func deleteAll() async -> RecordingsDeletion {
+        defer {
+            deletingAll = nil
+            if !isQuitting {
+                capture.isSuspended = false
+                audio.isSuspended = false
+                activity.start()
+                capture.restart(after: .zero)
+                audio.synchronize()
+            }
+        }
+        guard !isQuitting else { return .failed(CancellationError()) }
+        await capture.shutDown()
+        await audio.stop()
+        await activity.shutDown()
+        var result = await library.deleteAll()
+        if result.commit == .complete { await speechIndexer.discardDeletedSounds() }
+        await finishEntryRemoval(&result)
+        announce(result)
+        return result
+    }
+
+    private func retryCleanup(after previous: RecordingsDeletion) async -> RecordingsDeletion {
+        var result = await library.finishDeletingRecordings(deleted: previous.deleted)
+        await finishEntryRemoval(&result)
+        announce(result, cleanupOnly: true)
+        return result
+    }
+
+    private func finishEntryRemoval(_ result: inout RecordingsDeletion) async {
+        guard result.commit != .none else { return }
+        do {
+            try await semanticIndex.finishRemovalIfNeeded()
+        } catch {
+            result.problems.append(.entryVectorsNotRemoved(error: error))
+        }
+    }
+
+    /// Quitting suppresses restarts immediately and waits for an active commit
+    /// before the library releases its lock.
+    func beginTermination() {
+        isQuitting = true
+        requestedCutoff = nil
+        suspendRecording()
+    }
+
+    func finishDeletions() async {
+        await deletions.add {}.value
+    }
+
+    private func announce(_ result: RecordingsDeletion, cleanupOnly: Bool = false) {
+        let logger = Logger(subsystem: "Library", category: "Deletion")
+        for problem in result.problems {
+            logger.error("Could not finish deleting recordings: \(String(describing: problem))")
+        }
+        if !cleanupOnly, result.deleted != .zero {
+            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
+        }
+        NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
     }
 }

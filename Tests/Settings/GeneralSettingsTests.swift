@@ -7,7 +7,7 @@ import Testing
     /// The reminder's switch is dimmed while notifications are turned off, keeping its value;
     /// the Notifications row under it, in the same group, says the state and has the button
     /// that allows them.
-    @Test func theReminderIsDimmedWhileNotificationsAreOff() async throws {
+    @Test func theReminderAndAudioSuggestionAreDimmedWhileNotificationsAreOff() async throws {
         @MainActor final class Record { var asked: [Permission] = []; var opened: [Permission] = [] }
         let record = Record()
         var notifications = PermissionState.notDecided
@@ -20,7 +20,11 @@ import Testing
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let (pane, window) = settingsPane(.general, services: services)
-        defer { window.close() }
+        let (audio, audioWindow) = settingsPane(.audio, services: services)
+        defer { window.close(); audioWindow.close() }
+        preferences.suggestsAudioRecording = true
+        let suggestion = try #require(audio.rowView("audio.suggestion")?.toggle)
+        let notificationsRow = try #require(audio.rowView("audio.suggestion.notifications"))
         let row = try #require(pane.rowView("general.reminder"))
         let toggle = try #require(row.toggle)
         let place = try #require(SettingsCatalog.destination(of: .notifications).row)
@@ -28,23 +32,45 @@ import Testing
         let permission = try #require(group.rowViews.first { $0.row.id == place })
         let button = try #require(permission.actionButtons.first)
 
+        let list = try #require(audio.groupViews.compactMap(\.apps).first)
+
         // Not decided: the request comes at the first pause, so the switch can be used.
         pane.viewWillAppear()
-        #expect(toggle.isEnabled && toggle.state == .on)
+        #expect(toggle.isEnabled && toggle.state == .on && suggestion.isEnabled && list.addButton.isEnabled)
         #expect(permission.valueText == "Not Asked" && !button.isHidden)
+        // Turned on while not decided, a switch has the system ask at once; turned off, it does not.
+        toggle.performClick(nil)
+        #expect(!preferences.remindsWhenPaused && record.asked.isEmpty)
+        toggle.performClick(nil)
+        // Asks made while one is in flight share it, so each switch is turned once the one before has been answered.
+        while record.asked.count < 1 { await Task.yield() }
+        suggestion.performClick(nil)
+        suggestion.performClick(nil)
+        while record.asked.count < 2 { await Task.yield() }
+        #expect(preferences.remindsWhenPaused && preferences.suggestsAudioRecording && record.asked == [.notifications, .notifications])
+        record.asked = []
 
         // Turned off: dimmed, keeping its value; the button opens the app's page in Notifications.
         notifications = .refused
         services.permissions.check()
         #expect(!toggle.isEnabled && toggle.state == .on && permission.valueText == "Not Allowed")
+        // Its words are dimmed with it, as a switch that is on changes little when dimmed.
+        #expect(row.titleColor == .disabledControlTextColor)
         button.sendAction(button.action, to: button.target)
-        #expect(record.opened == [.notifications] && record.asked.isEmpty)
+        #expect(!suggestion.isEnabled && suggestion.state == .on && preferences.suggestsAudioRecording)
+        // The list of apps not suggested for belongs to the switch, and is dimmed with it.
+        #expect(!list.addButton.isEnabled && !list.tableView.isEnabled)
+        #expect(notificationsRow.noteText == permission.noteText && notificationsRow.valueText == "Not Allowed")
+        let allow = try #require(notificationsRow.actionButtons.first)
+        allow.sendAction(allow.action, to: allow.target)
+        #expect(record.opened == [.notifications, .notifications] && record.asked.isEmpty)
 
         // Allowed, shown or not on the desktop: the switch can be used.
         for state: PermissionState in [.limited, .allowed] {
             notifications = state
             services.permissions.check()
-            #expect(toggle.isEnabled && permission.valueText == "Allowed")
+            #expect(toggle.isEnabled && suggestion.isEnabled && list.addButton.isEnabled && permission.valueText == "Allowed")
+            #expect(row.titleColor == .labelColor)
         }
     }
 

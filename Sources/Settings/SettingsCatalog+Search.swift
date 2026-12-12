@@ -22,15 +22,13 @@ extension SettingsCatalog {
                 k(.init("model, download, speech, audio, voice, transcript, said, AI", comment: "Search words for the transcription model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
             ),
         ]
-        // How far the recordings are prepared: the whole, only while there is work, then each
-        // kind of work, every kind always there so that no row comes or goes as the work does.
+        // Keep the kinds together as counts and model availability change.
         var status = SettingsPage.Row(
             "search.status.overall", s(.init("Status", comment: "In Settings, Search: the name, in search results, of the row that shows how far the recordings are prepared for search. The row itself shows its state in place of this name.")),
-            control: .progress { (readiness.readiness.value, readiness.readiness.fraction) }
+            control: .progress { (readiness.readiness.value ?? "", readiness.readiness.fraction) }
         )
-        // While nothing waits the group is not there: none of its rows is shown.
-        let isWorking = { readiness.readiness.fraction != nil }
-        status.isShown = isWorking
+        let showsStatus = { readiness.readiness.showsStatus }
+        status.isShown = showsStatus
         // Search finds the group, not its rows.
         status.isSearchable = false
         let kinds: [(SearchReadiness.Kind, String)] = [
@@ -39,10 +37,11 @@ extension SettingsCatalog {
             (.words, s(.init("Search Index", comment: "In Settings, Search: a kind of work that prepares recordings for search: the index of the words of all recorded text. Beside it is how much is left."))),
             (.meaning, s(.init("Similar Wording", comment: "In Settings, Search: a kind of work that prepares recordings for search: preparing text so that search finds text with a similar meaning. Beside it is how much is left."))),
             (.pictures, s(.init("Picture Contents", comment: "In Settings, Search: a kind of work that prepares recordings for search: looking at pictures of the screen for what they show. Beside it is how much is left."))),
+            (.ranking, s(.init("Result Ranking", comment: "In Settings, Search: the status of the model that puts the most relevant search results first."))),
         ]
         let work = kinds.map { kind, title in
             var row = SettingsPage.Row("search.status.\(kind.rawValue)", title, control: .state { SettingsPage.State(value: readiness.readiness.value(of: kind)) })
-            row.isShown = isWorking
+            row.isShown = showsStatus
             // Search finds the status as one place.
             row.isSearchable = false
             return row

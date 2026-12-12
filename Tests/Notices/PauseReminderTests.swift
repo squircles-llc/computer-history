@@ -12,6 +12,34 @@ import UserNotifications
         return PermissionMonitor(system: system, workspace: NotificationCenter())
     }
 
+    @Test func aRefusalAtLaunchWithdrawsThePendingReminder() async throws {
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        preferences.isRecordingEnabled = false
+        let log = TestNotices()
+        log.set[PauseReminder.identifier] = UNNotificationRequest(identifier: PauseReminder.identifier, content: UNMutableNotificationContent(), trigger: nil)
+        let reminder = PauseReminder(preferences: preferences, permissions: permissions({ .refused }), notices: log.notices, pausedSince: { nil })
+        await reminder.settled()
+        #expect(log.entries == ["remove pauseReminder"] && log.set.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func withdrawalFollowsAnAdditionInFlightForTheSameIdentifier() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let changes = Notices.Center.Changes()
+        var log: [String] = []
+        let addition = changes.submit("reminder") {
+            await held.suspendOnce()
+            log.append("add")
+        }
+        try await held.waitForArrival(during: addition)
+        let removal = changes.submit("reminder") { log.append("remove") }
+        await changes.submit("offer") { log.append("other") }.value
+        #expect(log == ["other"])
+        held.release()
+        await removal.value
+        #expect(log == ["other", "add", "remove"])
+    }
+
     @Test func aPauseSetsOneReminderAndResumingTakesItBack() async throws {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
         let log = TestNotices()
@@ -81,9 +109,25 @@ import UserNotifications
         log.state = .allowed
         monitor.check()
         monitor.check()
-        while !notices.entries.contains(where: { $0.hasPrefix("set ") }) { await Task.yield() }
         await reminder.settled()
-        #expect(notices.entries.filter { $0.hasPrefix("set ") } == ["set pauseReminder 3600 keeping"])
+        #expect(notices.entries.filter { $0.hasPrefix("set ") } == ["set pauseReminder 3600 replacing"])
+        #expect(notices.set[PauseReminder.identifier] != nil)
+
+        // Refused in System Settings while the reminder is set: it is taken back, and allowed
+        // again it is set anew, an hour from then.
+        let before = notices.entries.count
+        notices.pass(120)
+        log.state = .refused
+        monitor.check()
+        await reminder.settled()
+        #expect(Array(notices.entries.dropFirst(before)) == ["remove pauseReminder"])
+        #expect(notices.set[PauseReminder.identifier] == nil)
+        notices.pass(600)
+        log.state = .allowed
+        monitor.check()
+        await reminder.settled()
+        #expect(notices.entries.last == "set pauseReminder 3600 replacing")
+        #expect(notices.deadlines[PauseReminder.identifier] == notices.clock.addingTimeInterval(3600))
 
         // Delivered without being shown is allowed too.
         preferences.isRecordingEnabled = true

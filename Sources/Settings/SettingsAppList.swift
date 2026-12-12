@@ -94,13 +94,17 @@ final class SettingsAppList: NSObject {
     /// Reads the apps and whether the list can be changed again. A row that stays keeps
     /// its selection.
     func refresh() {
-        table.applications = chosen()
+        let apps = chosen()
+        if apps != table.applications { table.show(apps, selecting: Set(table.selection)) }
         let count = table.applications.count
         height.constant = table.contentHeight
         tableView.isHidden = count == 0
         placeholder.isHidden = count > 0
         let isEnabled = list.isEnabled()
-        if !isEnabled { tableView.deselectAll(nil) }
+        if !isEnabled {
+            tableView.deselectAll(nil)
+            sheet?.cancel()
+        }
         tableView.isEnabled = isEnabled
         tableView.alphaValue = isEnabled ? 1 : 0.5
         placeholder.isDimmed = !isEnabled
@@ -119,7 +123,6 @@ final class SettingsAppList: NSObject {
     }
 
     @objc private func removeSelected() {
-        guard list.isEnabled() else { return }
         let removed = table.selection
         guard !removed.isEmpty else { return }
         remove(removed)
@@ -127,18 +130,26 @@ final class SettingsAppList: NSObject {
 
     /// Takes apps off the list, and lets the window's Undo put them back.
     private func remove(_ apps: [String]) {
+        guard list.isEnabled() else { return }
+        let removed = apps.map { AppCatalog.Application(bundleID: $0, name: list.icons.name(for: $0)) }
         list.remove(apps)
         refresh()
-        registerUndo(name: list.strings(.init("undo.removeApps", defaultValue: "Remove Apps", comment: "In Settings, a list of apps: the name of the change that took apps off the list, in the Edit menu’s Undo and Redo, such as Undo Remove Apps."))) { $0.put(apps) }
+        registerUndo(name: list.strings(.init("undo.removeApps", defaultValue: "Remove Apps", comment: "In Settings, a list of apps: the name of the change that took apps off the list, in the Edit menu’s Undo and Redo, such as Undo Remove Apps."))) { $0.put(removed) }
     }
 
     /// Puts apps on the list, selected, and lets the window's Undo take them off again.
-    private func put(_ apps: [String]) {
+    @discardableResult
+    private func put(_ choices: [AppCatalog.Application]) -> SettingsPage.AppList.Additions {
+        guard list.isEnabled() else { return .init() }
+        let additions = list.additions(choices)
+        let apps = additions.accepted.map(\.bundleID)
+        guard !apps.isEmpty else { return additions }
         list.add(apps)
         refresh()
         // What was added is what is selected, so that it is seen and can be taken off again.
         tableView.selectRowIndexes(IndexSet(apps.compactMap { table.row(of: $0) }), byExtendingSelection: false)
         registerUndo(name: list.strings(.init("undo.addApps", defaultValue: "Add Apps", comment: "In Settings, a list of apps: the name of the change that put apps on the list, in the Edit menu’s Undo and Redo, such as Undo Add Apps."))) { $0.remove(apps) }
+        return additions
     }
 
     private func registerUndo(name: String, _ undo: @escaping (SettingsAppList) -> Void) {
@@ -153,21 +164,50 @@ final class SettingsAppList: NSObject {
     /// Nothing opens while the list is not in a window, as the sheet would have nowhere to show.
     func add(selecting bundleID: String?) {
         guard list.isEnabled(), sheet == nil, view.window != nil else { return }
-        let sheet = SettingsAddAppsViewController(list: list, selecting: bundleID) { [weak self] chosen in
-            guard let self else { return }
+        let sheet = SettingsAddAppsViewController(list: list, selecting: bundleID) { [weak self] chosen, unidentified in
+            guard let self, self.sheet != nil else { return }
             self.sheet = nil
-            // Other… can name an app that is on the list already, in any letter case, or this
-            // app; only the other apps not on it are added, selected, taken off by Undo and
-            // offered for deletion.
-            var known = Set(list.chosen().map { $0.lowercased() })
-            if let own = Bundle.main.bundleIdentifier { known.insert(own.lowercased()) }
-            var added: [String] = []
-            for app in chosen where known.insert(app.lowercased()).inserted { added.append(app) }
-            guard !added.isEmpty else { return }
-            put(added)
-            if let window = view.window { list.didAdd?(window, added) }
+            // The list can change while the sheet is open. Only actual additions belong
+            // in the undo action and the offer to delete earlier recordings.
+            let additions = put(chosen)
+            let added = additions.accepted.map(\.bundleID)
+            guard let window = view.window else { return }
+            if let alert = refusal(of: additions, unidentified: unidentified) {
+                Task { [list] in
+                    _ = await list.ask(alert, window)
+                    if !added.isEmpty { list.didAdd?(window, added) }
+                }
+            } else if !added.isEmpty {
+                list.didAdd?(window, added)
+            }
         }
         self.sheet = sheet
         present(self, sheet)
+    }
+
+    private func refusal(of additions: SettingsPage.AppList.Additions, unidentified: [String]) -> NSAlert? {
+        let s = list.strings
+        func names(_ values: [String]) -> String {
+            values.map(LocalizedText.quoted).formatted(.list(type: .and).locale(s.locale))
+        }
+        var reasons: [String] = []
+        if let message = SettingsAddAppsViewController.refusal(of: unidentified, strings: s) { reasons.append(message) }
+        if let name = additions.ownName {
+            reasons.append(s(.init("\(LocalizedText.quoted(name)) can’t be added to its own list.", comment: "In Settings, an alert after selecting this app in Other. The placeholder is the app’s name in quotation marks.")))
+        }
+        if !additions.alreadyListed.isEmpty {
+            reasons.append(s(.init("This list already includes \(names(additions.alreadyListed)).", comment: "In Settings, an alert after choosing apps already on the list. The placeholder is one quoted app name or a list of quoted names.")))
+        }
+        guard !reasons.isEmpty else { return nil }
+        let alert = NSAlert()
+        if additions.accepted.isEmpty {
+            alert.messageText = reasons.removeFirst()
+        } else {
+            let added = names(additions.accepted.map(\.name))
+            alert.messageText = s(.init("Added \(added) to the list.", comment: "In Settings, an alert when only some selected apps were added. The placeholder is one quoted app name or a list of quoted names."))
+        }
+        alert.informativeText = LocalizedText.sentences(reasons)
+        alert.addButton(withTitle: s(.ok))
+        return alert
     }
 }

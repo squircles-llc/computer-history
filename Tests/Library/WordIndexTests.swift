@@ -1,3 +1,4 @@
+import CWordIndex
 import CoreGraphics
 import Foundation
 import Testing
@@ -32,6 +33,23 @@ struct WordIndexTests {
 
     private func found(_ text: String, in library: Library) async throws -> [Int64] {
         try await library.search(SearchQuery(text: text)).compactMap(\.frame?.id)
+    }
+
+    /// Searching brings the index up to date itself. Read its committed count before
+    /// another search or launch can repair a stale index.
+    @Test(arguments: [false, true]) func deletionCommitsTheWordIndexBeforeReturning(all: Bool) async throws {
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        let library = try await makeLibrary(in: directory)
+        try await record(1, in: library, minutes: 1, lines: ["lighthouse"])
+        #expect(try await found("lighthouse", in: library) == [1])
+        if all { try await library.deleteAll().requireComplete() } else { try await library.purge(before: start.addingTimeInterval(120)).requireComplete() }
+        try await library.close()
+        var busy = false
+        let path = library.location.wordIndexDirectory.path(percentEncoded: false)
+        let opened = word_index_open(path, &busy)
+        let index = try #require(opened)
+        defer { word_index_close(index) }
+        #expect(word_index_count(index) == 0)
     }
 
     @Test(.timeLimit(.minutes(1))) func wordsAreFoundWithoutAccentsAndWhileTyped() async throws {
@@ -164,7 +182,7 @@ struct WordIndexTests {
         #expect(try await found("amphora", in: library) == [1])
 
         // Deleted text is no longer found, and does not take the place of text that is there.
-        try await library.deleteAll()
+        try await library.deleteAll().requireComplete()
         #expect(try await found("lighthouse", in: library).isEmpty)
         try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 2, frameCount: 100, byteCount: 0)

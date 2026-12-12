@@ -100,11 +100,11 @@ nonisolated final class VectorStore {
 
         /// Cuts the file to `rowCount` rows. A file of that size already is left alone: cutting
         /// it to its own size changes nothing in it but the time it says it was changed at.
-        func truncate(rowCount: Int) throws {
+        func truncate(rowCount: Int, using truncateFile: (Int32, off_t) -> Int32 = ftruncate) throws {
             var information = stat()
             guard fstat(descriptor, &information) == 0 else { throw Failure("Could not measure a file of vectors") }
             guard Int(information.st_size) != rowCount * rowSize else { return }
-            guard ftruncate(descriptor, off_t(rowCount * rowSize)) == 0 else { throw Failure("Could not shorten a file of vectors") }
+            guard truncateFile(descriptor, off_t(rowCount * rowSize)) == 0 else { throw Failure("Could not shorten a file of vectors") }
         }
 
         /// Gives back the space the file system set aside beyond the file's size. APFS sets
@@ -165,6 +165,10 @@ nonisolated final class VectorStore {
     /// The rows of bits, which only vectors of signed bytes have.
     private let bits: RowFile?
     private var state: State
+    /// Once holes have been filled some files can already be shorter. Their tail
+    /// must not be read or appended to before every truncation has succeeded.
+    private var truncatingTo: Int?
+    private let truncateFile: (Int32, off_t) -> Int32
     /// Whether rows were added that `state` does not count yet.
     private var hasUncountedRows = false
     /// The most rows that one thing has, once worked out; forgotten at each change.
@@ -184,7 +188,7 @@ nonisolated final class VectorStore {
     ///   - rowsPerThread: How many rows a thread should have before another is started.
     init(
         directory: URL, format: Format, dimension: Int, ranges: VectorRanges? = nil, scanBudget: Int = 1 << 30, scanCandidateCount: Int = 200,
-        bitCandidateCount: Int = 20_000, rowsPerThread: Int = 16_384
+        bitCandidateCount: Int = 20_000, rowsPerThread: Int = 16_384, truncateFile: @escaping (Int32, off_t) -> Int32 = ftruncate
     ) throws {
         precondition((format == .rangedBytes) == (ranges != nil) && ranges.map { $0.dimension == dimension } != false)
         self.directory = directory
@@ -195,6 +199,7 @@ nonisolated final class VectorStore {
         self.scanCandidateCount = scanCandidateCount
         self.bitCandidateCount = bitCandidateCount
         self.rowsPerThread = rowsPerThread
+        self.truncateFile = truncateFile
         wordCount = (dimension + 63) / 64
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         vectors = try RowFile(url: directory.appending(path: "vectors"), rowSize: dimension)
@@ -226,6 +231,32 @@ nonisolated final class VectorStore {
         }
     }
 
+    /// An index can outlive its model. Its state holds the encoding needed to
+    /// reconcile the files while no model has the store open.
+    static func removeUnreferenced(in directory: URL, keeping identifiers: Set<Int64>) throws {
+        let folders: [URL]
+        do {
+            if identifiers.isEmpty {
+                try FileManager.default.removeItem(at: directory)
+                return
+            }
+            folders = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        }
+        for folder in folders {
+            let attributes = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard attributes.isDirectory == true, attributes.isSymbolicLink != true else { continue }
+            let state = try JSONDecoder().decode(State.self, from: Data(contentsOf: folder.appending(path: "state")))
+            guard state.version == version, state.dimension > 0,
+                  (state.format == .rangedBytes) == (state.ranges != nil), state.ranges.map({ $0.dimension == state.dimension }) != false
+            else { throw Failure("Cannot read the format of the stored vectors", code: EINVAL) }
+            let store = try VectorStore(directory: folder, format: state.format, dimension: state.dimension, ranges: state.ranges)
+            try store.verify()
+            try store.remove(identifiers: store.storedIdentifiers.subtracting(identifiers))
+        }
+    }
+
     /// A unit vector as stored: each component times 127, rounded to a signed byte. Search
     /// quality is the same as with the full floating-point values at a quarter of the size.
     static func quantized(_ vector: [Float]) -> Data {
@@ -236,7 +267,7 @@ nonisolated final class VectorStore {
 
     /// The identifiers that have rows, each once.
     var storedIdentifiers: Set<Int64> {
-        Set((0..<count).map(identifier(ofRow:)))
+        Set((0..<(truncatingTo ?? count)).map(identifier(ofRow:)))
     }
 
     /// How many rows a first pass passes on so that the rows of the nearest `thingCount`
@@ -284,7 +315,7 @@ nonisolated final class VectorStore {
     /// query rounded to bytes; beyond it, the number of bits that differ (binary
     /// quantization with rescoring).
     func nearest(to query: [Float], limit: Int, among allowedIdentifiers: IdentifierSet? = nil) -> [(identifier: Int64, score: Float)] {
-        guard query.count == dimension, count > 0, limit > 0 else { return [] }
+        guard truncatingTo == nil, query.count == dimension, count > 0, limit > 0 else { return [] }
         let allowed = allowedIdentifiers.map { allowedIdentifiers in
             (0..<count).map { allowedIdentifiers.contains(identifier(ofRow: $0)) ? UInt8(1) : 0 }
         }
@@ -425,6 +456,7 @@ nonisolated final class VectorStore {
     /// Adds vectors. They are found at once; `synchronize` brings them to the disk. A vector
     /// of another length is left out.
     func append(_ rows: [(identifier: Int64, vector: Data)]) throws {
+        try finishTruncating()
         let rows = rows.filter { $0.vector.count == vectors.rowSize }
         guard !rows.isEmpty else { return }
         var vectorBytes = Data(capacity: rows.count * vectors.rowSize)
@@ -452,6 +484,7 @@ nonisolated final class VectorStore {
     /// Returns once every row added is on the disk itself and `state` counts it, and the
     /// files hold no more space than their rows.
     func synchronize() throws {
+        try finishTruncating()
         guard hasUncountedRows else { return }
         try flush()
         try writeState()
@@ -466,17 +499,10 @@ nonisolated final class VectorStore {
 
     /// Removes the vectors of the given identifiers.
     func remove(identifiers going: Set<Int64>) throws {
+        try finishTruncating()
+        if state.isChanging { try repair() }
         guard !going.isEmpty else { return }
         try remove(rows: (0..<count).filter { going.contains(identifier(ofRow: $0)) })
-    }
-
-    /// Removes every vector.
-    func removeAll() throws {
-        state.count = 0
-        state.isChanging = false
-        hasDamage = false
-        try writeState()
-        for file in files { try file.truncate(rowCount: 0) }
     }
 
     /// Checks every row against its checksum and removes the rows that are not what was
@@ -486,6 +512,7 @@ nonisolated final class VectorStore {
     /// - Returns: How many rows were removed.
     @discardableResult
     func verify() throws -> Int {
+        try finishTruncating()
         struct Row: Hashable {
             let identifier: Int64
             let checksum: UInt32
@@ -531,12 +558,23 @@ nonisolated final class VectorStore {
                 try bytes.withUnsafeBytes { try file.write($0, atRow: hole) }
             }
         }
+        truncatingTo = remaining
+        try finishTruncating()
+    }
+
+    private func finishTruncating() throws {
+        guard let remaining = truncatingTo else { return }
+        // The moved rows must survive a crash before the original rows go.
         try flush()
+        for file in files { try file.truncate(rowCount: remaining, using: truncateFile) }
+        try flush()
+        var finished = state
+        finished.count = remaining
+        finished.isChanging = false
+        try writeState(finished)
+        state = finished
         mostRowsOfOne = nil
-        state.count = remaining
-        state.isChanging = false
-        try writeState()
-        for file in files { try file.truncate(rowCount: remaining) }
+        truncatingTo = nil
     }
 
     /// Makes the file of bits again from the vectors.
@@ -566,9 +604,8 @@ nonisolated final class VectorStore {
 
     /// Replaces `state` in one step: the new one is written beside it, reaches the disk,
     /// and takes its name.
-    private func writeState() throws {
-        hasUncountedRows = false
-        let data = try JSONEncoder().encode(state)
+    private func writeState(_ next: State? = nil) throws {
+        let data = try JSONEncoder().encode(next ?? state)
         let new = directory.appending(path: "state.new")
         let descriptor = open(new.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
         guard descriptor >= 0 else { throw Failure("Could not write the state of the vectors") }
@@ -577,6 +614,7 @@ nonisolated final class VectorStore {
         close(descriptor)
         guard isWritten else { throw Failure("Could not write the state of the vectors", code: code) }
         guard rename(new.path, directory.appending(path: "state").path) == 0 else { throw Failure("Could not replace the state of the vectors") }
+        hasUncountedRows = false
         // The new name is in the folder, which has to reach the disk too.
         let folder = open(directory.path, O_RDONLY)
         if folder >= 0 {

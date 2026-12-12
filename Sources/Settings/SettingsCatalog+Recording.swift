@@ -26,6 +26,35 @@ extension SettingsCatalog {
         )
     }
 
+    /// The rows of a switch whose feature reaches the user only by notification (the pause
+    /// reminder, the suggestion to record audio), with the Notifications permission's row
+    /// under it. One rule for every state of the permission:
+    /// - not decided: the switch is usable; turning it on has the system ask at once, while
+    ///   the user is looking at it, and the feature asks again at its first use otherwise
+    ///   (both switches are on from the start, so most users never turn one on);
+    /// - refused: the switch, and what belongs to it (`notificationsAreUsable`), are dimmed and keep their
+    ///   values; the permission's row says why and opens System Settings;
+    /// - allowed, also without banners on the desktop: usable. A quiet notification still
+    ///   lands in Notification Center, and the permission's row says it is not shown.
+    /// The page follows each change of the permission as it comes (`permissionsDidChange`).
+    func notificationRows(for row: SettingsPage.Row) -> [SettingsPage.Row] {
+        let monitor = services.permissions
+        var toggle = row
+        toggle.isEnabled = notificationsAreUsable
+        if case .toggle(let isOn, let set) = row.control {
+            toggle.control = .toggle(isOn: isOn) { value, view in
+                set(value, view)
+                if value, monitor.state(of: .notifications) == .notDecided { Task { await monitor.ask(.notifications) } }
+            }
+        }
+        return [toggle, permissionRow(.notifications, id: "\(row.id).\(Permission.notifications.rawValue)")]
+    }
+
+    /// Whether a switch of `notificationRows(for:)`, and what belongs to it, can be changed.
+    var notificationsAreUsable: () -> Bool {
+        { [monitor = services.permissions] in monitor.state(of: .notifications) != .refused }
+    }
+
     /// A permission's row: its name in System Settings, what it is for, whether it is
     /// allowed, and, while it is not, the button that asks for it or opens where it is given.
     /// It is on the page of the source that needs it, and the same permission on two pages

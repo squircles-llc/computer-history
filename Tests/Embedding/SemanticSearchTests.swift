@@ -34,6 +34,52 @@ struct SemanticSearchTests {
         return (library, directory)
     }
 
+    @Test func anInterruptedDeletionRemovesVectorsAtNextLaunchWithoutAModel() async throws {
+        let (library, directory) = try await makeLibrary()
+        let folder = library.location.entryVectorsDirectory.appending(path: "saved")
+        do {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+            try store.append([(identifier: 1, vector: Data(repeating: 1, count: 64))])
+            try store.synchronize()
+        }
+        try await library.deleteAll().requireComplete()
+        try await library.close()
+        let reopened = try Library(location: LibraryLocation(directory: directory))
+        #expect(try await reopened.pendingEntryRemoval() != nil)
+        try await SemanticIndex(library: reopened).finishRemovalIfNeeded()
+        #expect(try await reopened.pendingEntryRemoval() == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        try await reopened.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aResetRejectsSuspendedEmbeddingsAndKeepsNewEntriesOnRetry() async throws {
+        let (library, directory) = try await makeLibrary()
+        let folder = directory.appending(path: "vectors-for-test")
+        let held = TestSuspension()
+        defer { held.release() }
+        let index = SemanticIndex(library: library, store: try VectorStore(directory: folder, format: .signedBytes, dimension: 64)) { _, _ in
+            await held.suspendOnce()
+            return [[Float](repeating: 0.125, count: 64)]
+        }
+        let work = Task { await index.indexWaiting(shouldDefer: { false }) }
+        try await held.waitForArrival(during: work)
+        try await library.deleteAll().requireComplete()
+        try await index.reset()
+        held.release()
+        _ = await work.value
+        #expect(try Data(contentsOf: folder.appending(path: "identifiers")).isEmpty)
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 4, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "New entry")]), forFrame: 4)
+        await index.indexRecent()
+        _ = await index.indexWaiting(shouldDefer: { false })
+        let before = try Data(contentsOf: folder.appending(path: "identifiers"))
+        #expect(!before.isEmpty)
+        try await index.reset()
+        #expect(try Data(contentsOf: folder.appending(path: "identifiers")) == before)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func relatedEntriesJoinWordMatchesAndAgreementRisesToTheTop() async throws {
         let (library, _) = try await makeLibrary()
         let query = SearchQuery(text: "budget")

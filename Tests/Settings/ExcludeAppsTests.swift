@@ -7,14 +7,23 @@ import Testing
     private let apps = AppCatalog()
 
     /// The pane on a Mac with these apps installed, one of them running, and bundles at two places.
-    private func makePane(installed names: [String] = ["Notes", "Café Noté", "Calendar", "Mail"], clock: TestClock = TestClock()) async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, list: SettingsAppList, catalog: SettingsCatalog) {
+    private func makePane(installed names: [String] = ["Notes", "Café Noté", "Calendar", "Mail"], clock: TestClock = TestClock(), ask: @escaping SettingsSystem.Ask = { _, _ in .alertFirstButtonReturn }) async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, list: SettingsAppList, catalog: SettingsCatalog) {
         let directory = TemporaryFolder.current.appending(path: "ExcludeAppsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         var system = SystemSources.test(clock: clock)
         let installed = names.map(Self.application)
         system.applications.installedApplications = { installed }
         system.applications.runningApplications = { [Self.application("Notes"), Self.application("Running Only")] }
-        system.applications.applicationAt = { $0.lastPathComponent == "Elsewhere.app" ? .init(bundleID: "com.example.elsewhere", name: "Elsewhere") : nil }
+        system.settings.ask = ask
+        let own = Bundle.main.bundleIdentifier ?? ""
+        system.applications.applicationAt = {
+            switch $0.lastPathComponent {
+            case "Elsewhere.app": .init(bundleID: "com.example.elsewhere", name: "Elsewhere")
+            case "Mail.app": .init(bundleID: "COM.EXAMPLE.MAIL", name: "Mail")
+            case "Self.app": .init(bundleID: own.uppercased(), name: "Self")
+            default: nil
+            }
+        }
         // The system knows the names of the installed apps and of the one in a bundle elsewhere.
         let known = Dictionary(uniqueKeysWithValues: (installed + [.init(bundleID: "com.example.elsewhere", name: "Elsewhere")]).map { ($0.bundleID, $0.name) })
         system.applications.installed = { known[$0].map { AppCatalog.SystemApplication(name: $0, icon: NSImage(size: NSSize(width: 32, height: 32)), defaultIcon: nil) } }
@@ -100,6 +109,47 @@ import Testing
         #expect(list.sheet == nil && list.table.applications.map(\.name) == ["Café Noté", "Mail", "Notes"] && list.tableView.selectedRowIndexes == [0, 2])
     }
 
+    @Test func filteringKeepsChoicesAndOnlyChangesTheShownSelection() async throws {
+        let (_, window, preferences, list, _) = try await makePane()
+        defer { window.close() }
+        let sheet = try await sheet(of: list)
+        let table = sheet.table.tableView
+        type("calendar", into: sheet)
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        type("mail", into: sheet)
+        #expect(sheet.table.selection.isEmpty && sheet.addButton.isEnabled)
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        type("", into: sheet)
+        #expect(Set(sheet.table.selection) == ["com.example.calendar", "com.example.mail"])
+        type("mail", into: sheet)
+        table.deselectAll(nil)
+        type("notes", into: sheet)
+        table.selectRowIndexes([try #require(sheet.table.row(of: "com.example.notes"))], byExtendingSelection: false)
+        sheet.addButton.performClick(nil)
+        #expect(preferences.excludedBundleIDs == ["com.example.calendar", "com.example.notes"])
+    }
+
+    @Test func otherCombinesTheSelectionAndNamesBothPartsOfAPartialAddition() async throws {
+        let (answers, continuation) = AsyncStream<NSAlert>.makeStream()
+        let (_, window, preferences, list, _) = try await makePane(ask: { alert, _ in
+            continuation.yield(alert)
+            return .alertFirstButtonReturn
+        })
+        defer { window.close(); continuation.finish() }
+        preferences.excludedBundleIDs = ["com.example.mail"]
+        let sheet = try await sheet(of: list)
+        sheet.table.tableView.selectRowIndexes([try #require(sheet.table.row(of: "com.example.notes"))], byExtendingSelection: false)
+        type("zzz", into: sheet)
+        let urls = ["Elsewhere", "Mail", "Self", "Missing"].map { TemporaryFolder.current.appending(path: "\($0).app") }
+        sheet.addApplications(at: urls)
+        var iterator = answers.makeAsyncIterator()
+        let alert = try #require(await iterator.next())
+        #expect(preferences.excludedBundleIDs == ["com.example.mail", "com.example.notes", "com.example.elsewhere"])
+        #expect(alert.messageText == "Added “Notes” and “Elsewhere” to the list.")
+        #expect(alert.informativeText.contains("Missing") && alert.informativeText.contains("no bundle identifier"))
+        #expect(alert.informativeText.contains("already includes “Mail”") && alert.informativeText.contains("“Self” can’t be added to its own list"))
+    }
+
     @Test func cancelAddsNothingAndTheSheetLeavesOutThisApp() async throws {
         let (_, window, preferences, list, _) = try await makePane(installed: ["Notes", "Mail"])
         defer { window.close() }
@@ -164,7 +214,7 @@ import Testing
 
     @Test func appsOfOneNameShowWhatTellsThemApart() {
         let table = SettingsAppTable(icons: AppCatalog(), rowHeight: 28, showsSeparators: false, label: nil)
-        table.applications = [.init(bundleID: "com.one.notes", name: "Notes"), .init(bundleID: "com.two.notes", name: "notes"), .init(bundleID: "com.mail", name: "Mail")]
+        table.show([.init(bundleID: "com.one.notes", name: "Notes"), .init(bundleID: "com.two.notes", name: "notes"), .init(bundleID: "com.mail", name: "Mail")], selecting: [])
         #expect(table.applications.map(table.detail(of:)) == ["com.one.notes", "com.two.notes", nil])
         #expect(table.tableView(table.tableView, heightOfRow: 0) == SettingsRowView.minimumHeight && table.tableView(table.tableView, heightOfRow: 2) == 28)
         let cell = table.tableView(table.tableView, viewFor: nil, row: 1) as? SettingsListCellView

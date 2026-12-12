@@ -1,0 +1,336 @@
+import AppKit
+import Synchronization
+import Testing
+@testable import App
+
+/// The destructive choices in General, including what the window hears after a failure.
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct StorageSettingsTests {
+    @MainActor private final class Alerts {
+        var shown: [NSAlert] = []
+        var response: @MainActor (NSAlert) async -> NSApplication.ModalResponse = { _ in .alertFirstButtonReturn }
+        var deletions = 0
+        var cleanups = 0
+    }
+
+    private func make(
+        _ alerts: Alerts, system: SystemSources = .test(),
+        index: @escaping @Sendable (Library) async throws -> Void = { try await $0.indexWords() }
+    ) async throws -> AppServices {
+        let folder = TemporaryFolder.current.appending(path: "StorageSettingsTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: folder), indexAfterDeletion: index)
+        let device = try await library.deviceID(identifier: "test", model: "Test")
+        try await library.insert(EventRecord(kind: "test", deviceID: device, date: Date(timeIntervalSince1970: 10), identifier: nil, value: "{}", source: "Tests"))
+        try await library.commit()
+        var system = system
+        system.settings.ask = { alert, _ in
+            alerts.shown.append(alert)
+            return await alerts.response(alert)
+        }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StorageSettingsTests-\(UUID().uuidString)")))
+        return AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+    }
+
+    private func observe(_ services: AppServices, alerts: Alerts) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: .libraryDidDeleteRecordings, object: services.library, queue: nil) { _ in
+            MainActor.assumeIsolated { alerts.deletions += 1 }
+        }
+    }
+
+    @Test func onlyAShorterPeriodAsksAndNamesTheCutoff() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        let (_, window) = settingsPane(.general, services: services)
+        defer { window.close() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func choose(_ period: RetentionPeriod) async -> Bool {
+            await SettingsCatalog.setRetention(period, preferences: services.preferences, ask: services.settingsSystem.ask, strings: .app, window: window, now: now)
+        }
+        services.preferences.retentionPeriod = .oneMonth
+        #expect(await choose(.oneYear))
+        #expect(await choose(.forever))
+        #expect(alerts.shown.isEmpty && services.preferences.retentionPeriod == .forever)
+        alerts.response = { _ in .alertSecondButtonReturn }
+        #expect(await choose(.oneMonth) == false)
+        let alert = try #require(alerts.shown.first)
+        let cutoff = try #require(RetentionPeriod.oneMonth.cutoff(from: now))
+        #expect(alert.messageText == "Recordings from before \(cutoff.formatted(date: .long, time: .omitted)) will be deleted.")
+        #expect(alert.informativeText == "You can’t undo this action.")
+        #expect(alert.buttons.map(\.title) == ["Delete", "Cancel"] && alert.buttons[0].hasDestructiveAction)
+        #expect(services.preferences.retentionPeriod == .forever)
+        alerts.response = { _ in .alertFirstButtonReturn }
+        #expect(await choose(.oneYear))
+        #expect(await choose(.oneMonth))
+        #expect(await choose(.oneMonth))
+        #expect(alerts.shown.count == 3 && services.preferences.retentionPeriod == .oneMonth)
+    }
+
+    @Test func aRowFailureAllowsRetryAndRestartsRecordingWithoutAnnouncingDeletion() async throws {
+        let alerts = Alerts()
+        var system = SystemSources.test()
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
+        }
+        let services = try await make(alerts, system: system)
+        services.preferences.audioRecording = .on
+        let (_, window) = settingsPane(.general, services: services)
+        let observer = observe(services, alerts: alerts)
+        defer { window.close(); NotificationCenter.default.removeObserver(observer) }
+        await services.activity.settle()
+        try await services.library.commit()
+        let database = try SQLiteDatabase.beside(services.library)
+        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        var retries = 0
+        alerts.response = { alert in
+            if alert.buttons.last?.title == "Try Again" {
+                retries += 1
+                if retries == 1 {
+                    #expect(alerts.deletions == 0 && services.activity.isLogging && services.audio.status.current.isOn)
+                    await services.capture.restartTask?.value
+                    #expect(services.capture.state == .capturing)
+                    do {
+                        await services.activity.settle()
+                        try await services.library.commit()
+                        try database.execute("DROP TRIGGER stop")
+                    } catch { Issue.record(error) }
+                    return .alertSecondButtonReturn
+                }
+            }
+            return .alertFirstButtonReturn
+        }
+        await SettingsCatalog.deleteAllRecordings(services: services, strings: .app, window: window)
+        #expect(alerts.shown.first?.buttons.map(\.title) == ["Delete All Recordings", "Cancel"])
+        #expect(alerts.shown.dropFirst().map(\.messageText) == ["The Recordings Couldn’t Be Deleted"])
+        #expect(alerts.shown.last?.informativeText == "The recordings are still in the library.")
+        await services.capture.restartTask?.value
+        #expect(alerts.deletions == 1 && services.activity.isLogging && services.audio.status.current.isOn)
+        #expect(services.capture.state == .capturing)
+        #expect(try database.query("SELECT id FROM event WHERE kind = 'test'") { $0.integer(0) }.isEmpty)
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
+    @Test func aCleanupFailureAnnouncesTheCommitAndExplainsWhatRemains() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        services.preferences.isRecordingEnabled = true
+        let (pane, window) = settingsPane(.general, services: services)
+        await pane.loaded()
+        let used = try #require(pane.rowView("general.storage.used"))
+        let initialRead = try #require(used.valueTask)
+        await initialRead.value
+        var readAfterCommit: Task<Void, Never>?
+        let observer = observe(services, alerts: alerts)
+        defer { window.close(); NotificationCenter.default.removeObserver(observer) }
+        let cleanup = NotificationCenter.default.addObserver(forName: .libraryDidFinishCleanup, object: services.library, queue: nil) { _ in
+            MainActor.assumeIsolated { alerts.cleanups += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(cleanup) }
+        let reader = try SQLiteDatabase.beside(services.library)
+        try reader.execute("BEGIN; SELECT id FROM event")
+        var retried = false
+        let library = services.library
+        let device = try #require(try await library.devices().first { $0.identifier == "test" })
+        alerts.response = { alert in
+            guard alert.buttons.last?.title == "Try Again", !retried else { return .alertFirstButtonReturn }
+            retried = true
+            readAfterCommit = used.valueTask
+            #expect(readAfterCommit != nil && readAfterCommit != initialRead)
+            await readAfterCommit?.value
+            do {
+                try reader.execute("ROLLBACK")
+                try await library.insert(EventRecord(kind: "new", deviceID: device.id, date: Date(), identifier: nil, value: "{}", source: "Tests"))
+                try await library.commit()
+            } catch {
+                Issue.record(error)
+            }
+            return .alertSecondButtonReturn
+        }
+        await SettingsCatalog.deleteAllRecordings(services: services, strings: .app, window: window)
+        #expect(retried && alerts.shown.count == 2 && alerts.cleanups == 2)
+        #expect(used.valueTask != nil && used.valueTask != readAfterCommit)
+        await used.valueTask?.value
+        #expect(!used.valueText.isEmpty)
+        #expect(try reader.query("SELECT kind FROM event WHERE kind = 'new'") { $0.text(0) } == ["new"])
+        #expect(alerts.deletions == 1 && services.activity.isLogging)
+        #expect(alerts.shown.last?.messageText == "Some Recordings Couldn’t Be Deleted")
+        #expect(alerts.shown.last?.informativeText.contains("disk space") == true)
+        #expect(alerts.shown.last?.buttons.map(\.title) == ["OK", "Try Again"])
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
+    @Test func failuresRemovingBothKindsOfVectorsAreReportedTogether() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        let (_, window) = settingsPane(.general, services: services)
+        defer { window.close() }
+        // Both folders are behind a link that cannot be followed, even by the owner.
+        let vectors = services.library.location.vectorsDirectory
+        try FileManager.default.createSymbolicLink(atPath: vectors.path, withDestinationPath: vectors.lastPathComponent)
+        await SettingsCatalog.deleteAllRecordings(services: services, strings: .app, window: window)
+        let error = try #require(alerts.shown.last)
+        #expect(error.informativeText.contains("Some picture data couldn’t be removed."))
+        #expect(error.informativeText.contains("The search index couldn’t be updated."))
+        try FileManager.default.removeItem(at: vectors)
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
+    @Test func retentionAnnouncesOnlyCommittedChangesAndRetriesOnTheNextPass() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        let observer = observe(services, alerts: alerts)
+        defer { NotificationCenter.default.removeObserver(observer) }
+        // The trigger is in place before the change of period, which starts an import pass.
+        let database = try SQLiteDatabase.beside(services.library)
+        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        services.preferences.retentionPeriod = .oneMonth
+        await services.applyRetention().value
+        #expect(alerts.deletions == 0)
+        try await services.library.commit()
+        try database.execute("DROP TRIGGER stop")
+        try database.execute("BEGIN; SELECT id FROM event")
+        await services.applyRetention().value
+        #expect(alerts.deletions == 1)
+        try database.execute("ROLLBACK")
+        await services.applyRetention().value
+        #expect(alerts.deletions == 1 && alerts.shown.isEmpty)
+        #expect(try database.query("SELECT COUNT(*) FROM event") { $0.integer(0) } == [0])
+        try await services.library.close()
+    }
+
+    @Test func retentionCoalescesThroughIndexingAndFinishesBeforeQuit() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let passes = Mutex(0)
+        let services = try await make(Alerts()) { library in
+            passes.withLock { $0 += 1 }
+            await held.suspendOnce()
+            try await library.indexWords()
+        }
+        let library = services.library
+        let database = try SQLiteDatabase.beside(library)
+        services.preferences.retentionPeriod = .oneMonth
+        services.startRetention()
+        let first = services.applyRetention()
+        try await held.waitForArrival(during: first)
+        let url = library.location.chunkURL(relativePath: "unlisted.mov")
+        try Data([1]).write(to: url)
+        try database.execute("INSERT INTO fileToRemove VALUES ('Chunks/unlisted.mov')")
+        let second = services.applyRetention()
+        #expect(first == second && second == services.applyRetention())
+        #expect(passes.withLock { $0 } == 1 && FileManager.default.fileExists(atPath: url.path))
+        held.release()
+        await second.value
+        #expect(passes.withLock { $0 } == 2 && !FileManager.default.fileExists(atPath: url.path))
+        services.preferences.showsInDock.toggle()
+        await services.finishDeletions()
+        #expect(passes.withLock { $0 } == 2)
+        services.beginTermination()
+        await services.finishDeletions()
+        await services.applyRetention().value
+        #expect(passes.withLock { $0 } == 2)
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await library.close()
+    }
+
+    @Test func terminationWaitsForActiveRetentionAndDropsTheQueuedCutoff() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let passes = Mutex(0)
+        let services = try await make(Alerts()) { library in
+            passes.withLock { $0 += 1 }
+            await held.suspendOnce()
+            try await library.indexWords()
+        }
+        services.preferences.retentionPeriod = .oneMonth
+        let first = services.applyRetention()
+        try await held.waitForArrival(during: first)
+        let queued = services.applyRetention()
+        services.beginTermination()
+        held.release()
+        await services.finishDeletions()
+        await queued.value
+        #expect(first == queued && passes.withLock { $0 } == 1)
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
+    @Test func theConfirmedLocalDayIsKeptIncludingItsFirstInstant() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        services.startRetention()
+        let (_, window) = settingsPane(.general, services: services)
+        defer { window.close() }
+        let now = Date(timeIntervalSince1970: 1_700_045_678)
+        let boundary = try #require(RetentionPeriod.oneMonth.cutoff(from: now))
+        #expect(Calendar.current.startOfDay(for: boundary) == boundary)
+        let library = services.library
+        let device = try await library.deviceID(identifier: "test", model: "Test")
+        for offset in [-1, 0, 1] {
+            try await library.insert(EventRecord(
+                kind: "edge", deviceID: device, date: boundary.addingTimeInterval(Double(offset)), identifier: "\(offset)", value: "{}", source: "Tests"
+            ))
+        }
+        #expect(await SettingsCatalog.setRetention(.oneMonth, preferences: services.preferences, ask: services.settingsSystem.ask, strings: .app, window: window, now: now))
+        await services.finishDeletions()
+        let database = try SQLiteDatabase.beside(library)
+        #expect(try database.query("SELECT identifier FROM event WHERE kind = 'edge' ORDER BY date") { $0.text(0) } == ["0", "1"])
+        try await library.close()
+    }
+
+    @Test(arguments: [false, true]) func deletionHoldsAllRecordersAcrossWakeAndPreferenceChanges(quitting: Bool) async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let passes = Mutex(0)
+        var system = SystemSources.test()
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
+        }
+        let services = try await make(Alerts(), system: system) { library in
+            passes.withLock { $0 += 1 }
+            await held.suspendOnce()
+            try await library.indexWords()
+        }
+        services.preferences.audioRecording = .on
+        services.activity.start()
+        await services.capture.restartTask?.value
+        let first = Task { await services.deleteAllRecordings() }
+        try await held.waitForArrival(during: first)
+        services.preferences.isRecordingEnabled = false
+        services.preferences.isRecordingEnabled = true
+        system.announcements.workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        system.announcements.application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        await services.capture.restart(after: .zero).value
+        services.audio.synchronize()
+        #expect(!services.activity.isLogging && !services.audio.status.current.isOn && services.capture.state == .paused)
+        let started = AsyncStream<Void>.makeStream()
+        let second = Task {
+            started.continuation.yield()
+            return await services.deleteAllRecordings()
+        }
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        if quitting { services.beginTermination() }
+        held.release()
+        let a = await first.value
+        let b = await second.value
+        #expect(a.isComplete && b.isComplete && passes.withLock { $0 } == 1)
+        await services.finishDeletions()
+        await services.capture.restartTask?.value
+        #expect(services.activity.isLogging == !quitting && services.audio.status.current.isOn == !quitting)
+        #expect(services.capture.state == (quitting ? .paused : .capturing))
+        await services.capture.shutDown()
+        await services.audio.stop()
+        await services.activity.shutDown()
+        try await services.library.close()
+    }
+}

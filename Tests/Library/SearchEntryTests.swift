@@ -188,7 +188,7 @@ struct SearchEntryTests {
         #expect(try await count("entry", of: library, at: location) == 4)
         #expect(try await found("logbook fog", in: library) == [1])
 
-        try await library.purge(before: date(50))
+        try await library.purge(before: date(50)).requireComplete()
         // The passage and the description are both still there, and nothing shows the one in the other.
         #expect(try await count("entry", of: library, at: location) == 3)
         #expect(try await count("passage", of: library, at: location) == 3)
@@ -197,7 +197,7 @@ struct SearchEntryTests {
         #expect(Set(try await found("logbook fog", in: library)) == [2, 3])
         #expect(try await found("fog", in: library) == [3])
 
-        try await library.purge(before: date(200))
+        try await library.purge(before: date(200)).requireComplete()
         #expect(try await count("entry", of: library, at: location) == 0)
         #expect(try await count("reading", of: library, at: location) == 0)
         #expect(try await found("fog", in: library).isEmpty)

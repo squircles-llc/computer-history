@@ -4,6 +4,7 @@ import OSLog
 extension Notification.Name {
     static let captureStateDidChange = Notification.Name("CaptureController.stateDidChange")
     /// Posted after recordings were deleted: those older than the retention period, or all.
+    static let libraryDidFinishCleanup = Notification.Name("Library.didFinishCleanup")
     static let libraryDidDeleteRecordings = Notification.Name("Library.didDeleteRecordings")
 }
 
@@ -179,6 +180,16 @@ final class CaptureController {
         await previous?.drain()
     }
 
+    /// A display notification during shutdown must not supersede the round sealing the files.
+    var isSuspended = false {
+        didSet {
+            if isSuspended && !oldValue {
+                restartTask?.cancel()
+                _ = recorder.newRound()
+            }
+        }
+    }
+
     /// An image can be waiting on another queue while cancellation runs its handlers.
     func retireRound() -> Int {
         recorder.newRound()
@@ -187,6 +198,7 @@ final class CaptureController {
     /// Brings capture in line with the preferences. Called at launch and whenever they change.
     @discardableResult
     func restart(after delay: Duration, in requestedRound: Int? = nil) -> Task<Void, Never> {
+        guard !isSuspended else { return Task {} }
         let round = requestedRound ?? retireRound()
         guard recorder.isCurrent(round) else { return Task {} }
         restartTask?.cancel()

@@ -130,7 +130,7 @@ struct LibrarySchemaTests {
         try Self.insertPassages(1_000, into: database)
         let pagesBefore = try database.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
 
-        try await library.purge(before: Date())
+        try await library.purge(before: Date()).requireComplete()
 
         #expect(try Self.freePages(of: database) == 0)
         #expect(try database.query("SELECT count(*) FROM passage") { $0.integer(0) } == [0])

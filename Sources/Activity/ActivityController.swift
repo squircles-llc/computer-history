@@ -167,7 +167,7 @@ final class ActivityController {
         // only as the Accessibility permission allows.
         observe(.default, .permissionsDidChange, of: permissions) { [weak self, recorder] _ in
             recorder.refresh(announcing: [SpanRecord.unavailableKind])
-            MainActor.assumeIsolated { self?.inputSource.restart() }
+            MainActor.assumeIsolated { if let self, self.isStarted { self.inputSource.restart() } }
         }
     }
 

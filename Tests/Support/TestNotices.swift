@@ -9,6 +9,7 @@ import UserNotifications
     var entries: [String] = []
     /// The notifications set, by identifier, as last set.
     var set: [String: UNNotificationRequest] = [:]
+    var deadlines: [String: Date] = [:]
     var categories: Set<UNNotificationCategory> = []
     /// The alerts run, as made.
     var alerts: [NSAlert] = []
@@ -37,11 +38,14 @@ import UserNotifications
             add: { request, replacing in
                 let delay = (request.trigger as? UNTimeIntervalNotificationTrigger).map { "\(Int($0.timeInterval))" } ?? "now"
                 self.entries.append("set \(request.identifier) \(delay) \(replacing ? "replacing" : "keeping")")
+                guard replacing || self.set[request.identifier] == nil else { return }
                 self.set[request.identifier] = request
+                self.deadlines[request.identifier] = (request.trigger as? UNTimeIntervalNotificationTrigger).map { self.clock.addingTimeInterval($0.timeInterval) }
             },
             remove: { identifier in
                 self.entries.append("remove \(identifier)")
                 self.set[identifier] = nil
+                self.deadlines[identifier] = nil
             }
         ),
         alerts: Notices.Alerts(

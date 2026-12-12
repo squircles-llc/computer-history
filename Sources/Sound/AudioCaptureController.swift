@@ -97,8 +97,12 @@ final class AudioCaptureController {
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    var isSuspended = false {
+        didSet { if isSuspended { synchronize() } }
+    }
+
     /// Whether sound is wanted: Audio is on and recording is not paused.
-    private var isWanted: Bool { preferences.isRecordingEnabled && preferences.audioRecording.isOn }
+    private var isWanted: Bool { !isSuspended && preferences.isRecordingEnabled && preferences.audioRecording.isOn }
 
     /// Retire the sinks synchronously. Closing the tap can wait on the window server.
     func retireInputsIfNeeded() {

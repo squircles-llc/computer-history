@@ -158,10 +158,15 @@ actor CapturePipeline {
             id: id, relativePath: library.location.chunkRelativePath(id: id, startDate: sample.date),
             displayID: sample.displayID, width: width, height: height, startDate: sample.date, scale: sample.scale
         )
-        let writer = try await ChunkWriter(
-            url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height
-        )
+        // A deferred launch sweep can run as soon as the writer creates its file.
         try await library.insert(record)
+        let writer: ChunkWriter
+        do {
+            writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height)
+        } catch {
+            try await library.sealChunk(id: record.id, frameCount: 0, byteCount: 0)
+            throw error
+        }
         let open = OpenChunk(record: record, writer: writer)
         openChunks[sample.displayID] = open
         return open

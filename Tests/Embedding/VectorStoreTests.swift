@@ -5,6 +5,26 @@ import Testing
 /// A store of vectors: what a search finds in it, and what it keeps.
 @Suite(.temporaryFolder)
 struct VectorStoreTests {
+    @Test func aFailedTruncationIsRepeatedEvenWhenTheIdentifiersAlreadyMoved() throws {
+        let folder = makeFolder()
+        var calls = 0
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64, truncateFile: { descriptor, length in
+            calls += 1
+            if calls == 2 { return -1 }
+            return ftruncate(descriptor, length)
+        })
+        let bytes = Data(repeating: 1, count: 64)
+        try store.append([(1, bytes), (2, bytes)])
+        try store.synchronize()
+        #expect(throws: VectorStore.Failure.self) { try store.remove(identifiers: [1]) }
+        #expect(store.count == 2)
+        try store.remove(identifiers: store.storedIdentifiers.subtracting([2]))
+        #expect(store.count == 1 && store.storedIdentifiers == [2] && calls > 2)
+        for (name, size) in [("vectors", 64), ("identifiers", 16), ("bits", 8)] {
+            #expect(try Data(contentsOf: folder.appending(path: name)).count == size)
+        }
+    }
+
     /// Vectors of ranged bytes are compared with the query one by one: the order and the
     /// cosines are those of the vectors as read back.
     @Test func rangedBytesAreSearchedExactly() throws {
@@ -304,7 +324,7 @@ struct VectorStoreTests {
         // The scan of bits reads the same rows.
         let byBits = try VectorStore(directory: folder, format: .signedBytes, dimension: 64, scanBudget: 0)
         #expect(nearestToEach(in: byBits) == vectors.map(\.identifier).filter { ![7, 38, 39, 40].contains($0) })
-        try byBits.removeAll()
+        try byBits.remove(identifiers: byBits.storedIdentifiers)
         #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).count == 0)
     }
 

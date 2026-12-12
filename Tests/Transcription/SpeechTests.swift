@@ -76,7 +76,7 @@ import os
 
         // Once complete and transcribed to its end, it waits no more.
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(70), byteCount: 1000)
-        #expect(try await library.finishSpeech(forSound: sound.id, provenance: testSpeechProvenance))
+        #expect(try await library.setTextState(.read, forSound: sound, provenance: testSpeechProvenance))
         #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
 
         // New models transcribe every sound again from its start; what was said stays until
@@ -108,7 +108,7 @@ import os
         #expect(try await state(at: 40) == .notRead)
         #expect(try await state(at: 70) == .notRead)
         // A sound whose file cannot be read could not be transcribed anywhere.
-        try await library.setTextState(.unreadable, forSound: sound.id)
+        try await library.setTextState(.unreadable, forSound: sound, provenance: testSpeechProvenance)
         #expect(try await state(at: 10) == .unreadable)
     }
 
@@ -128,7 +128,7 @@ import os
         try await library.endSound(id: recent.id, at: start.addingTimeInterval(86_460), byteCount: 1)
         #expect(try await library.statistics().earliestDate == start)
 
-        try await library.purge(before: start.addingTimeInterval(3600))
+        try await library.purge(before: start.addingTimeInterval(3600)).requireComplete()
         #expect(!FileManager.default.fileExists(atPath: oldURL.path))
         #expect(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind]).isEmpty)
         #expect(try await library.statistics().earliestDate == start.addingTimeInterval(86_400))
@@ -141,9 +141,51 @@ import os
         ))
         #expect(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind]).isEmpty)
 
-        try await library.deleteAll()
+        try await library.deleteAll().requireComplete()
         #expect(try await library.statistics().earliestDate == nil)
-        #expect(!FileManager.default.fileExists(atPath: location.soundsDirectory.path))
+        let left = FileManager.default.enumerator(at: location.soundsDirectory, includingPropertiesForKeys: [.isRegularFileKey])?
+            .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } ?? []
+        #expect(left.isEmpty)
+    }
+
+    private struct HeldTranscriber: Transcriber {
+        let held: TestSuspension
+
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+            await held.suspendOnce()
+            return Transcript(text: "Old speech.", words: [.init(text: "Old", start: 0.2, end: 0.4)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLateTranscriptAndItsFailureCannotClaimAReusedSoundID(all: Bool) async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let sound = try await library.beginSound(at: start)
+        let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let samples = (0..<(2 * SoundTrack.sampleRate)).map { Float(sin(Double($0) * 0.3)) * 0.5 }
+        try await writer.append([.system: samples])
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: await writer.finish())
+        let held = TestSuspension()
+        defer { held.release() }
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: HeldTranscriber(held: held), echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        let reading = Task { await indexer.readWaitingSounds(shouldDefer: { false }) }
+        try await held.waitForArrival(during: reading)
+        if all { try await library.deleteAll().requireComplete() }
+        else { try await library.purge(before: start.addingTimeInterval(3)).requireComplete() }
+        await indexer.discardDeletedSounds()
+        let next = try await library.beginSound(at: start)
+        #expect(next.id == sound.id && next.relativePath != sound.relativePath)
+        held.release()
+        _ = await reading.value
+        #expect(try await !library.setTextState(.unreadable, forSound: sound, provenance: testSpeechProvenance))
+        #expect(try await !library.setTextState(.read, forSound: sound, provenance: testSpeechProvenance))
+        #expect(try await library.soundAwaitingText(id: next.id)?.relativePath == next.relativePath)
+        #expect(try await library.transcribedEnds(ofSound: next.id).isEmpty)
+        #expect(try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind]).isEmpty)
+        try await library.close()
     }
 
     /// A transcriber that answers from a script, to test the order of the work without models.

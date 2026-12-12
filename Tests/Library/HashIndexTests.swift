@@ -78,7 +78,7 @@ struct HashIndexTests {
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         for screen in 1...30 { try await record(screen, asFrame: Int64(screen), in: library) }
         try await library.sealChunk(id: 1, frameCount: 30, byteCount: 1)
-        try await library.purge(before: start.addingTimeInterval(1000))
+        try await library.purge(before: start.addingTimeInterval(1000)).requireComplete()
         for table in ["passage", "reading", "passageHash", "readingHash"] {
             #expect(try database.query("SELECT COUNT(*) FROM \(table)") { $0.integer(0) } == [0])
         }

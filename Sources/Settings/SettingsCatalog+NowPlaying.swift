@@ -22,7 +22,7 @@ extension SettingsCatalog {
                                     keywords: k(.init("music, media, off, stop", comment: "Search words for the switch Record Now Playing in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))),
                 ])),
                 // What the app cannot read on this Mac, whatever is allowed.
-                SettingsPage.Group(id: "nowPlaying.unreadable", content: .loaded({ activity.canReadNowPlaying ? [] : [unreadable] }, empty: nil)),
+                SettingsPage.Group(id: "nowPlaying.unreadable", content: .loaded { _ in activity.canReadNowPlaying ? [] : [unreadable] }),
             ]
         )
     }

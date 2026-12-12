@@ -27,9 +27,8 @@ enum RetentionPeriod: String, CaseIterable {
     }
 
     /// The date before which recordings should be deleted, or `nil` to keep everything.
-    func cutoff(from date: Date = Date()) -> Date? {
-        let calendar = Calendar.current
-        return switch self {
+    func cutoff(from date: Date = Date(), calendar: Calendar = .current) -> Date? {
+        let cutoff: Date? = switch self {
         case .oneWeek: calendar.date(byAdding: .day, value: -7, to: date)
         case .oneMonth: calendar.date(byAdding: .month, value: -1, to: date)
         case .threeMonths: calendar.date(byAdding: .month, value: -3, to: date)
@@ -37,6 +36,7 @@ enum RetentionPeriod: String, CaseIterable {
         case .oneYear: calendar.date(byAdding: .year, value: -1, to: date)
         case .forever: nil
         }
+        return cutoff.map { calendar.startOfDay(for: $0) }
     }
 }
 
@@ -171,7 +171,16 @@ final class Preferences {
 
     var retentionPeriod: RetentionPeriod {
         get { defaults.string(forKey: Key.retentionPeriod).flatMap(RetentionPeriod.init) ?? .forever }
-        set { set(newValue.rawValue, for: Key.retentionPeriod) }
+        set { setRetention(newValue, cutoff: newValue.cutoff()) }
+    }
+
+    var retentionDidChange: ((Date?) -> Void)?
+
+    /// The first pass uses the day shown in the confirmation, even across midnight.
+    func setRetention(_ period: RetentionPeriod, cutoff: Date?) {
+        guard period != retentionPeriod else { return }
+        set(period.rawValue, for: Key.retentionPeriod)
+        retentionDidChange?(cutoff)
     }
 
     var showsInDock: Bool {
@@ -260,4 +269,10 @@ final class Preferences {
         defaults.set(value, forKey: key)
         NotificationCenter.default.post(name: .preferencesDidChange, object: self)
     }
+}
+
+nonisolated extension Set where Element == String {
+    /// Preferences retain the spelling from the bundle, but macOS can report
+    /// another spelling of the same identifier.
+    var appIdentifiers: Set<String> { Set(map { $0.lowercased() }) }
 }

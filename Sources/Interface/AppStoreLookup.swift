@@ -87,6 +87,7 @@ actor AppStoreLookup {
             let batch = Array(due[start..<min(start + Self.batchSize, due.count)])
             do {
                 let records = try await askApple(about: batch, known: known)
+                try Task.checkCancellation()
                 try await library.save(records)
                 answered += records
                 for bundleID in batch { failures[bundleID] = nil }
@@ -117,7 +118,7 @@ actor AppStoreLookup {
         var records: [StoreApplicationRecord] = []
         for bundleID in bundleIDs {
             var listing: StoreApplicationRecord.Listing?
-            if let result = listed[bundleID], let name = result.trackName {
+            if let result = listed[bundleID], let name = ApplicationAppearance.displayName(result.trackName) {
                 let artworkURL = result.artworkUrl512.flatMap(URL.init(string:))
                 var artwork = known[bundleID]?.listing.flatMap { $0.artworkURL == artworkURL ? $0.artwork : nil }
                 if artwork == nil, let artworkURL {

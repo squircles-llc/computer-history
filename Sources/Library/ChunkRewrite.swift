@@ -25,8 +25,8 @@ nonisolated enum ChunkRewrite {
     }
 
     /// Writes the frames at `indexes` of the chunk at `source` into a new chunk at
-    /// `destination`, and returns its size in bytes. The source is not changed. When the
-    /// writing fails, nothing is left at `destination`.
+    /// `destination`, and returns its size in bytes. The library owns removal
+    /// of a replacement that never becomes the chunk's file.
     /// - Parameter indexes: The frames to keep, in ascending order.
     static func write(_ indexes: [Int], ofChunkAt source: URL, to destination: URL, width: Int, height: Int) async throws -> Int64 {
         var writer: ChunkWriter?
@@ -46,7 +46,6 @@ nonisolated enum ChunkRewrite {
         } catch {
             // The writer is finished before its file goes, so that it does not write after.
             _ = try? await writer?.finish()
-            try? FileManager.default.removeItem(at: destination)
             throw error
         }
     }

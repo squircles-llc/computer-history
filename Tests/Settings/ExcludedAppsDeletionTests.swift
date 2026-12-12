@@ -48,7 +48,7 @@ import Testing
         return (services, pane, window, try #require(pane.groupViews.compactMap(\.apps).first))
     }
 
-    private func notesCount(_ services: AppServices) async throws -> AppRecordingsDeletion.Counts {
+    private func notesCount(_ services: AppServices) async throws -> RecordingsDeletion.Counts {
         try await services.library.recordingsCount(ofApps: ["com.example.notes"])
     }
 

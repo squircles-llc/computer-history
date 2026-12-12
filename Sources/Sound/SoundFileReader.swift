@@ -56,9 +56,10 @@ nonisolated enum SoundFileReader {
         }
     }
 
-    /// How long the file's sound lasts, in seconds; zero when it cannot be read.
-    static func duration(of url: URL) async -> TimeInterval {
-        let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
-        return duration.isNumeric ? duration.seconds : 0
+    /// An unreadable file may still hold audio. Only a known zero duration is empty.
+    static func duration(of url: URL) async throws -> TimeInterval {
+        let duration = try await AVURLAsset(url: url).load(.duration)
+        guard duration.isNumeric, duration.seconds >= 0 else { throw ReadError.failed(nil) }
+        return duration.seconds
     }
 }

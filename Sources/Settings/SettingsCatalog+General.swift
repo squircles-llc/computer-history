@@ -7,16 +7,11 @@ extension SettingsCatalog {
         let system = services.settingsSystem
         let s = strings, k = strings.words
         let monitor = services.permissions
-        // The reminder is a notification. While notifications are turned off its switch is
-        // dimmed and keeps its value; the Notifications row under it says so, with the
-        // button that allows them. While the user has not decided, the switch can be used:
-        // the system's request comes at the first pause.
-        var reminder = SettingsPage.Row(
+        let reminder = SettingsPage.Row(
             "general.reminder", s(.init("Remind me after recording has been paused for an hour", comment: "In Settings, General: a switch that sends a notification once recording has been paused for an hour.")), searchTitle: s(.init("Pause Reminder", comment: "In Settings, General: the short name of the switch that reminds the user after recording has been paused for an hour, shown as a search result.")),
             keywords: k(.init("notification, pause, resume, alert, reminder", comment: "Search words for the pause reminder in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             control: .toggle(isOn: { preferences.remindsWhenPaused }) { isOn, _ in preferences.remindsWhenPaused = isOn }
         )
-        reminder.isEnabled = { monitor.state(of: .notifications) != .refused }
         var command = SettingsPage.Row(
             "general.agentCommand", AgentServer.command(), searchTitle: s(.init("MCP Server Command", comment: "In Settings, General: the short name of the row that shows the command an AI agent runs to read the recordings, shown as a search result. MCP is the Model Context Protocol.")),
             note: s(.init("To connect an agent, add this command to it as an MCP server.", comment: "In Settings, General: the note under the command an AI agent runs to read the recordings. MCP is the Model Context Protocol.")),
@@ -60,7 +55,7 @@ extension SettingsCatalog {
                     control: .toggle(isOn: { preferences.showsInDock }) { isOn, _ in preferences.showsInDock = isOn }
                 ),
             ])),
-            SettingsPage.Group(id: "general.reminder", content: .rows([reminder, permissionRow(.notifications, id: "general.reminder.\(Permission.notifications.rawValue)")])),
+            SettingsPage.Group(id: "general.reminder", content: .rows(notificationRows(for: reminder))),
             SettingsPage.Group(
                 id: Self.excludedAppsGroup, title: s(.init("Excluded Apps", comment: "In Settings, General: the title of the list of apps that are left out of everything the app records.")),
                 description: s(.init(
@@ -82,7 +77,7 @@ extension SettingsCatalog {
                 ),
                 command,
             ])),
-        ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidDeleteRecordings, nil)], willAppear: { monitor.check() })
+        ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library)], willAppear: { monitor.check() })
     }
 
     /// What a list of apps says while it is empty.
@@ -114,7 +109,7 @@ extension SettingsCatalog {
 
     /// The apps of `bundleIDs` that are excluded now.
     private static func stillExcluded(_ bundleIDs: [String], preferences: Preferences) -> [String] {
-        let excluded = Set(preferences.excludedBundleIDs.map { $0.lowercased() })
+        let excluded = preferences.excludedBundleIDs.appIdentifiers
         return bundleIDs.filter { excluded.contains($0.lowercased()) }
     }
 
@@ -126,11 +121,11 @@ extension SettingsCatalog {
         offer.messageText = s(.init("Delete earlier recordings of \(names)?", comment: "In Settings, General: the title of the alert shown after apps were added to Excluded Apps, which offers to delete what was recorded of them. The placeholder is the apps’ names, each in quotation marks, as a list: “Safari” and “Mail”."))
         offer.informativeText = bundleIDs.count == 1
             ? s(.init(
-                "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, its sound, and the recordings of other apps are kept. You can’t undo this action.",
+                "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. Sound recorded while the app was in use can’t be deleted because it’s mixed with your Mac’s other sound. You can’t undo this action.",
                 comment: "In Settings, General: the text of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
             ))
             : s(.init(
-                "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, their sound, and the recordings of other apps are kept. You can’t undo this action.",
+                "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. Sound recorded while the apps were in use can’t be deleted because it’s mixed with your Mac’s other sound. You can’t undo this action.",
                 comment: "In Settings, General: the text of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
             ))
         offer.addButton(withTitle: s(.init("settings.excludedApps.keep", defaultValue: "Keep", comment: "In Settings, General: the default button of the alert that offers to delete the earlier recordings of apps just excluded; it keeps them.")))
@@ -142,43 +137,48 @@ extension SettingsCatalog {
         let bundleIDs = Self.stillExcluded(bundleIDs, preferences: services.preferences)
         guard !bundleIDs.isEmpty else { return }
         while true {
-            await services.capture.sealForViewing()
-            let problem = NSAlert()
-            problem.alertStyle = .warning
-            let nothingDeleted = s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert shown when nothing of the earlier recordings of apps just excluded could be deleted."))
-            do {
-                let deletion = try await services.library.deleteRecordings(ofApps: Set(bundleIDs))
-                NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
-                guard !deletion.isComplete else { return }
-                problem.messageText = deletion.deleted == .zero
-                    ? nothingDeleted
-                    : s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert shown when part of the earlier recordings of apps just excluded is still in the library after they were deleted."))
-                problem.informativeText = LocalizedText.sentences(Self.reasons(deletion.problems, strings: s))
-            } catch {
-                Logger(subsystem: "Settings", category: "SettingsCatalog").error("The recordings of excluded apps could not be deleted: \(String(describing: error), privacy: .public)")
-                problem.messageText = nothingDeleted
-                problem.informativeText = s(Self.unexpectedError)
-            }
-            problem.addButton(withTitle: s(.ok))
-            problem.addButton(withTitle: s(.init("settings.excludedApps.tryAgain", defaultValue: "Try Again", comment: "In Settings, General: the button of the alert that says part of the recordings of excluded apps couldn’t be deleted; it deletes them again.")))
+            let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
+            guard !deletion.isComplete else { return }
+            let problem = deletionAlert(deleted: deletion.deleted != .zero, reasons: reasons(deletion.problems, strings: s), strings: s)
             guard await ask(problem, window) == .alertSecondButtonReturn else { return }
         }
     }
 
+    private static func deletionAlert(deleted: Bool, reasons: [String], strings s: SettingsStrings) -> NSAlert {
+        let problem = NSAlert()
+        problem.alertStyle = .warning
+        problem.messageText = deleted
+            ? s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when deleting recordings succeeded only in part."))
+            : s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when no recordings could be deleted."))
+        problem.informativeText = LocalizedText.sentences(reasons)
+        problem.addButton(withTitle: s(.ok))
+        problem.addButton(withTitle: s(.init("settings.excludedApps.tryAgain", defaultValue: "Try Again", comment: "In Settings, General: the button that retries deleting recordings after a failure.")))
+        return problem
+    }
+
     /// What an alert says of a failure whose cause the user can do nothing about; the log has the cause.
-    private static let unexpectedError = LocalizedStringResource("An unexpected error occurred.", comment: "In Settings: in an alert, when an operation failed for a reason the user can do nothing about.")
+    static let unexpectedError = LocalizedStringResource("An unexpected error occurred.", comment: "In Settings: in an alert, when an operation failed for a reason the user can do nothing about.")
 
     /// Why recordings are still there, a sentence each, each said once.
-    static func reasons(_ problems: [AppRecordingsDeletion.Problem], strings s: SettingsStrings) -> [String] {
-        var reasons = [s(.init("Some of what was recorded in the apps is still in the library.", comment: "In Settings, General: the first sentence of the alert shown when part of the earlier recordings of apps just excluded couldn’t be deleted."))]
+    static func reasons(_ problems: [RecordingsDeletion.Problem], forApps: Bool = true, strings s: SettingsStrings) -> [String] {
+        var reasons = forApps ? [s(.init("Some of what was recorded in the apps is still in the library.", comment: "In Settings, General: the first sentence of the alert shown when part of the earlier recordings of apps just excluded couldn’t be deleted."))] : []
         for problem in problems {
             let reason = switch problem {
-            case .chunkBeingWritten:
+            case .chunksBeingWritten:
                 s(.init("Pictures that were still being saved are deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because pictures of the screen were still being saved."))
             case .statesStillHold:
                 s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing, activity reported by another device) has not ended yet."))
-            // The library logs what failed; the user is told that it failed.
-            case .chunkNotRewritten, .recordsNotDeleted, .cleanUpNotFinished, .fileNotRemoved, .remainderNotCounted:
+            case .checkpointBlocked, .filesNotRemoved, .journalNotUpdated:
+                s(.init("Some recording files couldn’t be removed.", comment: "In Settings, General: the alert when files remain on disk after deleting recordings."))
+            case .spaceNotReclaimed:
+                s(.init("Some disk space couldn’t be freed up.", comment: "In Settings, General: the alert when the library couldn’t return space to the disk after deleting recordings."))
+            case .wordIndexNotUpdated, .entryVectorsNotRemoved:
+                s(.init("The search index couldn’t be updated.", comment: "In Settings, General: the alert when removing deleted text from the search index failed."))
+            case .recordsNotDeleted where !forApps:
+                s(.init("The recordings are still in the library.", comment: "In Settings, General: the alert when Delete All Recordings failed before removing any records."))
+            case .cleanUpNotFinished where !forApps:
+                s(.init("Some picture data couldn’t be removed.", comment: "In Settings, General: the alert when the data used to search pictures remains after deleting recordings."))
+            case .chunksNotRewritten, .recordsNotDeleted, .cleanUpNotFinished, .remainderNotCounted:
                 s(Self.unexpectedError)
             }
             if !reasons.contains(reason) { reasons.append(reason) }
@@ -221,7 +221,10 @@ extension SettingsCatalog {
                         )),
                         keywords: k(.init("keep, delete old, history, duration, how long, age, expire", comment: "Search words for the retention period in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
                         control: .popUp(options: periods.map(\.title), selection: { periods.firstIndex(of: preferences.retentionPeriod) ?? 0 }) { index, view, revert in
-                            Self.setRetention(periods[index], preferences: preferences, ask: services.settingsSystem.ask, strings: s, from: view, revert: revert)
+                            guard let window = view.window else { revert(); return }
+                            Task {
+                                if !(await Self.setRetention(periods[index], preferences: preferences, ask: services.settingsSystem.ask, strings: s, window: window)) { revert() }
+                            }
                         }
                     ),
                     SettingsPage.Row(
@@ -229,7 +232,8 @@ extension SettingsCatalog {
                         searchTitle: s(Self.deleteAllRecordingsTitle),
                         keywords: k(.init("erase, reset, remove, clear, wipe, trash, delete, data", comment: "Search words for the button Delete All Recordings in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
                         control: .button(title: s(.init("Delete All Recordings…", comment: "In Settings, General: a button that asks whether to delete all recordings, then deletes them.")), isDestructive: true) { view in
-                            Self.deleteAllRecordings(services: services, strings: s, from: view)
+                            guard let window = view.window else { return }
+                            Task { await Self.deleteAllRecordings(services: services, strings: s, window: window) }
                         }
                     ),
                 ]),
@@ -238,25 +242,29 @@ extension SettingsCatalog {
         ]
     }
 
-    private static func setRetention(_ period: RetentionPeriod, preferences: Preferences, ask: @escaping SettingsSystem.Ask, strings s: SettingsStrings, from view: NSView, revert: @escaping () -> Void) {
-        guard period != preferences.retentionPeriod else { return }
-        guard period.cutoff() != nil, let window = view.window else {
-            preferences.retentionPeriod = period
-            return
+    static func setRetention(_ period: RetentionPeriod, preferences: Preferences, ask: SettingsSystem.Ask, strings s: SettingsStrings, window: NSWindow, now: Date = Date()) async -> Bool {
+        let old = preferences.retentionPeriod
+        guard period != old else { return true }
+        guard let cutoff = period.cutoff(from: now), cutoff > (old.cutoff(from: now) ?? .distantPast) else {
+            preferences.setRetention(period, cutoff: period.cutoff(from: now))
+            return true
         }
         let alert = NSAlert()
+        let date = cutoff.formatted(Date.FormatStyle(date: .long, time: .omitted, capitalizationContext: .middleOfSentence))
         alert.messageText = s(.init(
-            "This will delete all data older than \(period.title). Are you sure you want to proceed?",
-            comment: "In Settings, General: an alert shown when a shorter retention period is chosen. The placeholder is the retention period, such as 3 months."
+            "Recordings from before \(date) will be deleted.",
+            comment: "In Settings, General: confirmation when recordings will be kept for less time. The placeholder is the cutoff date."
         ))
+        alert.informativeText = s(.init("You can’t undo this action.", comment: "In Settings, General: the warning that deleting older recordings can’t be undone."))
         alert.addButton(withTitle: s(.delete))
         alert.addButton(withTitle: s(.cancel))
         alert.buttons.first?.hasDestructiveAction = true
-        Task { if await ask(alert, window) == .alertFirstButtonReturn { preferences.retentionPeriod = period } else { revert() } }
+        guard await ask(alert, window) == .alertFirstButtonReturn else { return false }
+        preferences.setRetention(period, cutoff: cutoff)
+        return true
     }
 
-    private static func deleteAllRecordings(services: AppServices, strings s: SettingsStrings, from view: NSView) {
-        guard let window = view.window else { return }
+    static func deleteAllRecordings(services: AppServices, strings s: SettingsStrings, window: NSWindow) async {
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = s(.init(
@@ -270,18 +278,13 @@ extension SettingsCatalog {
         alert.addButton(withTitle: s(Self.deleteAllRecordingsTitle))
         alert.addButton(withTitle: s(.cancel))
         alert.buttons.first?.hasDestructiveAction = true
-        Task {
-            guard await services.settingsSystem.ask(alert, window) == .alertFirstButtonReturn else { return }
-            // Capture restarts on its own afterwards if it was enabled.
-            await services.capture.shutDown()
-            await services.audio.stop()
-            await services.activity.shutDown()
-            try? await services.library.deleteAll()
-            await services.semanticIndex.reset()
-            services.activity.start()
-            services.capture.restart(after: .zero)
-            services.audio.synchronize()
-            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: nil)
+        let ask = services.settingsSystem.ask
+        guard await ask(alert, window) == .alertFirstButtonReturn else { return }
+        var deletion = await services.deleteAllRecordings()
+        while !deletion.isComplete {
+            let problem = deletionAlert(deleted: deletion.deleted != .zero, reasons: reasons(deletion.problems, forApps: false, strings: s), strings: s)
+            guard await ask(problem, window) == .alertSecondButtonReturn else { return }
+            deletion = await services.deleteAllRecordings(retrying: deletion)
         }
     }
 }

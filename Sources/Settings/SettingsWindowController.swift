@@ -83,7 +83,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         sidebar.onOpen = { [weak self] destination, title in self?.open(destination, title: title) }
         // Search finds the rows that come from data as they are now: an app added to a list
         // is found as its row, no longer as the command that adds it.
-        for (name, object) in [(Notification.Name.preferencesDidChange, preferences as AnyObject), (AppCatalog.didChangeNotification, apps)] {
+        for (name, object) in [
+            (Notification.Name.preferencesDidChange, preferences as AnyObject),
+            (AppCatalog.didChangeNotification, apps),
+            (Notification.Name.permissionsDidChange, services.permissions),
+            (Notification.Name.libraryDidDeleteRecordings, services.library),
+        ] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { if self?.indexing != nil { self?.readIndex() } }
             })

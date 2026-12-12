@@ -137,18 +137,24 @@ final class SettingsGroupView: NSView {
         switch group.content {
         case .rows, .apps, .header:
             break
-        case .loaded(let read, let empty):
-            var loaded = await read()
-            if loaded.isEmpty, let empty { loaded = [SettingsPage.Row(group.id + ".empty", empty)] }
+        case .loaded(let read):
+            let loaded = await read { [weak self] in self?.onCommit() }
             show(loaded)
             isHidden = loaded.isEmpty
         }
     }
 
+    /// The row identifier includes the device ID. A failed list read can replace
+    /// every visible row while a draft or a save still belongs to that device.
+    private var edits: [String: SettingsRowView] = [:]
+
     private func show(_ declared: [SettingsPage.Row]) {
+        // A permission or icon change can reload a device while its new name is unsaved.
+        edits = edits.filter { $0.value.hasUncommittedText }
+        for row in rowViews where row.hasUncommittedText { edits[row.row.id] = row }
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
         separators = [:]
-        rowViews = declared.map(SettingsRowView.init)
+        rowViews = declared.map { edits[$0.id] ?? SettingsRowView(row: $0) }
         for (index, view) in rowViews.enumerated() {
             if index > 0 {
                 let separator = Self.makeSeparator()

@@ -64,7 +64,7 @@ nonisolated struct LibraryLocation: Sendable {
     /// goes on reading the file it found until the file is removed.
     func chunkRelativePath(rewriting relativePath: String, id: Int64) -> String {
         let folder = (relativePath as NSString).deletingLastPathComponent
-        let name = "\(id)-\(UUID().uuidString.lowercased()).mov"
+        let name = Self.fileName(id: id, pathExtension: "mov")
         return folder.isEmpty ? name : "\(folder)/\(name)"
     }
 
@@ -78,11 +78,16 @@ nonisolated struct LibraryLocation: Sendable {
         "\(soundsDirectory.lastPathComponent)/\(relativePath)"
     }
 
+    /// SQLite can reuse a row identifier while the previous file still awaits removal.
+    private static func fileName(id: Int64, pathExtension: String) -> String {
+        "\(id)-\(UUID().uuidString.lowercased()).\(pathExtension)"
+    }
+
     /// Files are grouped by month and day so no directory grows without bound.
     private static func relativePath(id: Int64, startDate: Date, pathExtension: String) -> String {
         let components = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: startDate)
         let month = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
         let day = String(format: "%02d", components.day ?? 0)
-        return "\(month)/\(day)/\(id).\(pathExtension)"
+        return "\(month)/\(day)/\(fileName(id: id, pathExtension: pathExtension))"
     }
 }

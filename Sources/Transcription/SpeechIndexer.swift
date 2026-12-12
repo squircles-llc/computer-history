@@ -37,6 +37,7 @@ actor SpeechIndexer {
 
     /// Where the transcription of a sound stands between readings.
     private struct Reading {
+        let path: String
         var reading: SoundReading
         /// Where each track was transcribed to before the reading began.
         let transcribed: [SoundTrack: Int]
@@ -112,6 +113,18 @@ actor SpeechIndexer {
     /// The readings of sounds not finished, kept between the times more of them is on disk or a
     /// window is tried again, with where each track was transcribed to before.
     private var readings: [Int64: Reading] = [:]
+    private var deletion = 0
+
+    /// A suspended decoder owns a copy of its reading. It must not put that copy
+    /// back after the recording has gone.
+    func discardDeletedSounds() async {
+        deletion += 1
+        for id in recorded.union(readings.keys) {
+            let path = try? await library.soundAwaitingText(id: id)?.relativePath
+            if path == nil { recorded.remove(id) }
+            if readings[id]?.path != path { readings[id] = nil }
+        }
+    }
     /// Raised by each piece of work, so that a later one keeps the model loaded.
     private var generation = 0
     private var deviceID: Int64?
@@ -262,16 +275,18 @@ actor SpeechIndexer {
     /// Transcribes the windows of a sound that its file on disk settles, and stores each, until
     /// a window fails or `shouldDefer` says to stop.
     private func read(_ sound: SoundRecord, provenance: Provenance, shouldDefer: () -> Bool) async -> Outcome {
+        let deletion = deletion
+        guard let present = try? await library.soundAwaitingText(id: sound.id), present.relativePath == sound.relativePath else { return .done }
         let url = library.location.soundURL(relativePath: sound.relativePath)
         // A reading goes from the sound's start: the canceller's run over a stretch goes on
         // from window to window, and its memory is not stored. The windows transcribed before
         // come out the same, and are passed over.
         var current: Reading
-        if let kept = readings.removeValue(forKey: sound.id) {
+        if let kept = readings.removeValue(forKey: sound.id), kept.path == sound.relativePath {
             current = kept
         } else {
             guard let ends = try? await library.transcribedEnds(ofSound: sound.id) else { return .done }
-            current = Reading(reading: SoundReading(), transcribed: ends, failed: nil)
+            current = Reading(path: sound.relativePath, reading: SoundReading(), transcribed: ends, failed: nil)
         }
         // Whether all of the file that is on disk has been read.
         var readToDisk = false
@@ -279,7 +294,7 @@ actor SpeechIndexer {
             while true {
                 if current.failed != nil || current.reading.trackWithWindow != nil {
                     guard !shouldDefer() else {
-                        readings[sound.id] = current
+                        if deletion == self.deletion { readings[sound.id] = current }
                         return .deferred
                     }
                     let engines: Engines
@@ -287,7 +302,7 @@ actor SpeechIndexer {
                         engines = try await loadedEngines()
                     } catch {
                         Self.logger.error("Could not load the transcription model: \(error.localizedDescription)")
-                        readings[sound.id] = current
+                        if deletion == self.deletion { readings[sound.id] = current }
                         return .deferred
                     }
                     let window: SoundReading.Window
@@ -306,11 +321,11 @@ actor SpeechIndexer {
                         return .notKept
                     case .failed:
                         current.failed = window
-                        readings[sound.id] = current
+                        if deletion == self.deletion { readings[sound.id] = current }
                         return .failed
                     }
                 } else if current.reading.isFinished {
-                    return try await library.finishSpeech(forSound: sound.id, provenance: provenance) ? .done : .notKept
+                    return try await library.setTextState(.read, forSound: sound, provenance: provenance) ? .done : .notKept
                 } else if readToDisk {
                     break
                 } else {
@@ -337,11 +352,11 @@ actor SpeechIndexer {
             // on disk. A complete one that cannot be read never will be.
             if sound.endDate != nil {
                 Self.logger.error("Could not read the speech of a sound: \(error.localizedDescription)")
-                try? await library.setTextState(.unreadable, forSound: sound.id)
+                _ = try? await library.setTextState(.unreadable, forSound: sound, provenance: provenance)
                 return .done
             }
         }
-        readings[sound.id] = current
+        if deletion == self.deletion { readings[sound.id] = current }
         return .done
     }
 

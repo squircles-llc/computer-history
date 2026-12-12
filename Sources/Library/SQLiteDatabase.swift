@@ -139,6 +139,9 @@ private nonisolated final class SQLiteFunctionBody {
 /// A thin wrapper over one SQLite connection. Not thread-safe; its owner serializes access.
 nonisolated final class SQLiteDatabase {
     private let handle: OpaquePointer
+
+    /// Rows changed by the last statement, excluding triggers and cascading deletes.
+    var changedRowCount: Int { Int(sqlite3_changes(handle)) }
     private var preparedStatements: [String: OpaquePointer] = [:]
     /// How many pages the log of writes held after the last commit. A checkpoint that moves
     /// every page into the database file lets the next commit begin the log anew.
@@ -216,7 +219,7 @@ nonisolated final class SQLiteDatabase {
             try execute("COMMIT")
             return result
         } catch {
-            try? execute("ROLLBACK")
+            if !isAutocommit { try execute("ROLLBACK") }
             throw error
         }
     }
@@ -236,21 +239,29 @@ nonisolated final class SQLiteDatabase {
         ))
     }
 
-    /// Moves the pages of the log of writes into the database file. The log reaches the disk
-    /// first and the database file after it, so what was committed before the call survives a
-    /// loss of power.
-    /// - Parameter completely: Waits for readers in other processes and syncs the database
-    ///   file (`SQLITE_CHECKPOINT_FULL`), for what must be on the disk before a step that
-    ///   cannot be undone.
-    /// - Returns: Whether every page of the log was moved.
+    var isAutocommit: Bool { sqlite3_get_autocommit(handle) != 0 }
+
+    /// A full checkpoint syncs the database before an irreversible file removal.
+    /// Truncating also releases the space of the log after a large deletion.
+    enum Checkpoint {
+        case passive, full, truncate
+    }
+
+    /// Returns whether every page of the log was moved.
     @discardableResult
-    func checkpoint(completely: Bool = false) throws -> Bool {
+    func checkpoint(_ checkpoint: Checkpoint = .passive) throws -> Bool {
         var (logged, moved): (Int32, Int32) = (0, 0)
-        let code = sqlite3_wal_checkpoint_v2(handle, nil, completely ? SQLITE_CHECKPOINT_FULL : SQLITE_CHECKPOINT_PASSIVE, &logged, &moved)
+        let mode: Int32 = switch checkpoint {
+        case .passive: SQLITE_CHECKPOINT_PASSIVE
+        case .full: SQLITE_CHECKPOINT_FULL
+        case .truncate: SQLITE_CHECKPOINT_TRUNCATE
+        }
+        let code = sqlite3_wal_checkpoint_v2(handle, "main", mode, &logged, &moved)
         // A reader that held on past the busy wait leaves part of the log for later.
         guard code == SQLITE_OK || code == SQLITE_BUSY else { throw error(code) }
-        if code == SQLITE_OK, moved == logged { logPageCount = 0 }
-        return code == SQLITE_OK && moved == logged
+        guard code == SQLITE_OK else { return false }
+        if moved == logged { logPageCount = 0 }
+        return moved == logged
     }
 
     private func prepare(_ sql: String, _ bindings: [(any SQLiteBindable)?]) throws -> OpaquePointer {

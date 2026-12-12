@@ -29,9 +29,8 @@ import Testing
         #expect(progress.text == .init(done: 2, total: 3))
         #expect(progress.words == .init(done: 2, total: 2))
         // Without the models, nothing is indexed by meaning or for pictures, and that is said.
-        #expect(progress.meaning == .needsModel)
-        #expect(progress.pictures == .needsModel)
-        #expect(progress.speech == .needsModel)
+        #expect(progress.meaning == .checking && progress.pictures == .checking && progress.speech == .checking)
+        #expect(services.missingSearchModels == [.meaning, .speech, .pictures, .ranking])
 
         // The pane in Settings shows them once it has read them itself: the whole, then each kind of work.
         let (pane, window) = settingsPane(.search, services: services)
@@ -41,10 +40,9 @@ import Testing
         #expect(pane.groupViews.map(\.group.title) == ["Models", "Indexing", "People"])
         let status = try #require(pane.rowView("search.status.overall"))
         let group = try #require(pane.groupViews.first { $0.group.id == "search.status" })
-        // Before anything is counted there is no work to show: the group is not there.
-        #expect(status.isHidden && group.isHidden)
-        while status.isHidden, !Task.isCancelled { await Task.yield() }
+        while status.progress?.isHidden != false, !Task.isCancelled { await Task.yield() }
         #expect(status.valueText == "Preparing recordings for search…" && !group.isHidden)
+        #expect(pane.rowView("search.status.ranking")?.valueText == "Model Not Downloaded")
         let kinds = ["text", "speech", "words", "meaning", "pictures"].compactMap { pane.rowView("search.status.\($0)") }
         #expect(kinds.map(\.row.title) == ["Text on Screen", "Speech", "Search Index", "Similar Wording", "Picture Contents"])
         #expect(kinds.map(\.valueText) == ["1 picture left", "Model Not Downloaded", "Up to Date", "Model Not Downloaded", "Model Not Downloaded"])
@@ -66,25 +64,88 @@ import Testing
         pane.viewDidDisappear()
     }
 
+    @Test func rankingAloneKeepsTheStatusVisibleWithoutAProgressBar() async throws {
+        let directory = TemporaryFolder.current.appending(path: "SearchReadinessTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchReadinessTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
+        let controller = SettingsWindowController(services: services, apps: AppCatalog())
+        defer { controller.close() }
+        let pane = controller.pageController(.search)
+        await pane.loaded()
+        let group = try #require(pane.groupViews.first { $0.group.id == "search.status" })
+        let count = IndexingProgress.Count(done: 1, total: 1)
+        let progress = IndexingProgress(
+            text: count, speech: .counted(count), words: count, meaning: .counted(count), pictures: .counted(count)
+        )
+        controller.catalog.readiness.take(progress, missing: [.ranking])
+        let status = try #require(pane.rowView("search.status.overall"))
+        #expect(!group.isHidden && !status.isHidden && status.progress?.isHidden == true)
+        #expect(status.valueText == "Model Not Downloaded")
+        #expect(pane.rowView("search.status.ranking")?.valueText == status.valueText)
+        controller.catalog.readiness.take(progress, missing: [])
+        #expect(group.isHidden)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func availabilityChangesBeforeASuspendedReadCanPublish() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: UUID().uuidString))),
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
+        let held = TestSuspension()
+        defer { held.release() }
+        let count = IndexingProgress.Count(done: 1, total: 1)
+        let done = IndexingProgress(text: count, speech: .counted(count), words: count, meaning: .counted(count), pictures: .counted(count))
+        var missing = Set<SearchReadiness.Kind>()
+        let reader = SearchReadinessReader(clock: TestClock(), models: [services.rerankerModel], missingModels: { missing }) {
+            await held.suspendOnce()
+            return done
+        }
+        let reading = reader.start()
+        try await held.waitForArrival(during: reading)
+        reader.stop()
+        reader.take(done)
+        #expect(!reader.readiness.showsStatus)
+        missing = [.ranking]
+        NotificationCenter.default.post(name: .modelStateDidChange, object: services.rerankerModel)
+        #expect(reader.readiness.value(of: .ranking) == "Model Not Downloaded")
+        missing = []
+        NotificationCenter.default.post(name: .modelStateDidChange, object: services.rerankerModel)
+        #expect(reader.readiness == .checking)
+        held.release()
+        await reading.value
+        #expect(reader.readiness == .checking)
+        reader.take(done)
+        reader.take(nil)
+        #expect(reader.readiness == .checking)
+        try await library.close()
+    }
+
     @Test func theStatusSaysWhatTheUserCanSearch() throws {
         let working = IndexingProgress(
             text: .init(done: 25_100, total: 26_576), speech: .counted(.init(done: 12, total: 14)), words: .init(done: 9_812, total: 9_812),
-            meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .needsModel
+            meaning: .counted(.init(done: 9_000, total: 9_812)), pictures: .checking
         )
-        let readiness = SearchReadiness(working)
+        let readiness = SearchReadiness(working, missing: [.pictures, .ranking])
         #expect(readiness.value == "Preparing recordings for search…" && readiness.fraction != nil)
-        #expect(SearchReadiness.Kind.allCases.map(readiness.value(of:)) == ["1,476 pictures left", "2 recordings left", "Up to Date", "812 passages left", "Model Not Downloaded"])
+        #expect(SearchReadiness.Kind.allCases.map(readiness.value(of:)) == ["1,476 pictures left", "2 recordings left", "Up to Date", "812 passages left", "Model Not Downloaded", "Model Not Downloaded"])
         let done = IndexingProgress(
             text: .init(done: 26_576, total: 26_576), speech: .counted(.init(done: 14, total: 14)), words: .init(done: 9_812, total: 9_812),
             meaning: .counted(.init(done: 9_812, total: 9_812)), pictures: .counted(.init(done: 26_576, total: 26_576))
         )
         // Nothing left: the whole has no bar, and its row is not shown.
         #expect(SearchReadiness(done).fraction == nil)
-        #expect(SearchReadiness.Kind.allCases.map(SearchReadiness(done).value(of:)) == Array(repeating: "Up to Date", count: 5))
+        #expect(SearchReadiness.Kind.allCases.map(SearchReadiness(done).value(of:)) == Array(repeating: "Up to Date", count: 6))
         // What waits for a model is said in its own row.
-        var lacking = done
-        lacking.pictures = .needsModel
-        #expect(SearchReadiness(lacking).fraction == nil && SearchReadiness(lacking).value(of: .pictures) == "Model Not Downloaded")
+        let lacking = SearchReadiness(done, missing: [.pictures])
+        #expect(lacking.fraction == nil && lacking.value(of: .pictures) == "Model Not Downloaded")
+        #expect(lacking.showsStatus && lacking.value == "Model Not Downloaded")
+        let ranking = SearchReadiness(done, missing: [.ranking])
+        #expect(ranking.showsStatus && ranking.value == "Model Not Downloaded" && ranking.value(of: .ranking) == ranking.value)
+        #expect(!SearchReadiness(done).showsStatus && SearchReadiness(done).value == nil)
         // The index of words being made again, and a kind not counted yet.
         var rebuilding = done
         rebuilding.words = .init(done: 4_906, total: 9_812)

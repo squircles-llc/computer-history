@@ -17,8 +17,6 @@ nonisolated struct IndexingProgress: Sendable, Equatable {
         case counted(Count)
         /// Being compared with the library; the count is not known yet.
         case checking
-        /// The model this index needs is not installed, so nothing is indexed.
-        case needsModel
     }
 
     /// Frames read for their text.
@@ -34,6 +32,19 @@ nonisolated struct IndexingProgress: Sendable, Equatable {
 }
 
 extension AppServices {
+    /// Ranking runs at query time and has no work to count.
+    var missingSearchModels: Set<SearchReadiness.Kind> {
+        #if DEBUG
+        if stageIndexingProgress != nil { return stageMissingModels }
+        #endif
+        var missing = Set<SearchReadiness.Kind>()
+        if transcriptionModel.state != .installed { missing.insert(.speech) }
+        if searchModel.state != .installed { missing.insert(.meaning) }
+        if pictureModel.state != .installed { missing.insert(.pictures) }
+        if rerankerModel.state != .installed { missing.insert(.ranking) }
+        return missing
+    }
+
     /// Reads where every index stands.
     func indexingProgress() async throws -> IndexingProgress {
         #if DEBUG
@@ -44,12 +55,12 @@ extension AppServices {
         // The index of words lacks entries only while it is being made again; otherwise
         // each search brings it up to date first.
         let wordsMissing = await library.wordIndexProgress().map { $0.totalCount - $0.addedCount } ?? 0
-        var speech = IndexingProgress.Stage.needsModel
+        var speech = IndexingProgress.Stage.checking
         if transcriptionModel.state == .installed {
             let progress = try await library.speechProgress()
             speech = .counted(.init(done: progress.read, total: progress.total))
         }
-        var pictures = IndexingProgress.Stage.needsModel
+        var pictures = IndexingProgress.Stage.checking
         if pictureModel.state == .installed {
             let progress = try await library.pictureProgress()
             pictures = .counted(.init(done: progress.lookedAt, total: progress.total))

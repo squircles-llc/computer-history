@@ -32,7 +32,9 @@ actor SemanticIndex {
     /// vectors cost the least energy. The GPU is not offered: Core ML never chose it for
     /// this model, and with it offered the first load of a function can crash inside Core
     /// ML (`Lessons.md`, "Tests and tools").
-    private var entryEmbedder: TextEmbedder?
+    typealias Embed = @Sendable (String, String?) async throws -> [[Float]]
+    private var entryEmbedder: Embed?
+    private var generation = 0
     /// Makes the vector of a search's query, on the processor. On the Neural Engine a query
     /// waited for whatever other work held it, this app's indexing or other processes'
     /// models: 0.1 to 0.85 s a query on a busy Mac, against about 65 ms on the processor at
@@ -56,8 +58,10 @@ actor SemanticIndex {
     private let logger = Logger(subsystem: "Embedding", category: "SemanticIndex")
     private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
-    init(library: Library) {
+    init(library: Library, store: sending VectorStore? = nil, embed: Embed? = nil) {
         self.library = library
+        self.store = store
+        entryEmbedder = embed
     }
 
     /// Starts using an installed model, or stops when `installed` is `nil`. The vectors are
@@ -77,29 +81,40 @@ actor SemanticIndex {
             let others = (try? FileManager.default.contentsOfDirectory(at: library.location.entryVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
-            entryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
+            let embedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
+            entryEmbedder = { try await embedder.embed(passage: $0, title: $1) }
             queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }
     }
 
-    /// Removes every vector, after the library's entries were deleted.
-    func reset() {
+    /// A retry can follow new indexing. Only vectors whose committed entries
+    /// disappeared may be removed, even when the original deletion was of everything.
+    func reset() async throws {
         forget()
-        do {
-            if let store {
-                try store.removeAll()
-            } else if FileManager.default.fileExists(atPath: library.location.entryVectorsDirectory.path) {
-                // No model is in use, so no store is open: the files go as they are.
-                try FileManager.default.removeItem(at: library.location.entryVectorsDirectory)
-            }
-        } catch {
-            logger.error("Could not remove the vectors: \(String(describing: error))")
+        let generation = generation
+        if let store {
+            try await compare(store, generation: generation)
+        } else {
+            let marks = try await library.entryMarks()
+            guard self.generation == generation else { throw CancellationError() }
+            let entries = try await library.entryIdentifiers(after: 0, upTo: marks.lastIdentifier, limit: .max)
+            guard self.generation == generation else { throw CancellationError() }
+            try VectorStore.removeUnreferenced(in: library.location.entryVectorsDirectory, keeping: Set(entries))
         }
     }
 
+    /// Also runs at launch when a deletion outlived the app or its model.
+    func finishRemovalIfNeeded() async throws {
+        guard let token = try await library.pendingEntryRemoval() else { return }
+        try await reset()
+        try await library.finishedEntryRemoval(token)
+    }
+
     private func forget() {
+        generation += 1
+        inWork = []
         waiting = []
         recent = []
         compared = nil
@@ -141,7 +156,7 @@ actor SemanticIndex {
     /// compared with the vectors, which the first pass of `indexRecent` does; entries
     /// that came after that comparison have none yet.
     func stage() async throws -> IndexingProgress.Stage {
-        guard entryEmbedder != nil, store != nil else { return .needsModel }
+        guard entryEmbedder != nil, store != nil else { return .checking }
         guard let compared else { return .checking }
         let total = try await library.entryCount(after: 0)
         let newer = try await library.entryCount(after: compared.lastIdentifier)
@@ -159,10 +174,11 @@ actor SemanticIndex {
     func indexRecent() async {
         while let recentPass { await recentPass.value }
         guard let entryEmbedder, let store else { return }
+        let generation = generation
         let pass = Task {
             do {
-                try await compare(store)
-                try await makeVectors(for: .recent, with: entryEmbedder, in: store) { false }
+                try await compare(store, generation: generation)
+                try await makeVectors(for: .recent, with: entryEmbedder, in: store, generation: generation) { false }
             } catch {
                 logger.error("Indexing stopped: \(String(describing: error))")
             }
@@ -178,11 +194,12 @@ actor SemanticIndex {
         // Without a model nothing waits for it.
         guard let entryEmbedder, let store else { return true }
         guard !isIndexingWaiting else { return false }
+        let generation = generation
         isIndexingWaiting = true
         defer { isIndexingWaiting = false }
         do {
-            try await compare(store)
-            try await makeVectors(for: .waiting, with: entryEmbedder, in: store, shouldStop: shouldDefer)
+            try await compare(store, generation: generation)
+            try await makeVectors(for: .waiting, with: entryEmbedder, in: store, generation: generation, shouldStop: shouldDefer)
             return waiting.isEmpty
         } catch {
             logger.error("Indexing stopped: \(String(describing: error))")
@@ -194,21 +211,23 @@ actor SemanticIndex {
         case recent, waiting
     }
 
-    private func makeVectors(for list: List, with entryEmbedder: TextEmbedder, in store: VectorStore, shouldStop: @Sendable () -> Bool) async throws {
-        while self.entryEmbedder === entryEmbedder, self.store === store, !shouldStop() {
+    private func makeVectors(for list: List, with embed: Embed, in store: VectorStore, generation: Int, shouldStop: @Sendable () -> Bool) async throws {
+        while self.generation == generation, !shouldStop() {
             let batch = Array((list == .recent ? recent : waiting).lazy.filter { !self.inWork.contains($0) }.prefix(Self.batchSize))
             guard !batch.isEmpty else { return }
             inWork.formUnion(batch)
-            defer { inWork.subtract(batch) }
+            defer { if self.generation == generation { inWork.subtract(batch) } }
             // An entry deleted since it was listed is not among those returned.
             let entries = try await library.entryTexts(identifiers: batch).sorted { $0.id > $1.id }
+            guard self.generation == generation else { throw CancellationError() }
             var rows: [(identifier: Int64, vector: Data)] = []
             for entry in entries {
-                for vector in try await entryEmbedder.embed(passage: entry.content, title: entry.title) {
+                let vectors = try await embed(entry.content, entry.title)
+                guard self.generation == generation else { throw CancellationError() }
+                for vector in vectors {
                     rows.append((entry.id, VectorStore.quantized(vector)))
                 }
             }
-            guard self.store === store else { return }
             try store.append(rows)
             try store.synchronize()
             let done = Set(batch)
@@ -223,7 +242,8 @@ actor SemanticIndex {
     /// vector wait. Otherwise only the entries that came since the last time are new: those
     /// are recent. Both ways of indexing compare, and their comparisons may overlap, so each
     /// keeps only what the other has not kept yet.
-    private func compare(_ store: VectorStore) async throws {
+    private func compare(_ store: VectorStore, generation: Int) async throws {
+        guard self.generation == generation else { throw CancellationError() }
         if !isVerified || store.hasDamage {
             let removed = try store.verify()
             if removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
@@ -231,18 +251,19 @@ actor SemanticIndex {
             compared = nil
         }
         let marks = try await library.entryMarks()
+        guard self.generation == generation else { throw CancellationError() }
         let isComplete = compared?.removalCount != marks.removalCount
         var existing: [Int64] = []
         var last = isComplete ? 0 : compared?.lastIdentifier ?? 0
         while true {
             let page = try await library.entryIdentifiers(after: last, upTo: marks.lastIdentifier, limit: Self.identifierPageSize)
+            guard self.generation == generation else { throw CancellationError() }
             guard let highest = page.last else { break }
             existing += page
             last = highest
         }
-        guard self.store === store else { return }
         if isComplete {
-            let held = store.storedIdentifiers.sorted()
+            let held = store.storedIdentifiers.filter { $0 <= marks.lastIdentifier }.sorted()
             let (missing, extra) = Self.differences(between: existing, and: held)
             try store.remove(identifiers: Set(extra))
             waiting = missing.reversed()

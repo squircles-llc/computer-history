@@ -129,7 +129,7 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
         #expect(try await library.search(SearchQuery(text: "ancient")).count == 1)
-        try await library.purge(before: Date().addingTimeInterval(-86_400 * 7))
+        try await library.purge(before: Date().addingTimeInterval(-86_400 * 7)).requireComplete()
         #expect(try await library.search(SearchQuery(text: "ancient")).isEmpty)
         #expect(try await library.statistics().earliestDate == nil)
     }

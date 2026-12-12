@@ -145,6 +145,33 @@ import Testing
         #expect(table.isEnabled && table.alphaValue == 1 && list.addButton.isEnabled)
     }
 
+    @Test(arguments: [false, true]) func dimmingTheListClosesTheSheetAndBlocksUndoAndRedo(redo: Bool) async throws {
+        let (pane, window, services, _) = try await makePane()
+        defer { window.close() }
+        let list = try #require(pane.groupViews.compactMap(\.apps).first)
+        let preferences = services.preferences
+        preferences.audioNotSuggestedBundleIDs = ["com.example.notes"]
+        let undo = try #require(list.tableView.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        list.tableView.selectRowIndexes([0], byExtendingSelection: false)
+        list.removeButton.performClick(nil)
+        undo.endUndoGrouping()
+        if redo { undo.undo() }
+        let before = preferences.audioNotSuggestedBundleIDs
+        var sources = SystemSources.test().applications
+        sources.applicationAt = { _ in .init(bundleID: "com.example.another", name: "Another") }
+        await apps.restore(from: services.library, sources: sources)
+        list.present = { _, _ in }
+        list.add(selecting: nil)
+        let sheet = try #require(list.sheet)
+        preferences.suggestsAudioRecording = false
+        #expect(list.sheet == nil)
+        if redo { undo.redo() } else { undo.undo() }
+        sheet.addApplications(at: [TemporaryFolder.current.appending(path: "Another.app")])
+        #expect(preferences.audioNotSuggestedBundleIDs == before)
+    }
+
     @Test func theListIsNamedForAccessibilityAndItsAppsAreFound() async throws {
         let clock = TestClock()
         let (pane, window, services, catalog) = try await makePane(clock: clock)
@@ -185,7 +212,7 @@ import Testing
         #expect(catalog.pages.map(\.id) == [.general, .search, .shortcuts, .screen, .appsAndWindows, .audio, .keyboardAndClicks, .clipboard, .nowPlaying, .otherDevices, .about])
         #expect(catalog.page(.audio).title == "Audio" && catalog.page(.audio).symbolName == "waveform" && catalog.page(.audio).section == .recording)
         #expect(pane.groupViews.map(\.group.id) == ["audio.about", "audio.switch", "audio.suggestion", "audio.permissions"])
-        #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.permissions.microphone", "audio.permissions.systemSound"])
+        #expect(pane.rowViews.map(\.row.id) == ["audio.about", "audio.recording", "audio.suggestion", "audio.suggestion.notifications", "audio.permissions.microphone", "audio.permissions.systemSound"])
         for group in catalog.page(.general).groups {
             guard case .rows(let rows) = group.content else { continue }
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")

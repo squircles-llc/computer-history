@@ -53,6 +53,32 @@ import Testing
         #expect(index.results(for: "shortcut").first?.destination == SettingsDestination(.shortcuts))
     }
 
+    @Test func searchFollowsAdviceWhenNotificationAccessChanges() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Settings-\(UUID().uuidString)")))
+        var system = SystemSources.test()
+        var notifications = PermissionState.allowed
+        system.permissions.state = { $0 == .notifications ? notifications : .allowed }
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: system
+        )
+        let controller = SettingsWindowController(services: services, apps: apps)
+        defer { controller.close() }
+        func findsAdvice() -> Bool {
+            controller.sidebar.index.results(for: "desktop").contains { $0.destination == SettingsCatalog.destination(of: .notifications) }
+        }
+        await controller.indexed()
+        #expect(!findsAdvice())
+        notifications = .limited
+        services.permissions.check()
+        await controller.indexed()
+        #expect(findsAdvice())
+        notifications = .allowed
+        services.permissions.check()
+        await controller.indexed()
+        #expect(!findsAdvice())
+    }
+
     @Test func aPaneIsMadeWhenItIsFirstOpened() async throws {
         let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }

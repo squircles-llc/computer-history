@@ -260,7 +260,7 @@ import Testing
             source: source, folder: "local", segment: "1", deviceID: id, recordCount: 1,
             records: [.init(offset: 0, length: 1, fact: fact)]
         )
-        try await library.deleteAll()
+        try await library.deleteAll().requireComplete()
         await #expect(throws: CancellationError.self) { try await library.store(batch, revision: revision) }
         #expect(try await library.importedRecordCounts(source: source).isEmpty)
         #expect(try await events(library, EventRecord.notificationKind).isEmpty)
@@ -915,7 +915,7 @@ import Testing
         let setup = try makeSetup()
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(0))], to: .notificationUsage, device: phone)
         _ = await setup.importer.read()
-        try await setup.library.deleteAll()
+        try await setup.library.deleteAll().requireComplete()
         #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
         // A device that was out of reach brings a record from before the deletion.
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N0", at: at(-100))], to: .notificationUsage, device: tablet)
@@ -929,7 +929,7 @@ import Testing
         let setup = try makeSetup()
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(0))], to: .notificationUsage, device: phone)
         _ = await setup.importer.read()
-        try await setup.library.purge(before: at(100))
+        try await setup.library.purge(before: at(100)).requireComplete()
         #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
         // The user keeps recordings longer now, and a device brings a record of the deleted time.
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N0", at: at(50))], to: .notificationUsage, device: tablet)

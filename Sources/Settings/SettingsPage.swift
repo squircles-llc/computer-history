@@ -66,8 +66,8 @@ struct SettingsPage {
         /// A global shortcut, recorded in place, with a button that restores the default;
         /// `changed` is called after either changes it.
         case shortcut(KeyboardShortcuts.Name, changed: () -> Void)
-        /// A text the user gives, shown as a value until it is clicked; `commit` stores it.
-        case textField(value: String, placeholder: String, commit: (String) async -> Void)
+        /// A failed edit stays in the field. The commit returns the reason to show under it.
+        case textField(value: String, placeholder: String, commit: (String) async -> String?)
         /// What the app reads of something, with what can be done about it now.
         case state(() -> State)
         /// A page of its own, opened by the row, which has a chevron at its trailing edge;
@@ -199,6 +199,29 @@ struct SettingsPage {
         /// list follows the switch it belongs to; VoiceOver reads it.
         var title: String?
 
+        /// The same choices are available to search, the sheet, and the file panel.
+        /// Keep the spelling macOS gave the identifier for the preference and Undo.
+        struct Additions {
+            var accepted: [AppCatalog.Application] = []
+            var alreadyListed: [String] = []
+            var ownName: String?
+        }
+
+        func additions(_ applications: [AppCatalog.Application]) -> Additions {
+            let own = Bundle.main.bundleIdentifier?.lowercased()
+            let known = chosen().appIdentifiers
+            var seen = Set<String>()
+            var result = Additions()
+            for app in applications {
+                let id = app.bundleID.lowercased()
+                guard !id.isEmpty, seen.insert(id).inserted else { continue }
+                if id == own { result.ownName = app.name }
+                else if known.contains(id) { result.alreadyListed.append(app.name) }
+                else { result.accepted.append(app) }
+            }
+            return result
+        }
+
         /// What marks the identifier of a search result that adds an app, after the list's
         /// identifier; a bundle identifier holds no colon.
         static let addCommand = ".add:"
@@ -219,9 +242,8 @@ struct SettingsPage {
         case rows([Row])
         /// A view of the app's own, on no plate: the head of a pane.
         case header(() -> NSView)
-        /// Rows read when the pane is shown. `empty` is said when there are none; without it
-        /// the group is not shown then.
-        case loaded(() async -> [Row], empty: String?)
+        /// A failed read can offer to reload the group. No rows hides the group.
+        case loaded((_ reload: @escaping () -> Void) async -> [Row])
         /// A list of the apps the user chose, with the buttons that add and remove; `above`
         /// are rows in the same plate before it, such as the switch the list belongs to.
         case apps(AppList, above: [Row] = [])

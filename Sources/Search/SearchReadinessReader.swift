@@ -13,25 +13,49 @@ extension Notification.Name {
     private let read: () async -> IndexingProgress?
     private let clock: any Clock<Duration>
     private var reading: Task<Void, Never>?
+    private let missingModels: () -> Set<SearchReadiness.Kind>
+    private var missing = Set<SearchReadiness.Kind>()
+    private var observers: [any NSObjectProtocol] = []
     /// How often the counts are read again.
     private static let interval: Duration = .seconds(2)
 
-    init(clock: any Clock<Duration>, read: @escaping () async -> IndexingProgress?) {
+    init(
+        clock: any Clock<Duration>, models: [ModelStore] = [], missingModels: @escaping () -> Set<SearchReadiness.Kind> = { [] },
+        read: @escaping () async -> IndexingProgress?
+    ) {
+        self.missingModels = missingModels
         self.read = read
         self.clock = clock
+        for model in models {
+            observers.append(NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: model, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.missingModels() != self.missing else { return }
+                    if self.reading != nil { self.start() } else { self.take(nil) }
+                }
+            })
+        }
     }
 
-    isolated deinit { reading?.cancel() }
+    isolated deinit {
+        reading?.cancel()
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     /// Reads now and every two seconds from now on.
-    func start() {
+    @discardableResult
+    func start() -> Task<Void, Never> {
         reading?.cancel()
-        reading = Task { [weak self, clock] in
+        take(nil)
+        let task = Task { [weak self, clock] in
             while !Task.isCancelled, let read = self?.read {
-                if let progress = await read() { self?.take(progress) }
+                let progress = await read()
+                guard !Task.isCancelled else { return }
+                self?.take(progress)
                 try? await clock.sleep(for: Self.interval)
             }
         }
+        reading = task
+        return task
     }
 
     func stop() {
@@ -40,8 +64,9 @@ extension Notification.Name {
     }
 
     /// Takes a reading of the indexes.
-    func take(_ progress: IndexingProgress) {
-        let new = SearchReadiness(progress)
+    func take(_ progress: IndexingProgress?, missing: Set<SearchReadiness.Kind>? = nil) {
+        self.missing = missing ?? missingModels()
+        let new = SearchReadiness(progress, missing: self.missing)
         guard new != readiness else { return }
         readiness = new
         NotificationCenter.default.post(name: .searchReadinessDidChange, object: self)

@@ -52,6 +52,11 @@ shot audio-empty
 apps notsuggested com.apple.FaceTime com.apple.Safari com.example.unknown
 wait 1.5
 shot audio
+permission notifications refused
+wait 1.2
+shot audio-notifications-off
+permission notifications allowed
+wait 0.5
 press audio.suggestion
 wait 1
 shot audio-suggestion-off

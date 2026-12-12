@@ -80,9 +80,9 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .systemAudio: PermissionService.preflight(self) ?? .notDecided
         case .fullDiskAccess: BiomeStore.real.access
         case .contacts:
+            // macOS has no access to only some contacts: the app reads every card or none.
             switch CNContactStore.authorizationStatus(for: .contacts) {
-            // The cards the user chose are the ones the app may read.
-            case .authorized, .limited: .allowed
+            case .authorized: .allowed
             case .notDetermined: .notDecided
             default: .refused
             }

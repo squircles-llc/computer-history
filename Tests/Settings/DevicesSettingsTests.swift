@@ -27,8 +27,11 @@ import Testing
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
-        let (pane, window) = try settingsSubpage(.devices, services: services)
-        defer { window.close() }
+        let controller = SettingsWindowController(services: services, apps: AppCatalog())
+        defer { controller.close() }
+        await controller.indexed()
+        controller.open(SettingsDestination(.otherDevices, subpage: .devices))
+        let pane = try #require(controller.detailController as? SettingsPageViewController)
         await pane.loaded()
         #expect(pane.rowViews.map(\.row.title) == ["iPhone", "Apple TV"])
         // Under what the device is: first when it was used, then its records, the start of its identifier and its build.
@@ -43,15 +46,83 @@ import Testing
 
         // A name typed into a device's field is stored, and the rows are read again.
         let phone = try #require(try await library.devices().first { $0.syncIdentifier == "PHONE" })
-        let field = try #require(pane.rowViews.first?.field)
+        let row = try #require(pane.rowViews.first)
+        let field = try #require(row.field)
+        try await library.commit()
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF label ON device BEGIN SELECT RAISE(ABORT, 'stopped'); END")
         field.stringValue = " Work Phone "
-        pane.rowViews.first?.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
-        while try await library.devices().first(where: { $0.id == phone.id })?.label != "Work Phone" { await Task.yield() }
-        while pane.rowViews.first?.field?.stringValue != "Work Phone" { await Task.yield() }
+        let end = Notification(name: NSControl.textDidEndEditingNotification, object: field)
+        row.controlTextDidEndEditing(end)
+        await row.saving?.value
+        #expect(field.stringValue == " Work Phone " && row.noteText.contains("The device name couldn’t be saved."))
+        #expect(try await library.devices().first { $0.id == phone.id }?.label == nil)
+        #expect(!controller.sidebar.index.results(for: "Work Phone").contains { $0.destination.row == row.row.id })
+
+        try await library.commit()
+        try database.execute("DROP TRIGGER stop; ALTER TABLE importOrigin RENAME TO unavailableOrigin")
+        NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
+        await pane.loaded()
+        let retry = try #require(pane.rowView("devices.error")?.button)
+        try database.execute("ALTER TABLE unavailableOrigin RENAME TO importOrigin")
+        retry.performClick(nil)
+        await pane.loaded()
+        #expect(pane.rowView(row.row.id)?.field?.stringValue == " Work Phone ")
+        #expect(pane.rowView(row.row.id)?.noteText.contains("couldn’t be saved") == true)
+        row.controlTextDidEndEditing(end)
+        await row.saving?.value
+        await pane.loaded()
+        await controller.indexed()
+        #expect(try await library.devices().first { $0.id == phone.id }?.label == "Work Phone")
+        #expect(pane.rowViews.first?.field?.stringValue == "Work Phone")
+        #expect(controller.sidebar.index.results(for: "Work Phone").contains { $0.destination.row == row.row.id })
 
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-devices-\(appearanceName)")
         }
+        let deletion = await services.deleteAllRecordings()
+        try deletion.requireComplete()
+        await pane.loaded()
+        await controller.indexed()
+        #expect(pane.rowView(row.row.id) == nil)
+        #expect(!controller.sidebar.index.results(for: "Work Phone").contains { $0.destination.row == row.row.id })
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        await #expect(throws: Library.DeviceNotFound.self) { try await library.setLabel("Gone", forDevice: -1) }
+    }
+
+    @Test func aReadFailureCanBeRetriedAndOnlyARefusalExplainsAnEmptyListByAccess() async throws {
+        let directory = TemporaryFolder.current.appending(path: "Devices-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        var access = PermissionState.allowed
+        var system = SystemSources.test()
+        system.permissions.state = { $0 == .fullDiskAccess ? access : .allowed }
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: system
+        )
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("ALTER TABLE importOrigin RENAME TO unavailableOrigin")
+        let (pane, window) = try settingsSubpage(.devices, services: services)
+        defer { window.close() }
+        await pane.loaded()
+        let failed = try #require(pane.rowView("devices.error"))
+        #expect(failed.titleText == "The devices couldn’t be loaded." && !failed.noteText.isEmpty)
+        let retry = try #require(failed.button)
+        #expect(retry.title == "Try Again")
+        try database.execute("ALTER TABLE unavailableOrigin RENAME TO importOrigin")
+        retry.performClick(nil)
+        await pane.loaded()
+        #expect(pane.rowView("devices.list.empty")?.titleText == "No other device’s activity has been reported.")
+        access = .notDecided
+        services.permissions.check()
+        await pane.loaded()
+        #expect(pane.rowView("devices.list.empty")?.titleText == "No other device’s activity has been reported.")
+        access = .refused
+        services.permissions.check()
+        await pane.loaded()
+        #expect(pane.rowView("devices.list.empty")?.titleText.contains(Permission.fullDiskAccess.settingsPlace) == true)
     }
 
     /// The device used most recently is first, by the day of its latest record and no

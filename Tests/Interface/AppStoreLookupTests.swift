@@ -43,6 +43,12 @@ import Testing
         )
         server.setFile(Data("artwork".utf8), at: "art/one.jpg")
         let library = try makeLibrary()
+        for (index, id) in ["com.example.One", "com.example.gone"].enumerated() {
+            try await library.insert(frontWindow(
+                id: Int64(index + 1), bundleID: id, appName: "Example", windowTitle: nil, url: nil, displayID: 1,
+                startDate: Date(timeIntervalSince1970: 1), endDate: Date(timeIntervalSince1970: 2)
+            ))
+        }
         let lookup = AppStoreLookup(library: library, service: Self.service(server))
 
         let records = try #require(await lookup.ask(about: ["com.example.one", "com.example.gone"], known: [:]) as [StoreApplicationRecord]?)
@@ -60,6 +66,20 @@ import Testing
         // Asked again, the artwork is not read again while its address is the same.
         _ = await lookup.ask(about: ["com.example.one"], known: try await library.storeApplications())
         #expect(server.requests.filter { $0.path == "art/one.jpg" }.count == 1)
+        try await library.deleteAll().requireComplete()
+        try await library.save(records)
+        #expect(try await library.storeApplications().isEmpty)
+    }
+
+    @Test func anEmptyStoreNameIsNoListing() async throws {
+        let server = try await TestHTTPServer()
+        defer { server.stop() }
+        server.setFile(Self.answer([("com.example.blank", "", "art/blank.jpg")], server: server), at: "lookup")
+        let library = try makeLibrary()
+        let lookup = AppStoreLookup(library: library, service: Self.service(server))
+        let records = await lookup.ask(about: ["com.example.blank"], known: [:])
+        #expect(records.count == 1 && records.first?.listing == nil)
+        #expect(server.requests.count == 1)
     }
 
     /// More apps than one request takes go in several, `interval` apart.

@@ -134,6 +134,8 @@ import UserNotifications
         try noOffer({ $0.apps = [] })
         try noOffer({ $0.preferences.excludedBundleIDs = ["com.google.Chrome"] })
         try noOffer({ $0.preferences.audioNotSuggestedBundleIDs = ["com.google.Chrome"] })
+        try noOffer({ $0.preferences.audioNotSuggestedBundleIDs = ["COM.GOOGLE.chrome"] })
+        try noOffer({ $0.preferences.excludedBundleIDs = ["com.google.chrome"] })
         try noOffer({ $0.preferences.audioRecording = .on })
         try noOffer({ $0.preferences.isRecordingEnabled = false })
         try noOffer({ $0.preferences.suggestsAudioRecording = false })
@@ -276,6 +278,20 @@ import UserNotifications
         mac.preferences.audioRecording = .on
         #expect(mac.steps == [.offered, .withdrawn])
         #expect(mac.test.set[offer] == nil)
+    }
+
+    /// An offer is a notification: refused while it stands, it is taken back, and none is made
+    /// until they are allowed again.
+    @Test func notificationsRefusedTakeTheOfferBack() throws {
+        let mac = try Mac()
+        mac.read([Self.chrome])
+        mac.pass(5)
+        mac.read([Self.chrome])
+        let offer = try mac.offer
+        mac.states[.notifications] = .refused
+        #expect(mac.steps == [.offered, .withdrawn] && mac.test.set[offer] == nil)
+        mac.read([Self.chrome])
+        #expect(mac.steps == [.offered, .withdrawn] && mac.asked.isEmpty)
     }
 
     /// Each offer has its own identifier, for its app and its use. An answer that comes for an

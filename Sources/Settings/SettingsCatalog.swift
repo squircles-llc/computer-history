@@ -21,7 +21,10 @@ final class SettingsCatalog {
         self.services = services
         self.strings = strings
         self.apps = apps
-        readiness = SearchReadinessReader(clock: services.clock) { [services] in try? await services.indexingProgress() }
+        readiness = SearchReadinessReader(
+            clock: services.clock, models: [services.searchModel, services.transcriptionModel, services.pictureModel, services.rerankerModel],
+            missingModels: { services.missingSearchModels }
+        ) { try? await services.indexingProgress() }
         pages = [general, search, shortcuts, screen, appsAndWindows, audio, keyboardAndClicks, clipboard, nowPlaying, otherDevices, about]
     }
 
@@ -91,8 +94,8 @@ final class SettingsCatalog {
                 switch group.content {
                 case .rows, .header:
                     break
-                case .loaded(let read, _):
-                    entries += await read().compactMap { entry(for: $0, in: group, of: page, subpage: subpage) }
+                case .loaded(let read):
+                    entries += await read({}).compactMap { entry(for: $0, in: group, of: page, subpage: subpage) }
                 case .apps(let list, _):
                     let chosen = list.chosen()
                     entries += chosen.map {
@@ -104,8 +107,8 @@ final class SettingsCatalog {
                     // An app that is not on the list is found too, as the command that adds it: the
                     // sheet opens with the app selected.
                     guard let addTitle = list.addTitle else { break }
-                    let known = Set(chosen.map { $0.lowercased() } + [Bundle.main.bundleIdentifier?.lowercased()].compactMap { $0 })
-                    entries += await list.icons.applications().filter { !known.contains($0.bundleID.lowercased()) }.map {
+                    let applications = await list.icons.applications()
+                    entries += list.additions(applications).accepted.map {
                         SettingsSearchIndex.Entry(
                             destination: SettingsDestination(page.id, row: list.addRowID($0.bundleID)), title: addTitle($0.name), keywords: [$0.name, $0.bundleID],
                             group: list.title ?? group.title, page: page.title

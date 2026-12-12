@@ -38,6 +38,34 @@ struct PictureStorageTests {
         Provenance(identifier: "pictures", digest: digest, processingVersion: processingVersion)
     }
 
+    @Test func anUnfinishedPurgeIsRepairedOnLaunchWithoutThePictureModel() async throws {
+        let (library, directory) = try await makeLibrary()
+        let provenance = files("a")
+        try await library.preparePictures(for: provenance, ranges: .exact(dimension: 2))
+        for id in [Int64(1), 2] {
+            try await insertFrame(id, chunk: id, in: library)
+            try await library.setPictures([FramePicture(hash: Data([UInt8(id)]), vector: vector([1, 0]), box: whole)], forFrame: id)
+        }
+        try await library.close()
+        let location = LibraryLocation(directory: directory)
+        let folder = location.pictureVectorsDirectory.appending(path: provenance.description)
+        let state = folder.appending(path: "state")
+        let saved = folder.appending(path: "saved")
+        try FileManager.default.moveItem(at: state, to: saved)
+        let deleting = try Library(location: location)
+        let result = await deleting.purge(before: start.addingTimeInterval(1800))
+        #expect(result.commit == .complete && result.deleted.frames == 1)
+        #expect(result.problems.contains { if case .cleanUpNotFinished = $0 { true } else { false } })
+        try await deleting.close()
+        try FileManager.default.moveItem(at: saved, to: state)
+        let reopened = try Library(location: location)
+        try await reopened.deleteOrphanedRowsIfNoted()
+        #expect(try Data(contentsOf: folder.appending(path: "identifiers")).count == 16)
+        try await reopened.preparePictures(for: provenance, ranges: .exact(dimension: 2))
+        #expect(try await pictures(in: reopened).count == 1)
+        try await reopened.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPictureIsStoredOnceForTheFramesThatShowIt() async throws {
         let (library, _) = try await makeLibrary()
         try await library.preparePictures(for: files("a"), ranges: .exact(dimension: 2))
@@ -92,7 +120,7 @@ struct PictureStorageTests {
         try await library.setPictures([FramePicture(hash: pear, vector: nil, box: whole)], forFrame: 2)
 
         // The first chunk goes: its screen goes with it, the pear stays for the frame left.
-        try await library.purge(before: start.addingTimeInterval(1800))
+        try await library.purge(before: start.addingTimeInterval(1800)).requireComplete()
         let left = try await library.pictures(nearestTo: [1, 0], limit: 100)
         #expect(left.map(\.cosine) == [1])
         let remaining = try await library.appearances(ofPictures: left.map(\.pictureID), limit: 5)[left[0].pictureID] ?? []
@@ -116,7 +144,7 @@ struct PictureStorageTests {
         #expect(try await pictures(in: library).isEmpty)
         #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [2])
         try await library.setPictures([FramePicture(hash: pear, vector: vector([1, 0]), box: whole)], forFrame: 2)
-        try await library.deleteAll()
+        try await library.deleteAll().requireComplete()
         #expect(try await pictures(in: library).isEmpty)
     }
 

@@ -58,12 +58,38 @@ import Testing
 
     }
 
+    @Test func aSecondSaveCanRestoreTheFirstNameWhileTheFirstSaveWaits() async throws {
+        let first = TestSuspension(), last = TestSuspension()
+        defer { first.release(); last.release() }
+        var writes: [String] = []
+        let row = SettingsRowView(row: SettingsPage.Row("devices.1", "iPhone", control: .textField(value: "Home", placeholder: "Name") { name in
+            writes.append(name)
+            if name == "Work" { await first.suspendOnce() } else { await last.suspendOnce() }
+            return nil
+        }))
+        let field = try #require(row.field)
+        let end = Notification(name: NSControl.textDidEndEditingNotification, object: field)
+        field.stringValue = "Work"
+        row.controlTextDidEndEditing(end)
+        let a = try #require(row.saving)
+        try await first.waitForArrival(during: a)
+        field.stringValue = "Home"
+        row.controlTextDidEndEditing(end)
+        let b = try #require(row.saving)
+        first.release()
+        try await last.waitForArrival(during: b)
+        #expect(row.saving == b && writes == ["Work", "Home"])
+        last.release()
+        await b.value
+        #expect(row.saving == nil)
+    }
+
     /// A text the user gives stands at the trailing edge as a value does, without a box, as
     /// wide as its text, and is edited in place.
     @Test func aTextTheUserGivesLooksLikeAValueUntilItIsEdited() async throws {
         actor Stored { var text: String?; func set(_ new: String) { text = new } }
         let stored = Stored()
-        let declared = SettingsPage.Row("devices.1", "iPhone", note: "Build 24C65", control: .textField(value: "Laptop", placeholder: "Name") { await stored.set($0) })
+        let declared = SettingsPage.Row("devices.1", "iPhone", note: "Build 24C65", control: .textField(value: "Laptop", placeholder: "Name") { await stored.set($0); return nil })
         let row = SettingsRowView(row: declared)
         let holder = Self.hold(row)
         let field = try #require(row.field)
@@ -96,7 +122,7 @@ import Testing
         while await stored.text != "Desk" { await Task.yield() }
 
         // Without a name the field shows its placeholder, and is as wide as it.
-        let empty = SettingsRowView(row: SettingsPage.Row("devices.2", "iPhone", control: .textField(value: "", placeholder: "Name") { _ in }))
+        let empty = SettingsRowView(row: SettingsPage.Row("devices.2", "iPhone", control: .textField(value: "", placeholder: "Name") { _ in nil }))
         _ = Self.hold(empty)
         let emptyField = try #require(empty.field)
         #expect(emptyField.stringValue.isEmpty && emptyField.placeholderString == "Name" && emptyField.frame.width >= 40 && emptyField.frame.width < 60)

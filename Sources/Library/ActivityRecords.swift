@@ -98,6 +98,23 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     var reading: Int64?
 }
 
+nonisolated extension WindowValue {
+    /// Older spans can name only the bundle. Losing the name must not lose
+    /// the window, its document or the link to its reading.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try values.decode(String.self, forKey: .bundleID)
+        applicationName = ApplicationAppearance.displayName(try values.decodeIfPresent(String.self, forKey: .applicationName)) ?? bundleID
+        title = try values.decodeIfPresent(String.self, forKey: .title)
+        url = try values.decodeIfPresent(String.self, forKey: .url)
+        document = try values.decodeIfPresent(String.self, forKey: .document)
+        displayID = try values.decode(UInt32.self, forKey: .displayID)
+        frame = try values.decodeIfPresent([Double].self, forKey: .frame)
+        isFront = try values.decode(Bool.self, forKey: .isFront)
+        reading = try values.decodeIfPresent(Int64.self, forKey: .reading)
+    }
+}
+
 /// A stretch of time during which one window was in front, read from its window span.
 nonisolated struct FrontWindowRecord: Sendable, Identifiable, Equatable {
     let id: Int64

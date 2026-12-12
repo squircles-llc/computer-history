@@ -29,7 +29,7 @@ extension SettingsCatalog {
 
     /// The list of other devices, a page of Other Devices.
     var devices: SettingsPage {
-        let library = services.library, apps = apps
+        let library = services.library, apps = apps, monitor = services.permissions
         let s = strings
         return SettingsPage(
             id: .otherDevices, title: s(.init("Devices", comment: "In Settings, Other Devices: the row that opens the list of the user’s other devices, where each can be given a name.")),
@@ -41,19 +41,46 @@ extension SettingsCatalog {
                         "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.",
                         comment: "In Settings, Devices: the description over the list of the user’s other devices, each with a field for its name. A moment’s info is the panel that tells what was done at a moment of the recording."
                     )),
-                    content: .loaded({
-                        let reported = (try? await library.reportedDevices()) ?? []
-                        // This Mac is the one with a hardware identifier; it is named by the system.
-                        return Self.ordered(reported.filter { $0.device.identifier == nil }).map { Self.row(for: $0, library: library, strings: s, apps: apps) }
-                    }, empty: s(.init(
-                        "No other device’s activity has been reported. It is read with \(Permission.fullDiskAccess.settingsPlace) once you allow it.",
-                        comment: "In Settings, Devices: what the list of devices shows when it is empty. The placeholder is the name of the Full Disk Access permission in System Settings."
-                    )))
+                    content: .loaded { retry in
+                        let reported: [ReportedDevice]
+                        do {
+                            reported = try await library.reportedDevices()
+                        } catch {
+                            let reason = Self.deviceError(error, strings: s)
+                            var row = SettingsPage.Row(
+                                "devices.error", s(.init("The devices couldn’t be loaded.", comment: "In Settings, Devices: the list of devices couldn’t be read from the library.")),
+                                note: reason,
+                                control: .button(title: s(.init("settings.devices.tryAgain", defaultValue: "Try Again", comment: "In Settings, Devices: a button that reads the list of devices again after a failure.")), isDestructive: false) { _ in retry() }
+                            )
+                            row.isSearchable = false
+                            return [row]
+                        }
+                        // This Mac has a hardware identifier and a name given by the system.
+                        let others = reported.filter { $0.device.identifier == nil }
+                        guard others.isEmpty else {
+                            return Self.ordered(others).map { Self.row(for: $0, library: library, strings: s, apps: apps) }
+                        }
+                        let message = monitor.state(of: .fullDiskAccess) != .refused
+                            ? s(.init("No other device’s activity has been reported.", comment: "In Settings, Devices: the list is empty and Full Disk Access hasn’t been refused."))
+                            : s(.init(
+                                "No other device’s activity has been reported. It is read with \(Permission.fullDiskAccess.settingsPlace) once you allow it.",
+                                comment: "In Settings, Devices: what the list of devices shows when it is empty. The placeholder is the name of the Full Disk Access permission in System Settings."
+                            ))
+                        var row = SettingsPage.Row("devices.list.empty", message)
+                        row.isSearchable = false
+                        return [row]
+                    }
                 ),
             ],
             // A device's most used apps are named once their names are known.
-            refreshes: [(AppCatalog.didChangeNotification, apps)]
+            refreshes: [(AppCatalog.didChangeNotification, apps), (.permissionsDidChange, monitor), (.libraryDidDeleteRecordings, library)], willAppear: { monitor.check() }
         )
+    }
+
+    private static func deviceError(_ error: any Error, strings s: SettingsStrings) -> String {
+        Logger(subsystem: "Settings", category: "SettingsCatalog").error("Could not read or update a device: \(String(describing: error))")
+        // SQLite reports implementation details such as the SQL and table names.
+        return error is SQLiteError || error is Library.DeviceNotFound ? s(Self.unexpectedError) : error.localizedDescription
     }
 
     /// The devices in the order of the pane: the one used most recently first, by the day
@@ -91,7 +118,15 @@ extension SettingsCatalog {
         let facts = LocalizedText.facts([records, identifier, build].compactMap { $0 })
         var row = SettingsPage.Row(
             "devices.\(device.id)", kind, note: [use, facts].joined(separator: "\n"), keywords: [device.label ?? ""] + applications,
-            control: .textField(value: device.label ?? "", placeholder: s(.init("Name", comment: "In Settings, Devices: what the field for the name the user gives a device shows while it has none."))) { try? await library.setLabel($0, forDevice: device.id) }
+            control: .textField(value: device.label ?? "", placeholder: s(.init("Name", comment: "In Settings, Devices: what the field for the name the user gives a device shows while it has none."))) { text in
+                do {
+                    try await library.setLabel(text, forDevice: device.id)
+                    return nil
+                } catch {
+                    let message = s(.init("The device name couldn’t be saved.", comment: "In Settings, Devices: an error under a name that couldn’t be saved. The typed name stays in the field."))
+                    return LocalizedText.sentences([message, Self.deviceError(error, strings: s)])
+                }
+            }
         )
         // The whole identifier that the system's sync gives the device.
         row.toolTip = device.syncIdentifier

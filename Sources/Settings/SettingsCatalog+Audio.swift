@@ -19,11 +19,11 @@ extension SettingsCatalog {
             control: .toggle(isOn: { preferences.suggestsAudioRecording }) { isOn, _ in preferences.suggestsAudioRecording = isOn }
         )
         // The apps the user answered "Don’t Suggest" for, and those added here. While the
-        // suggestion is off the list cannot be changed and keeps its apps.
+        // suggestion is off, or cannot be sent, the list cannot be changed and keeps its apps.
         var notSuggested = SettingsPage.AppList(
             rowPrefix: "audio.notSuggested.", chosen: { preferences.audioNotSuggestedBundleIDs },
             add: { preferences.audioNotSuggestedBundleIDs.formUnion($0) }, remove: { preferences.audioNotSuggestedBundleIDs.subtract($0) },
-            isEnabled: { preferences.suggestsAudioRecording }, empty: s(Self.noApps),
+            isEnabled: { [notificationsAreUsable] in preferences.suggestsAudioRecording && notificationsAreUsable() }, empty: s(Self.noApps),
             prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest Recording For.")),
             icons: apps, strings: strings,
             title: s(.init("Don’t Suggest Recording For", comment: "In Settings, Audio: the name of the list of apps for which the app no longer suggests recording audio, read by VoiceOver."))
@@ -41,7 +41,7 @@ extension SettingsCatalog {
                 SettingsPage.Group(
                     id: "audio.suggestion", title: s(.init("Recording Suggestions", comment: "In Settings, Audio: the title of the group with the switch that suggests recording audio when an app uses the microphone, and the list of apps it is not suggested for.")),
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")),
-                    content: .apps(notSuggested, above: [suggestion])
+                    content: .apps(notSuggested, above: notificationRows(for: suggestion))
                 ),
                 permissionsGroup("audio.permissions", [.microphone, .systemAudio]),
             ],

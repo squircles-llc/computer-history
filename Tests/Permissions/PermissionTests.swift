@@ -7,6 +7,34 @@ import UserNotifications
 /// the pane in Settings that shows them. Images go to the preview folder when one is
 /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder) struct PermissionTests {
+    @Test(.timeLimit(.minutes(1))) func concurrentAsksShareTheSameAnswer() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        var system = PermissionSystem.test { _ in true }
+        var state = PermissionState.notDecided
+        var asked: [Permission] = []
+        system.state = { $0 == .notifications ? state : .allowed }
+        system.ask = {
+            asked.append($0)
+            await held.suspendOnce()
+            state = .allowed
+        }
+        let monitor = PermissionMonitor(system: system, workspace: NotificationCenter())
+        let first = Task { await monitor.ask(.notifications) }
+        try await held.waitForArrival(during: first)
+        let joined = AsyncStream<Void>.makeStream()
+        let second = Task {
+            joined.continuation.yield(())
+            return await monitor.ask(.notifications)
+        }
+        var arrivals = joined.stream.makeAsyncIterator()
+        _ = await arrivals.next()
+        held.release()
+        #expect(await first.value == .allowed)
+        #expect(await second.value == .allowed)
+        #expect(asked == [.notifications])
+    }
+
     @Test func theNamesAreThoseSystemSettingsShows() {
         // Every name is found in the system's bundles; none is a key given back for want of it.
         let names = Permission.allCases.compactMap(\.settingsName)

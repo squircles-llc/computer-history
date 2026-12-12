@@ -54,6 +54,49 @@ import Testing
         )
     }
 
+    @Test func missingAndEmptyNamesLeaveTheBundleIdentifier() async throws {
+        let library = try await makeLibrary(windows: ["com.example.null", "com.example.blank", "com.example.store"])
+        try await library.commit()
+        let database = try SQLiteDatabase(url: library.location.databaseURL)
+        try database.execute("""
+            UPDATE span SET value = json_set(value, '$.applicationName', CASE WHEN id = 1 THEN NULL ELSE '' END)
+            WHERE kind = 'window';
+            INSERT INTO storeApplication (bundleID, storefront, askedDate, expiryDate, name)
+            VALUES ('com.example.blank', 'us', 0, 1, ''), ('com.example.store', 'us', 0, 1, 'Store Name');
+            """)
+        try await library.save(ApplicationAppearance(name: "", icon: square(red: 1, green: 0, blue: 0), red: 1, green: 0, blue: 0), forApplication: "com.example.blank")
+        #expect(try await library.applications().allSatisfy { $0.name == nil })
+        #expect(try await library.applicationAppearances()["com.example.blank"]?.name == nil)
+        let catalog = AppCatalog()
+        await catalog.restore(from: library, sources: sources())
+        #expect(catalog.name(for: "com.example.null") == "com.example.null")
+        #expect(catalog.name(for: "com.example.blank") == "com.example.blank")
+        #expect(catalog.name(for: "com.example.store") == "Store Name")
+        #expect(await catalog.applications().allSatisfy { !$0.name.isEmpty })
+        #expect(AppCatalog.Application(bundleID: "com.example.installed", name: "").name == "com.example.installed")
+        #expect(AppCatalog.Sources.name(localized: "", display: "  ", bundle: "Editor", fallback: "File") == "Editor")
+        let moment = try await library.moment(at: Date(timeIntervalSince1970: 5))
+        #expect(moment.windows.count == 3 && moment.windows.allSatisfy { $0.value.applicationName == $0.value.bundleID })
+        let details = MomentDescription(moment)
+        #expect(details.details.contains { $0.label == "App" && $0.value == $0.detail })
+        let tools = AgentTools(
+            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }),
+            semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
+            exclusions: AgentExclusions()
+        )
+        let timeline = try await tools.timeline([
+            "from": .string(LibraryLink.format(Date(timeIntervalSince1970: -1))),
+            "to": .string(LibraryLink.format(Date(timeIntervalSince1970: 11))),
+        ])
+        let items = try #require(timeline["items"]?.array)
+        #expect(items.count == 3 && items.allSatisfy { $0["app"]?.string == $0["bundleID"]?.string })
+        try await library.deleteAll().requireComplete()
+        NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
+        await catalog.settled()
+        #expect(catalog.name(for: "com.example.store") == "com.example.store")
+        #expect(await catalog.applications().isEmpty)
+    }
+
     /// An installed app and an app of another device are shown as the system shows them,
     /// and their look ends up in the library with their names, but only for apps that have
     /// records, in the letter case of the records.
@@ -180,7 +223,10 @@ import Testing
         )])
 
         // Once the records are older than what is kept, they go, and the looks with them.
-        try await library.purge(before: Date(timeIntervalSince1970: 100))
+        let deletion = await library.purge(before: Date(timeIntervalSince1970: 100))
+        try deletion.requireComplete()
+        // Two looks and one lookup's answer.
+        #expect(deletion.deleted.applications == 3)
         #expect(try await library.applicationAppearances().isEmpty)
         #expect(try await library.storeApplications().isEmpty)
     }

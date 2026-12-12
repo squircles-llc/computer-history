@@ -174,7 +174,7 @@ struct StoredRowsRandomizedTests {
                 try await beginChunk()
                 let everything = Int.random(in: 0..<5, using: &generator) == 0
                 let firstKept = everything ? model.nextFrame : model.sealed.randomElement(using: &generator)?.firstFrame ?? model.nextFrame
-                try await library.purge(before: Self.start.addingTimeInterval(Double(firstKept)))
+                try await library.purge(before: Self.start.addingTimeInterval(Double(firstKept))).requireComplete()
                 model.committed = model.committed.filter { $0.key >= firstKept }
                 model.sealed.removeAll { $0.firstFrame < firstKept }
                 try expectWhole()
@@ -205,7 +205,7 @@ struct StoredRowsRandomizedTests {
                 model.isPackingStopped.toggle()
             default:
                 try await commit()
-                try await library.deleteAll()
+                try await library.deleteAll().requireComplete()
                 model.committed = [:]
                 model.sealed = []
                 try await beginChunk()

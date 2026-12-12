@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// sentence that says what to select, a search field, the list of every app that is not
 /// on the list yet, and the buttons "Cancel" and "Add". Several apps are selected with
 /// Shift and Command, and a typed name selects its row. Return adds the selected apps,
-/// Escape cancels, and a double click adds the app clicked. "Other…" opens the system's
+/// Escape cancels, and a double click adds the selection. "Other…" opens the system's
 /// panel for an app that is not listed. While the apps are read a spinner turns in the list's
 /// place; a list with no app to add says so.
 final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelegate {
@@ -16,7 +16,9 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
     let otherButton: NSButton
     let noResults: SettingsListPlaceholder
     private let list: SettingsPage.AppList
-    private let completion: ([String]) -> Void
+    private var completion: (([AppCatalog.Application], [String]) -> Void)?
+    /// Filtering changes which choices the table can show, not which apps will be added.
+    private var chosen = Set<String>()
     /// Every app that can be added, by name.
     private(set) var candidates: [AppCatalog.Application] = []
     private var index: SettingsSearchIndex
@@ -29,9 +31,8 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
 
     /// - Parameters:
     ///   - selecting: An app to select once the list is read, by bundle identifier.
-    ///   - completion: Called once with the apps to add, by bundle identifier, when the sheet
-    ///     closes with any.
-    init(list: SettingsPage.AppList, selecting: String? = nil, completion: @escaping ([String]) -> Void) {
+    ///   - completion: The chosen apps and the names of bundles with no identifier.
+    init(list: SettingsPage.AppList, selecting: String? = nil, completion: @escaping ([AppCatalog.Application], [String]) -> Void) {
         self.list = list
         self.preselected = selecting
         self.completion = completion
@@ -59,7 +60,12 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.target = self
         tableView.doubleAction = #selector(addClicked)
-        table.onSelectionChange = { [weak self] in self?.updateButtons() }
+        table.onSelectionChange = { [weak self] in
+            guard let self else { return }
+            chosen.subtract(table.applications.map(\.bundleID))
+            chosen.formUnion(table.selection)
+            updateButtons()
+        }
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -132,20 +138,18 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
 
     /// Reads every app that can be on the screen, and lists those that are not on the list.
     private func load() async {
-        let chosen = Set(list.chosen().map { $0.lowercased() })
-        let own = Bundle.main.bundleIdentifier?.lowercased()
-        candidates = await list.icons.applications().filter { !chosen.contains($0.bundleID.lowercased()) && $0.bundleID.lowercased() != own }
+        let applications = await list.icons.applications()
+        candidates = list.additions(applications).accepted
         index = SettingsSearchIndex(entries: candidates.map {
             .init(destination: SettingsDestination(.general, row: $0.bundleID), title: $0.name, page: "")
         }, locale: list.strings.locale)
         spinner.stopAnimation(nil)
         isRead = true
-        filter()
-        if let preselected, let row = table.row(of: preselected) {
-            table.tableView.selectRowIndexes([row], byExtendingSelection: false)
-            table.tableView.scrollRowToVisible(row)
-            updateButtons()
+        if let preselected, let app = candidates.first(where: { $0.bundleID.lowercased() == preselected.lowercased() }) {
+            chosen.insert(app.bundleID)
         }
+        filter()
+        if let row = table.tableView.selectedRowIndexes.first { table.tableView.scrollRowToVisible(row) }
     }
 
     func controlTextDidChange(_ notification: Notification) { filter() }
@@ -163,13 +167,10 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
     private func filter() {
         let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
         if query.isEmpty {
-            table.matches = [:]
-            table.applications = candidates
+            table.show(candidates, selecting: chosen)
         } else {
             let matches = Dictionary(index.results(for: query, limit: .max).compactMap { result in result.destination.row.map { ($0, result.matches) } }) { first, _ in first }
-            table.matches = matches
-            table.applications = candidates.filter { matches[$0.bundleID] != nil }
-            table.tableView.reloadData()
+            table.show(candidates.filter { matches[$0.bundleID] != nil }, selecting: chosen, matches: matches)
         }
         // While the apps are read the spinner says so; then an empty list says why it is empty.
         noResults.text = query.isEmpty ? list.strings(Self.noAppsToAdd) : list.strings(Self.noResults)
@@ -180,25 +181,30 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
     private static let noResults = LocalizedStringResource("No Results", comment: "In Settings, what the list of apps to add shows when its search finds nothing.")
     private static let noAppsToAdd = LocalizedStringResource("No Apps to Add", comment: "In Settings, what the sheet that adds apps to a list shows when every app is on the list already.")
 
-    private func updateButtons() { addButton.isEnabled = !table.selection.isEmpty }
+    private func updateButtons() { addButton.isEnabled = !chosen.isEmpty }
 
-    private func close(adding added: [String]) {
+    private func close(adding apps: [AppCatalog.Application], unidentified: [String] = []) {
+        guard let completion else { return }
+        self.completion = nil
         if presentingViewController != nil { dismiss(nil) }
-        completion(added)
+        completion(apps, unidentified)
     }
 
+    private var selection: [AppCatalog.Application] { candidates.filter { chosen.contains($0.bundleID) } }
+
     @objc private func add() {
-        guard !table.selection.isEmpty else { return }
-        close(adding: table.selection)
+        guard !chosen.isEmpty else { return }
+        close(adding: selection)
     }
 
     @objc private func addClicked() {
         let row = table.tableView.clickedRow
         guard table.applications.indices.contains(row) else { return }
-        close(adding: [table.applications[row].bundleID])
+        chosen.insert(table.applications[row].bundleID)
+        add()
     }
 
-    @objc private func cancel() { close(adding: []) }
+    @objc func cancel() { close(adding: []) }
 
     /// Opens the system's panel for apps, at the folder of apps.
     @objc private func chooseOther() {
@@ -215,25 +221,22 @@ final class SettingsAddAppsViewController: NSViewController, NSSearchFieldDelega
         }
     }
 
-    /// Adds the apps in the bundles the user chose, by their bundle identifiers, and closes
-    /// the sheet. A bundle without a bundle identifier cannot be told from another, so it
-    /// is not added, and an alert says so; with no other bundle the sheet stays.
+    /// Other… submits the current selection with the apps from the panel. If none
+    /// has an identifier, the user can still choose another in this sheet.
     func addApplications(at urls: [URL]) {
-        var added: [String] = []
-        var refused: [String] = []
+        var apps = selection
+        var unidentified: [String] = []
         for url in urls {
-            if let application = list.icons.application(at: url) { added.append(application.bundleID) } else { refused.append(FileManager.default.displayName(atPath: url.path)) }
+            if let application = list.icons.application(at: url) { apps.append(application) }
+            else { unidentified.append(FileManager.default.displayName(atPath: url.path)) }
         }
-        if let message = Self.refusal(of: refused, strings: list.strings), let window = view.window {
+        if !apps.isEmpty {
+            close(adding: apps, unidentified: unidentified)
+        } else if let message = Self.refusal(of: unidentified, strings: list.strings), let window = view.window {
             let alert = NSAlert()
             alert.messageText = message
             alert.addButton(withTitle: list.strings(.ok))
-            Task { [weak self, ask = list.ask] in
-                _ = await ask(alert, window)
-                if !added.isEmpty { self?.close(adding: added) }
-            }
-        } else if !added.isEmpty {
-            close(adding: added)
+            Task { [ask = list.ask] in _ = await ask(alert, window) }
         }
     }
 

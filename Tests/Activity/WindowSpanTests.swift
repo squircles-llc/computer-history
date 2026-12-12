@@ -181,7 +181,7 @@ import Testing
         try await library.addMarker(at: date(1.1))
         try await library.addMarker(at: date(12))
 
-        try await library.purge(before: date(10))
+        try await library.purge(before: date(10)).requireComplete()
 
         let windows = try await library.frontWindows(from: date(0), to: date(20))
         #expect(windows.map(\.id) == [1])

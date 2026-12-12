@@ -69,6 +69,11 @@ final class AppCatalog {
     nonisolated struct Application: Sendable, Equatable {
         let bundleID: String
         let name: String
+
+        init(bundleID: String, name: String) {
+            self.bundleID = bundleID
+            self.name = ApplicationAppearance.displayName(name) ?? bundleID
+        }
     }
 
     /// An app as the system shows it, installed or on another device.
@@ -163,9 +168,18 @@ final class AppCatalog {
         /// The name of an installed app as the system shows it.
         @MainActor private static func installedName(of url: URL) -> String {
             let bundle = Bundle(url: url)
-            let name = bundle?.localizedInfoDictionary?["CFBundleDisplayName"] ?? bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName")
-                ?? bundle?.object(forInfoDictionaryKey: "CFBundleName")
-            return name as? String ?? url.deletingPathExtension().lastPathComponent
+            return Self.name(
+                localized: bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String,
+                display: bundle?.infoDictionary?["CFBundleDisplayName"] as? String,
+                bundle: ApplicationAppearance.displayName(bundle?.localizedInfoDictionary?["CFBundleName"] as? String)
+                    ?? bundle?.infoDictionary?["CFBundleName"] as? String,
+                fallback: url.deletingPathExtension().lastPathComponent
+            )
+        }
+
+        static func name(localized: String?, display: String?, bundle: String?, fallback: String) -> String {
+            ApplicationAppearance.displayName(localized) ?? ApplicationAppearance.displayName(display)
+                ?? ApplicationAppearance.displayName(bundle) ?? fallback
         }
     }
 
@@ -213,6 +227,13 @@ final class AppCatalog {
     private static let iconSize = NSSize(width: 32, height: 32)
 
     private var sources = Sources.none
+    private var deletionObserver: (any NSObjectProtocol)?
+    private var reload: Task<Void, Never>?
+    private var generation = 0
+
+    isolated deinit {
+        if let deletionObserver { NotificationCenter.default.removeObserver(deletionObserver) }
+    }
     /// Icons drawn in a style, by bundle identifier in lower case and style, kept for the
     /// life of the process.
     private var drawnIcons: [DrawnIconKey: NSImage] = [:]
@@ -250,23 +271,68 @@ final class AppCatalog {
     /// Loads what the library holds of apps and takes the sources to look apps up in from now on.
     func restore(from library: Library, sources: Sources) async {
         self.sources = sources
-        saved = Dictionary(((try? await library.applicationAppearances()) ?? [:]).map { ($0.key.lowercased(), $0.value) }) { first, _ in first }
-        store = (try? await library.storeApplications()) ?? [:]
-        recordedNames = Dictionary(((try? await library.applications()) ?? []).map { ($0.bundleID.lowercased(), $0.name) }) { first, _ in first }
-        let identifiers = (try? await library.applicationIdentifiers()) ?? []
-        recordedIdentifiers = Dictionary(identifiers.map { ($0.lowercased(), $0) }) { first, _ in first }
         self.library = library
-        storeLookup = sources.store(library)
-        // Anything looked up before this may have missed what the library holds.
+        if let deletionObserver { NotificationCenter.default.removeObserver(deletionObserver) }
+        deletionObserver = NotificationCenter.default.addObserver(forName: .libraryDidDeleteRecordings, object: library, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadRecords() }
+        }
+        reloadRecords()
+        await reload?.value
+    }
+
+    private func reloadRecords() {
+        guard let library else { return }
+        generation += 1
+        let generation = generation
+        let old = Array(recordedIdentifiers.values)
+        for task in [reload, restoring, drawing, saving, asking] { task?.cancel() }
+        restoring = nil
+        drawing = nil
+        saving = nil
+        asking = nil
+        storeLookup = nil
+        toAsk = []
+        iconsToDraw = []
+        unsaved = []
+        saved = [:]
+        store = [:]
+        recordedNames = [:]
+        recordedIdentifiers = [:]
         looks = [:]
         drawnIcons = [:]
+        reload = Task {
+            let appearances = (try? await library.applicationAppearances()) ?? [:]
+            let listings = (try? await library.storeApplications()) ?? [:]
+            let names = (try? await library.applications()) ?? []
+            let identifiers = (try? await library.applicationIdentifiers()) ?? []
+            guard self.generation == generation else { return }
+            saved = Dictionary(appearances.map { ($0.key.lowercased(), $0.value) }) { first, _ in first }
+            store = listings
+            recordedNames = Dictionary(names.compactMap { app in
+                app.name.map { (app.bundleID.lowercased(), $0) }
+            }) { first, _ in first }
+            recordedIdentifiers = Dictionary(identifiers.map { ($0.lowercased(), $0) }) { first, _ in first }
+            storeLookup = sources.store(library)
+            looks = [:]
+            drawnIcons = [:]
+            reload = nil
+            restoreLooks(identifiers)
+            if !old.isEmpty {
+                NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: old])
+            }
+        }
+    }
+
+    private func restoreLooks(_ identifiers: [String]) {
         // Every recorded app is looked up once now, so each has a saved look even if it is
         // deleted before the interface ever shows it, and Apple's lookup is asked about the
         // rest at once. One app at a time, between other work.
         restoring = Task {
+            guard !Task.isCancelled else { return }
             for bundleID in identifiers {
                 _ = look(for: bundleID)
                 await Task.yield()
+                guard !Task.isCancelled else { return }
             }
             restoring = nil
             askStore()
@@ -276,7 +342,7 @@ final class AppCatalog {
     /// Returns once the work begun apart from the lookups has ended, and the work it began:
     /// the look up after a restore, asking Apple's lookup, saving looks and drawing icons.
     func settled() async {
-        while let task = restoring ?? asking ?? saving ?? drawing { await task.value }
+        while let task = reload ?? restoring ?? asking ?? saving ?? drawing { await task.value }
     }
 
     /// The app's name: never empty, the bundle identifier when nothing else is known.
@@ -299,11 +365,14 @@ final class AppCatalog {
             }
             return look
         }
+        let fallback = ApplicationAppearance.displayName(recordedNames[key])
+            ?? ApplicationAppearance.displayName(store[key]?.listing?.name) ?? bundleID
         var look: Look
         if let application = sources.installed(bundleID) ?? sources.otherDevices(bundleID) {
             let defaultIcon = application.defaultIcon ?? Self.cgImage(of: application.icon)
             look = Look(
-                name: application.name, icon: application.icon, defaultIcon: defaultIcon,
+                name: ApplicationAppearance.displayName(application.name) ?? fallback,
+                icon: application.icon, defaultIcon: defaultIcon,
                 components: defaultIcon.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
             )
             // The library keeps this look for later and decides whether it is new; the
@@ -314,7 +383,7 @@ final class AppCatalog {
         } else if let appearance = saved[key], let icon = NSImage(data: appearance.icon) {
             icon.size = Self.iconSize
             look = Look(
-                name: appearance.name ?? recordedNames[key] ?? store[key]?.listing?.name ?? bundleID, icon: icon,
+                name: ApplicationAppearance.displayName(appearance.name) ?? fallback, icon: icon,
                 components: (appearance.red, appearance.green, appearance.blue)
             )
             look.picture = (icon.representations.first as? NSBitmapImageRep)?.cgImage
@@ -323,7 +392,7 @@ final class AppCatalog {
             let artwork = listing?.artwork.flatMap { Self.iconImage(fromArtwork: $0, side: Self.savedIconSide) }
             let icon = artwork.map { NSImage(cgImage: $0, size: Self.iconSize) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
             look = Look(
-                name: recordedNames[key] ?? listing?.name ?? bundleID, icon: icon,
+                name: fallback, icon: icon,
                 components: artwork.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
             )
             look.picture = artwork
@@ -360,7 +429,7 @@ final class AppCatalog {
     /// Its look is kept from now on, so it has
     /// its name after it is moved or deleted.
     func application(at url: URL) -> Application? {
-        guard let application = sources.applicationAt(url) else { return nil }
+        guard let application = sources.applicationAt(url), !application.bundleID.isEmpty else { return nil }
         _ = look(for: application.bundleID)
         return application
     }
@@ -390,10 +459,12 @@ final class AppCatalog {
         }
         guard drawing == nil, !iconsToDraw.isEmpty else { return }
         drawing = Task(priority: .userInitiated) {
+            guard !Task.isCancelled else { return }
             while !iconsToDraw.isEmpty {
                 let (key, bundleID) = iconsToDraw.removeFirst()
                 guard drawnIcons[key] == nil else { continue }
                 let image = await drawIcon(of: bundleID, style: key.style)
+                guard !Task.isCancelled else { return }
                 drawnIcons[key] = image.map { NSImage(cgImage: $0, size: NSSize(width: key.style.points, height: key.style.points)) }
                     ?? NSImage(size: NSSize(width: key.style.points, height: key.style.points))
                 NotificationCenter.default.post(
@@ -455,10 +526,12 @@ final class AppCatalog {
         asking = Task {
             // The apps looked up in the same pass go in the same requests.
             await Task.yield()
+            guard !Task.isCancelled else { return }
             while !toAsk.isEmpty {
                 let bundleIDs = Array(toAsk)
                 toAsk.removeAll()
                 let records = await storeLookup.ask(about: bundleIDs, known: store)
+                guard !Task.isCancelled else { return }
                 guard !records.isEmpty else { continue }
                 var changed: [String] = []
                 for record in records {
@@ -487,6 +560,7 @@ final class AppCatalog {
     private func saveUnsavedLooks() {
         guard let library, saving == nil else { return }
         saving = Task {
+            guard !Task.isCancelled else { return }
             while let key = unsaved.popLast() {
                 guard let bundleID = recordedIdentifiers[key], let look = looks[key], let image = look.defaultIcon,
                       let icon = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
@@ -494,6 +568,7 @@ final class AppCatalog {
                     name: look.name, icon: icon, red: look.components.red, green: look.components.green, blue: look.components.blue
                 )
                 try? await library.save(appearance, forApplication: bundleID)
+                guard !Task.isCancelled else { return }
             }
             saving = nil
         }

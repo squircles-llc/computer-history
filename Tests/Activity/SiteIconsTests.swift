@@ -33,6 +33,12 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func aSiteIsAskedOnceAndKept() async throws {
         let library = try makeLibrary()
+        for (index, host) in ["example.com", "plain.example"].enumerated() {
+            try await library.insert(frontWindow(
+                id: Int64(index + 1), bundleID: "browser", appName: "Browser", windowTitle: nil, url: "https://\(host)/", displayID: 1,
+                startDate: Date(timeIntervalSince1970: 10), endDate: Date(timeIntervalSince1970: 20)
+            ))
+        }
         let calls = Calls()
         let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host in
             calls.hosts.withLock { $0.append(host) }
@@ -56,6 +62,9 @@ import Testing
         #expect(await icons.icon(for: "down.example") == nil)
         #expect(calls.hosts.withLock { $0 }.filter { $0 == "down.example" }.count == 1)
         #expect(try await library.site(host: "down.example") == nil)
+        try await library.deleteAll().requireComplete()
+        try await library.save(kept)
+        #expect(try await library.site(host: kept.host) == nil)
     }
 
     /// Offline, in Low Data Mode, on cellular or on a hotspot, no site is asked: WebKit, which

@@ -22,6 +22,11 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     let row: SettingsPage.Row
     /// Called after the row stored a text, so that what depends on it is read again.
     var onCommit: () -> Void = {}
+    private var editError: String?
+    private var lastSaved: String?
+    private var editRevision = 0
+    private(set) var saving: Task<Void, Never>?
+    var hasUncommittedText: Bool { editError != nil || saving != nil || field?.currentEditor() != nil }
 
     /// The views a row has only when its declaration needs them.
     private lazy var symbol = NSImageView()
@@ -52,6 +57,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The frames of the title and of the note, in the row, for tests.
     var titleFrame: NSRect { frame(of: titleLabel) }
     var titleText: String { titleLabel.stringValue }
+    var titleColor: NSColor? { titleLabel.textColor }
     var noteFrame: NSRect { hasNote && !noteLabel.isHidden ? frame(of: noteLabel) : .zero }
     /// The frame of the words of a row's state.
     var valueFrame: NSRect { valueLabel.isHidden ? .zero : frame(of: valueLabel) }
@@ -84,7 +90,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     static let controlGap: CGFloat = 10
     /// The gap between a state's symbol and the value it qualifies, which read as one.
     static let symbolGap: CGFloat = 4
-    private var valueTask: Task<Void, Never>?
+    private(set) var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
     private(set) var content: NSView?
 
@@ -315,13 +321,17 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Reads what the row shows again from what it stands for.
     func refresh() {
-        let note = row.note()
+        let note = editError ?? row.note()
         if hasNote {
             noteLabel.stringValue = note ?? ""
             noteLabel.isHidden = note == nil
         }
         let isEnabled = row.isEnabled()
         for control in [toggle, popUp, button, recorder, field] + actionButtons as [NSControl?] { control?.isEnabled = isEnabled }
+        // A dimmed row's words are dimmed with its control, as in System Settings, since a
+        // switch that is on changes little when it is dimmed.
+        titleLabel.textColor = isEnabled ? .labelColor : .disabledControlTextColor
+        if hasNote { noteLabel.textColor = isEnabled ? .secondaryLabelColor : .tertiaryLabelColor }
 
         switch row.control {
         case .toggle(let isOn, _):
@@ -462,8 +472,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// Escape puts the stored text back and ends the editing, as in a form of the system.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)), case .textField(let value, _, _) = row.control else { return false }
+        editError = nil
+        refresh()
         control.abortEditing()
-        control.stringValue = value
+        control.stringValue = lastSaved ?? value
         control.invalidateIntrinsicContentSize()
         window?.makeFirstResponder(nil)
         return true
@@ -474,10 +486,24 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ notification: Notification) {
         guard case .textField(let value, _, let commit) = row.control, let field else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text != value else { return }
-        Task { [onCommit] in
-            await commit(text)
-            onCommit()
+        guard saving != nil || text != (lastSaved ?? value) else {
+            editError = nil
+            refresh()
+            return
+        }
+        // Saving the original name again is a change if a different one is
+        // still being written. Only the latest save may replace the field.
+        editRevision += 1
+        let revision = editRevision
+        let previous = saving
+        saving = Task { [self] in
+            await previous?.value
+            let error = await commit(text)
+            if error == nil { lastSaved = text }
+            guard revision == editRevision else { return }
+            saving = nil
+            editError = error
+            if error == nil { onCommit() } else { refresh() }
         }
     }
 }

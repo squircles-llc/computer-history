@@ -72,11 +72,11 @@ import Testing
         #expect(try await library.entryCount(after: 0) == 3)
 
         // Deleting old recordings keeps the reading a remaining span names and drops the rest.
-        try await library.purge(before: date)
+        try await library.purge(before: date).requireComplete()
         #expect(try await library.reading(id: first) != nil)
         #expect(try await library.reading(id: second) == nil)
         #expect(try await library.entryCount(after: 0) == 2)
-        try await library.purge(before: date.addingTimeInterval(60))
+        try await library.purge(before: date.addingTimeInterval(60)).requireComplete()
         #expect(try await library.reading(id: first) == nil)
         #expect(try await library.entryCount(after: 0) == 0)
     }
