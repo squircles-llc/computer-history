@@ -100,10 +100,14 @@ final class AppServices {
             onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange() }
         )
         self.audio = audio
-        playback = SoundPlayer(
-            source: LibrarySound(library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }),
-            output: system.sound.makeSoundOutput(), clock: system.clock
+        let playbackCanceller = LoadedEchoCanceller(clock: system.clock)
+        let player = SoundPlayer(
+            source: LibrarySound(
+                library: library, excludedBundleIDs: { await preferences.excludedBundleIDs }, canceller: { await playbackCanceller.canceller() }
+            ),
+            output: system.sound.makeSoundOutput(), clock: system.clock, onPlayed: { audio.record($0) }
         )
+        playback = player
         clock = system.clock
         readPictureText = system.readPictureText
         motion = system.motion
@@ -208,8 +212,14 @@ final class AppServices {
                 } catch {
                     logger.error("Could not prepare the speech for the installed transcription model: \(error.localizedDescription)")
                 }
+                await playbackCanceller.setDirectory(directory)
+                player.send(.sourceDidChange)
             },
-            onDeleted: { speechIndexer.setModel(nil) }
+            onDeleted: {
+                speechIndexer.setModel(nil)
+                await playbackCanceller.setDirectory(nil)
+                player.send(.sourceDidChange)
+            }
         )
     }
 

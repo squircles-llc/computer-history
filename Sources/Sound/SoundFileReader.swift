@@ -56,6 +56,16 @@ nonisolated enum SoundFileReader {
         }
     }
 
+    /// The samples of a track, as `samples` reads them, or `count` samples of silence when the
+    /// file has no such track: a file recorded before the track was kept.
+    static func samplesOrSilence(of track: SoundTrack, in url: URL, from start: Int, limit: Int, count: Int) async throws -> [Float] {
+        do {
+            return try await samples(of: track, in: url, from: start, limit: limit)
+        } catch ReadError.missingTrack {
+            return [Float](repeating: 0, count: count)
+        }
+    }
+
     /// An unreadable file may still hold audio. Only a known zero duration is empty.
     static func duration(of url: URL) async throws -> TimeInterval {
         let duration = try await AVURLAsset(url: url).load(.duration)

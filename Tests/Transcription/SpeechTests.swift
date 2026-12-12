@@ -311,6 +311,118 @@ import os
         #expect(try await library.speech(ofSound: sound.id, track: .microphone, from: .distantPast, to: .distantFuture) == ["Numbers, numbers."])
     }
 
+    /// A transcriber that is given, in turn, the Mac's track when it holds sound, the
+    /// microphone as heard, what this app played, and the microphone cleaned: the Mac's words,
+    /// then twice the words played back, then what someone in the room said. It writes nothing
+    /// for silence and counts the times it was asked.
+    private final class PlaybackTranscriber: Transcriber, Sendable {
+        static let macWords = "One two three four five six seven."
+        static let playedWords = "Green river bridge."
+        static let roomWords = "Someone in the room spoke."
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        private let turns: [String]
+        private let turn = OSAllocatedUnfairLock(initialState: 0)
+
+        init(macSpeaks: Bool) {
+            turns = (macSpeaks ? [Self.macWords] : []) + [Self.playedWords, Self.playedWords, Self.roomWords]
+        }
+
+        func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+            count.withLock { $0 += 1 }
+            guard samples.contains(where: { abs($0) > 0.001 }) else { return Transcript(text: "", words: []) }
+            let text = turn.withLock { turn in
+                defer { turn += 1 }
+                return turns[min(turn, turns.count - 1)]
+            }
+            // Said where this app played, which the canceller ran over.
+            return Transcript(text: text, words: [.init(text: String(text.prefix { $0 != " " }), start: 5, end: 5.2)])
+        }
+    }
+
+    /// Records 12 s: this app plays noise from 2 s to 8 s, and the microphone hears it at half
+    /// its level 150 ms later; without it, the microphone hears the same sound from elsewhere.
+    /// With `macSpeaks`, the Mac plays a tone throughout, which the microphone does not hear.
+    private func playbackHeard(appPlayed: Bool, macSpeaks: Bool) async throws -> (SpanRecord, PlaybackTranscriber, Library, Int64) {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let rate = SoundTrack.sampleRate
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        let count = 12 * rate
+        let noise = EchoCancellationTests.noise(count: count, seed: 11)
+        let played = (0..<count).map { $0 >= 2 * rate && $0 < 8 * rate ? noise[$0] * 0.3 : 0 }
+        let microphone = (0..<count).map { $0 >= 2_400 ? played[$0 - 2_400] / 2 : 0 }
+        let system = (0..<count).map { macSpeaks ? Float(sin(Double($0) * 0.05)) * 0.5 : 0 }
+        for second in 0..<12 {
+            let range = (second * rate)..<((second + 1) * rate)
+            try await writer.append([
+                .system: Array(system[range]), .microphone: Array(microphone[range]), .played: appPlayed ? Array(played[range]) : [],
+            ])
+        }
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(12), byteCount: await writer.finish())
+        let transcriber = PlaybackTranscriber(macSpeaks: macSpeaks)
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        #expect(await indexer.readWaitingSounds(shouldDefer: { false }))
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        return (try #require(spans.first { $0.identifier == SoundTrack.microphone.rawValue }), transcriber, library, sound.id)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func whatTheMicrophoneHeardOfThisAppsPlaybackIsTakenOut(appPlayed: Bool) async throws {
+        let (span, transcriber, library, soundID) = try await playbackHeard(appPlayed: appPlayed, macSpeaks: false)
+        let value = try JSONDecoder().decode(SpeechValue.self, from: Data(span.value.utf8))
+        // Only the microphone's speech is stored; what this app played is not transcribed as
+        // sound of its own.
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spans.map(\.identifier) == [SoundTrack.microphone.rawValue])
+        let stored = try await library.speech(ofSound: soundID, track: .microphone, from: .distantPast, to: .distantFuture)
+        if appPlayed {
+            // The microphone repeats what this app played, so it is transcribed again from the
+            // cleaned samples: as heard, what was played, and cleaned. The words played back
+            // are not stored; what was said in the room is.
+            #expect(stored == [PlaybackTranscriber.roomWords])
+            #expect(value.echoCanceller == "marking")
+            #expect(transcriber.count.withLock { $0 } == 3)
+        } else {
+            #expect(stored == [PlaybackTranscriber.playedWords])
+            #expect(value.echoCanceller == nil)
+            #expect(transcriber.count.withLock { $0 } == 1)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func wordsOfTheMacDoNotHideARepeatOfThisAppsPlayback() async throws {
+        // The Mac's seven words over the same time are not in the microphone; the three this app
+        // played are, so the window is cleaned all the same.
+        let (_, _, library, soundID) = try await playbackHeard(appPlayed: true, macSpeaks: true)
+        #expect(try await library.speech(ofSound: soundID, track: .system, from: .distantPast, to: .distantFuture) == [PlaybackTranscriber.macWords])
+        let stored = try await library.speech(ofSound: soundID, track: .microphone, from: .distantPast, to: .distantFuture)
+        #expect(stored == [PlaybackTranscriber.roomWords])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFileOfTwoTracksIsTranscribed() async throws {
+        // A file of the Mac's track and the microphone's, as files were before the track of
+        // what this app played was kept.
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let sound = try await library.beginSound(at: start)
+        let writer = try SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath), tracks: [.system, .microphone])
+        let tone = (0..<(3 * SoundTrack.sampleRate)).map { Float(sin(Double($0) * 0.3)) * 0.5 }
+        try await writer.append([.system: tone, .microphone: tone.reversed()])
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(3), byteCount: await writer.finish())
+        let transcriber = CountingTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        #expect(await indexer.readWaitingSounds(shouldDefer: { false }))
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(Set(spans.map(\.identifier)) == [SoundTrack.system.rawValue, SoundTrack.microphone.rawValue])
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+    }
+
     /// A transcriber that counts the windows it is given and says which each was, by its length.
     private final class CountingTranscriber: Transcriber, Sendable {
         let count = OSAllocatedUnfairLock(initialState: 0)
@@ -379,7 +491,7 @@ import os
         #expect(spans.count > countWhileOpen)
         // Each window was transcribed once as heard, and once more cleaned where it repeated
         // the Mac: 130 s in windows of at most 35 s, each its own.
-        for track in SoundTrack.allCases {
+        for track in SoundTrack.transcribed {
             let starts = spans.filter { $0.identifier == track.rawValue }.map(\.startDate)
             #expect(starts.count >= 4 && Set(starts).count == starts.count)
         }

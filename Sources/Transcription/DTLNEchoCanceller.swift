@@ -28,7 +28,12 @@ actor DTLNEchoCanceller: EchoCanceller {
     /// The values of one model's states: two LSTM layers of 512.
     fileprivate static let stateCount = 2 * 512
 
+    /// The part of a block that the next blocks overlap: an output sample is whole once the
+    /// blocks over it have all been run, the last of which ends this far past it.
+    static let settlingLength = blockLength - blockShift
+
     nonisolated let identifier: String
+    nonisolated var settlingLength: Int { Self.settlingLength }
     private let models: Models
     private let fft = BlockFFT()
 
@@ -66,9 +71,18 @@ actor DTLNEchoCanceller: EchoCanceller {
             return output
         }
 
-        mutating func finish() -> [Float] {
-            defer { memory.produced = memory.given }
-            return [Float](repeating: 0, count: max(memory.given - memory.produced, 0))
+        /// Runs the blocks over the last samples with silence after them, as the published code
+        /// ends a signal, so that every sample given has its output.
+        mutating func finish() async throws -> [Float] {
+            let rest = memory.given - memory.produced
+            guard rest > 0 else { return [] }
+            let silence = [Float](repeating: 0, count: DTLNEchoCanceller.blockLength)[...]
+            let given = memory.given
+            let (memory, output) = try await canceller.process(memory, microphone: silence, reference: silence)
+            self.memory = memory
+            self.memory.given = given
+            self.memory.produced = given
+            return Array(output.prefix(rest))
         }
     }
 
@@ -84,8 +98,10 @@ actor DTLNEchoCanceller: EchoCanceller {
         var blockStates = [Float](repeating: 0, count: 2 * stateCount)
         /// What the blocks so far add to the next 384 samples of output.
         var overlap = [Float](repeating: 0, count: blockLength - blockShift)
-        /// The output samples still to drop at the start: the published code's 384 of padding.
-        var leading = blockLength - blockShift
+        /// The output samples still to drop at the start, so that each output sample is that
+        /// of the input sample at its place: the 768 zeros before the signal. The published code
+        /// drops 384, which leaves its output 384 samples (24 ms) behind its input.
+        var leading = 2 * (blockLength - blockShift)
         var given = 0
         var produced = 0
     }

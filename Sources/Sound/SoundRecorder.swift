@@ -2,10 +2,11 @@ import Accelerate
 import AVFoundation
 import OSLog
 
-/// Records sound. It lines up the samples of the Mac's sound and of the microphones in use
-/// by time, decides one second at a time whether there is sound (`SoundGate`), and writes
-/// each stretch with sound to a file of its own, with a track for each source. Microphones
-/// in use at the same time share the microphone track.
+/// Records sound. It lines up the samples of the Mac's sound, of the microphones in use and
+/// of what this app plays by time, decides one second at a time whether there is sound
+/// (`SoundGate`, on the Mac's sound and the microphones), and writes each stretch with sound to
+/// a file of its own, with a track for each kind of source. Microphones in use at the same time
+/// share the microphone track.
 ///
 /// All work is done one command after another in the order the commands came
 /// (`OrderedTasks`), so a second is closed only after the samples that came before it.
@@ -273,7 +274,9 @@ actor SoundRecorder {
             }
             leftOut[track] = stretches.filter { $0.upperBound > end }
         }
-        switch gate.decide(tracks, heard: heard) {
+        // What this app played is kept beside the rest and is not taken for sound: alone, it
+        // was heard by nobody the recording is for.
+        switch gate.decide(tracks.filter { $0.key != .played }, heard: heard) {
         case .skip:
             secondsBefore.append(tracks)
             if secondsBefore.count > Self.secondsBeforeSound { secondsBefore.removeFirst() }

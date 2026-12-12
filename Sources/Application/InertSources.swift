@@ -45,6 +45,7 @@ nonisolated final class NoSoundOutput: SoundOutput {
     func enqueue(_ samples: [Float]) {}
     var waitingSampleCount: Int { .max }
     func heardSampleCount(at hostTime: TimeInterval) -> Double { 0 }
+    func takePlayed() -> [PlayedSound] { [] }
 }
 
 extension NowPlayingSource.Methods {

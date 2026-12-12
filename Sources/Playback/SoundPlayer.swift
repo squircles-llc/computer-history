@@ -78,6 +78,7 @@ actor SoundPlayer {
     private let output: any SoundOutput
     /// What the player's turns wait on.
     private let clock: any Clock<Duration>
+    private let onPlayed: @Sendable ([PlayedSound]) -> Void
     private var place: Place?
     /// The sound the output is given; `nil` while it is given none. Kept apart from the
     /// actor's own state so that the moment heard can be read at any time, from anywhere.
@@ -99,10 +100,13 @@ actor SoundPlayer {
 
     /// - Parameter clock: The clock the player waits on between its turns, which make
     ///   sound for the output as it hears what waits.
-    init(source: any PlaybackSource, output: any SoundOutput, clock: any Clock<Duration>) {
+    /// - Parameter onPlayed: Given what the output played, at each turn of the loop: the
+    ///   recording of what this app plays (`SoundTrack.played`).
+    init(source: any PlaybackSource, output: any SoundOutput, clock: any Clock<Duration>, onPlayed: @escaping @Sendable ([PlayedSound]) -> Void = { _ in }) {
         self.source = source
         self.output = output
         self.clock = clock
+        self.onPlayed = onPlayed
     }
 
     deinit {
@@ -179,6 +183,7 @@ actor SoundPlayer {
     }
 
     private func stopOutput() {
+        passOnPlayed()
         loop?.cancel()
         loop = nil
         stopping = nil
@@ -212,6 +217,7 @@ actor SoundPlayer {
     /// One turn of the loop: makes sound for the output, or, while the player stops, stops
     /// the output once the fade has been heard.
     func turn() {
+        passOnPlayed()
         guard var stopping else { return fill() }
         stopping.turns += 1
         stopping.emptyTurns = output.waitingSampleCount == 0 ? stopping.emptyTurns + 1 : 0
@@ -220,6 +226,12 @@ actor SoundPlayer {
         } else {
             self.stopping = stopping
         }
+    }
+
+    /// Gives on what the output played since the last turn.
+    private func passOnPlayed() {
+        let played = output.takePlayed()
+        if !played.isEmpty { onPlayed(played) }
     }
 
     /// Makes sound until `lead` seconds of it wait in the output, as far as the blocks read
@@ -287,8 +299,12 @@ actor SoundPlayer {
     }
 
     /// `count` samples from `start` on, from the blocks read; zeros where there is nothing.
+    /// Over the first `PlaybackTime.fadeLength` samples of a block, the block before, when it
+    /// is read and goes on past its end, crosses over to it: a block's sound is made on its
+    /// own, and two made apart need not meet without a step.
     private static func samples(from start: Int, count: Int, in blocks: [Int: [Float]?]) -> [Float] {
         let length = PlaybackTime.blockLength
+        let fade = PlaybackTime.fadeLength
         var samples = [Float](repeating: 0, count: count)
         var index = start
         while index < start + count {
@@ -297,6 +313,13 @@ actor SoundPlayer {
             let run = min(length - offset, start + count - index)
             if let block = blocks[blockIndex] ?? nil {
                 samples.replaceSubrange((index - start)..<(index - start + run), with: block[offset..<(offset + run)])
+            }
+            if offset < fade, let before = blocks[blockIndex - 1] ?? nil, before.count >= length + fade {
+                for position in offset..<min(fade, offset + run) {
+                    let weight = Float(position) / Float(fade)
+                    let sample = index - start + position - offset
+                    samples[sample] = before[length + position] * (1 - weight) + samples[sample] * weight
+                }
             }
             index += run
         }

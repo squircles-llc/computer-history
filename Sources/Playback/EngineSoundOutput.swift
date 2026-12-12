@@ -10,7 +10,9 @@ import Synchronization
 /// the render itself, so what the engine took, and when, is known to the sample.
 ///
 /// The sound comes out of this app's own process, which the recording of the Mac's sound
-/// leaves out (`SystemSoundTap`), so what is played is not recorded again.
+/// leaves out (`SystemSoundTap`), so what is played is not recorded again as the Mac's sound.
+/// What the engine played is kept with its host times (`takePlayed`), for the track of what
+/// this app played, which the microphone's echo is taken out against.
 nonisolated final class EngineSoundOutput: SoundOutput {
     /// Where the engine's sound goes.
     enum Destination {
@@ -34,6 +36,7 @@ nonisolated final class EngineSoundOutput: SoundOutput {
 
     private let engine = Mutex<Engine?>(nil)
     private let queue = SampleQueue()
+    private let played = PlayedLog()
     private let logger = Logger(subsystem: "Playback", category: "EngineSoundOutput")
     private let format = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: Double(SoundTrack.sampleRate), channels: 1, interleaved: false
@@ -56,12 +59,16 @@ nonisolated final class EngineSoundOutput: SoundOutput {
                 try engine.enableManualRenderingMode(.offline, format: rendered, maximumFrameCount: 4096)
             }
             let queue = queue
+            let played = played
             let source = AVAudioSourceNode(format: format) { isSilence, timestamp, frameCount, data in
                 let buffers = UnsafeMutableAudioBufferListPointer(data)
                 guard let channel = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
                 let output = UnsafeMutableBufferPointer(start: channel, count: Int(frameCount))
                 let hostTime = timestamp.pointee.mFlags.contains(.hostTimeValid) ? timestamp.pointee.mHostTime : nil
                 let taken = queue.render(into: output, hostTime: hostTime)
+                // The whole render, silence included, so that a render short of sound leaves no
+                // gap in what was played.
+                if let hostTime { played.add(UnsafeBufferPointer(output), at: hostTime) }
                 isSilence.pointee = ObjCBool(taken == 0)
                 return noErr
             }
@@ -108,6 +115,10 @@ nonisolated final class EngineSoundOutput: SoundOutput {
 
     func heardSampleCount(at hostTime: TimeInterval) -> Double {
         queue.heardCount(at: hostTime)
+    }
+
+    func takePlayed() -> [PlayedSound] {
+        played.take()
     }
 
     /// The next `frameCount` frames of what the engine plays, for an output that renders.
@@ -209,6 +220,54 @@ private nonisolated final class SampleQueue: Sendable {
             }
             state.heardCount = max(heard, state.heardCount)
             return state.heardCount
+        }
+    }
+}
+
+/// What the engine played, kept from its render thread until it is taken. The render thread
+/// only copies into storage made beforehand, which it never grows: a render that would pass
+/// it is not kept, as nothing takes the log while the output is not played. A take exchanges
+/// that storage for a second one made beforehand, and reads it after, so the render thread
+/// never waits on what is made of it.
+nonisolated final class PlayedLog: Sendable {
+    /// Room for 2 s of sound and as many renders as a 512-frame quantum gives in that time.
+    static let sampleCapacity = 2 * SoundTrack.sampleRate
+    static let pieceCapacity = 256
+
+    private struct Storage {
+        var samples: [Float] = []
+        var pieces: [(count: Int, hostTime: UInt64)] = []
+
+        init() {
+            samples.reserveCapacity(PlayedLog.sampleCapacity)
+            pieces.reserveCapacity(PlayedLog.pieceCapacity)
+        }
+    }
+
+    /// What the render thread writes into.
+    private let filling = Mutex(Storage())
+    /// What a take reads: only takes use it, one at a time.
+    private let taking = Mutex(Storage())
+
+    func add(_ samples: UnsafeBufferPointer<Float>, at hostTime: UInt64) {
+        filling.withLock { storage in
+            guard storage.samples.count + samples.count <= Self.sampleCapacity, storage.pieces.count < Self.pieceCapacity else { return }
+            storage.samples.append(contentsOf: samples)
+            storage.pieces.append((samples.count, hostTime))
+        }
+    }
+
+    func take() -> [PlayedSound] {
+        taking.withLock { storage in
+            filling.withLock { swap(&$0, &storage) }
+            var start = 0
+            let taken = storage.pieces.map { piece in
+                defer { start += piece.count }
+                return PlayedSound(samples: Array(storage.samples[start..<(start + piece.count)]), hostTime: piece.hostTime)
+            }
+            storage.samples.removeAll(keepingCapacity: true)
+            storage.pieces.removeAll(keepingCapacity: true)
+            return taken
         }
     }
 }

@@ -80,6 +80,7 @@ import Testing
             }
         }
 
+        func takePlayed() -> [PlayedSound] { [] }
         func heardSampleCount(at hostTime: TimeInterval) -> Double {
             state.withLock { state in
                 let waiting = state.waitingSampleCount(at: hostTime)

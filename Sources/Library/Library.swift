@@ -5351,7 +5351,7 @@ actor Library {
         let tracks = try database.query(
             "SELECT DISTINCT track FROM soundWindow WHERE soundID = ? AND start <= ? AND end > ?", [soundID, position, position]
         ) { $0.text(0) }
-        return tracks.count == SoundTrack.allCases.count ? .read : state
+        return tracks.count == SoundTrack.transcribed.count ? .read : state
     }
 
     // MARK: Deleting

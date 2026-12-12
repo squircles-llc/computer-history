@@ -56,6 +56,8 @@ final class AudioCaptureController {
     private var run: Run?
     private var isRunning: Bool { run != nil }
     private var finishing: Task<Void, Never>?
+    /// The run's sink for what this app played, while sound is recorded.
+    private nonisolated let playedSink = Mutex<AudioDeviceInput.Sink?>(nil)
     private let counterparts: @Sendable (String) -> [String]
     private var excludedBundleIDs: Set<String> = []
     private var excludedApps = ExcludedApps.none
@@ -123,8 +125,10 @@ final class AudioCaptureController {
             excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
         }
         if !isRunning {
-            run = Run()
+            let run = Run()
+            self.run = run
             recorder.start()
+            playedSink.withLock { $0 = run.sink(for: .played, recorder: recorder) }
             lastClearLook = (sources.hostTime(), Date())
             startTap()
             observeDevicesAndProcesses()
@@ -152,6 +156,7 @@ final class AudioCaptureController {
         guard let run else { return }
         run.stop()
         self.run = nil
+        playedSink.withLock { $0 = nil }
         checkTask?.cancel()
         checkTask = nil
         stopObservingDevicesAndProcesses()
@@ -160,6 +165,17 @@ final class AudioCaptureController {
         microphones = [:]
         microphonesLeftOutSince = nil
         finishing = recorder.finishRecording()
+    }
+
+    /// Records what this app played, on its own track, while sound is recorded: the Mac's
+    /// track leaves this app out, and the microphone may have heard it through the speakers.
+    /// What was played comes from any thread, so it goes through the run's sink like a device's
+    /// samples, and none is taken once the run is retired.
+    nonisolated func record(_ played: [PlayedSound]) {
+        guard let sink = playedSink.withLock({ $0 }) else { return }
+        for piece in played {
+            sink(piece.samples, Double(SoundTrack.sampleRate), piece.hostTime)
+        }
     }
 
     /// Makes the tap again, with the excluded apps of the moment.

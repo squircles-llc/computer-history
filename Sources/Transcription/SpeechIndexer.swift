@@ -84,7 +84,7 @@ actor SpeechIndexer {
     /// decoded again (`DecodingFallback`), and the sentences and their times (`Transcript`,
     /// here). Raise it with any change there that changes what is stored: the speech is kept
     /// under it (`Provenance`), and a new version transcribes every sound again.
-    static let processingVersion = 3
+    static let processingVersion = 4
 
     /// The longest one decoding of a window may take before the window is left for a later
     /// reading. A window of 35 seconds takes about a second on the Neural Engine; this allows
@@ -361,8 +361,19 @@ actor SpeechIndexer {
                     if let failed = current.failed {
                         window = failed
                     } else {
-                        guard let track = current.reading.trackWithWindow,
-                              let next = try await current.reading.nextWindow(of: track, with: engines.echoCanceller) else { break }
+                        guard let track = current.reading.trackWithWindow else { break }
+                        let taken: SoundReading.Window?
+                        do {
+                            taken = try await current.reading.nextWindow(of: track, with: engines.echoCanceller)
+                        } catch {
+                            // A cleaning stopped part way is not gone on with: the sound is read
+                            // again, from where its transcripts end, when its turn comes again.
+                            if !(error is CancellationError) {
+                                Self.logger.error("Could not take the Mac's sound out of the microphone's: \(error.localizedDescription)")
+                            }
+                            return .deferred
+                        }
+                        guard let next = taken else { break }
                         guard next.range.upperBound > current.transcribed[track] ?? 0 else { continue }
                         window = next
                     }
@@ -387,8 +398,12 @@ actor SpeechIndexer {
                     let microphone = try await SoundFileReader.samples(
                         of: .microphone, in: url, from: current.reading.end(of: .microphone), limit: Self.pieceLength
                     )
+                    let played = try await SoundFileReader.samplesOrSilence(
+                        of: .played, in: url, from: current.reading.end(of: .played), limit: Self.pieceLength, count: system.count
+                    )
                     current.reading.append(system, to: .system)
                     current.reading.append(microphone, to: .microphone)
+                    current.reading.append(played, to: .played)
                     if system.count < Self.pieceLength && microphone.count < Self.pieceLength {
                         // Nothing more on disk: the file is complete, or more of it is to come.
                         if sound.endDate != nil {
@@ -419,10 +434,13 @@ actor SpeechIndexer {
         if !TranscriptionWindows.isDigitalSilence(window.samples[...]) {
             guard var transcript = await transcribe(window.samples, with: engines) else { return .failed }
             var cleaned: [Range<Int>] = []
-            if let clean = window.cleaned, try await repeatsTheMac(transcript, in: window, of: sound) {
-                guard let again = await transcribe(clean.samples, with: engines) else { return .failed }
-                transcript = again
-                cleaned = clean.stretches
+            if let clean = window.cleaned {
+                guard let repeats = try await repeatsTheMac(transcript, in: window, of: sound, with: engines) else { return .failed }
+                if repeats {
+                    guard let again = await transcribe(clean.samples, with: engines) else { return .failed }
+                    transcript = again
+                    cleaned = clean.stretches
+                }
             }
             heard = Self.speech(in: transcript, of: window, startingAt: sound.startDate, cleaned: cleaned, by: engines.echoCanceller.identifier)
         }
@@ -456,14 +474,28 @@ actor SpeechIndexer {
     }
 
     /// Whether the transcript of a microphone window repeats what the Mac's track was
-    /// transcribed to over the window's time, or up to `EchoDelay.longest` before it, when the
-    /// microphone may have heard it.
-    private func repeatsTheMac(_ transcript: Transcript, in window: SoundReading.Window, of sound: SoundRecord) async throws -> Bool {
+    /// transcribed to, or what this app played, over the window's time or up to
+    /// `EchoDelay.longest` before it, when the microphone may have heard it; `nil` when what
+    /// this app played could not be transcribed now. Each is compared on its own, so that the
+    /// words of one do not hide a repeat of the other. What this app played is recorded sound
+    /// played again, whose words are stored at the time it was recorded, so it is transcribed
+    /// here for the comparison only, and nothing of it is stored.
+    private func repeatsTheMac(_ transcript: Transcript, in window: SoundReading.Window, of sound: SoundRecord, with engines: Engines) async throws -> Bool? {
         let rate = Double(SoundTrack.sampleRate)
         let start = sound.startDate.addingTimeInterval(Double(window.range.lowerBound - EchoDelay.longest) / rate)
         let end = sound.startDate.addingTimeInterval(Double(window.range.upperBound) / rate)
-        let played = try await library.speech(ofSound: sound.id, track: .system, from: start, to: end)
-        return EchoInTranscript.isRepeated(played, in: transcript.text)
+        let system = try await library.speech(ofSound: sound.id, track: .system, from: start, to: end)
+        if EchoInTranscript.isRepeated(system, in: transcript.text) { return true }
+        guard let played = window.played else { return false }
+        var heard: [String] = []
+        // In pieces the model reads: the stretch is a window and the time before it.
+        for first in stride(from: 0, to: played.count, by: TranscriptionWindows.length) {
+            let piece = Array(played[first..<min(first + TranscriptionWindows.length, played.count)])
+            guard !TranscriptionWindows.isDigitalSilence(piece[...]) else { continue }
+            guard let text = await transcribe(piece, with: engines) else { return nil }
+            heard.append(text.text)
+        }
+        return EchoInTranscript.isRepeated(heard, in: transcript.text)
     }
 
     /// The sentences of a window's transcript, each placed at its words. A sentence said within

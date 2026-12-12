@@ -326,7 +326,7 @@ struct MomentDescription: Equatable {
             let (source, symbolName) = switch speech.track {
             case .microphone: (String(localized: "Heard by the microphone", comment: "Where something said in a moment's info came from."), "mic")
             case .system: (String(localized: "Played by the Mac", comment: "Where something said in a moment's info came from: the sound the Mac played."), "speaker.wave.2")
-            case nil: (String(localized: "Source unknown", comment: "Where something said in a moment's info came from, when that is not known."), "questionmark")
+            case .played, nil: (String(localized: "Source unknown", comment: "Where something said in a moment's info came from, when that is not known."), "questionmark")
             }
             let end = speech.span.endDate ?? speech.span.startDate
             let offset = speech.span.startDate > moment.date ? speech.span.startDate.timeIntervalSince(moment.date)

@@ -27,6 +27,8 @@ final class ModelStore {
     private let preferences: Preferences
     private let onInstalled: (URL) async -> Void
     private let onDeleted: () async -> Void
+    /// The last of the calls to `onInstalled` and `onDeleted`.
+    private var lastCall: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     /// Whether the download in progress may use a network in Low Data Mode, cellular or a hotspot.
     private var allowsLimitedNetwork = false
@@ -50,6 +52,7 @@ final class ModelStore {
     ///   - onInstalled: Called with the model's folder when the model is there: at once for
     ///     one that is installed already, and after a download.
     ///   - onDeleted: Called after the model was deleted.
+    ///   The calls are made one after another, in the order of what they tell.
     init(
         package: ModelPackage, location: LibraryLocation, conditions: ModelDownloader.Conditions, preferences: Preferences,
         onInstalled: @escaping (URL) async -> Void, onDeleted: @escaping () async -> Void
@@ -62,7 +65,7 @@ final class ModelStore {
         self.onDeleted = onDeleted
         if package.isInstalled(in: location) {
             state = .installed
-            Task { await onInstalled(package.directory(in: location)) }
+            call { await onInstalled(package.directory(in: location)) }
         }
     }
 
@@ -102,7 +105,7 @@ final class ModelStore {
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.removeItem(at: directory.appendingPathExtension("download"))
         state = .notDownloaded
-        Task { await onDeleted() }
+        call(onDeleted)
     }
 
     #if DEBUG
@@ -113,6 +116,18 @@ final class ModelStore {
         self.state = state
     }
     #endif
+
+    /// Makes `callback` after the calls made before it have ended.
+    @discardableResult
+    private func call(_ callback: @escaping () async -> Void) -> Task<Void, Never> {
+        let previous = lastCall
+        let task = Task {
+            await previous?.value
+            await callback()
+        }
+        lastCall = task
+        return task
+    }
 
     private func start() {
         guard state == .notDownloaded else { return }
@@ -133,7 +148,7 @@ final class ModelStore {
                 progress.cancel()
                 allowsLimitedNetwork = false
                 state = .installed
-                await onInstalled(package.directory(in: location))
+                await call { await self.onInstalled(package.directory(in: location)) }.value
             } catch {
                 progress.cancel()
                 if let error = error as? ModelDownloadError {

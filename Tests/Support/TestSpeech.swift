@@ -11,7 +11,7 @@ extension Library {
         try prepareSpeech(for: testSpeechProvenance)
         guard let sound = try soundsAwaitingText(limit: .max).first(where: { $0.id == soundID }), let end = sound.endDate else { return }
         let length = Int(end.timeIntervalSince(sound.startDate) * Double(SoundTrack.sampleRate))
-        for track in SoundTrack.allCases {
+        for track in SoundTrack.transcribed {
             try setSpeech(
                 speech.filter { $0.track == track }, in: TranscribedWindow(track: track, range: 0..<length), of: sound,
                 deviceID: deviceID, provenance: testSpeechProvenance, source: "test"

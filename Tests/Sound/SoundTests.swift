@@ -242,7 +242,7 @@ import Testing
         let duration = (sound.endDate ?? sound.startDate).timeIntervalSince(sound.startDate)
         #expect(duration >= 3 && duration <= 4)
         let url = library.location.soundURL(relativePath: sound.relativePath)
-        for track in SoundTrack.allCases {
+        for track in SoundTrack.transcribed {
             let samples = try await SoundFileReader.samples(of: track, in: url)
             #expect(abs(Double(samples.count) / Double(SoundTrack.sampleRate) - duration) < 0.2)
             // The last burst, from 2.5 s.
@@ -306,6 +306,60 @@ import Testing
         #expect(loudest(system, from: 1.05, to: 1.95) > 0.2)
         #expect(loudest(microphone, from: 0, to: 0.95) > 0.2)
         #expect(loudest(microphone, from: 2.05, to: 2.95) > 0.2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatThisAppPlayedIsKeptOnItsOwnTrackAndOpensNoRecording() async throws {
+        let start = mach_absolute_time()
+        let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
+        let rate = SoundTrack.sampleRate
+        // A tone in syllables, after silence.
+        func sample(at time: Double) -> Float { Float(sin(time * Double(rate) * 0.07)) * Self.syllables(at: time) / 0.3 * 0.4 }
+        func played(from second: Double, seconds: Double, as source: SoundSource, to recorder: SoundRecorder) {
+            // In renders of 512 samples, as the engine plays them.
+            for render in 0..<Int(seconds * Double(rate) / 512) {
+                let first = second + Double(render * 512) / Double(rate)
+                let samples = (0..<512).map { sample(at: first + Double($0) / Double(rate)) }
+                recorder.submit(samples, from: source, sampleRate: Double(rate), hostTime: start + UInt64(first * ticksPerSecond))
+            }
+        }
+        // The same sound from the Mac opens a recording.
+        let other = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")))
+        let otherRecorder = Self.recorder(other, at: start) { _ in }
+        otherRecorder.start()
+        played(from: 0, seconds: 2, as: .system, to: otherRecorder)
+        await otherRecorder.stop()
+        #expect(try await other.soundsAwaitingText(limit: 10).count == 1)
+
+        let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = Self.recorder(library, at: start) { _ in }
+        recorder.start()
+        func played(from second: Double, seconds: Double) { played(from: second, seconds: seconds, as: .played, to: recorder) }
+        // Alone, what this app plays opens no recording.
+        played(from: 0, seconds: 2)
+        // With the Mac's sound and the microphone, it is kept beside them, at its time.
+        let feedStart = start + UInt64(3 * ticksPerSecond)
+        played(from: 4, seconds: 1)
+        _ = try await Self.feed(recorder, seconds: 3, from: feedStart) { _, time in Self.syllables(at: time) }
+        await recorder.stop()
+
+        let sounds = try await library.soundsAwaitingText(limit: 10)
+        let sound = try #require(sounds.first)
+        #expect(sounds.count == 1)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        let playedTrack = try await SoundFileReader.samples(of: .played, in: url)
+        let system = try await SoundFileReader.samples(of: .system, in: url)
+        // The tracks line up from the start; the decoder may give a track the encoder's last
+        // packet whole, under 1,024 samples more.
+        #expect(playedTrack.count >= system.count && playedTrack.count < system.count + 1_024)
+        // The file starts at 2 s: what was played from 4 s to 5 s is at 2 s to 3 s in it, and
+        // nothing else is.
+        func loudest(from first: Double, to last: Double) -> Float {
+            playedTrack[Int(first * Double(rate))..<min(playedTrack.count, Int(last * Double(rate)))].map(abs).max() ?? 0
+        }
+        #expect(loudest(from: 0, to: 1.95) < 0.001)
+        #expect(loudest(from: 2.05, to: 2.95) > 0.3)
+        #expect(loudest(from: 3.05, to: 4) < 0.001)
     }
 
     @Test(.timeLimit(.minutes(1))) func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() async {

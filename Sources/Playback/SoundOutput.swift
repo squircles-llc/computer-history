@@ -21,5 +21,16 @@ nonisolated protocol SoundOutput: AnyObject, Sendable {
     /// Mac and of the device do; it has parts of a sample, never goes back and is never
     /// more than was given.
     func heardSampleCount(at hostTime: TimeInterval) -> Double
+    /// What the output played since the last call, in pieces, each with the host time it was
+    /// played at; for the recording of what this app plays (`SoundTrack.played`). An output
+    /// that plays at no time on the host's clock gives none.
+    func takePlayed() -> [PlayedSound]
+}
+
+/// Samples an output played, mono at `SoundTrack.sampleRate`, from a time on the host's clock
+/// in its ticks (`mach_absolute_time`), as a device stamps what it hears.
+nonisolated struct PlayedSound: Sendable, Equatable {
+    let samples: [Float]
+    let hostTime: UInt64
 }
 

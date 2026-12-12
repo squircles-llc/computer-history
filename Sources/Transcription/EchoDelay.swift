@@ -41,7 +41,9 @@ nonisolated enum EchoDelay {
     /// The delay, in samples from 0 to `longest`, by which `microphone` follows `reference`, two
     /// lined-up stretches of the same length; `nil` when there is nothing to find, as when the
     /// Mac played nothing in the stretch or the microphone heard nothing.
-    static func delay(of microphone: ArraySlice<Float>, behind reference: ArraySlice<Float>) -> Int? {
+    /// - Parameter keeping: Which frequencies of `band`, in hertz, are looked at; all of them
+    ///   unless it says otherwise.
+    static func delay(of microphone: ArraySlice<Float>, behind reference: ArraySlice<Float>, keeping: (Double) -> Bool = { _ in true }) -> Int? {
         let count = min(microphone.count, reference.count)
         guard count > 0 else { return nil }
         let microphone = microphone.prefix(count)
@@ -75,7 +77,7 @@ nonisolated enum EchoDelay {
         imaginary[0] = 0
         for bin in 1..<half {
             let magnitude = (real[bin] * real[bin] + imaginary[bin] * imaginary[bin]).squareRoot()
-            if bin >= lowest, bin <= highest, magnitude > 0 {
+            if bin >= lowest, bin <= highest, magnitude > 0, keeping(Double(bin) * binWidth) {
                 real[bin] /= magnitude
                 imaginary[bin] /= magnitude
                 weighted = true

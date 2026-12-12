@@ -87,6 +87,8 @@ import Testing
             var flushCount = 0
             /// How many samples were given when the output was last flushed.
             var flushedCount = 0
+            /// What was heard and not yet taken, each piece at its first sample's count as host time.
+            var played: [PlayedSound] = []
         }
 
         private let state = Mutex(State())
@@ -107,15 +109,29 @@ import Testing
         var isStarted: Bool { state.withLock { $0.isStarted } }
         var flushCount: Int { state.withLock { $0.flushCount } }
         /// Everything given so far has been heard.
-        func hearAll() { state.withLock { $0.heardCount = $0.samples.count } }
+        func hearAll() {
+            state.withLock { state in
+                if state.heardCount < state.samples.count {
+                    state.played.append(PlayedSound(samples: Array(state.samples[state.heardCount...]), hostTime: UInt64(state.heardCount)))
+                }
+                state.heardCount = state.samples.count
+            }
+        }
+        func takePlayed() -> [PlayedSound] {
+            state.withLock { state in
+                defer { state.played = [] }
+                return state.played
+            }
+        }
         /// `count` more samples have been heard.
         func hear(_ count: Int) { state.withLock { $0.heardCount = min($0.heardCount + count, $0.samples.count) } }
     }
 
-    /// Has the player make `seconds` more of sound, as its loop does while the output hears it.
+    /// Has the player make `seconds` more of sound, or the rest of its play when that is less,
+    /// as its loop does while the output hears it.
     private static func play(_ player: SoundPlayer, into output: HeldOutput, seconds: Double) async {
         let wanted = Double(output.samples.count) + seconds * Double(rate)
-        while Double(output.samples.count) < wanted {
+        while Double(output.samples.count) < wanted, player.playing(at: 0)?.hasEnded == false {
             output.hearAll()
             // The player's own loop may be the one that makes the sound, and the sound
             // may wait for a block.
@@ -551,7 +567,7 @@ import Testing
         let excluded = OSAllocatedUnfairLock<Set<String>>(initialState: [])
         let source = LibrarySound(library: library) { excluded.withLock { $0 } }
         let samples = try #require(await source.block(block))
-        #expect(samples.count == PlaybackTime.blockLength)
+        #expect(samples.count == PlaybackTime.blockLength + PlaybackTime.fadeLength)
         // Nothing before the recording and after it; one track, then the two added together.
         #expect(level(samples, seconds: 0.5...1.5) < 0.01)
         #expect(abs(level(samples, seconds: 2.5...3.5) - 0.35) < 0.07)
@@ -581,20 +597,339 @@ import Testing
         #expect(level(without, seconds: 4.1...5.5) > 0.3)
     }
 
+    /// A canceller that takes out exactly the echo of a reference heard `EchoCancellation.margin`
+    /// after it, as the reference comes moved by its delay less that margin; its output is
+    /// whole after `settlingLength`, before which it gives silence, as a canceller's first
+    /// blocks are not whole.
+    struct SubtractingCanceller: EchoCanceller {
+        let identifier = "subtracting"
+        let settlingLength = 384
+        let gain: Float
+
+        struct Run: EchoCancellerRun {
+            let gain: Float
+            var reference: [Float] = [Float](repeating: 0, count: EchoCancellation.margin)
+            var given = 0
+
+            mutating func process(_ microphone: ArraySlice<Float>, reference newReference: ArraySlice<Float>) async throws -> [Float] {
+                reference += newReference
+                let output = microphone.enumerated().map { index, sample in
+                    given + index < 384 ? 0 : sample - gain * reference[index]
+                }
+                reference.removeFirst(microphone.count)
+                given += microphone.count
+                return output
+            }
+
+            mutating func finish() -> [Float] { [] }
+        }
+
+        func run() -> any EchoCancellerRun { Run(gain: gain) }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMicrophoneIsHeardWithoutWhatTheSpeakersPlayed() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let rate = Self.rate
+        // A recording of 30 s from 2 s into a block, so it goes on into the next. The Mac plays
+        // noise from 2 s to 12 s, this app plays noise from 16 s to 26 s; the microphone hears
+        // each at half its level, the Mac's 300 ms later and this app's 120 ms later, and the
+        // user's voice, a tone, from 12.5 s to 15.5 s, where nothing plays.
+        let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
+        let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
+        let count = 30 * rate
+        let noise = EchoCancellationTests.noise(count: count, seed: 7).map { $0 * 0.6 }
+        let system = (0..<count).map { $0 >= 2 * rate && $0 < 12 * rate ? noise[$0] : 0 }
+        let played = (0..<count).map { $0 >= 16 * rate && $0 < 26 * rate ? noise[count - 1 - $0] : 0 }
+        let voice = Self.tone(sampleCount: count)
+        let microphone = (0..<count).map { index -> Float in
+            let echo = (index >= 4_800 ? system[index - 4_800] : 0) + (index >= 1_920 ? played[index - 1_920] : 0)
+            return echo / 2 + (index >= 12 * rate + rate / 2 && index < 15 * rate + rate / 2 ? voice[index] / 2 : 0)
+        }
+        let sound = try await library.beginSound(at: soundStart)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        let writer = try SoundFileWriter(url: url)
+        for second in 0..<30 {
+            let range = (second * rate)..<((second + 1) * rate)
+            try await writer.append([.system: Array(system[range]), .microphone: Array(microphone[range]), .played: Array(played[range])])
+        }
+        try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(30), byteCount: await writer.finish())
+        // The tracks as the file gives them back, through the encoder.
+        let storedSystem = try await SoundFileReader.samples(of: .system, in: url)
+        let storedMicrophone = try await SoundFileReader.samples(of: .microphone, in: url)
+
+        let heard = LibrarySound(library: library, excludedBundleIDs: { [] }, canceller: { SubtractingCanceller(gain: 0.5) })
+        let asRecorded = LibrarySound(library: library, excludedBundleIDs: { [] })
+        let blocks = [try #require(await heard.block(block)), try #require(await heard.block(block + 1))]
+        let rawBlocks = [try #require(await asRecorded.block(block)), try #require(await asRecorded.block(block + 1))]
+        let length = PlaybackTime.blockLength
+        // The microphone as heard: what the block holds less the Mac's track, at a second of
+        // the sound.
+        func microphoneHeard(_ blocks: [[Float]], seconds: Range<Double>) -> [Float] {
+            (Int(seconds.lowerBound * Double(rate))..<Int(seconds.upperBound * Double(rate))).map { position in
+                let line = 2 * rate + position
+                return blocks[line / length][line % length] - storedSystem[position]
+            }
+        }
+        func level(_ samples: [Float]) -> Float { (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot() }
+        // Where the Mac played and where this app played, the echo is taken out, as far as
+        // the encoder lets a subtraction do it: it codes each track apart, and codes white noise at
+        // this bit rate with an error of about half its level (the exact cleaning is
+        // `theCleanedMicrophoneCrossesOverWhereTheCancellerRuns`). The voice, where nothing
+        // played, is as recorded.
+        for stretch in [3.0..<11.0, 17.0..<25.0] {
+            let raw = level(microphoneHeard(rawBlocks, seconds: stretch))
+            let cleaned = level(microphoneHeard(blocks, seconds: stretch))
+            #expect(raw > 0.05, "\(stretch): \(raw)")
+            #expect(cleaned < raw / 1.5, "\(stretch): \(cleaned) against \(raw)")
+        }
+        let voiceStretch = 13.0..<15.0
+        #expect(microphoneHeard(blocks, seconds: voiceStretch) == microphoneHeard(rawBlocks, seconds: voiceStretch))
+        #expect(level(microphoneHeard(blocks, seconds: voiceStretch)) > 0.1)
+        #expect(zip(microphoneHeard(rawBlocks, seconds: voiceStretch), storedMicrophone[(13 * rate)...]).allSatisfy { abs($0 - $1) < 1e-6 })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theCleanedMicrophoneCrossesOverWhereTheCancellerRuns() async throws {
+        let rate = Self.rate
+        // The Mac plays noise from 4 s to 8 s and this app from 10 s to 14 s; the microphone
+        // hears each at half its level, 300 ms and 120 ms later, and a tone, the user's voice,
+        // throughout.
+        let count = 20 * rate
+        let noise = EchoCancellationTests.noise(count: count, seed: 9)
+        let system = (0..<count).map { $0 >= 4 * rate && $0 < 8 * rate ? noise[$0] : 0 }
+        let played = (0..<count).map { $0 >= 10 * rate && $0 < 14 * rate ? noise[count - 1 - $0] : 0 }
+        let voice = Self.tone(sampleCount: count).map { $0 / 4 }
+        let microphone = (0..<count).map { index -> Float in
+            ((index >= 4_800 ? system[index - 4_800] : 0) + (index >= 1_920 ? played[index - 1_920] : 0)) / 2 + voice[index]
+        }
+        // Cleaned from 2 s on, the canceller running from the lead-in's start.
+        let from = 2 * rate
+        let heard = try await LibrarySound.clean(microphone, of: [system, played], start: 0, from: from, with: SubtractingCanceller(gain: 0.5))
+        #expect(heard.count == count)
+        // Before `from`, as recorded; where the echo is, the voice alone; and where nothing
+        // played, the voice as recorded, which it also is.
+        #expect(heard[0..<from] == microphone[0..<from])
+        for stretch in [(4 * rate + 4_800)..<(8 * rate), (10 * rate + 1_920)..<(14 * rate)] {
+            #expect(zip(heard[stretch], voice[stretch]).allSatisfy { abs($0 - $1) < 1e-5 })
+        }
+        // No step anywhere is much more than the voice's own: the crossings are smooth, and
+        // the canceller's unsettled output is not heard.
+        #expect(Self.largestStep(heard[...]) <= Self.largestStep(voice[...]) * 1.2)
+    }
+
+    /// A canceller whose output is silence once settled: what the cleaning crosses to differs
+    /// from the microphone everywhere, so each weight of a crossing shows.
+    struct MutingCanceller: EchoCanceller {
+        let identifier = "muting"
+        let settlingLength = 384
+
+        struct Run: EchoCancellerRun {
+            mutating func process(_ microphone: ArraySlice<Float>, reference: ArraySlice<Float>) async throws -> [Float] {
+                [Float](repeating: 0, count: microphone.count)
+            }
+            mutating func finish() -> [Float] { [] }
+        }
+
+        func run() -> any EchoCancellerRun { Run() }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func eachCrossingRampsOverTheFadeOnceSettled() async throws {
+        let rate = Self.rate
+        // The Mac plays noise from 4 s to 8 s; the microphone hears it at half its level 300 ms
+        // later, with a tone.
+        let count = 20 * rate
+        let noise = EchoCancellationTests.noise(count: count, seed: 13)
+        let system = (0..<count).map { $0 >= 4 * rate && $0 < 8 * rate ? noise[$0] : 0 }
+        let microphone = zip((0..<count).map { $0 >= 4_800 ? system[$0 - 4_800] / 2 : 0 }, Self.tone(sampleCount: count).map { $0 / 4 }).map(+)
+        let heard = try await LibrarySound.clean(microphone, of: [system], start: 0, from: 2 * rate, with: MutingCanceller())
+        // The stretch the canceller ran over, as the cleaning finds it.
+        var cleaning = EchoCancellation()
+        let delay = try #require(EchoDelay.delay(of: microphone[...], behind: system[...]))
+        try await cleaning.clean(
+            to: count, microphone: TrackSamples(start: 0, samples: microphone),
+            references: [EchoReference(samples: TrackSamples(start: 0, samples: system), delay: delay)], isEnd: true, with: EchoCancellationTests.MarkingCanceller()
+        )
+        let stretch = try #require(cleaning.take(0..<count).cleaned.first)
+        let fade = PlaybackTime.fadeLength
+        let lower = stretch.lowerBound + 384, upper = stretch.upperBound - 384
+        for position in 0..<count {
+            var weight: Float = 0
+            if position >= lower, position < upper {
+                weight = min(1, Float(position - lower) / Float(fade))
+                if upper - position <= fade { weight = min(weight, Float(upper - position - 1) / Float(fade)) }
+            }
+            let expected = microphone[position] * (1 - weight)
+            guard abs(heard[position] - expected) < 1e-6 else {
+                Issue.record("At \(position), in \(lower)..<\(upper): \(heard[position]) against \(expected)")
+                return
+            }
+        }
+        #expect(heard[lower + fade / 2] != microphone[lower + fade / 2])
+        #expect(heard[(lower + upper) / 2] == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMicrophoneThatDidNotHearTheSpeakersIsHeardAsRecorded() async throws {
+        let rate = Self.rate
+        // Headphones: the Mac plays noise from 4 s to 16 s, and the microphone hears only noise
+        // of its own.
+        let count = 20 * rate
+        let system = EchoCancellationTests.noise(count: count, seed: 15).enumerated().map { $0 >= 4 * rate && $0 < 16 * rate ? $1 : 0 }
+        let microphone = EchoCancellationTests.noise(count: count, seed: 16).map { $0 / 4 }
+        let heard = try await LibrarySound.clean(microphone, of: [system], start: 0, from: 2 * rate, with: MutingCanceller())
+        #expect(heard == microphone)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEchoHeardBeforeTheRunDoesNotCleanIt() async throws {
+        let rate = Self.rate
+        // The Mac plays noise throughout; the microphone hears it through speakers for 16 s,
+        // then, through headphones, only noise of its own.
+        let count = 44 * rate
+        let system = EchoCancellationTests.noise(count: count, seed: 17)
+        let own = EchoCancellationTests.noise(count: count, seed: 18).map { $0 / 4 }
+        let microphone = (0..<count).map { ($0 >= 4_800 && $0 < 16 * rate ? system[$0 - 4_800] / 2 : 0) + own[$0] }
+        // Asked for from 30 s, the run starts at 22 s: the echo is before it.
+        let later = try await LibrarySound.clean(microphone, of: [system], start: 0, from: 30 * rate, with: MutingCanceller())
+        #expect(later == microphone)
+        // Asked for from 10 s, the run holds the echo.
+        let earlier = try await LibrarySound.clean(microphone, of: [system], start: 0, from: 10 * rate, with: MutingCanceller())
+        #expect(earlier[(12 * rate)..<(14 * rate)] != microphone[(12 * rate)..<(14 * rate)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFileThatHoldsLessThanAskedForIsHeardAsItIs() async throws {
+        // A file still being written: 5 s of it, asked for from 16 s.
+        let microphone = Self.tone(sampleCount: 5 * Self.rate)
+        let heard = try await LibrarySound.clean(microphone, of: [microphone], start: 0, from: 16 * Self.rate, with: MutingCanceller())
+        #expect(heard == microphone)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEchoThatEndsInTheLeadInChangesNothingHeard() async throws {
+        let rate = Self.rate
+        // The Mac plays noise from 4 s to 8 s, which the microphone hears 300 ms later; the
+        // samples asked for start at 12 s, so the canceller's lead-in holds the whole echo.
+        let count = 20 * rate
+        let noise = EchoCancellationTests.noise(count: count, seed: 11)
+        let system = (0..<count).map { $0 >= 4 * rate && $0 < 8 * rate ? noise[$0] : 0 }
+        let voice = Self.tone(sampleCount: count).map { $0 / 4 }
+        let microphone = (0..<count).map { ($0 >= 4_800 ? system[$0 - 4_800] / 2 : 0) + voice[$0] }
+        let heard = try await LibrarySound.clean(microphone, of: [system], start: 0, from: 12 * rate, with: SubtractingCanceller(gain: 0.5))
+        #expect(heard == microphone)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func blocksMadeApartJoinWithoutAStep() async throws {
+        // Two blocks of a tone whose making differs: the second's is 0.2 higher than the first
+        // gives it over its end. The player crosses from one to the other.
+        let length = PlaybackTime.blockLength
+        let tone = Self.tone(sampleCount: 2 * length + PlaybackTime.fadeLength)
+        struct TwoBlocks: PlaybackSource {
+            let first: Int
+            let tone: [Float]
+            func block(_ index: Int) async -> [Float]? {
+                let length = PlaybackTime.blockLength
+                switch index - first {
+                case 0: return Array(tone[0..<(length + PlaybackTime.fadeLength)])
+                case 1: return tone[length..<(2 * length)].map { $0 + 0.2 }
+                default: return nil
+                }
+            }
+        }
+        let first = Int(PlaybackTime.sample(at: Self.start)) / length + 1
+        let output = HeldOutput()
+        let player = SoundPlayer(source: TwoBlocks(first: first, tone: tone), output: output, clock: TestClock())
+        // From a second before the join to a second after.
+        let from = PlaybackTime.date(ofSample: Double((first + 1) * length - Self.rate))
+        await player.perform(.play(from: from, until: from.addingTimeInterval(2), turn: 1))
+        await Self.play(player, into: output, seconds: 2)
+        let heard = output.samples
+        let toneStep = Self.largestStep(tone[1_000..<10_000])
+        #expect(Self.largestStep(heard[(Self.rate - 100)..<(Self.rate + 1_000)]) <= toneStep + 0.2 / Float(PlaybackTime.fadeLength) * 1.5)
+        // After the crossing, the second block as it is.
+        #expect(abs(heard[Self.rate + 500] - (tone[length + 500] + 0.2)) < 1e-6)
+        await player.perform(.stop)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func thePlayerPassesOnWhatItsOutputPlayed() async {
+        let samples = Self.tone(sampleCount: Self.rate)
+        let first = Int(PlaybackTime.sample(at: Self.start))
+        let output = HeldOutput()
+        let passed = OSAllocatedUnfairLock<[PlayedSound]>(initialState: [])
+        let player = SoundPlayer(source: MemorySource(first: first, samples: samples), output: output, clock: TestClock()) { played in
+            passed.withLock { $0 += played }
+        }
+        await player.perform(.play(from: Self.start, until: Self.start.addingTimeInterval(1), turn: 1))
+        await Self.play(player, into: output, seconds: 0.5)
+        output.hearAll()
+        let heard = output.samples
+        await player.turn()
+        // What was heard; the turn makes more, which is not heard yet.
+        #expect(passed.withLock { $0.flatMap(\.samples) } == heard)
+        #expect(!passed.withLock { $0.isEmpty })
+        await player.perform(.stop)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFileOfTwoTracksIsHeardAsRecorded() async throws {
+        // A file of the Mac's track and the microphone's, as files were before the track of
+        // what this app played was kept, 2 s from a block's start.
+        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let rate = Self.rate
+        let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
+        let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
+        let sound = try await library.beginSound(at: soundStart)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        let writer = try SoundFileWriter(url: url, tracks: [.system, .microphone])
+        let noise = EchoCancellationTests.noise(count: 4 * rate, seed: 17).map { $0 / 2 }
+        let tone = Self.tone(sampleCount: 4 * rate).map { $0 / 2 }
+        try await writer.append([.system: noise, .microphone: tone])
+        try await library.endSound(id: sound.id, at: soundStart.addingTimeInterval(4), byteCount: await writer.finish())
+
+        let silence = try await SoundFileReader.samplesOrSilence(of: .played, in: url, from: 0, limit: 100, count: 100)
+        #expect(silence == [Float](repeating: 0, count: 100))
+        await #expect(throws: SoundFileReader.ReadError.self) { try await SoundFileReader.samples(of: .played, in: url) }
+        // Played with a canceller, it is the two tracks added up: the microphone did not hear
+        // the Mac.
+        let system = try await SoundFileReader.samples(of: .system, in: url)
+        let microphone = try await SoundFileReader.samples(of: .microphone, in: url)
+        let heard = try #require(await LibrarySound(library: library, excludedBundleIDs: { [] }, canceller: { MutingCanceller() }).block(block))
+        let line = 2 * rate
+        for position in 0..<(4 * rate - 2_000) {
+            #expect(abs(heard[line + position] - max(-1, min(1, system[position] + microphone[position]))) < 1e-6)
+        }
+    }
+
+    @Test func thePlayedLogKeepsEachRenderAtItsTimeAndEmptiesWhenTaken() {
+        let log = PlayedLog()
+        let first = [Float](repeating: 0.5, count: 512), second = [Float](repeating: -0.25, count: 100)
+        first.withUnsafeBufferPointer { log.add($0, at: 1_000) }
+        second.withUnsafeBufferPointer { log.add($0, at: 2_000) }
+        #expect(log.take() == [PlayedSound(samples: first, hostTime: 1_000), PlayedSound(samples: second, hostTime: 2_000)])
+        #expect(log.take().isEmpty)
+        // Past its room, a render is not kept; after a take there is room again.
+        let full = [Float](repeating: 0.1, count: PlayedLog.sampleCapacity)
+        full.withUnsafeBufferPointer { log.add($0, at: 3_000) }
+        second.withUnsafeBufferPointer { log.add($0, at: 4_000) }
+        #expect(log.take().map(\.hostTime) == [3_000])
+        second.withUnsafeBufferPointer { log.add($0, at: 5_000) }
+        #expect(log.take() == [PlayedSound(samples: second, hostTime: 5_000)])
+    }
+
     /// Plays the sounds of a library into files, as the app plays them: each sound from
     /// its start to its end, and the first one through the engine as well. For measuring
     /// and listening without a sound from the Mac.
     ///
     /// Set `TEST_RUNNER_PLAYBACK_LIBRARY_DIRECTORY` to a copy of a library's folder (it is
     /// opened as a library) and `TEST_RUNNER_PLAYBACK_OUTPUT_DIRECTORY` to the folder for
-    /// the files, `<sound>.wav` and `<sound>-engine.wav`.
+    /// the files, `<sound>.wav` and `<sound>-engine.wav`. With
+    /// `TEST_RUNNER_PLAYBACK_MODELS_DIRECTORY`, the transcription model's folder, the
+    /// microphone is cleaned of the speakers as the app cleans it.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["PLAYBACK_LIBRARY_DIRECTORY"] != nil))
     func aLibrarysSoundsPlayedIntoFiles() async throws {
         let environment = ProcessInfo.processInfo.environment
         let folder = URL(filePath: try #require(environment["PLAYBACK_OUTPUT_DIRECTORY"]))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let library = try Library(location: LibraryLocation(directory: URL(filePath: try #require(environment["PLAYBACK_LIBRARY_DIRECTORY"]))))
-        let source = LibrarySound(library: library) { [] }
+        let models = environment["PLAYBACK_MODELS_DIRECTORY"].map { URL(filePath: $0) }
+        let canceller = try models.map { try TranscriptionModel.echoCanceller(in: $0) }
+        let source = LibrarySound(library: library, excludedBundleIDs: { [] }, canceller: { canceller })
         var isFirst = true
         for sound in try await library.sounds(from: .distantPast, to: .distantFuture) {
             guard let end = sound.endDate, end.timeIntervalSince(sound.startDate) >= 2 else { continue }
