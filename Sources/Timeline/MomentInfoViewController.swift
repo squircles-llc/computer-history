@@ -54,6 +54,11 @@ final class MomentInfoViewController: NSViewController {
     private var textPage: TextPage?
     /// The info's height, kept while a text in full is shown in its place.
     private var infoHeight: CGFloat = 0
+    /// The Show All that opened the text shown in full, and the group it stands in, to which
+    /// Back gives the keyboard focus: the button while it is still in the info, else its
+    /// group's row.
+    private weak var showAllButton: NSButton?
+    private var showAllGroup: MomentDescription.Group.Kind?
     /// How changes are shown.
     private let motion: Motion
 
@@ -161,8 +166,8 @@ final class MomentInfoViewController: NSViewController {
     /// new moment has as the one before stays as it is, and the info stays scrolled to where
     /// it was: a list around the moment moves under the user as the moment moves on, as the
     /// timeline does.
-    /// A text shown in full is the same text of the new moment, or the info when the new
-    /// moment has no such text.
+    /// A text shown in full is the same text of the new moment (the same record, or the text of
+    /// the window in front or of the picture), or the info when the new moment has no such text.
     func show(_ details: MomentDescription, siteIcon: Data?) {
         guard details != self.details || siteIcon != self.siteIcon else { return }
         self.details = details
@@ -170,7 +175,7 @@ final class MomentInfoViewController: NSViewController {
         guard isViewLoaded else { return }
         showDetails()
         if let page = textPage {
-            if let fullText = Self.fullTexts(of: details).first(where: { $0.title == page.title }) {
+            if let fullText = Self.fullTexts(of: details).first(where: { $0.source == page.source }) {
                 page.show(fullText.text)
             } else {
                 showInfo()
@@ -180,7 +185,8 @@ final class MomentInfoViewController: NSViewController {
 
     /// Every text of a moment that can be read in full.
     private static func fullTexts(of details: MomentDescription) -> [MomentDescription.FullText] {
-        details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText) + details.texts.compactMap(\.fullText)
+        [details.headline?.fullText].compactMap { $0 } + details.quotes.compactMap(\.fullText) + details.actions.compactMap(\.fullText)
+            + details.texts.compactMap(\.fullText)
     }
 
     /// The popover opens as tall as the info, up to a limit beyond which the info scrolls, and
@@ -205,7 +211,9 @@ final class MomentInfoViewController: NSViewController {
 
     // MARK: First level
 
-    /// The one line of what was happening, under the header.
+    /// The one line of what was happening, under the header. When what was said or done does
+    /// not fit the line, Show All after it opens the whole of it: its group may not be shown,
+    /// when it holds nothing more.
     private func makeHeadline(_ headline: MomentDescription.Headline) -> NSView {
         let text = NSTextField(labelWithString: headline.text)
         text.font = Metrics.body
@@ -214,12 +222,19 @@ final class MomentInfoViewController: NSViewController {
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.toolTip = headline.text
         var views: [NSView] = [text]
+        var room = Metrics.contentWidth - Metrics.symbolWidth - MomentRow.spacing
         if let note = headline.note {
             let label = NSTextField(labelWithString: note)
             label.font = Metrics.small
             label.textColor = .tertiaryLabelColor
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             views.append(label)
+            room -= label.intrinsicContentSize.width + 6
+        }
+        if let fullText = headline.fullText, text.intrinsicContentSize.width > room {
+            let button = makeShowAllButton(fullText)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            views.append(button)
         }
         let line = BaselineLine(views, spacing: 6)
         let row = MomentRow(symbol: Self.symbolImage(headline.symbolName), content: line, baseline: text)
@@ -510,7 +525,8 @@ final class MomentInfoViewController: NSViewController {
         value.font = Metrics.small
         value.isSelectable = true
         value.preferredMaxLayoutWidth = valueWidth
-        value.lineBreakMode = .byCharWrapping
+        // An address or a path has no spaces to break at; words break between words.
+        value.lineBreakMode = detail.isIdentifier ? .byCharWrapping : .byWordWrapping
         var lines: [NSView] = [value]
         if let note = detail.detail, !note.isEmpty { lines.append(Self.quietLabel(note, width: valueWidth)) }
         let column = NSStackView(views: lines)
@@ -647,6 +663,8 @@ final class MomentInfoViewController: NSViewController {
         guard let fullText = sender.fullText, textPage == nil else { return }
         let page = TextPage(fullText, target: self, back: #selector(showInfo))
         textPage = page
+        showAllButton = sender
+        showAllGroup = groupViews.first { sender.isDescendant(of: $0.value) }?.key
         // The page is as tall as its text, up to the limit, and keeps that height while it is
         // shown; Back gives the info back its own.
         infoHeight = preferredContentSize.height
@@ -657,16 +675,26 @@ final class MomentInfoViewController: NSViewController {
         view.window?.makeFirstResponder(page.textView)
     }
 
-    /// Goes back from a text in full to the info, as the user left it.
+    /// Goes back from a text in full to the info, as the user left it, with the keyboard focus
+    /// on the Show All that opened the text, or on its group's row when the info changed under
+    /// the page and the button is gone: the text view that had the focus has left the window.
     @objc private func showInfo() {
         guard textPage != nil else { return }
         textPage = nil
         preferredContentSize.height = infoHeight
         show(page: infoScrollView)
+        let button = showAllButton.flatMap { $0.isDescendant(of: infoScrollView) ? $0 : nil }
+        if let target = button ?? showAllGroup.flatMap({ groupViews[$0]?.focusTarget }) {
+            view.window?.makeFirstResponder(target)
+        }
+        showAllButton = nil
+        showAllGroup = nil
     }
 
     /// The view of the text shown in full, and the way back from it, for tests.
     var fullTextView: NSTextView? { textPage?.textView }
+    /// The title of the text shown in full, for tests.
+    var fullTextTitle: String? { textPage?.title }
     var fullTextBackButton: NSButton? { textPage?.backButton }
     func showInfoPage() { showInfo() }
 
@@ -844,8 +872,9 @@ private final class TextPage: NSView {
 
     let textView: NSTextView
     private(set) var backButton: NSButton!
-    /// The title of the text, by which the same text of another moment is found.
     let title: String
+    /// What the text is of, by which the same text of another moment is found.
+    let source: MomentDescription.FullText.Source
 
     init(_ fullText: MomentDescription.FullText, target: AnyObject, back: Selector) {
         // The system's own text view in a scroll view, made to grow with its text and to
@@ -853,6 +882,7 @@ private final class TextPage: NSView {
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as! NSTextView
         title = fullText.title
+        source = fullText.source
         super.init(frame: .zero)
         // The way back is drawn as a window's toolbar draws its back item on macOS 27: the
         // backward chevron at 20 points, regular, in a glass circle of the toolbar item's
@@ -979,7 +1009,8 @@ private final class BaselineLine: NSView {
 /// column, and the row's text, with the time and the symbol on the first baseline of the text.
 /// Every list of the info is made of these rows, so their columns and baselines line up.
 final class MomentRow: NSView {
-    private static let spacing: CGFloat = 6
+    /// The space after the time and after the symbol.
+    static let spacing: CGFloat = 6
     /// How far a row of the next level stands in: its symbol under the text of its parent.
     static let levelIndent: CGFloat = Metrics.symbolWidth + spacing
 
@@ -1184,7 +1215,12 @@ private final class RunRow: NSView {
         frame.contains(point) ? self : nil
     }
 
-    override func mouseDown(with event: NSEvent) {
+    // The row takes the press, and toggles when it is released over the row, as a button does:
+    // dragging away before the release does nothing.
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         isOpen.toggle()
     }
 
@@ -1236,6 +1272,9 @@ private final class GroupView: NSStackView {
     private(set) var contents: RevealView?
     /// The rows of the contents.
     private var list: RowList?
+
+    /// What takes the keyboard focus for the group: its disclosure triangle.
+    var focusTarget: NSView { disclosure }
 
     /// Whether the triangle shows the group open; its contents follow through `contents`.
     var isOpen: Bool {

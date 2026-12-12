@@ -144,6 +144,13 @@ import Testing
         #expect(plain(details.details.first { $0.label == "Window" }?.detail) == "Since Saturday 11:53:20 PM")
         #expect(details.actions.map { plain($0.time) } == ["Saturday 11:59:55 PM", "12:00:05 AM"])
         #expect(plain(details.momentTime) == "12:00:10 AM")
+        // Read the next day, the day before is "Yesterday" on its own and "yesterday" in a
+        // sentence, as the middle of a sentence writes it.
+        let nextDay = MomentFormatter(now: date(midnight + 3600), calendar: utc, locale: Locale(identifier: "en_US"))
+        let read = MomentDescription(try await library.moment(at: date(midnight + 10)), formatter: nextDay)
+        #expect(plain(read.details.first { $0.label == "Window" }?.detail) == "Since yesterday at 11:53:20 PM")
+        #expect(plain(read.actions.first?.time) == "Yesterday at 11:59:55 PM")
+        #expect(plain(MomentDescription.pictureNote(date(midnight - 5), beside: date(midnight + 10), formatter: nextDay)) == "Picture from yesterday at 11:59:55 PM")
     }
 
     @Test(.timeLimit(.minutes(1))) func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
@@ -158,7 +165,10 @@ import Testing
         #expect(details.header.subtitle == "example.com" && details.header.host == "example.com")
         #expect(details.header.hasMarker)
         // What was happening, on one line: the words being said at the moment.
-        #expect(details.headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment", group: .said))
+        var headline = try #require(details.headline)
+        #expect(headline.fullText?.text == "Let's ship the timeline fix today.")
+        headline.fullText = nil
+        #expect(headline == .init(symbolName: "mic", text: "“Let's ship the timeline fix today.”", note: "At this moment", group: .said))
         // The states that stand out; the rest in the details.
         #expect(details.stateLines.map(\.text) == ["Microphone in use by zoom.us"])
         #expect(detail("Display") == "Built-in Display")
@@ -231,7 +241,10 @@ import Testing
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 97, value: #"{"keys":"⌘L"}"#))
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
         let description = MomentDescription(try await quiet.moment(at: date(100)))
-        #expect(description.headline == .init(symbolName: "command", text: "Pressed \(LocalizedText.keys("⌘C"))", note: "1 second after", group: .done))
+        var headline = try #require(description.headline)
+        #expect(headline.fullText == .init(source: .event(2), title: "What Was Done", text: "Pressed \(LocalizedText.keys("⌘C"))"))
+        headline.fullText = nil
+        #expect(headline == .init(symbolName: "command", text: "Pressed \(LocalizedText.keys("⌘C"))", note: "1 second after", group: .done))
         // The group the headline is taken from counts only the rest; with nothing more, it is left out.
         #expect(description.groups.first { $0.kind == .done }?.summary == "1 more action within 30 seconds")
         let single = try makeLibrary()
@@ -468,7 +481,7 @@ import Testing
 
     /// The info follows the moment: another moment is shown in place, with the groups as the
     /// user left them; a text shown in full is the same text of the new moment, or the info
-    /// when the new moment has none.
+    /// when the new moment does not hold that record.
     @Test(.timeLimit(.minutes(1))) func theInfoFollowsTheMoment() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
@@ -480,7 +493,6 @@ import Testing
         try await library.insert(event(InputEventRecorder.keyPressKind, at: 145, value: #"{"keys":"⌘S","modifiers":["command"]}"#))
         let first = MomentDescription(try await library.moment(at: date(100)))
         let later = MomentDescription(try await library.moment(at: date(150)))
-        let empty = MomentDescription(try await library.moment(at: date(5000)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = Self.makeController(details: first, preferences: preferences)
         let window = NSWindow(contentViewController: controller)
@@ -501,14 +513,23 @@ import Testing
         // The popover keeps its height while it is shown; the info scrolls inside it.
         #expect(controller.preferredContentSize.height == height)
 
-        // A typed text in full follows to the typed text of the next moment.
+        // A typed text in full stays while the moment around it holds it, though another typed
+        // text comes into reach.
         let typed = try #require(later.actions.compactMap(\.fullText).first { $0.title == "Typed Text" })
         controller.showFullText(typed)
+        controller.show(MomentDescription(try await library.moment(at: date(125))), siteIcon: nil)
+        #expect(controller.fullTextView?.string == longer)
+        // A moment without it shows the info again, though it has another typed text.
+        #expect(first.actions.contains { $0.fullText?.text == earlier })
         controller.show(first, siteIcon: nil)
-        let shown = try #require(controller.fullTextView)
-        #expect(shown.string == earlier)
-        // With no such text, the info is shown again.
-        controller.show(empty, siteIcon: nil)
+        #expect(controller.fullTextView == nil)
+        // The text of the picture is of the moment shown: it follows to the next moment's.
+        let picture = try #require(first.texts.compactMap(\.fullText).first { $0.title == "Text in the Picture" })
+        controller.showFullText(picture)
+        controller.show(later, siteIcon: nil)
+        #expect(controller.fullTextTitle == "Text in the Picture")
+        // A moment with no picture shows the info again.
+        controller.show(MomentDescription(try await makeLibrary().moment(at: date(100))), siteIcon: nil)
         #expect(controller.fullTextView == nil)
     }
 
@@ -623,7 +644,7 @@ import Testing
 
         controller.showInfoPage()
         #expect(controller.preferredContentSize.height == infoHeight)
-        let long = MomentDescription.FullText(title: "Typed Text", text: (1...100).map { "Line \($0)" }.joined(separator: "\n"))
+        let long = MomentDescription.FullText(source: .event(1), title: "Typed Text", text: (1...100).map { "Line \($0)" }.joined(separator: "\n"))
         controller.showFullText(long)
         #expect(controller.preferredContentSize.height == 560)
     }
@@ -891,7 +912,7 @@ import Testing
         // Show All puts the text's page in the info's place at once, and Back puts the info
         // back at once, as a level in System Settings does: no change is animated.
         let changesBefore = layoutChanges
-        controller.showFullText(MomentDescription.FullText(title: "Typed", text: "A text in full"))
+        controller.showFullText(MomentDescription.FullText(source: .event(1), title: "Typed", text: "A text in full"))
         let page = try #require(controller.fullTextView?.enclosingScrollView?.superview)
         #expect(controller.view.subviews == [page] && layoutChanges == changesBefore)
         let back = try #require(views(NSButton.self, in: page).first)
@@ -990,5 +1011,172 @@ import Testing
                 }
             }
         }
+    }
+
+    private func makeWindow(_ controller: MomentInfoViewController) -> NSWindow {
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    private static func showAllButtons(in view: NSView) -> [NSButton] {
+        (view as? NSButton).flatMap { $0.attributedTitle.string == "Show All" ? [$0] : nil } ?? view.subviews.flatMap(showAllButtons(in:))
+    }
+
+    /// Two texts with one title are two texts: the page of the earlier quote stays on it as the
+    /// moment moves, though the later one, nearer the moment, is in the first line.
+    @Test(.timeLimit(.minutes(1))) func aTextInFullIsFoundAgainByItsRecord() async throws {
+        let library = try makeLibrary()
+        let first = String(repeating: "The first thing said. ", count: 20)
+        let second = String(repeating: "The second thing said. ", count: 20)
+        let sound = try await library.beginSound(at: date(60))
+        try await library.endSound(id: sound.id, at: date(140), byteCount: 1000)
+        let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        try await library.storeTestSpeech(
+            [
+                HeardSpeech(track: .microphone, startDate: date(85), endDate: date(90), text: first),
+                HeardSpeech(track: .microphone, startDate: date(92), endDate: date(96), text: second),
+            ],
+            forSound: sound.id, deviceID: deviceID
+        )
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(Set(details.quotes.compactMap(\.fullText?.title)) == ["What Was Said"])
+        let controller = Self.makeController(
+            details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = makeWindow(controller)
+        defer { window.close() }
+        #expect(details.headline?.fullText?.text == second)
+        let shown = try #require(details.quotes.compactMap(\.fullText).first { $0.text == first })
+        controller.showFullText(shown)
+        controller.show(MomentDescription(try await library.moment(at: date(101))), siteIcon: nil)
+        #expect(controller.fullTextView?.string == first)
+    }
+
+    /// The only quote is shown in the first line alone, its group being left out: when it does
+    /// not fit the line, Show All after it opens all of it. A short one has none.
+    @Test(.timeLimit(.minutes(1))) func theFirstLinesTextCanBeReadInFull() async throws {
+        let long = String(repeating: "Something said at length, ", count: 15)
+        for (text, hasShowAll) in [(long, true), ("Now.", false)] {
+            let library = try makeLibrary()
+            let sound = try await library.beginSound(at: date(80))
+            try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
+            let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+            try await library.storeTestSpeech([HeardSpeech(track: .microphone, startDate: date(98), endDate: date(102), text: text)], forSound: sound.id, deviceID: deviceID)
+            let details = MomentDescription(try await library.moment(at: date(100)))
+            #expect(details.headline?.group == .said && !details.groups.contains { $0.kind == .said })
+            #expect(details.headline?.fullText?.text == text)
+            let controller = Self.makeController(
+                details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+            )
+            let window = makeWindow(controller)
+            defer { window.close() }
+            let buttons = Self.showAllButtons(in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }
+            #expect(buttons.count == (hasShowAll ? 1 : 0), "\(text.prefix(10))")
+            guard let button = buttons.first else { continue }
+            #expect(button.sendAction(button.action, to: button.target))
+            #expect(controller.fullTextView?.string == text)
+        }
+    }
+
+    /// Back from a text in full gives the keyboard focus to the Show All that opened it. A
+    /// button takes the focus only while the Mac's keyboard navigation is on.
+    @Test(.timeLimit(.minutes(1))) func backGivesTheFocusToShowAll() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        try await library.insert(event(InputEventRecorder.typedTextKind, at: 99, value: #"{"duration":1,"text":"\#(String(repeating: "typed words ", count: 20))"}"#))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        let controller = Self.makeController(
+            details: details, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        )
+        let window = makeWindow(controller)
+        defer { window.close() }
+        controller.setGroup(.done, isOpen: true)
+        window.layoutIfNeeded()
+        let button = try #require(Self.showAllButtons(in: controller.view).first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(button.sendAction(button.action, to: button.target))
+        #expect(window.firstResponder === controller.fullTextView)
+        try #require(controller.fullTextBackButton).performClick(nil)
+        #expect(controller.fullTextView == nil)
+        // Without keyboard navigation no button takes the focus, and the window keeps it.
+        #expect(window.firstResponder === (button.canBecomeKeyView ? button as NSResponder : window))
+    }
+
+    /// A locked screen is recorded: what was not recorded then is still listed. Only a first
+    /// line that says nothing at all was recorded (the Mac asleep) leaves the group out.
+    @Test(.timeLimit(.minutes(1))) func notRecordedIsLeftOutOnlyWhenNothingWasRecorded() async throws {
+        for (kind, isListed) in [(SessionStateSource.screenLockedKind, true), (SessionStateSource.displaysAsleepKind, true), (SessionStateSource.asleepKind, false)] {
+            let library = try makeLibrary()
+            try await library.insert(span(kind, from: 0, to: nil))
+            try await library.insert(span(
+                SpanRecord.unavailableKind, from: 0, to: nil, identifier: Permission.accessibility.identifier, value: #"{"reason":"permissionMissing"}"#
+            ))
+            let details = MomentDescription(try await library.moment(at: date(100)))
+            #expect(details.headline?.group == .states, "\(kind)")
+            #expect(details.groups.contains { $0.kind == .notRecorded } == isListed, "\(kind)")
+        }
+    }
+
+    /// A value in words breaks between words; an address or a path, which has no spaces,
+    /// breaks at any character.
+    @Test(.timeLimit(.minutes(1))) func detailsBreakBetweenWords() async throws {
+        let library = try makeLibrary()
+        try await fillRichMoment(library)
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.details.first { $0.label == "Address" }?.isIdentifier == true)
+        #expect(details.details.first { $0.label == "Power" }?.isIdentifier == false)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["details"]
+        let controller = Self.makeController(details: details, preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func label(_ string: String, in view: NSView) -> NSTextField? {
+            (view as? NSTextField).flatMap { $0.stringValue == string ? $0 : nil } ?? view.subviews.lazy.compactMap { label(string, in: $0) }.first
+        }
+        #expect(label("Battery", in: controller.view)?.lineBreakMode == .byWordWrapping)
+        #expect(label("https://example.com/notes", in: controller.view)?.lineBreakMode == .byCharWrapping)
+    }
+
+    /// A run opens when the press is released over it, as a button acts: a press alone does
+    /// nothing, and one dragged away before its release is cancelled.
+    @Test(.timeLimit(.minutes(1))) func aRunOpensOnRelease() async throws {
+        let library = try makeLibrary()
+        try await fillRuns(library)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        preferences.openMomentInfoGroups = ["done"]
+        let controller = Self.makeController(details: MomentDescription(try await library.moment(at: date(100))), preferences: preferences)
+        let window = makeWindow(controller)
+        defer { window.close() }
+        func disclosures(in view: NSView) -> [NSView] {
+            (view.accessibilityRole() == .disclosureTriangle && !(view is NSButton) ? [view] : []) + view.subviews.flatMap(disclosures)
+        }
+        let run = try #require(disclosures(in: controller.view).first)
+        let inside = run.convert(NSPoint(x: run.bounds.midX, y: run.bounds.midY), to: nil)
+        let outside = run.convert(NSPoint(x: run.bounds.midX, y: run.bounds.maxY + 200), to: nil)
+        func mouse(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            ))
+        }
+        run.mouseDown(with: try mouse(.leftMouseDown, at: inside))
+        #expect(run.isAccessibilityExpanded() == false)
+        run.mouseUp(with: try mouse(.leftMouseUp, at: outside))
+        #expect(run.isAccessibilityExpanded() == false)
+        run.mouseDown(with: try mouse(.leftMouseDown, at: inside))
+        run.mouseUp(with: try mouse(.leftMouseUp, at: inside))
+        #expect(run.isAccessibilityExpanded() == true)
+    }
+
+    /// Modifier keys held for a click are one run of key symbols, kept in their order in a
+    /// language written from right to left, as the keys of a key press are.
+    @Test(.timeLimit(.minutes(1))) func aClicksModifierKeysAreIsolated() async throws {
+        let library = try makeLibrary()
+        try await library.insert(event(
+            InputEventRecorder.clickKind, at: 99, value: #"{"button":"left","clickCount":1,"modifiers":["command","shift"],"target":{"role":"AXButton","title":"Download"},"x":10,"y":10}"#
+        ))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.actions.map(\.text) == ["\(LocalizedText.keys("⇧⌘"))-clicked “Download”"])
     }
 }

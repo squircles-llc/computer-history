@@ -31,7 +31,7 @@ struct SystemSources {
     /// Reads the text of the frames recorded: Vision's text recognition.
     var textReader: any TextReader
     /// Reads the text of a picture shown, so that it can be selected: the system's image analysis.
-    var readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
+    var readPictureText: @MainActor (CGImage) async throws -> ImageAnalysis?
     /// How the interface shows its changes: AppKit's animations, which step with the displays.
     var motion: Motion
     /// What Settings reads and changes of the Mac.

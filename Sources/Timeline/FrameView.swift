@@ -14,12 +14,29 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// analyzer misreads much of the text of a picture larger than it reads whole, as Vision
     /// does, so a frame of a 5K display is read in six parts.
     private var textParts: [CGRect] = []
-    /// Reads the text of a picture for selecting; `nil` when it could not. The app's is
-    /// `systemReader()`.
-    private let readText: @MainActor (CGImage) async -> ImageAnalysis?
+    /// Reads the text of a picture for selecting: `nil` when it holds none, an error when it
+    /// could not be read. The app's is `systemReader()`.
+    private let readText: @MainActor (CGImage) async throws -> ImageAnalysis?
     private var analysisTask: Task<Void, Never>?
-    /// The image whose analysis was finished, whether or not it found text.
-    private var analyzedImage: CGImage?
+
+    /// What the reading of a picture's text came to.
+    enum ReadingResult: Equatable {
+        /// Text was found, and can be selected.
+        case text
+        /// Every part was read, and none held text.
+        case noText
+        /// No part could be read.
+        case failed
+        /// Some parts could not be read; the text of the others can be selected.
+        case partlyFailed
+    }
+
+    /// The image whose reading ended, and what it came to.
+    private var reading: (image: CGImage, result: ReadingResult)? {
+        didSet { setAccessibilityValue(readingResult.map(Self.spokenResult)) }
+    }
+    /// What the reading of the text of the image shown came to; `nil` until it ends.
+    var readingResult: ReadingResult? { reading.flatMap { $0.image === image ? $0.result : nil } }
     /// Whether the text of the image shown is read: only while someone can look at it.
     private var readsText = false
     /// Called when `isTextPending` changes.
@@ -57,10 +74,14 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// - Parameters:
     ///   - clock: What `readingDelay` is measured on.
     ///   - readText: Reads the text of a picture: the system's image analysis in the app.
-    init(frame frameRect: NSRect = .zero, clock: any Clock<Duration>, readText: @escaping @MainActor (CGImage) async -> ImageAnalysis?) {
+    init(frame frameRect: NSRect = .zero, clock: any Clock<Duration>, readText: @escaping @MainActor (CGImage) async throws -> ImageAnalysis?) {
         self.clock = clock
         self.readText = readText
         super.init(frame: frameRect)
+        // To VoiceOver the picture is one image, whose value says what reading its text came to.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(String(localized: "Picture of the screen", comment: "What VoiceOver says of the picture of the screen the timeline shows."))
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         imageLayer.contentsGravity = .resizeAspect
@@ -100,16 +121,19 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// hangul, else the first where it holds more Chinese characters and kana, else the second.
     /// Without languages the analyzer reads a line of English that holds a Chinese phrase as
     /// Latin letters.
-    static func systemReader() -> @MainActor (CGImage) async -> ImageAnalysis? {
+    /// The first reading's failure is the reading's; a second reading that fails leaves the first.
+    static func systemReader() -> @MainActor (CGImage) async throws -> ImageAnalysis? {
         let analyzer = ImageAnalyzer()
         return { image in
-            guard let first = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.firstLanguages)) else { return nil }
-            guard first.transcript.isEmpty || first.transcript.unicodeScalars.contains(where: Script.isLetterOutsideLatin),
-                  let second = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.secondLanguages))
-            else { return first }
+            let first = try await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.firstLanguages))
             func count(_ analysis: ImageAnalysis, _ script: (Unicode.Scalar) -> Bool) -> Int { analysis.transcript.unicodeScalars.filter(script).count }
-            if count(second, Script.isHangul) > count(first, Script.isHangul) { return second }
-            return count(first, Script.isHanOrKana) > count(second, Script.isHanOrKana) ? first : second
+            let chosen = if first.transcript.isEmpty || first.transcript.unicodeScalars.contains(where: Script.isLetterOutsideLatin),
+                            let second = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.secondLanguages)) {
+                count(second, Script.isHangul) > count(first, Script.isHangul) || count(first, Script.isHanOrKana) <= count(second, Script.isHanOrKana) ? second : first
+            } else {
+                first
+            }
+            return chosen.hasResults(for: .text) ? chosen : nil
         }
     }
 
@@ -130,7 +154,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         for overlay in textOverlays { overlay.analysis = nil }
         textParts = image.map { RecognitionTiles(pixelWidth: $0.width, pixelHeight: $0.height).tiles.map(\.zone) } ?? []
         makeTextOverlays(count: textParts.count)
-        analyzedImage = nil
+        reading = nil
         needsLayout = true
         if readsText { analyzeShownImage() }
         textPendingMayHaveChanged()
@@ -155,12 +179,12 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// The text of the image's parts that hold any, read once, for the overlay; none until it is read.
     var analyses: [ImageAnalysis] { textOverlays.compactMap(\.analysis) }
     /// Whether the text of the image shown was read, whether or not it held any.
-    var isTextRead: Bool { image != nil && analyzedImage === image }
+    var isTextRead: Bool { readingResult != nil }
     /// Whether the text of the image shown is on its way: an image is shown, its text is
     /// being read or waits for the image to settle, and the reading has not ended. Another
     /// image shown in that time keeps it so. It ends when the text can be selected, and when
     /// the reading found none or failed.
-    var isTextPending: Bool { readsText && image != nil && analyzedImage !== image }
+    var isTextPending: Bool { readsText && image != nil && readingResult == nil }
 
     private func textPendingMayHaveChanged() {
         guard isTextPending != wasTextPending else { return }
@@ -176,7 +200,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
 
     private func analyzeShownImage() {
         analysisTask?.cancel()
-        guard let image, analyzedImage !== image else { return }
+        guard let image, readingResult == nil else { return }
         analysisTask = Task { [readText, clock, weak self] in
             try? await clock.sleep(for: Self.readingDelay)
             guard !Task.isCancelled else { return }
@@ -184,18 +208,25 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             // The parts are read one after another: the system's analysis service reads one
             // picture at a time, so parts asked for together take as long in all.
             var analyses: [ImageAnalysis?] = []
+            var failures = 0
             for part in parts {
                 let pixels = CGRect(
                     x: part.minX * CGFloat(image.width), y: part.minY * CGFloat(image.height),
                     width: part.width * CGFloat(image.width), height: part.height * CGFloat(image.height)
                 ).integral
                 let piece = parts.count == 1 ? image : image.cropping(to: pixels)
-                let analysis: ImageAnalysis? = if let piece { await readText(piece) } else { nil }
-                analyses.append(analysis)
+                do {
+                    guard let piece else { throw CocoaError(.featureUnsupported) }
+                    analyses.append(try await readText(piece))
+                } catch {
+                    analyses.append(nil)
+                    failures += 1
+                }
                 guard !Task.isCancelled, self?.image === image else { return }
             }
             guard let self, self.image === image, textOverlays.count == analyses.count else { return }
             // The text of the whole picture can be selected at once, not part by part.
+            var hasText = false
             for (overlay, analysis) in zip(textOverlays, analyses) {
                 // The overlay is given only an analysis with text in it: one without has nothing
                 // to select, and the overlay's own checks of it (whether it can be translated,
@@ -204,11 +235,23 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
                 overlay.analysis = analysis
                 // A new analysis starts without the highlight; put it back if it is switched on.
                 overlay.selectableItemsHighlighted = isSelectableTextHighlighted
+                hasText = true
             }
             // Read once, whether or not it worked: a picture the system could not read is not
             // asked about again while it is shown.
-            analyzedImage = image
+            let result: ReadingResult = failures == parts.count ? .failed : failures > 0 ? .partlyFailed : hasText ? .text : .noText
+            reading = (image, result)
             textPendingMayHaveChanged()
+        }
+    }
+
+    /// What VoiceOver says of a reading's result, as the picture's value.
+    private static func spokenResult(_ result: ReadingResult) -> String {
+        switch result {
+        case .text: String(localized: "Text can be selected", comment: "What VoiceOver says of the picture of the screen once its text was read and can be selected.")
+        case .noText: String(localized: "No text found", comment: "What VoiceOver says of the picture of the screen once its text was read and none was found.")
+        case .failed: String(localized: "Text could not be read", comment: "What VoiceOver says of the picture of the screen when reading its text failed.")
+        case .partlyFailed: String(localized: "Some text could not be read", comment: "What VoiceOver says of the picture of the screen when reading part of its text failed; the text of the rest can be selected.")
         }
     }
 

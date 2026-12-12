@@ -171,4 +171,43 @@ import VisionKit
         #expect(reader.sizes.count == 6)
         #expect(reader.sizes == zones.map { CGRect(x: $0.minX * 5120, y: $0.minY * 2880, width: $0.width * 5120, height: $0.height * 2880).integral.size })
     }
+
+    /// What reading the picture's text came to is kept for the picture shown, and VoiceOver
+    /// reads it as the picture's value: nothing found, failed, or failed in part. A failure
+    /// is not taken for a picture without text.
+    @Test(.timeLimit(.minutes(1))) func theReadingsResultIsKeptAndSaid() async throws {
+        struct Unreadable: Error {}
+        let failing = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: ContinuousClock()) { _ in throw Unreadable() }
+        failing.resumeAnalysis()
+        failing.show(picture("Failed"))
+        #expect(failing.readingResult == nil && failing.accessibilityValue() == nil)
+        await failing.settled()
+        #expect(failing.readingResult == .failed)
+        #expect(failing.accessibilityValue() as? String == "Text could not be read")
+        #expect(failing.accessibilityRole() == .image && failing.accessibilityLabel() == "Picture of the screen")
+        // Another picture has no result until its own reading ends.
+        failing.show(picture("Next"))
+        #expect(failing.readingResult == nil && failing.accessibilityValue() == nil)
+
+        let empty = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: ContinuousClock()) { _ in nil }
+        empty.resumeAnalysis()
+        empty.show(picture("Nothing"))
+        await empty.settled()
+        #expect(empty.readingResult == .noText)
+        #expect(empty.accessibilityValue() as? String == "No text found")
+
+        // Of a picture read in parts, one part fails.
+        var asked = 0
+        let partly = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900), clock: ContinuousClock()) { _ in
+            asked += 1
+            if asked == 2 { throw Unreadable() }
+            return nil
+        }
+        partly.resumeAnalysis()
+        partly.show(TestImages.screenImage(width: 5120, height: 2880), scale: 2)
+        await partly.settled()
+        #expect(asked == 6)
+        #expect(partly.readingResult == .partlyFailed)
+        #expect(partly.accessibilityValue() as? String == "Some text could not be read")
+    }
 }

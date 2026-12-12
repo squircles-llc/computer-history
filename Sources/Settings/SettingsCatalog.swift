@@ -350,7 +350,7 @@ final class SettingsCatalog {
                             let size = statistics.byteCount.formatted(.byteCount(style: .file))
                             return statistics.earliestDate.map {
                                 s(.init(
-                                    "\(size) (since \($0.formatted(date: .abbreviated, time: .omitted)))",
+                                    "\(size) (since \($0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, capitalizationContext: .middleOfSentence))))",
                                     comment: "In Settings, Storage: how much disk space the recordings use, and since when. The first placeholder is the size, such as 12.4 GB; the second is the date of the earliest recording."
                                 ))
                             } ?? size

@@ -27,7 +27,7 @@ final class AppServices {
     /// The clock that the services wait on, and the interface with them.
     let clock: any Clock<Duration>
     /// Reads the text of a picture shown, so that it can be selected.
-    let readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
+    let readPictureText: @MainActor (CGImage) async throws -> ImageAnalysis?
     /// How the interface shows its changes.
     let motion: Motion
     let permissions: PermissionMonitor
