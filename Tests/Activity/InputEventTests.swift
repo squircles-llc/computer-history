@@ -66,7 +66,7 @@ import Testing
         recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
         await recorder.drain()
         let apps: [pid_t: String] = [10: "com.example.editor", 20: "com.example.vault"]
-        let context = InputContext(frontBundleID: { "com.example.editor" }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
+        let context = InputContext(front: { .init(bundleID: "com.example.editor") }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
         let input = InputEventRecorder(log: recorder, context: context, typingPause: .seconds(3600))
         func key(_ character: String, to process: pid_t?, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = [], at offset: TimeInterval) async {
             await input.handle(.keyDown(characters: character, name: character, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false, process: process), at: start.addingTimeInterval(offset))
