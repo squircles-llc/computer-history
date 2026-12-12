@@ -19,10 +19,10 @@ extension SettingsCatalog {
     }
 
     /// A group of the permissions a source needs, under the heading System Settings gives them.
-    func permissionsGroup(_ id: String, _ permissions: [Permission]) -> SettingsPage.Group {
+    func permissionsGroup(on page: SettingsPage.ID, _ permissions: [Permission]) -> SettingsPage.Group {
         SettingsPage.Group(
-            id: id, title: strings(.init("Permissions", comment: "In Settings: the title of the group of the permissions of macOS that a page’s source of recording needs.")),
-            content: .rows(permissions.map { permissionRow($0, id: "\(id).\($0.rawValue)") })
+            id: Self.permissionsGroupID(on: page), title: strings(.init("Permissions", comment: "In Settings: the title of the group of the permissions of macOS that a page’s source of recording needs.")),
+            content: .rows(permissions.map { permissionRow($0, id: Self.permissionRowID($0, on: page)) })
         )
     }
 
@@ -53,6 +53,13 @@ extension SettingsCatalog {
     /// Whether a switch of `notificationRows(for:)`, and what belongs to it, can be changed.
     var notificationsAreUsable: () -> Bool {
         { [monitor = services.permissions] in monitor.state(of: .notifications) != .refused }
+    }
+
+    private static func permissionsGroupID(on page: SettingsPage.ID) -> String { "\(page.rawValue).permissions" }
+
+    /// The identifier of a permission's row in the group of the permissions of a page.
+    private static func permissionRowID(_ permission: Permission, on page: SettingsPage.ID) -> String {
+        "\(permissionsGroupID(on: page)).\(permission.rawValue)"
     }
 
     /// A permission's row: its name in System Settings, what it is for, whether it is
@@ -112,15 +119,19 @@ extension SettingsCatalog {
 
     /// The pane and row where a permission is given: the first page of a source that needs it.
     static func destination(of permission: Permission) -> SettingsDestination {
-        let (page, group): (SettingsPage.ID, String) = switch permission {
-        case .screenRecording: (.screen, "screen.permissions")
-        case .accessibility: (.appsAndWindows, "appsAndWindows.permissions")
-        case .microphone, .systemAudio: (.audio, "audio.permissions")
-        case .fullDiskAccess: (.otherDevices, "otherDevices.permissions")
-        case .contacts: (.search, "search.people")
-        case .notifications: (.general, "general.reminder")
+        switch permission {
+        case .screenRecording: destination(of: [permission], on: .screen)
+        case .accessibility: destination(of: [permission], on: .appsAndWindows)
+        case .microphone, .systemAudio: destination(of: [permission], on: .audio)
+        case .fullDiskAccess: destination(of: [permission], on: .otherDevices)
+        case .contacts: SettingsDestination(.search, row: "search.people.\(permission.rawValue)")
+        case .notifications: SettingsDestination(.general, row: "general.reminder.\(permission.rawValue)")
         }
-        return SettingsDestination(page, row: "\(group).\(permission.rawValue)")
+    }
+
+    /// The rows of permissions in the group of the permissions of a source's page.
+    static func destination(of permissions: [Permission], on page: SettingsPage.ID) -> SettingsDestination {
+        SettingsDestination(page, rows: permissions.map { permissionRowID($0, on: page) })
     }
 
     /// Allowing shows the system's request where it still shows one, else the list in

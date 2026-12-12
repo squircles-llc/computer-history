@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func launch() async {
         #if DEBUG
         let preferences = Preferences(defaults: stage?.preferencesStore ?? .standard)
+        if stage != nil { preferences.prepareForStage() }
         #else
         let preferences = Preferences()
         #endif
@@ -158,7 +159,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 preferences.shortcutsDidChange()
                 return true
             },
-            setRecording: { [preferences] isOn in preferences.setRecordingOnStage(isOn) },
+            setRecording: { [preferences] isOn in preferences.isRecordingEnabled = isOn },
+            setSource: { [preferences] name, isOn in
+                if name == "audio" {
+                    preferences.audioRecording = isOn ? .on : .off
+                } else {
+                    guard let source = RecordingSwitch(rawValue: name) else { return false }
+                    preferences.setRecords(source, isOn)
+                }
+                return true
+            },
             setCaptureFailure: { [services] name in
                 let states: [String: CaptureController.State] = ["start": .couldNotStart, "save": .couldNotSave(nil), "full": .couldNotSave(.diskFull)]
                 guard let services, let state = states[name] else { return false }

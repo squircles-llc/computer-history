@@ -13,7 +13,7 @@ extension SettingsCatalog {
                     recordingSwitch(.typedText, id: "keyboardAndClicks.typedText", title: s(.init("Record Typed Text", comment: "In Settings, Keyboard & Clicks: a switch that turns the recording of what the user types on and off.")),
                                     keywords: k(.init("typing, keys, keyboard, text", comment: "Search words for the switch Record Typed Text in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))),
                 ])),
-                permissionsGroup("keyboardAndClicks.permissions", [.accessibility]),
+                permissionsGroup(on: .keyboardAndClicks, [.accessibility]),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

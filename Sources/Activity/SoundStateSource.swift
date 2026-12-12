@@ -6,6 +6,9 @@ nonisolated struct SoundStateSource: StateSource {
     static let recordedMicrophoneKind = "recordedMicrophone"
     /// What the identifier of an `unavailable` span names.
     static let soundIdentifier = "sound"
+    /// The symbol of recorded sound, the Mac's and the microphones', wherever its name is shown
+    /// with one; a symbol with layers, so that it is drawn as the others are.
+    static let symbolName = "waveform.and.mic"
 
     private struct DeviceValue: Encodable {
         let name: String

@@ -131,11 +131,11 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         settingsName ?? (self == .notifications ? nil : SystemSettingsNames.privacyAndSecurity) ?? SystemSettingsNames.systemSettings
     }
 
-    /// The command that asks for the permission or opens where it is given: "Allow Screen
+    /// The button that opens where the permission is given in Settings: "Allow Screen
     /// Recording…", or "Open" and the place where the permission has no name of its own.
     var allowTitle: String {
-        settingsName.map { String(localized: "Allow \($0)…", comment: "A command that opens, in Settings, the row of a permission the app lacks, where it is asked for: an item of the app's menu, or a button of the timeline while the screen is not being recorded. The placeholder is the permission's name in System Settings, such as Microphone.") }
-            ?? String(localized: "Open \(settingsPlace)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings.")
+        settingsName.map { String(localized: "Allow \($0)…", comment: "A button of the timeline while the screen is not being recorded: it opens, in Settings, the row of the permission the app lacks, where it is asked for. The placeholder is the permission's name in System Settings, such as Screen Recording.") }
+            ?? String(localized: "Open \(settingsPlace)…", comment: "A command that opens a place in System Settings: where a permission is given, or Storage while the disk is full; in the app’s menu, an alert, the timeline or Settings. The placeholder is the name of that place in System Settings.")
     }
 
     /// What the app cannot do without the permission, said to the user; for the screen, the
@@ -143,7 +143,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     var consequence: String {
         switch self {
         // The permission, not its effect: the Allow… beside it then follows from the words.
-        case .screenRecording: String(localized: "\(LocalizedText.appName) doesn’t have permission to record the screen.", comment: "What the app is missing while the Screen Recording permission is refused: on the timeline before the Allow… button, under that item of the app’s menu, and in the help tag of its icon in the menu bar. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+        case .screenRecording: String(localized: "\(LocalizedText.appName) doesn’t have permission to record the screen.", comment: "What the app is missing while the Screen Recording permission is refused: on the timeline before the Allow… button, and in the help tag of its icon in the menu bar. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         case .accessibility: String(localized: "Typed text, clicks, window text and web addresses are not being recorded.", comment: "What the app cannot do without the Accessibility permission.")
         case .microphone: String(localized: "The microphone is not being recorded.", comment: "What the app cannot do without the Microphone permission.")
         case .systemAudio: String(localized: "The sound the Mac plays is not being recorded.", comment: "What the app cannot do without the System Audio Recording permission.")

@@ -33,9 +33,9 @@
 # sets no activation policy. The next run without it builds the app with the key again.
 #
 # The stage never records anything real either: the app's recorders on the stage have no screen,
-# sound or activity to read, the switches are launched off and STAGE_ARGUMENTS may not set
-# them, and the run fails if the copy of the library gained a frame, a sound or an event.
-# A scene shows the states of recording with the stage's own `recording` and `capture`.
+# sound or activity to read, the app starts its own store of settings with the switches off
+# and STAGE_ARGUMENTS may not set them, and the run fails if the copy of the library gained a frame, a sound or an event.
+# A scene shows the states of recording with the stage's own `recording`, `source` and `capture`.
 set -eu
 [[ $# -ge 2 ]] || { sed -n '2,15p' "$0"; exit 64 }
 # One stage at a time on the Mac, whoever starts it: with others alongside, most runs lost
@@ -119,12 +119,12 @@ arguments=(-stage "$socket" -launchOwner $$)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
 if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
     for word in ${(Q)${(z)STAGE_ARGUMENTS}}; do
-        (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage never records. A scene turns the switch with \`recording on\`."; exit 64 }
+        (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage starts with recording off, and a launch argument would hold a switch against the scenes. A scene turns it with \`recording on\` or \`source\`."; exit 64 }
         [[ $word == (-stage|-launchOwner|-stageAppearance) ]] && { print -u2 "STAGE_ARGUMENTS may not set $word: the script sets the stage's own arguments."; exit 64 }
     done
     arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
 fi
-arguments+=(-isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
+# The app starts the stage with recording off in a store of the stage's own (`Preferences.prepareForStage`).
 # What the copy holds, one line for each recording file and each frame, sound and event, by
 # identity and date: a line after the run that was not there before is something the app
 # recorded. Lines can go: a copy of a library in use holds the chunks the recorder had open,

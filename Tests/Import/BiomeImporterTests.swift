@@ -415,7 +415,7 @@ import Testing
         await log.stop(at: at(60))
     }
 
-    @Test func aQuickPauseCutsOnlyThisMacWithoutAnImportPass() async throws {
+    @Test func aQuickPauseCutsEveryDeviceWithoutAnImportPass() async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(-1))
         await log.drain()
@@ -433,8 +433,8 @@ import Testing
         #expect(local.map(\.startDate) == [at(0), at(50)])
         #expect(local.map(\.endDate) == [at(30), nil])
         let remote = states.filter { $0.deviceID != thisMac }
-        #expect(remote.map(\.startDate) == [at(1)])
-        #expect(remote.map(\.endDate) == [nil])
+        #expect(remote.map(\.startDate) == [at(1), at(50)])
+        #expect(remote.map(\.endDate) == [at(30), nil])
         await log.stop(at: at(60))
     }
 
@@ -1089,7 +1089,7 @@ import Testing
         ))
     }
 
-    @Test func thisMacsRecordsInAPauseAreLeftOutAndWhatCrossesItIsCut() async throws {
+    @Test func everyDevicesRecordsInAPauseAreLeftOutAndWhatCrossesItIsCut() async throws {
         let setup = try makeSetup()
         try await notRecording(setup.library, from: at(100), to: at(200), reason: ActivityRecorder.pausedReason)
         // The app did not run: what the system reported then is what the import is for.
@@ -1108,13 +1108,13 @@ import Testing
         ], to: .notificationUsage)
         // A call that began before the pause and ended in it.
         try setup.fixture.write([Fixture.interaction(type: "INStartCallIntent", contentHash: 5, duration: 100, at: at(50))], to: .callHistory)
-        // Another device's records of the same time are kept: the pause is this Mac's.
+        // Another device's records of the same time are left out too: a pause is of recording.
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "PHONE", at: at(150))], to: .notificationUsage, device: phone)
         try setup.fixture.write([Fixture.nowPlaying("On the Phone", state: 1, storeIdentifier: "4", at: at(150))], to: .nowPlaying, device: phone)
 
         let reports = await setup.importer.read()
-        #expect(reports[.nowPlaying]?.pausedCount == 1)
-        #expect(reports[.notificationUsage]?.pausedCount == 1)
+        #expect(reports[.nowPlaying]?.pausedCount == 2)
+        #expect(reports[.notificationUsage]?.pausedCount == 2)
         #expect(reports[.focusMode]?.pausedCount == 0)
 
         let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
@@ -1132,9 +1132,10 @@ import Testing
         let call = try await spans(setup.library, SpanRecord.interactionKind)
         #expect(call.map(\.startDate) == [at(50)])
         #expect(call.map(\.endDate) == [at(100)])
-        #expect(try await events(setup.library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE", "RECORDING"])
+        #expect(try await events(setup.library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING", "RECORDING"])
+        // What played on the phone when the pause ended begins then.
         let onPhone = try await spans(setup.library, SpanRecord.nowPlayingKind).filter { $0.deviceID != thisMac }
-        #expect(onPhone.map(\.startDate) == [at(150)])
+        #expect(onPhone.map(\.startDate) == [at(200)])
 
         // A second pass changes nothing.
         let stored = try await setup.library.spans(from: at(-10), to: Date())
@@ -1142,9 +1143,9 @@ import Testing
         #expect(try await setup.library.spans(from: at(-10), to: Date()) == stored)
     }
 
-    /// A pause that goes on counts up to now: what held when it began ends there, and this
-    /// Mac's records from its start wait until it ends, to be cut by it.
-    @Test func thisMacsRecordsWaitWhileAPauseGoesOn() async throws {
+    /// A pause that goes on counts up to now: what held when it began ends there, and every
+    /// device's records from its start wait until it ends, to be cut by it.
+    @Test func recordsWaitWhileAPauseGoesOn() async throws {
         let setup = try makeSetup()
         let pause = try await notRecording(setup.library, from: at(100), to: nil, reason: ActivityRecorder.pausedReason)
         let mode = "5A5A5A5A-0000-0000-0000-000000000001"
@@ -1158,7 +1159,7 @@ import Testing
         #expect(first[.nowPlaying]?.recordCount == 0)
         #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(100)])
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).isEmpty)
-        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["PHONE"])
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
         // A pass while it goes on changes nothing.
         _ = await setup.importer.read()
         #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(100)])
@@ -1168,7 +1169,7 @@ import Testing
         try setup.fixture.write(playing, to: .nowPlaying)
         let second = await setup.importer.read()
         #expect(second[.nowPlaying]?.pausedCount == 1)
-        #expect(second[.notificationUsage]?.pausedCount == 1)
+        #expect(second[.notificationUsage]?.pausedCount == 2)
         // The Focus that was on goes on after the pause.
         let focus = try await spans(setup.library, SpanRecord.focusKind)
         #expect(focus.map(\.startDate) == [at(0), at(200)])
@@ -1176,12 +1177,12 @@ import Testing
         let music = try await spans(setup.library, SpanRecord.nowPlayingKind)
         #expect(music.map(\.startDate) == [at(200), at(300)])
         #expect(music.map(\.endDate) == [at(300), nil])
-        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["PHONE"])
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
     }
 
-    /// A library of the version before stores what was reported of this Mac in a pause; the
-    /// migration takes it out once, and leaves the rest.
-    @Test func whatWasStoredOfThisMacInAPauseIsTakenOutOnce() async throws {
+    /// A library of a version before stores what was reported of this Mac, or of another
+    /// device, in a pause; the migrations take it out once, and leave the rest.
+    @Test func whatWasStoredInAPauseIsTakenOutOnce() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "PausedImports-\(UUID().uuidString)"))
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
@@ -1222,13 +1223,53 @@ import Testing
         let library = try Library(location: location, device: mac)
         let stored = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date())
         #expect(stored.filter { $0.kind == SpanRecord.focusKind }.map { [$0.startDate, $0.endDate] } == [[at(0), at(100)], [at(200), at(300)], [at(480), at(500)]])
-        #expect(stored.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE"])
+        #expect(stored.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap(\.identifier).sorted() == ["NOT-RUNNING"])
         // What the app recorded itself is not touched.
         #expect(stored.first { $0.kind == SpanRecord.windowKind }?.endDate == at(150))
         #expect(stored.filter { $0.kind == SpanRecord.unavailableKind }.map(\.value) == [
             #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current)),
         ])
-        #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE"])
+        #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING"])
+    }
+
+    /// A library whose entries left out of pauses only what was reported of this Mac keeps
+    /// another device's records of a pause; the entry after them takes those out too.
+    @Test func whatWasStoredOfAnotherDeviceInAPauseIsTakenOut() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "PausedOtherDevices-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "nowPlayingGuessesDropped", device: mac)
+            let thisMac = try #require(try database.query("SELECT id FROM device WHERE identifier = ?", [mac.identifier]) { $0.integer(0) }.first)
+            try database.run("INSERT INTO device (id) VALUES (?)", thisMac + 1)
+            let spans: [(kind: String, device: Int64, start: Double, end: Double, identifier: String, value: String, source: String)] = [
+                (SpanRecord.unavailableKind, thisMac, 100, 200, ActivityRecorder.logIdentifier, #"{"reason":"paused"}"#, "ActivityRecorder"),
+                (SpanRecord.nowPlayingKind, thisMac + 1, 120, 180, "IN-PAUSE", #"{"bundleID":"com.apple.Music"}"#, BiomeStream.nowPlaying.source),
+                (SpanRecord.focusKind, thisMac + 1, 50, 250, "ACROSS", "{}", BiomeStream.focusMode.source),
+                (SpanRecord.nowPlayingKind, thisMac + 1, 300, 400, "AFTER", #"{"bundleID":"com.apple.Music"}"#, BiomeStream.nowPlaying.source),
+            ]
+            for span in spans {
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, randomblob(16))
+                    """,
+                    span.kind, span.device, at(span.start), at(span.end), span.identifier, span.value, span.source
+                )
+            }
+            for (seconds, identifier) in [(150.0, "PAUSED"), (250, "RECORDING")] {
+                try database.run(
+                    "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, '{}', ?)",
+                    EventRecord.notificationKind, thisMac + 1, at(seconds), identifier, BiomeStream.notificationUsage.source
+                )
+            }
+        }
+
+        let library = try Library(location: location, device: mac)
+        let stored = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date())
+        #expect(stored.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap(\.identifier) == ["AFTER"])
+        #expect(stored.filter { $0.kind == SpanRecord.focusKind }.map { [$0.startDate, $0.endDate] } == [[at(50), at(100)], [at(200), at(250)]])
+        #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier) == ["RECORDING"])
     }
 
     // MARK: Devices

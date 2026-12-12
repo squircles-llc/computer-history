@@ -41,7 +41,7 @@ struct LibraryOpenAlert: Equatable {
     /// The remedy's button title.
     static func title(of remedy: Remedy) -> String {
         switch remedy {
-        case .storage: String(localized: "Open \(SystemSettingsNames.storage ?? SystemSettingsNames.systemSettings)…", comment: "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings.")
+        case .storage: String(localized: "Open \(SystemSettingsNames.storage ?? SystemSettingsNames.systemSettings)…", comment: "A command that opens a place in System Settings: where a permission is given, or Storage while the disk is full; in the app’s menu, an alert, the timeline or Settings. The placeholder is the name of that place in System Settings.")
         case .folder: String(localized: "Show in Finder", comment: "A button that shows the library's folder in the Finder.")
         }
     }

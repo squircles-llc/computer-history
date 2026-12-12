@@ -22,6 +22,9 @@ final class CircleToggleRowView: MenuToggleRowView {
     private let title: String
     private(set) var subtitle: String
     private(set) var isOn = false
+    /// Whether the source is recorded now, which fills the circle; a source can be on and not
+    /// recorded.
+    private(set) var isRecording = false
 
     init(symbolName: String, title: String, subtitle: String, target: AnyObject, action: Selector) {
         self.symbolName = symbolName
@@ -54,15 +57,15 @@ final class CircleToggleRowView: MenuToggleRowView {
         setAccessibilityHelp(subtitle)
     }
 
-    /// Shows whether the row is on, what it says under its title, and whether its item can be
-    /// chosen now.
-    func update(isOn: Bool, subtitle: String? = nil) {
+    /// Shows whether the row's switch is on, whether its source is recorded and what it says
+    /// under its title, and whether its item can be chosen now.
+    func update(isOn: Bool, status: StatusItemController.SourceStatus) {
+        let changes = isOn != self.isOn
         self.isOn = isOn
-        if let subtitle {
-            self.subtitle = subtitle
-            setAccessibilityHelp(subtitle)
-        }
-        circle.image = CircleSymbol.image(symbolName: symbolName, isOn: isOn)
+        isRecording = status.isRecording
+        subtitle = status.text
+        setAccessibilityHelp(status.text)
+        circle.image = CircleSymbol.image(symbolName: symbolName, isOn: isRecording)
         // Dimmed with the text, in the colours of text that cannot be chosen.
         circle.alphaValue = isEnabled ? 1 : 0.5
         let titleColor: NSColor = isEnabled ? .labelColor : .tertiaryLabelColor
@@ -72,6 +75,8 @@ final class CircleToggleRowView: MenuToggleRowView {
         ]))
         label.attributedStringValue = text
         setAccessibilityValue(NSNumber(value: isOn))
+        // A control of the app's own says when its value changes, as a system switch does.
+        if changes { NSAccessibility.post(element: self, notification: .valueChanged) }
         setAccessibilityEnabled(isEnabled)
         setContentWidth(fittingSize.width)
         needsDisplay = true

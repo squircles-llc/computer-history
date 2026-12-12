@@ -88,6 +88,22 @@ import Testing
         }
     }
 
+    /// The menu's sources: each symbol as its circle draws it, on and off, with its layers.
+    @Test func theMenusSourceSymbolsKeepTheirLayers() throws {
+        for source in StatusItemController.Source.all {
+            for isOn in [true, false] {
+                let image = CircleSymbol.symbol(named: source.symbolName, isOn: isOn).adding(.init(pointSize: 32, weight: .regular))
+                let view = NSImageView(image: image)
+                view.imageScaling = .scaleNone
+                view.frame = NSRect(origin: .zero, size: NSSize(width: image.size.width.rounded(.up), height: image.size.height.rounded(.up)))
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    let count = try levels(of: view, appearance: appearance)
+                    #expect(count > 1, "\(source.title) (\(source.symbolName)), \(isOn ? "on" : "off"), in \(appearance.rawValue): \(count)")
+                }
+            }
+        }
+    }
+
     /// The moment info's marker: the tall tick in the marker's colour, the others in another.
     @Test func aMarkedMomentsSymbolHasTwoColours() throws {
         let image = MarkerSymbol.marked(font: .systemFont(ofSize: 32), others: .secondaryLabelColor)

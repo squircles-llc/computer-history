@@ -1106,6 +1106,8 @@ actor Library {
             AND COALESCE(json_extract(value, '$.bundleID'), '') = '';
         INSERT OR REPLACE INTO property (name, value) SELECT '\(orphanedRowsProperty)', '1' WHERE changes() > 0;
         """),
+        // The pauses of recording leave out what the system reported of the other devices too.
+        Migration("importedOfEveryDeviceLeftOutWhilePaused", sql: "", then: { database, _ in try cutImportedWhilePaused(database) }),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -1260,8 +1262,8 @@ actor Library {
         }
     }
 
-    /// Takes out of what the system reported of this Mac the times its recording was paused:
-    /// the events dated in a pause, and the parts of states within one. A pause the last run
+    /// Takes out of what the system reported of every device the times recording was paused on
+    /// this Mac: the events dated in a pause, and the parts of states within one. A pause the last run
     /// left open ends at the last checkpoint, as the log ends it at the next launch.
     ///
     /// First, a stretch in which the app did not run is a pause when recording was paused
@@ -1297,11 +1299,11 @@ actor Library {
         guard !pauses.isEmpty else { return }
         for pause in pauses {
             try database.run(
-                "DELETE FROM event WHERE deviceID = ? AND date >= ? AND date < ? AND \(importedSource)", deviceID, pause.start, pause.end
+                "DELETE FROM event WHERE date >= ? AND date < ? AND \(importedSource)", pause.start, pause.end
             )
         }
-        let spans = try database.query("SELECT id FROM span WHERE deviceID = ? AND \(importedSource)", [deviceID]) { $0.integer(0) }
-        try cut(spans, of: deviceID, by: pauses, in: database)
+        let spans = try database.query("SELECT id FROM span WHERE \(importedSource)") { $0.integer(0) }
+        try cut(spans, by: pauses, in: database)
     }
 
     /// Packs the text of the passages and the layouts of the readings into blocks, in the
@@ -4836,7 +4838,7 @@ actor Library {
                     segmentID, record.offset, record.length, spanID, eventID
                 )
             }
-            try Self.cut(touched, of: batch.deviceID, by: batch.pauses, in: database)
+            try Self.cut(touched, by: batch.pauses, in: database)
             try Self.endReportedPlays(touched, whereRecorded: batch.deviceID, in: database)
             try importRevision.check(revision)
             try database.run("UPDATE importSegment SET recordCount = MAX(recordCount, ?) WHERE id = ?", batch.recordCount, segmentID)
@@ -4939,7 +4941,7 @@ actor Library {
 
     /// The condition that picks the rows the system reported, from its own store.
     private static let importedSource = "source LIKE '\(BiomeStream.sourcePrefix)%'"
-    /// The property that names the states of this Mac that a pause still going on cut at its
+    /// The property that names the imported states, of every device, that a pause still going on cut at its
     /// start, which go on once it ends unless a record says otherwise.
     private static let cutStatesProperty = "importedStatesCut"
 
@@ -4990,24 +4992,24 @@ actor Library {
         // excludes a state dated exactly at the start of that interval.
         let switches = try importSwitches(deviceID: deviceID, through: .distantFuture)
         try prepareImportedStates(deviceID: deviceID, pauses: pauses, switches: switches, revision: nil)
-        if let since = pauses.ongoingSince { try cutImportedStates(deviceID: deviceID, at: since, revision: nil) }
+        if let since = pauses.ongoingSince { try cutImportedStates(at: since, revision: nil) }
     }
 
     /// Ends at `date`, the start of a pause still going on, the states that the system
-    /// reported of a device and that are still open, and notes them, so that they go on
+    /// reported of any device and that are still open, and notes them, so that they go on
     /// when the pause ends (`prepareImportedStates`).
-    func cutImportedStates(deviceID: Int64, at date: Date, revision: Int?) throws {
+    func cutImportedStates(at date: Date, revision: Int?) throws {
         var cut = try cutStates() ?? CutStates(date: date, spans: [])
         guard cut.date == date else { return }
         try change(importing: revision) {
             let ended = try database.query(
                 """
-                UPDATE span SET endDate = ?2 WHERE id IN (
-                    SELECT id FROM span INDEXED BY span_open WHERE endDate IS NULL AND deviceID = ?1 AND startDate < ?2 AND \(Self.importedSource)
+                UPDATE span SET endDate = ?1 WHERE id IN (
+                    SELECT id FROM span INDEXED BY span_open WHERE endDate IS NULL AND startDate < ?1 AND \(Self.importedSource)
                 )
                 RETURNING id
                 """,
-                [deviceID, date]
+                [date]
             ) { $0.integer(0) }
             guard !ended.isEmpty else { return }
             cut.spans += ended
@@ -5043,19 +5045,20 @@ actor Library {
             ) { (id: $0.integer(0), device: $0.integer(1), kind: $0.text(2), start: $0.date(3)) }
             for state in open {
                 let local = state.device == deviceID
-                if local, let last = pauses.ended.last, state.start < last.end { touched.append(state.id) }
+                // This Mac's pauses leave out what every device reported in them.
+                if let last = pauses.ended.last, state.start < last.end { touched.append(state.id) }
                 let intervals = switches.intervals(
-                    forLocalPlay: local && state.kind == SpanRecord.nowPlayingKind, pausedSince: local ? pauses.ongoingSince : nil
+                    forLocalPlay: local && state.kind == SpanRecord.nowPlayingKind, pausedSince: pauses.ongoingSince
                 )
                 guard let boundary = intervals.first(where: { $0.end > state.start })?.start else { continue }
                 if boundary <= state.start {
                     try database.run("DELETE FROM span WHERE id = ?", state.id)
                 } else {
                     try database.run("UPDATE span SET endDate = ?, resolution = 0 WHERE id = ?", boundary, state.id)
-                    if local { touched.append(state.id) }
+                    touched.append(state.id)
                 }
             }
-            try Self.cut(touched, of: deviceID, by: pauses.ended, in: database)
+            try Self.cut(touched, by: pauses.ended, in: database)
         }
     }
 
@@ -5066,15 +5069,15 @@ actor Library {
         return CutStates(date: Date(timeIntervalSince1970: seconds), spans: parts.dropFirst().compactMap { Int64($0) })
     }
 
-    /// Takes out of the spans of a device the times of its pauses, which are in order: a span
-    /// within a pause goes, one that crosses a pause's edge ends or begins at it, and one that
-    /// goes across a whole pause is two, before it and after it. A span of no length at a
-    /// pause's edge goes. A span of another device is left as it is.
-    private static func cut(_ spanIDs: [Int64], of deviceID: Int64, by pauses: [DateInterval], in database: SQLiteDatabase) throws {
+    /// Takes out of the spans the times of the pauses, which are in order: a span within a
+    /// pause goes, one that crosses a pause's edge ends or begins at it, and one that goes
+    /// across a whole pause is two, before it and after it. A span of no length at a pause's
+    /// edge goes.
+    private static func cut(_ spanIDs: [Int64], by pauses: [DateInterval], in database: SQLiteDatabase) throws {
         guard !pauses.isEmpty else { return }
         for id in Set(spanIDs) {
             guard let span = try database.query(
-                "SELECT startDate, endDate, resolution FROM span WHERE id = ? AND deviceID = ?", [id, deviceID],
+                "SELECT startDate, endDate, resolution FROM span WHERE id = ?", [id],
                 map: { (start: $0.date(0), end: $0.isNull(1) ? nil : $0.date(1) as Date?, resolution: $0.double(2)) }
             ).first, let pieces = pieces(of: span, outside: pauses) else { continue }
             guard let first = pieces.first else {

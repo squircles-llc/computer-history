@@ -19,7 +19,7 @@ extension SettingsCatalog {
                         control: .subpage(.devices)
                     ),
                 ])),
-                permissionsGroup("otherDevices.permissions", [.fullDiskAccess]),
+                permissionsGroup(on: .otherDevices, [.fullDiskAccess]),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

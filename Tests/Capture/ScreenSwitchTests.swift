@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import App
 
-/// The screen turned off in Settings: capture stops at once while recording stays on, and
+/// The screen turned off: capture stops at once while recording stays on, and
 /// starts again when it is turned on.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ScreenSwitchTests {
     private func start(takingImage: @escaping @Sendable (CaptureConfiguration) async -> Void = { _ in }) async throws -> AppServices {

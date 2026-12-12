@@ -23533,7 +23533,7 @@
       }
     },
     "Allow %@…" : {
-      "comment" : "A command that opens, in Settings, the row of a permission the app lacks, where it is asked for: an item of the app's menu, or a button of the timeline while the screen is not being recorded. The placeholder is the permission's name in System Settings, such as Microphone.",
+      "comment" : "A button of the timeline while the screen is not being recorded: it opens, in Settings, the row of the permission the app lacks, where it is asked for. The placeholder is the permission's name in System Settings, such as Screen Recording.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -34579,7 +34579,7 @@
       }
     },
     "Can’t Record the Screen" : {
-      "comment" : "The status under the app's name in its menu: recording the screen could not start, and is tried again.",
+      "comment" : "Under Screen in the app's menu: recording the screen could not start, and is tried again.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -34842,7 +34842,7 @@
       }
     },
     "Can’t Save Recordings" : {
-      "comment" : "The status under the app's name in its menu: what is recorded cannot be saved.",
+      "comment" : "Under Screen in the app's menu: the pictures of the screen cannot be saved.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -40737,7 +40737,7 @@
       }
     },
     "Clipboard" : {
-      "comment" : "A source of recording: what the user copied. A page and a switch in Settings, and in a moment's info a source that was not recorded at a moment.",
+      "comment" : "A source of recording: what the user copied. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -53079,7 +53079,7 @@
       }
     },
     "Displays Asleep" : {
-      "comment" : "The status under the app's name in its menu: nothing is recorded while the displays sleep.",
+      "comment" : "Under Screen or Window Text in the app's menu: nothing on the screen is recorded while the displays sleep.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -74387,6 +74387,1356 @@
         }
       }
     },
+    "menu.source.needsPermission" : {
+      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is on but macOS has not given the app the permission to record it. Choosing the row asks for the permission.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "مطلوب إذن"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permís necessari"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vyžaduje oprávnění"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kræver tilladelse"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zugriff erforderlich"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Απαιτείται άδεια"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Needs Permission"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Needs Permission"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Needs Permission"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Needs Permission"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Needs Permission"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Needs Permission"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Se requiere permiso"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Se requiere permiso"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Se requiere permiso"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Käyttöoikeus vaaditaan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autorisation requise"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autorisation requise"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "נדרשת הרשאה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "अनुमति आवश्यक"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Potrebno je dopuštenje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Engedély szükséges"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Izin Diperlukan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autorizzazione richiesta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "許可が必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "권한 필요"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keizinan Diperlukan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tillatelse kreves"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bevoegdheid vereist"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wymagane pozwolenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permissão Necessária"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "É necessária permissão"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Necesită permisiune"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Необходимо разрешение"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vyžaduje sa povolenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Potrebno je dovoljenje"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Behörighet krävs"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ต้องมีสิทธิ์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "İzin Gerekiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Потрібен дозвіл"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cần được cấp quyền"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "需要權限"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "需要权限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "需要權限"
+          }
+        }
+      }
+    },
+    "menu.source.notAvailable" : {
+      "comment" : "Under Now Playing in the app's menu: what plays on the Mac can't be read on this version of macOS.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "غير متوفر"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No disponible"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Není k dispozici"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ikke tilgængelig"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nicht verfügbar"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Μη διαθέσιμο"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not Available"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Available"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Available"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Available"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Available"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Available"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No disponible"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No disponible"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No disponible"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ei saatavilla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Indisponible"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Indisponible"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא זמין"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "उपलब्ध नहीं"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nije dostupno"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nem érhető el"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Tersedia"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Non disponibile"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "利用できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "사용할 수 없음"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Tersedia"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ikke tilgjengelig"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Niet beschikbaar"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Niedostępne"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Indisponível"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Indisponível"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Indisponibil"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недоступно"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nedostupné"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ni na voljo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inte tillgänglig"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่พร้อมใช้งาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kullanılamıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недоступно"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không khả dụng"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法使用"
+          }
+        }
+      }
+    },
+    "menu.source.notRecording" : {
+      "comment" : "Under a source of recording in the app's menu, such as Audio Recording or Clipboard, while it and recording are on but nothing of it is recorded.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "لا يجري التسجيل"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No s’està gravant"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Záznam neprobíhá"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optager ikke"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Keine Aufnahme"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν γίνεται εγγραφή"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not Recording"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Recording"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Recording"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Recording"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Recording"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Recording"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sin grabar"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se está grabando"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sin grabar"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ei tallenneta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrement inactif"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrement inactif"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא מתבצעת הקלטה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "रिकॉर्डिंग नहीं हो रही"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ne snima"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nem rögzít"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Merekam"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registrazione non attiva"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記録していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "기록 안 함"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Merakam"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tar ikke opp"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Neemt niet op"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nagrywanie nie trwa"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não Está Gravando"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não está a gravar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nu se înregistrează"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Запись не ведется"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nenahrávam"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ni snemanja"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spelar inte in"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่ได้บันทึกอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kayıt Yapılmıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не записує"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không ghi"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "未在錄製"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "未在录制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "未在錄製"
+          }
+        }
+      }
+    },
+    "menu.source.off" : {
+      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is turned off.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "إيقاف"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desactivat"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vypnuto"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fra"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aus"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ανενεργό"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Off"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Off"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Off"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Off"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Off"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Off"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desactivado"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desactivado"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desactivado"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pois"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Non"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Non"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "כבוי"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "बंद"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Isključeno"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ki"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mati"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Disattivato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "オフ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "끔"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mati"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Av"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uit"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wył."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desativado"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Desativado"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dezactivat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Выкл."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vypnuté"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Izklopljeno"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Av"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ปิด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kapalı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Вимкнено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tắt"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "關閉"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "關閉"
+          }
+        }
+      }
+    },
+    "menu.source.on" : {
+      "comment" : "Under a source of recording in the app's menu, such as Screen or Clipboard, while it is on and recorded.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تشغيل"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activat"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zapnuto"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Til"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ein"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ενεργό"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "On"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "On"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "On"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "On"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "On"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "On"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activado"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activado"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activado"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Päällä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Oui"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Oui"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "פועל"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "चालू"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uključeno"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Be"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nyala"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Attivato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "オン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "켬"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hidup"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "På"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wł."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ativado"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ativado"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Вкл."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zapnuté"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vklopljeno"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "På"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "เปิด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Açık"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Увімкнено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bật"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "開啟"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "開啟"
+          }
+        }
+      }
+    },
     "Message" : {
       "comment" : "A message sent or received, when no one is named.",
       "localizations" : {
@@ -80173,265 +81523,542 @@
         }
       }
     },
-    "No Microphone" : {
-      "comment" : "A line of the app's menu while Audio is on and the Mac has no microphone.",
+    "menu.audio.macNoMicrophone" : {
+      "comment" : "Under Audio in the app's menu: what is recorded now, the sound the Mac plays, and that the Mac has no microphone to record.",
+      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "لا يوجد ميكروفون"
+            "value" : "‏Mac، لا يوجد ميكروفون"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micròfon no disponible"
+            "value" : "Mac, micròfon no disponible"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Žádný mikrofon"
+            "value" : "Mac, žádný mikrofon"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen mikrofon"
+            "value" : "Mac, ingen mikrofon"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Kein Mikrofon"
+            "value" : "Mac, kein Mikrofon"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Δεν διατίθεται μικρόφωνο"
+            "value" : "Mac, δεν διατίθεται μικρόφωνο"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mac, No Microphone"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Microphone"
+            "value" : "Mac, No Microphone"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Microphone"
+            "value" : "Mac, No Microphone"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Microphone"
+            "value" : "Mac, No Microphone"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Microphone"
+            "value" : "Mac, No Microphone"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Microphone"
+            "value" : "Mac, No Microphone"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin micrófono"
+            "value" : "Mac, sin micrófono"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No hay micrófono"
+            "value" : "Mac, no hay micrófono"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No hay micrófono"
+            "value" : "Mac, no hay micrófono"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ei mikrofonia"
+            "value" : "Mac, ei mikrofonia"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucun micro"
+            "value" : "Mac, aucun micro"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucun micro"
+            "value" : "Mac, aucun micro"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "אין מיקרופון"
+            "value" : "ה-Mac, אין מיקרופון"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "कोई माइक्रोफ़ोन नहीं"
+            "value" : "Mac, कोई माइक्रोफ़ोन नहीं"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nema mikrofona"
+            "value" : "Mac, nema mikrofona"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nincs mikrofon"
+            "value" : "Mac, nincs mikrofon"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tidak Ada Mikrofon"
+            "value" : "Mac, Tidak Ada Mikrofon"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nessun microfono"
+            "value" : "Mac, nessun microfono"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "マイクなし"
+            "value" : "Mac、マイクなし"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "마이크 없음"
+            "value" : "Mac, 마이크 없음"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tiada Mikrofon"
+            "value" : "Mac, Tiada Mikrofon"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen mikrofon"
+            "value" : "Mac, ingen mikrofon"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Geen microfoon"
+            "value" : "Mac, geen microfoon"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Brak mikrofonu"
+            "value" : "Mac, brak mikrofonu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sem Microfone"
+            "value" : "Mac, Sem Microfone"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nenhum microfone"
+            "value" : "Mac, nenhum microfone"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Niciun microfon"
+            "value" : "Mac, niciun microfon"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Нет микрофона"
+            "value" : "Mac, нет микрофона"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Žiadny mikrofón"
+            "value" : "Mac, žiadny mikrofón"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ni mikrofona"
+            "value" : "Mac, ni mikrofona"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen mikrofon"
+            "value" : "Dator, ingen mikrofon"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ไม่มีไมโครโฟน"
+            "value" : "Mac ไม่มีไมโครโฟน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon Yok"
+            "value" : "Mac, Mikrofon Yok"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Немає мікрофона"
+            "value" : "Mac, немає мікрофона"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Không có micrô"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "无麦克风"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "沒有麥克風"
+            "value" : "Mac, không có micrô"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "沒有咪高風"
+            "value" : "Mac，沒有咪高風"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac，无麦克风"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac，沒有麥克風"
+          }
+        }
+      }
+    },
+    "menu.audio.macNeedsPermission" : {
+      "comment" : "Under Audio in the app's menu: the sound the Mac plays is recorded, and the microphone is not, since macOS has not given the app the permission. Choosing the row asks for it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Mac، مطلوب إذن"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, permís necessari"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, vyžaduje oprávnění"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, kræver tilladelse"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Zugriff erforderlich"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, απαιτείται άδεια"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Needs Permission"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, se requiere permiso"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, se requiere permiso"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, se requiere permiso"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, käyttöoikeus vaaditaan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, autorisation requise"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, autorisation requise"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ה-Mac, נדרשת הרשאה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, अनुमति आवश्यक"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, potrebno je dopuštenje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, engedély szükséges"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Izin Diperlukan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, autorizzazione richiesta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac、許可が必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, 권한 필요"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Keizinan Diperlukan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, tillatelse kreves"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, bevoegdheid vereist"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, wymagane pozwolenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, Permissão Necessária"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, é necessária permissão"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, necesită permisiune"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, необходимо разрешение"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, vyžaduje sa povolenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, potrebno je dovoljenje"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dator, behörighet krävs"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac ต้องมีสิทธิ์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, İzin Gerekiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, потрібен дозвіл"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac, cần được cấp quyền"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac，需要權限"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac，需要权限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac，需要權限"
           }
         }
       }
@@ -83592,269 +85219,6 @@
         }
       }
     },
-    "Not Allowed in %@" : {
-      "comment" : "The status under the app's name in its menu: the app may not record the screen. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "غير مسموح في %@"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No permès a %@"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nepovoleno v %@"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ikke tilladt i %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nicht erlaubt in %@"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Δεν επιτρέπεται σε «%@»"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not Allowed in %@"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not Allowed in %@"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not Allowed in %@"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not Allowed in %@"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Not Allowed in %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No permitido en %@"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No permitido en %@"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No permitido en %@"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ei sallittu kohdassa %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Non autorisé dans %@"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Non autorisé dans %@"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "אין הרשאה ב״%@״"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ में अनुमति नहीं"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nije dozvoljeno (%@)"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nem engedélyezett itt: %@"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tidak Diizinkan di %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Non consentito in %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%@”で許可されていません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@에서 허용되지 않음"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tidak Dibenarkan dalam %@"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ikke tillatt i %@"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Niet toegestaan in %@"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Niedozwolone w: %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não Permitido em %@"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não permitido em %@"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nepermis în %@"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не разрешено в «%@»"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nepovolené (%@)"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ni dovoljeno v: %@"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Inte tillåtet i %@"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ไม่ได้รับอนุญาตใน%@"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "İzin Verilmiyor (%@)"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не дозволено в «%@»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Không được phép trong %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未在“%@”中允许"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未在「%@」中允許"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未在「%@」中獲允許"
-          }
-        }
-      }
-    },
     "Not Asked" : {
       "comment" : "In Settings: beside a permission’s name, when macOS has not asked the user about it yet.",
       "localizations" : {
@@ -84119,7 +85483,7 @@
       }
     },
     "Not Enough Storage" : {
-      "comment" : "The status under the app's name in its menu: what is recorded cannot be saved because the disk is full.",
+      "comment" : "Under Screen in the app's menu: the pictures of the screen cannot be saved because the disk is full.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -85171,7 +86535,7 @@
       }
     },
     "Not Recording" : {
-      "comment" : "The status under the app's name in its menu: recording is on but nothing records yet.",
+      "comment" : "The status under the app's name in its menu: recording is on but nothing records.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -85344,7 +86708,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nagrywanie wyłączone"
+            "value" : "Nagrywanie nie trwa"
           }
         },
         "pt-BR" : {
@@ -88064,7 +89428,7 @@
       }
     },
     "Now Playing" : {
-      "comment" : "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, and the name of the pane of Settings that holds its switch.",
+      "comment" : "The name of the Now Playing pane of Settings, which holds the switch of what plays on the Mac, by the name macOS gives it in Control Center, in its sidebar and its window’s title.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -89905,7 +91269,7 @@
       }
     },
     "Open %@…" : {
-      "comment" : "A command that opens where a permission is given: an item of the app’s menu, or a button in Settings. The placeholder is the name of that place in System Settings.",
+      "comment" : "A command that opens a place in System Settings: where a permission is given, or Storage while the disk is full; in the app’s menu, an alert, the timeline or Settings. The placeholder is the name of that place in System Settings.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -112002,269 +113366,6 @@
         }
       }
     },
-    "Recording Without Screen" : {
-      "comment" : "The status under the app's name in its menu: the app records, but the user turned off recording the screen in Settings.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يجري التسجيل بدون الشاشة"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Gravant sense pantalla"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Záznam bez obrazovky"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optager uden skærm"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aufnahme ohne Bildschirm"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Εγγραφή χωρίς οθόνη"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording Without Screen"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording Without Screen"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording Without Screen"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording Without Screen"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording Without Screen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabando sin pantalla"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabando sin pantalla"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabando sin pantalla"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallennetaan ilman näyttöä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistrement sans l’écran"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistrement sans l’écran"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מתבצעת הקלטה ללא המסך"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "स्क्रीन के बिना रिकॉर्डिंग जारी है"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snimanje bez zaslona"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rögzít képernyő nélkül"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merekam Tanpa Layar"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Registrazione senza schermo"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "記録中（画面なし）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "기록 중(화면 제외)"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merakam Tanpa Skrin"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tar opp uten skjerm"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Neemt op zonder scherm"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nagrywanie bez ekranu"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Gravando Sem a Tela"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A gravar sem ecrã"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se înregistrează fără ecran"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Идет запись без экрана"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nahrávam bez obrazovky"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snemanje brez zaslona"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelar in utan skärm"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "กำลังบันทึกโดยไม่รวมหน้าจอ"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ekran Olmadan Kayıt Yapılıyor"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записування без екрана"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đang ghi không có màn hình"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "正在錄製（不含螢幕）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "正在录制（不含屏幕）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄製中（不含螢幕）"
-          }
-        }
-      }
-    },
     "Recording, needs attention" : {
       "comment" : "What VoiceOver says of the app's icon in the menu bar when a permission is missing or recording failed.",
       "localizations" : {
@@ -112528,8 +113629,548 @@
         }
       }
     },
+    "recording.source.nowPlaying" : {
+      "comment" : "A source of recording: what plays on the Mac, by the name macOS gives it in Control Center. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded or read for a stretch.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "قيد التشغيل"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ara sona"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Právě hraje"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afspiller nu"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jetzt läuft"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Παίζει τώρα"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Now Playing"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Now Playing"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Now Playing"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Now Playing"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Now Playing"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Now Playing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ahora suena"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ahora suena"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ahora suena"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Toistossa nyt"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "À l’écoute"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "À l’écoute"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מופעל כעת"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "अभी चल रहा है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Izvodi se"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lejátszás alatt"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sedang Diputar"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In riproduzione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "再生中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "지금 재생 중"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kini Dimainkan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spilles nå"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Huidig onderdeel"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Odtwarzane"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reproduzindo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A reproduzir"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "În redare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Исполняется"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Práve hrá"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Predvaja se"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spelas nu"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "กำลังเล่นอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Şu An Çalınan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Зараз грає"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Đang phát"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "播放中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "播放中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "播放中"
+          }
+        }
+      }
+    },
+    "recording.source.otherDevices" : {
+      "comment" : "A source of recording: the activity macOS reports from the user's other devices. A row of the app's menu that turns its import on and off, and in a moment's info a source that was not read for a stretch.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "الأجهزة الأخرى"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Altres dispositius"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Další zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Andre enheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Andere Geräte"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Άλλες συσκευές"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Other Devices"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Other Devices"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Other Devices"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Other Devices"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Other Devices"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Other Devices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Otros dispositivos"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Otros dispositivos"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Otros dispositivos"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Muut laitteet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autres appareils"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autres appareils"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מכשירים אחרים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "अन्य डिवाइस"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Drugi uređaji"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Más eszközök"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Perangkat Lain"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Altri dispositivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ほかのデバイス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "다른 기기"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Peranti Lain"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Andre enheter"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Andere apparaten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inne urządzenia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Outros Dispositivos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Outros dispositivos"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alte dispozitive"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Другие устройства"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ďalšie zariadenia"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Druge naprave"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Andra enheter"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "อุปกรณ์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Diğer Aygıtlar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Інші пристрої"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Thiết bị khác"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "其他裝置"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "其他设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "其他裝置"
+          }
+        }
+      }
+    },
     "recording.source.typedText" : {
-      "comment" : "A source of recording: what the user typed. A switch in Settings, and in a moment's info a source that was not recorded at a moment.",
+      "comment" : "A source of recording: what the user typed. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -119900,7 +121541,7 @@
       }
     },
     "Screen" : {
-      "comment" : "A source of recording that was not available at a moment: the screen.",
+      "comment" : "A source of recording: the screen. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -120951,265 +122592,265 @@
         }
       }
     },
-    "Screen turned off in Settings" : {
-      "comment" : "Why the screen was not recorded at a moment: the user had turned off recording the screen in the app's Settings.",
+    "Screen turned off" : {
+      "comment" : "Why the screen was not recorded at a moment: the user had turned off recording the screen, in the app's menu or Settings.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "تم إيقاف تسجيل الشاشة في الإعدادات"
+            "value" : "تم إيقاف تسجيل الشاشة"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada a la configuració"
+            "value" : "Pantalla desactivada"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka vypnutá v Nastavení"
+            "value" : "Obrazovka vypnutá"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skærm slået fra i Indstillinger"
+            "value" : "Skærm slået fra"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bildschirm in den Einstellungen deaktiviert"
+            "value" : "Bildschirm deaktiviert"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Η εγγραφή οθόνης απενεργοποιήθηκε στις Ρυθμίσεις"
+            "value" : "Η εγγραφή οθόνης απενεργοποιήθηκε"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off in Settings"
+            "value" : "Screen turned off"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off in Settings"
+            "value" : "Screen turned off"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off in Settings"
+            "value" : "Screen turned off"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off in Settings"
+            "value" : "Screen turned off"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off in Settings"
+            "value" : "Screen turned off"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada en Ajustes"
+            "value" : "Pantalla desactivada"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada en Configuración"
+            "value" : "Pantalla desactivada"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada en Configuración"
+            "value" : "Pantalla desactivada"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Näyttö laitettu pois Asetuksissa"
+            "value" : "Näyttö laitettu pois"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Écran désactivé dans les réglages"
+            "value" : "Écran désactivé"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Écran désactivé dans les réglages"
+            "value" : "Écran désactivé"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "הקלטת המסך כובתה בהגדרות"
+            "value" : "הקלטת המסך כובתה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "सेटिंग में स्क्रीन रिकॉर्डिंग बंद की गई"
+            "value" : "स्क्रीन रिकॉर्डिंग बंद की गई"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon isključen u Postavkama"
+            "value" : "Zaslon isključen"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A képernyő ki van kapcsolva a Beállításokban"
+            "value" : "A képernyő ki van kapcsolva"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Layar dinonaktifkan di Pengaturan"
+            "value" : "Layar dinonaktifkan"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Schermo disattivato in Impostazioni"
+            "value" : "Schermo disattivato"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "設定で画面がオフ"
+            "value" : "画面がオフ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "설정에서 화면 꺼짐"
+            "value" : "화면 꺼짐"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skrin dimatikan dalam Seting"
+            "value" : "Skrin dimatikan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skjerm slått av i Innstillinger"
+            "value" : "Skjerm slått av"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Scherm uitgeschakeld in Instellingen"
+            "value" : "Scherm uitgeschakeld"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran wyłączony w Ustawieniach"
+            "value" : "Ekran wyłączony"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tela desativada nos Ajustes"
+            "value" : "Tela desativada"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ecrã desativado nas Definições"
+            "value" : "Ecrã desativado"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ecran dezactivat în Configurări"
+            "value" : "Ecran dezactivat"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Экран выключен в Настройках"
+            "value" : "Экран выключен"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka vypnutá v Nastaveniach"
+            "value" : "Obrazovka vypnutá"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon izklopljen v Nastavitvah"
+            "value" : "Zaslon izklopljen"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skärmen avstängd i Inställningar"
+            "value" : "Skärmen avstängd"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ปิดการบันทึกหน้าจอในการตั้งค่า"
+            "value" : "ปิดการบันทึกหน้าจอ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran kaydı Ayarlar’da kapatıldı"
+            "value" : "Ekran kaydı kapatıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Екран вимкнено в Параметрах"
+            "value" : "Екран вимкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Đã tắt ghi màn hình trong Cài đặt"
+            "value" : "Đã tắt ghi màn hình"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "螢幕已在設定中關閉"
+            "value" : "螢幕已關閉"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "屏幕已在设置中关闭"
+            "value" : "屏幕已关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "螢幕已在設定中關閉"
+            "value" : "螢幕已關閉"
           }
         }
       }
@@ -148151,7 +149792,7 @@
       }
     },
     "%@ doesn’t have permission to record the screen." : {
-      "comment" : "What the app is missing while the Screen Recording permission is refused: on the timeline before the Allow… button, under that item of the app’s menu, and in the help tag of its icon in the menu bar. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "comment" : "What the app is missing while the Screen Recording permission is refused: on the timeline before the Allow… button, and in the help tag of its icon in the menu bar. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -154988,265 +156629,265 @@
         }
       }
     },
-    "Turned off in Settings" : {
-      "comment" : "Why something was not recorded at a moment: the user had turned it off in the app's Settings.",
+    "Turned off" : {
+      "comment" : "Why something was not recorded at a moment: the user had turned it off, in the app's menu or Settings.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "تم إيقافه في الإعدادات"
+            "value" : "تم إيقافه"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desactivat a la configuració"
+            "value" : "Desactivat"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Vypnuto v Nastavení"
+            "value" : "Vypnuto"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Slået fra i Indstillinger"
+            "value" : "Slået fra"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "In den Einstellungen deaktiviert"
+            "value" : "Deaktiviert"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Απενεργοποιήθηκε στις Ρυθμίσεις"
+            "value" : "Απενεργοποιήθηκε"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Turned off in Settings"
+            "value" : "Turned off"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Turned off in Settings"
+            "value" : "Turned off"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Turned off in Settings"
+            "value" : "Turned off"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Turned off in Settings"
+            "value" : "Turned off"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Turned off in Settings"
+            "value" : "Turned off"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desactivado en Ajustes"
+            "value" : "Desactivado"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desactivado en Configuración"
+            "value" : "Desactivado"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desactivado en Configuración"
+            "value" : "Desactivado"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Laitettu pois Asetuksissa"
+            "value" : "Laitettu pois"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Désactivé dans les réglages"
+            "value" : "Désactivé"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Désactivé dans les réglages"
+            "value" : "Désactivé"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "כובה בהגדרות"
+            "value" : "כובה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "सेटिंग में बंद किया गया"
+            "value" : "बंद किया गया"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Isključeno u Postavkama"
+            "value" : "Isključeno"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Kikapcsolva a Beállításokban"
+            "value" : "Kikapcsolva"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Dinonaktifkan di Pengaturan"
+            "value" : "Dinonaktifkan"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Disattivato in Impostazioni"
+            "value" : "Disattivato"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "設定でオフ"
+            "value" : "オフ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "설정에서 꺼짐"
+            "value" : "꺼짐"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Dimatikan dalam Seting"
+            "value" : "Dimatikan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Slått av i Innstillinger"
+            "value" : "Slått av"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Uitgeschakeld in Instellingen"
+            "value" : "Uitgeschakeld"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Wyłączone w Ustawieniach"
+            "value" : "Wyłączone"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desativado nos Ajustes"
+            "value" : "Desativado"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Desativado nas Definições"
+            "value" : "Desativado"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Dezactivat în Configurări"
+            "value" : "Dezactivat"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Выключено в Настройках"
+            "value" : "Выключено"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Vypnuté v Nastaveniach"
+            "value" : "Vypnuté"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Izklopljeno v Nastavitvah"
+            "value" : "Izklopljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Avstängt i Inställningar"
+            "value" : "Avstängt"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ปิดในการตั้งค่า"
+            "value" : "ปิดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ayarlar’da kapatıldı"
+            "value" : "Kapatıldı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Вимкнено в Параметрах"
+            "value" : "Вимкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Đã tắt trong Cài đặt"
+            "value" : "Đã tắt"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "已在設定中關閉"
+            "value" : "已關閉"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "已在设置中关闭"
+            "value" : "已关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "已在設定中關閉"
+            "value" : "已關閉"
           }
         }
       }
@@ -162899,7 +164540,7 @@
       }
     },
     "Window Text" : {
-      "comment" : "A source of recording: the text of the window in front and what is selected in it. A switch in Settings, and in a moment's info a source that was not recorded at a moment.",
+      "comment" : "A source of recording: the text of the window in front and what is selected in it. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -168705,1088 +170346,278 @@
         }
       }
     },
-    "menu.audio.microphone" : {
-      "comment" : "Under Audio in the app's menu: what is recorded now, the microphone but not the sound the Mac plays.",
+    "menu.audio.microphoneNeedsPermission" : {
+      "comment" : "Under Audio in the app's menu: the microphone is recorded, and the sound the Mac plays is not, since macOS has not given the app the permission. Choosing the row asks for it.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "الميكروفون"
+            "state" : "machine_translated",
+            "value" : "الميكروفون، مطلوب إذن"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micròfon"
+            "state" : "machine_translated",
+            "value" : "Micròfon, permís necessari"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, vyžaduje oprávnění"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, kræver tilladelse"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Zugriff erforderlich"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Μικρόφωνο"
+            "state" : "machine_translated",
+            "value" : "Μικρόφωνο, απαιτείται άδεια"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Microphone"
+            "value" : "Microphone, Needs Permission"
           }
         },
         "en-AU" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone"
+            "state" : "machine_translated",
+            "value" : "Microphone, Needs Permission"
           }
         },
         "en-CA" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone"
+            "state" : "machine_translated",
+            "value" : "Microphone, Needs Permission"
           }
         },
         "en-GB" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone"
+            "state" : "machine_translated",
+            "value" : "Microphone, Needs Permission"
           }
         },
         "en-IN" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone"
+            "state" : "machine_translated",
+            "value" : "Microphone, Needs Permission"
           }
         },
         "en-PH" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone"
+            "state" : "machine_translated",
+            "value" : "Microphone, Needs Permission"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono"
+            "state" : "machine_translated",
+            "value" : "Micrófono, se requiere permiso"
           }
         },
         "es-419" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono"
+            "state" : "machine_translated",
+            "value" : "Micrófono, se requiere permiso"
           }
         },
         "es-US" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono"
+            "state" : "machine_translated",
+            "value" : "Micrófono, se requiere permiso"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofoni"
+            "state" : "machine_translated",
+            "value" : "Mikrofoni, käyttöoikeus vaaditaan"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micro"
+            "state" : "machine_translated",
+            "value" : "Micro, autorisation requise"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micro"
+            "state" : "machine_translated",
+            "value" : "Micro, autorisation requise"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "מיקרופון"
+            "state" : "machine_translated",
+            "value" : "מיקרופון, נדרשת הרשאה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "माइक्रोफ़ोन"
+            "state" : "machine_translated",
+            "value" : "माइक्रोफ़ोन, अनुमति आवश्यक"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, potrebno je dopuštenje"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, engedély szükséges"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Izin Diperlukan"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfono"
+            "state" : "machine_translated",
+            "value" : "Microfono, autorizzazione richiesta"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "マイク"
+            "state" : "machine_translated",
+            "value" : "マイク、許可が必要です"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "마이크"
+            "state" : "machine_translated",
+            "value" : "마이크, 권한 필요"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Keizinan Diperlukan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, tillatelse kreves"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfoon"
+            "state" : "machine_translated",
+            "value" : "Microfoon, bevoegdheid vereist"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, wymagane pozwolenie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfone"
+            "state" : "machine_translated",
+            "value" : "Microfone, Permissão Necessária"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfone"
+            "state" : "machine_translated",
+            "value" : "Microfone, é necessária permissão"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfon"
+            "state" : "machine_translated",
+            "value" : "Microfon, necesită permisiune"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Микрофон"
+            "state" : "machine_translated",
+            "value" : "Микрофон, необходимо разрешение"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofón"
+            "state" : "machine_translated",
+            "value" : "Mikrofón, vyžaduje sa povolenie"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, potrebno je dovoljenje"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, behörighet krävs"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ไมโครโฟน"
+            "state" : "machine_translated",
+            "value" : "ไมโครโฟน ต้องมีสิทธิ์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon"
+            "state" : "machine_translated",
+            "value" : "Mikrofon, İzin Gerekiyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Мікрофон"
+            "state" : "machine_translated",
+            "value" : "Мікрофон, потрібен дозвіл"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrô"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "麦克风"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "麥克風"
+            "state" : "machine_translated",
+            "value" : "Micrô, cần được cấp quyền"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "咪高風"
-          }
-        }
-      }
-    },
-    "menu.audio.microphoneThisTimeOnly" : {
-      "comment" : "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the microphone but not the sound the Mac plays, and that it turns itself off.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "الميكروفون، هذه المرة فقط"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micròfon, només aquesta vegada"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, jen tentokrát"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, kun denne gang"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, nur dieses Mal"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Μικρόφωνο, μόνο αυτή τη φορά"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microphone, This Time Only"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono, solo esta vez"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono, solo esta vez"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrófono, sólo esta vez"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofoni, vain tämän kerran"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micro, cette fois uniquement"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micro, cette fois seulement"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "מיקרופון, הפעם בלבד"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "माइक्रोफ़ोन, सिर्फ़ इस बार"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, samo ovaj put"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, csak most"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, Hanya Kali Ini"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfono, solo questa volta"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "マイク、今回のみ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "마이크, 이번만"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, Kali Ini Sahaja"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, bare denne gangen"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfoon, alleen deze keer"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, tylko tym razem"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfone, Apenas Desta Vez"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfone, só desta vez"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Microfon, doar de această dată"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Микрофон, только сейчас"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofón, len tentoraz"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, samo tokrat"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, bara den här gången"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ไมโครโฟน เฉพาะครั้งนี้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mikrofon, Yalnızca Bu Sefer"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Мікрофон, лише цього разу"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Micrô, chỉ lần này"
+            "state" : "machine_translated",
+            "value" : "咪高風，需要權限"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "麦克风，仅限这一次"
+            "state" : "machine_translated",
+            "value" : "麦克风，需要权限"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "麥克風，僅限這次"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "咪高風，僅限今次"
-          }
-        }
-      }
-    },
-    "menu.audio.notRecording" : {
-      "comment" : "Under Audio in the app's menu, while Audio and recording are on and no sound is recorded: neither the Mac's sound nor a microphone may or can be recorded.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "لا يجري التسجيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No s’està gravant"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Záznam neprobíhá"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optager ikke"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Keine Aufnahme"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Δεν γίνεται εγγραφή"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Not Recording"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Recording"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Recording"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Recording"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Recording"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Recording"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sin grabar"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No se está grabando"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sin grabar"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ei tallenneta"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enregistrement inactif"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aucun enregistrement"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "לא מתבצעת הקלטה"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "रिकॉर्डिंग नहीं हो रही"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ne snima"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nem rögzít"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tidak Merekam"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Registrazione non attiva"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "記録していません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "기록 안 함"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tidak Merakam"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tar ikke opp"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Neemt niet op"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nagrywanie wyłączone"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Não Está Gravando"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Não está a gravar"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nu se înregistrează"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Запись не ведется"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nenahrávam"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ni snemanja"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Spelar inte in"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ไม่ได้บันทึกอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kayıt Yapılmıyor"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Не записує"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Không ghi"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "未在录制"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "未在錄製"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "未在錄製"
-          }
-        }
-      }
-    },
-    "menu.audio.off" : {
-      "comment" : "Under Audio in the app's menu, while Audio is off.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "إيقاف"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desactivat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vypnuto"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fra"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aus"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ανενεργό"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Off"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Off"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desactivado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desactivado"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desactivado"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pois"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Désactivé"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Désactivé"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "כבוי"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "बंद"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Isključeno"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ki"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mati"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Disattivato"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "オフ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "끔"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mati"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Av"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Uit"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Wył."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Desativado"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dezactivat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Выкл."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vypnuté"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Izklopljeno"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Av"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ปิด"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kapalı"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Вимкнено"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tắt"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "关闭"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "關閉"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "關閉"
+            "state" : "machine_translated",
+            "value" : "麥克風，需要權限"
           }
         }
       }
     },
     "menu.audioRecording" : {
-      "comment" : "A switch of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in Settings.",
+      "comment" : "A row of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in Settings.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {

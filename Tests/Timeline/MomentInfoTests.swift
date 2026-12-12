@@ -289,7 +289,7 @@ import Testing
         let details = MomentDescription(try await library.moment(at: date(100)))
         #expect(details.headline?.saysNothingWasRecorded != true)
         #expect(details.missing.map(\.source) == ["Other Devices"])
-        #expect(details.missing.map(\.reason) == ["Turned off in Settings"])
+        #expect(details.missing.map(\.reason) == ["Turned off"])
     }
 
     /// What macOS reported is a group of its own: "Reported by macOS" once, then each device

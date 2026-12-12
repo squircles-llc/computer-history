@@ -1,8 +1,8 @@
 import Foundation
 
 extension SettingsCatalog {
-    /// What plays on the Mac, by the name macOS gives it.
-    private static let nowPlaying = LocalizedStringResource("Now Playing", comment: "What was playing on the Mac, by the name macOS gives it in Control Center: a kind of activity that could not be recorded or read for a stretch, and the name of the pane of Settings that holds its switch.")
+    /// The name of the pane of what plays on the Mac, the name macOS gives it.
+    private static let nowPlaying = LocalizedStringResource("Now Playing", comment: "The name of the Now Playing pane of Settings, which holds the switch of what plays on the Mac, by the name macOS gives it in Control Center, in its sidebar and its window’s title.")
 
     var nowPlaying: SettingsPage {
         let s = strings, k = strings.words
@@ -23,7 +23,8 @@ extension SettingsCatalog {
                 ])),
                 // What the app cannot read on this Mac, whatever is allowed.
                 SettingsPage.Group(id: "nowPlaying.unreadable", content: .loaded { _ in activity.canReadNowPlaying ? [] : [unreadable] }),
-            ]
+            ],
+            refreshes: [(.activityLogDidChange, activity)]
         )
     }
 }

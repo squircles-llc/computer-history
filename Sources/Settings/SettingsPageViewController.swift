@@ -143,6 +143,18 @@ final class SettingsPageViewController: NSViewController {
         await loading?.value
     }
 
+    /// Scrolls the rows to where they can be seen and marks each for a moment, as one row is
+    /// (`reveal(_:)` of one identifier): the first is brought into view, the rest are marked.
+    func reveal(_ ids: [String]) async {
+        guard let first = ids.first else { return }
+        await reveal(first)
+        guard !Task.isCancelled, view.window != nil else { return }
+        for id in ids.dropFirst() {
+            guard let row = rowView(id), !row.isHiddenOrHasHiddenAncestor else { continue }
+            row.flash(motion: motion, clock: clock)
+        }
+    }
+
     /// Scrolls the row to where it can be seen and marks it for a moment.
     /// Does nothing once the task that asks is cancelled, or while the pane is not in a window:
     /// another place opened while the rows were read.

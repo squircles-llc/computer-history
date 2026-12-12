@@ -3,13 +3,24 @@ import AppKit
 /// A place in Settings: a pane, a row of a pane, or a page that a row of a pane opens.
 nonisolated struct SettingsDestination: Hashable, Sendable {
     let page: SettingsPage.ID
-    var row: String?
+    /// The rows pointed at: scrolled to, the first, and marked for a moment, each.
+    var rows: [String]
     var subpage: SettingsSubpage?
 
     init(_ page: SettingsPage.ID, row: String? = nil, subpage: SettingsSubpage? = nil) {
+        self.init(page, rows: row.map { [$0] } ?? [], subpage: subpage)
+    }
+
+    init(_ page: SettingsPage.ID, rows: [String], subpage: SettingsSubpage? = nil) {
         self.page = page
-        self.row = row
+        self.rows = rows
         self.subpage = subpage
+    }
+
+    /// The row pointed at, the first when there are several.
+    var row: String? {
+        get { rows.first }
+        set { rows = newValue.map { [$0] } ?? [] }
     }
 }
 

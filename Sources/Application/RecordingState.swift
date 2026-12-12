@@ -14,6 +14,9 @@ nonisolated struct RecordingState: Equatable, Sendable {
     /// Whether the activity log writes: the windows in front, clicks, keys, typed text, what is
     /// copied, apps launched and quit.
     var isLogging: Bool
+    /// Whether every display sleeps as the activity log last read them: nothing on the screen,
+    /// such as the text of windows, is read.
+    var displaysAreAsleep = false
 
     /// Whether images of the screen are taken now.
     var recordsScreen: Bool { screen == .capturing }

@@ -81,6 +81,30 @@ actor ActivityRecorder {
     private let work = OrderedTasks(priority: .utility)
     private let logger = Logger(subsystem: "Activity", category: "ActivityRecorder")
 
+    /// What the log does now, as other parts may read it at any time.
+    nonisolated struct Status: Equatable, Sendable {
+        /// Whether the log has started and writes, until it stops.
+        var isRunning = false
+        /// Whether every display slept at the last read, so that nothing on the screen is read.
+        var displaysAreAsleep = false
+    }
+
+    private let published = Mutex(Status())
+    private let onStatusChange: @Sendable (Status) -> Void
+
+    /// What the log does now: set by the log itself as it starts, stops and reads, not when it
+    /// is asked to.
+    nonisolated var status: Status { published.withLock { $0 } }
+
+    private func publish() {
+        let status = Status(isRunning: isRunning, displaysAreAsleep: isRunning && isScreenDark)
+        let changed = published.withLock { published in
+            defer { published = status }
+            return published != status
+        }
+        if changed { onStatusChange(status) }
+    }
+
     private var tracker = SpanTracker()
     private var spanIDs: [StateReading: Int64] = [:]
     private var deviceID: Int64?
@@ -117,12 +141,15 @@ actor ActivityRecorder {
     ///     also waits on.
     ///   - onRead: Told what holds after each read of every source, as the log keeps it: none
     ///     of the excluded apps, and only unavailability while recording is paused.
+    ///   - onStatusChange: Told when `status` changes.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current, application: ApplicationIdentity = .current,
         counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, clock: any Clock<Duration>,
-        displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in }
+        displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in },
+        onStatusChange: @escaping @Sendable (Status) -> Void = { _ in }
     ) {
         self.onRead = onRead
+        self.onStatusChange = onStatusChange
         self.library = library
         self.sources = sources
         self.device = device
@@ -270,9 +297,18 @@ actor ActivityRecorder {
                 )
                 isRunning = true
                 updateListeners()
-                try await applyBoundary(at: now)
-                try await library.applyImportBoundary(deviceID: deviceID)
-                try await refresh(announcedKinds: [], at: now)
+                do {
+                    try await applyBoundary(at: now)
+                    try await library.applyImportBoundary(deviceID: deviceID)
+                    try await refresh(announcedKinds: [], at: now)
+                } catch {
+                    // Not started: what reads the state is told nothing changed, and a later
+                    // start tries again.
+                    isRunning = false
+                    updateListeners()
+                    throw error
+                }
+                publish()
                 pollingTask = Task(priority: .utility) { [weak self, clock] in
                     while !Task.isCancelled {
                         try? await clock.sleep(for: .seconds(Self.pollingInterval), tolerance: .seconds(1))
@@ -319,6 +355,7 @@ actor ActivityRecorder {
                 pollingTask?.cancel()
                 pollingTask = nil
                 isRunning = false
+                publish()
                 updateListeners()
                 let now = max(date, lastWritten.values.max() ?? .distantPast)
                 for (reading, id) in spanIDs {
@@ -386,6 +423,7 @@ actor ActivityRecorder {
         // displays slept or woke, they end or begin again at that very moment.
         let wasScreenDark = isScreenDark
         isScreenDark = displaysAreAsleep()
+        publish()
         if isScreenDark != wasScreenDark, announcedKinds.contains(SessionStateSource.displaysAsleepKind) {
             announcedKinds.formUnion(sources.filter(\.readsScreen).flatMap(\.kinds))
         }

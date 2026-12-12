@@ -72,7 +72,7 @@ final class AppServices {
         siteIcons = system.siteIcons(library)
         // The permission and the user's switch for it turn the reading on or off: it goes on
         // whatever the state of the recording switch and Audio. A pause in recording changes
-        // what it keeps of this Mac, so it reads again once the log holds the pause.
+        // what it keeps of every device, so it reads again once the log holds the pause.
         let permissionStates = permissions.states
         let activitySources = system.activity()
         let counterparts = activitySources.counterparts
@@ -226,7 +226,8 @@ final class AppServices {
     /// What is recorded now, by every recorder. It changes with the preferences and is
     /// announced by `captureStateDidChange`, `soundStatusDidChange` and `activityLogDidChange`.
     var recording: RecordingState {
-        RecordingState(isRecordingEnabled: preferences.isRecordingEnabled, screen: capture.state, sound: audio.status.current, isLogging: activity.isLogging)
+        let log = activity.logStatus
+        return RecordingState(isRecordingEnabled: preferences.isRecordingEnabled, screen: capture.state, sound: audio.status.current, isLogging: log.isLogging, displaysAreAsleep: log.displaysAreAsleep)
     }
 
     /// Shows the system's request for the user's contacts once the library holds someone the

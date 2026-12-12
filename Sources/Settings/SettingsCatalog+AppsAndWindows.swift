@@ -17,7 +17,7 @@ extension SettingsCatalog {
                                     note: s(.init("The text of the window in front and what you select in it.", comment: "In Settings, Apps & Windows: the note under the switch Record Window Text.")),
                                     keywords: k(.init("text, selection, read, accessibility", comment: "Search words for the switch Record Window Text in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))),
                 ])),
-                permissionsGroup("appsAndWindows.permissions", [.accessibility]),
+                permissionsGroup(on: .appsAndWindows, [.accessibility]),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

@@ -255,13 +255,16 @@ final class Preferences {
     }
 
     #if DEBUG
-    /// Turns the Recording switch for the stage alone: in the launch arguments' domain, which
-    /// the stage launches with the switch off, so the app's stored settings stay as they are.
-    func setRecordingOnStage(_ isOn: Bool) {
-        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        arguments[Key.isRecordingEnabled] = isOn
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        NotificationCenter.default.post(name: .preferencesDidChange, object: self)
+    /// Sets what the stage starts with, in its own store, which is empty at each launch:
+    /// recording off, and off the sources that would keep what is typed, copied or asked by
+    /// agents, so that the stage records nothing until a scene turns a switch. A scene, the
+    /// menu and Settings then turn the switches as they do for the user.
+    func prepareForStage() {
+        defaults.set(false, forKey: Key.isRecordingEnabled)
+        defaults.set(AudioRecording.off.rawValue, forKey: Key.audioRecording)
+        defaults.set(false, forKey: Key.records(.typedText))
+        defaults.set(false, forKey: Key.records(.clipboard))
+        defaults.set(false, forKey: Key.allowsAgents)
     }
     #endif
 

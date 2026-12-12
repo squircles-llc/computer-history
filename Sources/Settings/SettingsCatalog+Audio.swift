@@ -36,7 +36,7 @@ extension SettingsCatalog {
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")),
                     content: .rows(notificationRows(for: suggestion) + [notSuggested])
                 ),
-                permissionsGroup("audio.permissions", [.microphone, .systemAudio]),
+                permissionsGroup(on: .audio, [.microphone, .systemAudio]),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

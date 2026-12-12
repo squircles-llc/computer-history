@@ -18,12 +18,11 @@ import OSLog
 /// the file has changed (records added, pruned or deleted change its header) or the app has
 /// started again, as it does after an update; it goes on from its place once it reads.
 ///
-/// Of this Mac, nothing is kept for a time the user paused recording on it; the time the app
-/// did not run is not a pause. An event dated in a pause is not stored. A state is cut at the
-/// pause's edges: what held when it began ends then, and what holds when it ends begins
+/// Of no device is anything kept for a time the user paused recording on this Mac; the time
+/// the app did not run is not a pause. An event dated in a pause is not stored. A state is cut
+/// at the pause's edges: what held when it began ends then, and what holds when it ends begins
 /// then, as a record dated in it says. While a pause goes on, the states open at its start
-/// end there, and this Mac's records from its start wait in their files until it ends.
-/// Records of the other devices are read as they come.
+/// end there, and the records from its start wait in their files until it ends.
 ///
 /// The user can turn the reading off (`RecordingSwitch.reportedActivity`): no pass reads
 /// while it is off. Its switch cuts reports from every device, and Now Playing cuts
@@ -43,8 +42,8 @@ actor BiomeImporter {
         var tooOldCount = 0
         /// Dated within a stretch the user deleted.
         var deletedCount = 0
-        /// Of this Mac, dated while its recording was paused: an event left out, or a state
-        /// taken to change when the pause ended.
+        /// Dated while recording was paused on this Mac: an event left out, or a state taken to
+        /// change when the pause ended.
         var pausedCount = 0
         var rowCount = 0
         var joinedCount = 0
@@ -246,7 +245,7 @@ actor BiomeImporter {
                 )
             }
             // What was read before the pause began and holds still ends where it began.
-            if let since = pauses.ongoingSince { try await library.cutImportedStates(deviceID: thisDeviceID, at: since, revision: revision) }
+            if let since = pauses.ongoingSince { try await library.cutImportedStates(at: since, revision: revision) }
         } catch is CancellationError {
             return reports
         } catch {
@@ -309,14 +308,13 @@ actor BiomeImporter {
             case .thisDevice: thisDeviceID
             case .other(let identifier): deviceIDs[identifier]
             }
-            // A sync alias can identify this Mac even in a remote folder.
-            let folderPauses = deviceID == thisDeviceID ? pauses : RecordingPauses()
-            // This Mac's plays wait until the log has written its own observations.
+            // A sync alias can identify this Mac even in a remote folder. This Mac's plays wait
+            // until the log has written its own observations.
             let isThisMacPlaying = deviceID == thisDeviceID && stream == .nowPlaying
-            let turnedOff = switches.intervals(forLocalPlay: isThisMacPlaying, pausedSince: folderPauses.ongoingSince)
+            let turnedOff = switches.intervals(forLocalPlay: isThisMacPlaying, pausedSince: pauses.ongoingSince)
             let waitsFrom = isThisMacPlaying
                 ? min(pauses.ongoingSince ?? .distantFuture, switches.observedAt.addingTimeInterval(-Self.playSettlingTime))
-                : folderPauses.ongoingSince
+                : pauses.ongoingSince
             for name in names {
                 try library.importRevision.check(revision)
                 // The system adds records to the end of a file only, so a file holds
@@ -339,7 +337,7 @@ actor BiomeImporter {
                     guard let deviceID else { continue }
                     let isWaiting = try await read(
                         segment, named: name, in: folder, of: stream, from: readCount, deviceID: deviceID, excluded: excluded, earliest: earliest,
-                        deleted: deleted, pauses: folderPauses, waitingFrom: waitsFrom, turnedOff: turnedOff,
+                        deleted: deleted, pauses: pauses, waitingFrom: waitsFrom, turnedOff: turnedOff,
                         revision: revision, into: &report
                     )
                     // The records after it in the folder's later files are later still.

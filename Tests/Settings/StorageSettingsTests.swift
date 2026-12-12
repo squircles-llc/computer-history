@@ -84,7 +84,9 @@ import Testing
             if alert.buttons.last?.title == "Try Again" {
                 retries += 1
                 if retries == 1 {
-                    #expect(alerts.deletions == 0 && services.activity.isLogging && services.audio.status.current.isOn)
+                    // The log says it writes once its start has finished.
+                    await services.activity.settle()
+                    #expect(alerts.deletions == 0 && services.activity.logStatus.isLogging && services.audio.status.current.isOn)
                     await services.capture.restartTask?.value
                     #expect(services.capture.state == .capturing)
                     do {
@@ -102,7 +104,8 @@ import Testing
         #expect(alerts.shown.dropFirst().map(\.messageText) == ["The Recordings Couldn’t Be Deleted"])
         #expect(alerts.shown.last?.informativeText == "The recordings are still in the library.")
         await services.capture.restartTask?.value
-        #expect(alerts.deletions == 1 && services.activity.isLogging && services.audio.status.current.isOn)
+        await services.activity.settle()
+        #expect(alerts.deletions == 1 && services.activity.logStatus.isLogging && services.audio.status.current.isOn)
         #expect(services.capture.state == .capturing)
         #expect(try database.query("SELECT id FROM event WHERE kind = 'test'") { $0.integer(0) }.isEmpty)
         await services.activity.shutDown()
@@ -153,7 +156,8 @@ import Testing
         await used.valueTask?.value
         #expect(!used.valueText.isEmpty)
         #expect(try reader.query("SELECT kind FROM event WHERE kind = 'new'") { $0.text(0) } == ["new"])
-        #expect(alerts.deletions == 1 && services.activity.isLogging)
+        await services.activity.settle()
+        #expect(alerts.deletions == 1 && services.activity.logStatus.isLogging)
         #expect(alerts.shown.last?.messageText == "Some Recordings Couldn’t Be Deleted")
         #expect(alerts.shown.last?.informativeText.contains("disk space") == true)
         #expect(alerts.shown.last?.buttons.map(\.title) == ["OK", "Try Again"])
@@ -311,7 +315,7 @@ import Testing
         system.announcements.application.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         await services.capture.restart(after: .zero).value
         services.audio.synchronize()
-        #expect(!services.activity.isLogging && !services.audio.status.current.isOn && services.capture.state == .paused)
+        #expect(!services.activity.logStatus.isLogging && !services.audio.status.current.isOn && services.capture.state == .paused)
         let started = AsyncStream<Void>.makeStream()
         let second = Task {
             started.continuation.yield()
@@ -326,7 +330,7 @@ import Testing
         #expect(a.isComplete && b.isComplete && passes.withLock { $0 } == 1)
         await services.finishDeletions()
         await services.capture.restartTask?.value
-        #expect(services.activity.isLogging == !quitting && services.audio.status.current.isOn == !quitting)
+        #expect(services.activity.logStatus.isLogging == !quitting && services.audio.status.current.isOn == !quitting)
         #expect(services.capture.state == (quitting ? .paused : .capturing))
         await services.capture.shutDown()
         await services.audio.stop()

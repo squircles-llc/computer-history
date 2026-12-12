@@ -28,7 +28,7 @@ nonisolated struct ImportSwitches: Sendable {
         append(to: &localPlays)
     }
 
-    /// The log holds this Mac's states at the start of an ongoing pause. A
+    /// The log holds the imported states at the start of an ongoing pause. A
     /// switch later in that pause applies when those states are resumed.
     func intervals(forLocalPlay localPlay: Bool, pausedSince pause: Date?) -> [DateInterval] {
         let intervals = localPlay ? localPlays : allDevices

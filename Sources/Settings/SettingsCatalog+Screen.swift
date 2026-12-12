@@ -13,7 +13,7 @@ extension SettingsCatalog {
                     recordingSwitch(.screen, id: "screen.records", title: s(.init("Record Screen", comment: "In Settings, Screen: a switch that turns the pictures of the screen on and off. While it is off, the rest of the recording goes on.")),
                                     keywords: k(.init("pictures, screenshots, off, stop", comment: "Search words for the switch Record Screen in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))),
                 ])),
-                permissionsGroup("screen.permissions", [.screenRecording]),
+                permissionsGroup(on: .screen, [.screenRecording]),
             ],
             refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )

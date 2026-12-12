@@ -325,14 +325,14 @@ import UserNotifications
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = StatusItemController(services: services, statusBar: nil)
-        let allowItems = { controller.menu.items.map(\.title).filter { $0.hasPrefix("Allow") } }
+        let missing = { controller.sourceStatuses[.audio]?.missing ?? [] }
 
         // Audio is off, as at a first launch.
         #expect(!preferences.audioRecording.isOn)
         services.audio.synchronize()
         for _ in 0..<100 { await Task.yield() }
         #expect(record.asked.isEmpty)
-        #expect(allowItems().isEmpty)
+        #expect(missing().isEmpty)
         #expect(!controller.icon.needsAttention)
 
         // The Audio page lists both as they are, and its button shows the system's request.
@@ -346,20 +346,20 @@ import UserNotifications
         microphone.sendAction(microphone.action, to: microphone.target)
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.microphone])
-        #expect(allowItems().isEmpty && !controller.icon.needsAttention)
+        #expect(missing().isEmpty && !controller.icon.needsAttention)
 
         // Audio on: the microphone is asked for, and what is missing is said.
         record.asked = []
         preferences.audioRecording = .on
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.microphone])
-        #expect(allowItems() == [Permission.microphone, .systemAudio].map { "Allow \($0.settingsPlace)…" })
+        #expect(missing() == [.systemAudio, .microphone])
         #expect(controller.icon.needsAttention)
 
         // Audio off again: nothing is said to be missing.
         preferences.audioRecording = .off
         while services.audio.status.current.isOn { await Task.yield() }
-        #expect(allowItems().isEmpty && !controller.icon.needsAttention)
+        #expect(missing().isEmpty && !controller.icon.needsAttention)
         await services.audio.stop()
     }
 

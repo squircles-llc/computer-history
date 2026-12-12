@@ -195,15 +195,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         }
         titles[place] = title ?? titles[place] ?? catalog.page(place.page).title
         history.visit(place)
-        show(place, revealing: destination.row)
+        show(place, revealing: destination.rows)
     }
 
     /// The row being scrolled to, until it is shown or another place opens.
     private var revealing: Task<Void, Never>?
 
-    /// Shows a place; its row, or `row` where it is given, is scrolled to and marked.
-    private func show(_ destination: SettingsDestination, revealing row: String? = nil) {
-        let row = row ?? destination.row
+    /// Shows a place; its rows, or `rows` where they are given, are scrolled to and marked.
+    private func show(_ destination: SettingsDestination, revealing rows: [String]? = nil) {
+        let rows = rows ?? destination.rows
         revealing?.cancel()
         revealing = nil
         let pane = pageController(destination.page)
@@ -226,7 +226,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         if destination.subpage != nil { titles[destination] = title }
         window?.title = title
         sidebar.currentPage = destination.page
-        if let row, let page = controller as? SettingsPageViewController { revealing = Task { await page.reveal(row) } }
+        if !rows.isEmpty, let page = controller as? SettingsPageViewController { revealing = Task { await page.reveal(rows) } }
         updateNavigation()
     }
 

@@ -58,6 +58,9 @@ nonisolated final class ChunkWriter {
         var count = 0
         /// Why the first frame that is not stored was not: from there on nothing is stored.
         var failure: (any Error)?
+        /// The status of the first frame the session did not take: no frame is handed over
+        /// after it, and those it took before are stored.
+        var rejection: OSStatus?
     }
 
     init(url: URL, width: Int, height: Int) async throws {
@@ -162,7 +165,7 @@ nonisolated final class ChunkWriter {
             }
         }
         if status != noErr {
-            given.yield(.failure(.encoding(status)))
+            stored.withLock { $0.rejection = $0.rejection ?? status }
             throw Failure.encoding(status)
         }
         defer { frameCount += 1 }
@@ -175,7 +178,7 @@ nonisolated final class ChunkWriter {
     }
 
     private func failIfAnyFailed() throws {
-        if let failure = stored.withLock({ $0.failure }) { throw failure }
+        if let failure = stored.withLock({ $0.failure ?? $0.rejection.map(Failure.encoding) }) { throw failure }
         if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
 
@@ -193,7 +196,7 @@ nonisolated final class ChunkWriter {
         // Every frame is given by now; the input is finished once they are stored.
         given.finish()
         await storing.value
-        let (storedCount, failure) = stored.withLock { ($0.count, $0.failure) }
+        let (storedCount, failure) = stored.withLock { ($0.count, $0.failure ?? $0.rejection.map(Failure.encoding)) }
         if writer.status == .writing {
             // The movie ends after the last frame stored, so that its length counts them.
             // Ending the session waits for the writer to take every frame (`AssetThread`).

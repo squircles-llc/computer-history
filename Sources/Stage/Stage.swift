@@ -52,6 +52,9 @@ final class Stage {
         /// Turns the Recording switch on or off. On the stage the recorders have nothing to read
         /// (`SystemSources.recordingNothing()`), so nothing real is recorded either way.
         var setRecording: (Bool) -> Void
+        /// Turns a source's switch on or off: `audio`, or a source by its name in
+        /// `RecordingSwitch`; false for a name that is none. Nothing real is recorded either way.
+        var setSource: (String, Bool) -> Bool
         /// Has screen capture stand in a state of failure, `start`, `save` or `full`, as if it
         /// had met it; false for a name that is none.
         var setCaptureFailure: (String) -> Bool
@@ -278,10 +281,11 @@ final class Stage {
     display               where the stage's display is among the displays, in points: x,y,width,height, for a picture taken from outside the app
     timeline              open the overlay
     marker                add a marker, or delete the one under the playhead, as the shortcut does
-    settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
+    settings [pane [row …]]  open Settings, at a pane or at rows of it, by their identifiers, as the menu points at the permissions a source needs
     menu                  open the menu bar item's menu on the stage
     alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
+    source <name> <on|off>  turn a source's switch on or off: audio, screen, windowText, typedText, clipboard, nowPlaying or reportedActivity; nothing is recorded either way
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
@@ -325,7 +329,7 @@ final class Stage {
                 break
             }
             guard let page = SettingsPage.ID(rawValue: pane) else { return "no pane named \(pane)" }
-            actions?.openSettings(SettingsDestination(page, row: names.count > 1 ? names[1] : nil))
+            actions?.openSettings(SettingsDestination(page, rows: Array(names.dropFirst())))
         case "alert":
             // The alert's modal loop runs until it is answered; the answer does not wait for it.
             later { [self] in
@@ -425,6 +429,12 @@ final class Stage {
             case "off": actions?.setRecording(false)
             default: return "recording <on|off>"
             }
+        case "source":
+            let words = rest.split(separator: " ").map(String.init)
+            guard words.count == 2, ["on", "off"].contains(words[1]), actions?.setSource(words[0], words[1] == "on") == true else {
+                return "source <audio|screen|windowText|typedText|clipboard|nowPlaying|reportedActivity> <on|off>"
+            }
+            return "ok"
         case "capture":
             guard actions?.setCaptureFailure(rest.trimmingCharacters(in: .whitespaces)) == true else { return "capture <start|save|full>" }
             return "ok"

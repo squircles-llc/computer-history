@@ -96,6 +96,9 @@ nonisolated final class NowPlayingSource: StateSource {
     /// The way in use; `nil` once neither answers.
     var method: Method? { state.withLock(\.method) }
 
+    /// Posted, with the source, when it gives up a way of reading what plays.
+    static let methodDidChange = Notification.Name("NowPlayingSource.methodDidChange")
+
     func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void) {
         state.withLock {
             $0.announce = announce
@@ -203,6 +206,7 @@ nonisolated final class NowPlayingSource: StateSource {
         helper?.stop()
         logger.error("Now playing: \(method.rawValue, privacy: .public) given up (\(reason, privacy: .public)); now \(next?.rawValue ?? "none", privacy: .public)")
         announce?(kinds)
+        NotificationCenter.default.post(name: Self.methodDidChange, object: self)
     }
 
     private func startHelperIfDue() {

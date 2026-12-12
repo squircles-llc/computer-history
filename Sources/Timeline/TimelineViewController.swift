@@ -732,7 +732,7 @@ final class TimelineViewController: NSViewController {
     }
 
     /// The notice's action: recording turned on, as the menu's switch turns it on, or the
-    /// permission's row in Settings opened, as every Allow… of the app's menus opens it.
+    /// permission's row in Settings opened.
     /// Settings opens behind the overlay, so the overlay closes first.
     private func act(on reason: RecordingNotice.Reason) {
         switch reason {

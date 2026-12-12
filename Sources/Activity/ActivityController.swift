@@ -2,8 +2,9 @@ import AppKit
 import Carbon
 
 extension Notification.Name {
-    /// Posted by `ActivityController` when whether the log writes changed other than by the
-    /// Recording switch: when it starts and when it shuts down.
+    /// Posted by `ActivityController` when what the log does changed other than by the
+    /// Recording switch: it started or stopped, every display slept or woke, or what plays can
+    /// no longer be read.
     static let activityLogDidChange = Notification.Name("ActivityController.logDidChange")
 }
 
@@ -42,8 +43,6 @@ final class ActivityController {
     private let inputSource: any InputEventSource
     private let importer: BiomeImporter
     private var observesSystem = false
-    /// Whether the log has started and not shut down.
-    private var isStarted = false
     /// Told what holds after each read of every source, as the log keeps it.
     var onRead: (([StateReading], Date) -> Void)?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
@@ -75,7 +74,8 @@ final class ActivityController {
                 PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ],
             counterparts: sources.counterparts, clock: clock, displaysAreAsleep: displaysAreAsleep,
-            onRead: { [readings] in readings.send($0) }
+            onRead: { [readings] in readings.send($0) },
+            onStatusChange: { [readings] _ in readings.statusDidChange() }
         )
         input = InputEventRecorder(log: recorder, context: sources.inputContext, clock: clock)
         inputSource = sources.input
@@ -90,11 +90,24 @@ final class ActivityController {
             let date = Date()
             Task { @MainActor in controller?.onRead?(readings, date) }
         }
+
+        func statusDidChange() {
+            Task { @MainActor in
+                guard let controller else { return }
+                NotificationCenter.default.post(name: .activityLogDidChange, object: controller)
+            }
+        }
     }
 
-    /// Whether the log writes now: it has started, and recording is not paused. Read from the
-    /// preferences themselves, so that it is right also for whoever hears of their change first.
-    var isLogging: Bool { isStarted && preferences.isRecordingEnabled }
+    /// What the log says of itself, read at once: whether it writes now (it has started, as the
+    /// log itself says, and recording is not paused), and whether every display sleeps as it
+    /// last read them, when nothing on the screen, such as the text of windows, is read. The
+    /// switch is read from the preferences themselves, so that it is right also for whoever
+    /// hears of their change first.
+    var logStatus: (isLogging: Bool, displaysAreAsleep: Bool) {
+        let status = recorder.status
+        return (status.isRunning && preferences.isRecordingEnabled, status.displaysAreAsleep)
+    }
 
     /// Has the log read every source now.
     func readNow() {
@@ -114,10 +127,6 @@ final class ActivityController {
     /// Begins the log and starts listening for the system's announcements.
     func start() {
         applyPreferences(starting: true)
-        if !isStarted {
-            isStarted = true
-            NotificationCenter.default.post(name: .activityLogDidChange, object: self)
-        }
         // Events are handled one after another in the order they came.
         inputSource.start { [input] event, date in
             input.receive(event, at: date)
@@ -166,7 +175,15 @@ final class ActivityController {
         // only as the Accessibility permission allows.
         observe(.default, .permissionsDidChange, of: permissions) { [weak self, recorder] _ in
             recorder.refresh(announcing: [SpanRecord.unavailableKind])
-            MainActor.assumeIsolated { if let self, self.isStarted { self.inputSource.restart() } }
+            MainActor.assumeIsolated { if let self, self.observesSystem { self.inputSource.restart() } }
+        }
+        // What plays can stop being readable while the app runs; what says whether it can be
+        // read hears of it as of any other change of the log.
+        observe(.default, NowPlayingSource.methodDidChange, of: nowPlaying) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                NotificationCenter.default.post(name: .activityLogDidChange, object: self)
+            }
         }
     }
 
@@ -200,10 +217,6 @@ final class ActivityController {
 
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
-        if isStarted {
-            isStarted = false
-            NotificationCenter.default.post(name: .activityLogDidChange, object: self)
-        }
         inputSource.stop()
         await input.endTyping().value
         await recorder.stop()
