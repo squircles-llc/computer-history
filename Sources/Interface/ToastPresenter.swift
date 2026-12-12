@@ -70,8 +70,9 @@ final class ToastPresenter {
         panel.contentView?.addSubview(glass)
     }
 
-    /// Shows `title` under a symbol for a moment, on the screen the pointer is on.
-    func show(symbol: NSImage, title: String) {
+    /// Shows `title` under a symbol for a moment, on the screen the pointer is on, and fades
+    /// it out as `motion` shows changes.
+    func show(symbol: NSImage, title: String, motion: Motion) {
         // The symbol's own configuration, such as its rendering, is kept, at the toast's size.
         let configuration = symbol.symbolConfiguration.applying(.init(pointSize: Metrics.symbolPointSize, weight: .medium))
         imageView.image = symbol.withSymbolConfiguration(configuration)?.opticallyCentred()
@@ -88,9 +89,8 @@ final class ToastPresenter {
         dismissal = Task {
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.25
-                panel.animator().alphaValue = 0
+            await withCheckedContinuation { (faded: CheckedContinuation<Void, Never>) in
+                motion.fade(0.25, { panel.animator().alphaValue = 0 }, { faded.resume() })
             }
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)

@@ -143,9 +143,8 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             isOpening = false
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
-                panel.animator().alphaValue = 1
+            await withCheckedContinuation { (shown: CheckedContinuation<Void, Never>) in
+                services.motion.fade(0.15, { panel.animator().alphaValue = 1 }, { shown.resume() })
             }
         }
     }
@@ -156,15 +155,10 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         closeInstant = .now
         viewController.willClose(animated: animated)
         guard animated else { return panel.orderOut(nil) }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
-            panel.animator().alphaValue = 0
-        } completionHandler: { [self] in
-            MainActor.assumeIsolated {
-                panel.orderOut(nil)
-                foreground.overlayDidClose()
-            }
-        }
+        services.motion.fade(0.12, { panel.animator().alphaValue = 0 }, { [self] in
+            panel.orderOut(nil)
+            foreground.overlayDidClose()
+        })
     }
 
     /// Adds a marker at the moment being viewed or deletes the one there, or adds one at the
@@ -176,7 +170,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             Task {
                 do {
                     try await services.library.addMarker(at: Date())
-                    ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added")
+                    ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
                 } catch {
                     NSSound.beep()
                 }

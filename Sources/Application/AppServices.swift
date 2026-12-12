@@ -28,6 +28,8 @@ final class AppServices {
     let clock: any Clock<Duration>
     /// Reads the text of a picture shown, so that it can be selected.
     let readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
+    /// How the interface shows its changes.
+    let motion: Motion
     let permissions: PermissionMonitor
     /// Whether the displays sleep, and where the system says that they sleep and wake,
     /// for what runs only while someone can look.
@@ -84,6 +86,7 @@ final class AppServices {
         )
         clock = system.clock
         readPictureText = system.readPictureText
+        motion = system.motion
         // Sound read for playback before an app was excluded is read again without it.
         var excludedBundleIDs = preferences.excludedBundleIDs
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in

@@ -12,9 +12,7 @@ import Testing
     /// The info, showing its changes at once, so that a test reads each layout and page as it
     /// ends. `changesAreAnimated` checks what is asked for otherwise.
     private static func makeController(details: MomentDescription, preferences: Preferences) -> MomentInfoViewController {
-        let controller = MomentInfoViewController(details: details, preferences: preferences)
-        controller.motion = MomentInfoMotion(changeLayout: { changes, completion in changes(); completion() })
-        return controller
+        MomentInfoViewController(details: details, preferences: preferences, motion: Motion { _, changes, completion in changes(); completion() })
     }
 
     private func makeLibrary() throws -> Library {
@@ -839,23 +837,24 @@ import Testing
         try await fillRuns(library)
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let controller = MomentInfoViewController(details: details, preferences: preferences)
-        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
-            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-        }
-        func triangles() -> [NSButton] { views(NSButton.self, in: controller.view).filter { $0.bezelStyle == .disclosure && !$0.isHidden } }
-        /// Where each group's row stands in the window.
-        func groupRows() -> [CGFloat] { triangles().map { $0.convert($0.bounds, to: nil).midY } }
         var layoutChanges = 0
         var atStart: [CGFloat] = []
-        controller.motion = MomentInfoMotion(
-            changeLayout: { changes, completion in
+        var groupRows: () -> [CGFloat] = { [] }
+        let controller = MomentInfoViewController(
+            details: details, preferences: preferences,
+            motion: Motion { _, changes, completion in
                 layoutChanges += 1
                 atStart = groupRows()
                 changes()
                 completion()
             }
         )
+        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func triangles() -> [NSButton] { views(NSButton.self, in: controller.view).filter { $0.bezelStyle == .disclosure && !$0.isHidden } }
+        /// Where each group's row stands in the window.
+        groupRows = { triangles().map { $0.convert($0.bounds, to: nil).midY } }
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -896,14 +895,17 @@ import Testing
         #expect(back.sendAction(back.action, to: back.target))
         #expect(controller.fullTextView == nil && controller.view.subviews.count == 1 && groupRows() == before)
 
-        // The system's way: implicit animation of layout; with Reduce Motion, changes at once.
+        // The system's way: implicit animation of layout; with Reduce Motion, a movement at once.
         var context: (allowsImplicitAnimation: Bool, duration: TimeInterval)?
-        let system = MomentInfoMotion.system(reducesMotion: { false })
-        system.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
+        let system = Motion.system(reducesMotion: { false })
+        system.animate(nil) { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
         #expect(context?.allowsImplicitAnimation == true && (context?.duration ?? 0) > 0)
-        let reduced = MomentInfoMotion.system(reducesMotion: { true })
-        reduced.changeLayout({ context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }, {})
+        let reduced = Motion.system(reducesMotion: { true })
+        reduced.animate(nil) { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
         #expect(context?.allowsImplicitAnimation == false && context?.duration == 0)
+        // A fade is no movement: Reduce Motion keeps it.
+        reduced.fade(0.2) { context = (NSAnimationContext.current.allowsImplicitAnimation, NSAnimationContext.current.duration) }
+        #expect(context?.allowsImplicitAnimation == true && context?.duration == 0.2)
     }
 
     @Test(.timeLimit(.minutes(1))) func previews() async throws {

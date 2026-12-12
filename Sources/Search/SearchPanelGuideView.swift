@@ -23,8 +23,12 @@ final class SearchPanelGuideView: NSView {
     /// The line at the home frame's top edge, which marks the vertical position.
     private let topLine = CAShapeLayer()
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    /// How the lines fade in and out.
+    private let motion: Motion
+
+    init(motion: Motion) {
+        self.motion = motion
+        super.init(frame: .zero)
         wantsLayer = true
         for line in sideLines + [topLine] {
             line.fillColor = nil
@@ -52,22 +56,12 @@ final class SearchPanelGuideView: NSView {
         autoresizingMask = [.width, .height]
         alphaValue = 0
         superview.addSubview(self, positioned: .below, relativeTo: sibling)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.fadeDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            animator().alphaValue = 1
-        }
+        motion.fade(Self.fadeDuration) { self.alphaValue = 1 }
     }
 
     /// Fades the view out and removes it.
     func fadeOut() {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Self.fadeDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            animator().alphaValue = 0
-        } completionHandler: { [self] in
-            MainActor.assumeIsolated { removeFromSuperview() }
-        }
+        motion.fade(Self.fadeDuration, { self.alphaValue = 0 }, { self.removeFromSuperview() })
     }
 
     override func layout() {

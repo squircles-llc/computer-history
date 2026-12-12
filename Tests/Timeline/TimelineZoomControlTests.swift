@@ -10,7 +10,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let host = try #require(window.contentView)
-        let control = TimelineZoomControl(range: -4...5, value: 3)
+        let control = TimelineZoomControl(range: -4...5, value: 3, motion: .test)
         host.addSubview(control)
         NSLayoutConstraint.activate([
             control.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -40),

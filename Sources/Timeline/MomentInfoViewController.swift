@@ -27,27 +27,6 @@ private enum Metrics {
     static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 }
 
-/// How the moment's info shows its changes. Tests give their own, to see what is asked for.
-struct MomentInfoMotion {
-    /// Runs changes that show or hide part of the info, then `completion` once they are shown.
-    var changeLayout: (_ changes: () -> Void, _ completion: @escaping @MainActor () -> Void) -> Void
-
-    /// AppKit's own animation of a change of layout, implicit animation of the views' frames.
-    /// With Reduce Motion, changes at once.
-    static func system(reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) -> MomentInfoMotion {
-        MomentInfoMotion(
-            changeLayout: { changes, completion in
-                NSAnimationContext.runAnimationGroup { context in
-                    if reducesMotion() { context.duration = 0 } else { context.allowsImplicitAnimation = true }
-                    changes()
-                } completionHandler: {
-                    MainActor.assumeIsolated { completion() }
-                }
-            }
-        )
-    }
-}
-
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
 /// the moment is: the header, with a symbol when a source was not recorded then, and one line
 /// of what was happening. Then one row for each group that holds something, closed, with a
@@ -76,13 +55,15 @@ final class MomentInfoViewController: NSViewController {
     /// The info's height, kept while a text in full is shown in its place.
     private var infoHeight: CGFloat = 0
     /// How changes are shown.
-    var motion = MomentInfoMotion.system()
+    private let motion: Motion
 
 
     /// - Parameters:
     ///   - siteIcon: The icon of the site the window in front showed, when the library holds one.
     ///   - preferences: Where the groups the user opened are remembered.
-    init(details: MomentDescription, siteIcon: Data? = nil, preferences: Preferences) {
+    ///   - motion: How a part that opens or closes moves; AppKit's own duration is asked for.
+    init(details: MomentDescription, siteIcon: Data? = nil, preferences: Preferences, motion: Motion) {
+        self.motion = motion
         self.details = details
         self.siteIcon = siteIcon
         self.preferences = preferences
@@ -216,7 +197,7 @@ final class MomentInfoViewController: NSViewController {
     private func reveal(_ part: RevealView, isOpen: Bool) {
         let change = part.begin(opening: isOpen)
         view.layoutSubtreeIfNeeded()
-        motion.changeLayout({
+        motion.animate(nil, {
             part.move(opening: isOpen)
             view.layoutSubtreeIfNeeded()
         }, { part.end(opening: isOpen, change: change) })

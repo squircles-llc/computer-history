@@ -115,14 +115,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     static func defaultAnchor(in bounds: NSRect) -> CGPoint {
         CGPoint(x: bounds.midX, y: bounds.maxY * 0.78)
     }
+    /// How the panel shows its changes.
+    private let motion: Motion
+    /// The clock of the pause for typing and of the indexing line's turns.
+    private let clock: any Clock<Duration>
     /// True while the panel is growing out of or shrinking into the search button.
     private(set) var isTransitioning = false
     private var transitionGeneration = 0
 
     init(
         library: Library, people: PeopleDirectory, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
-        reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing
+        reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing, motion: Motion, clock: any Clock<Duration>
     ) {
+        self.motion = motion
+        self.clock = clock
         self.library = library
         self.people = people
         self.imageProvider = imageProvider
@@ -349,21 +355,16 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// in `init`), so they cannot drift apart.
     private func animate(duration: TimeInterval, _ changes: () -> Void, completion: @escaping @MainActor () -> Void = {}) {
         runningAnimationCount += 1
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            context.allowsImplicitAnimation = true
+        motion.animate(duration, {
             changes()
             layoutSubtreeIfNeeded()
-        }, completionHandler: {
-            MainActor.assumeIsolated {
-                completion()
-                self.runningAnimationCount -= 1
-                guard self.runningAnimationCount == 0 else { return }
-                let waiting = self.waitingForRest.values
-                self.waitingForRest = [:]
-                waiting.forEach { $0.resume() }
-            }
+        }, {
+            completion()
+            self.runningAnimationCount -= 1
+            guard self.runningAnimationCount == 0 else { return }
+            let waiting = self.waitingForRest.values
+            self.waitingForRest = [:]
+            waiting.forEach { $0.resume() }
         })
     }
 
@@ -394,7 +395,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Shows the panel by growing it out of `sourceFrame`, the frame of the search button
     /// in the superview's coordinates, so the button appears to become the panel.
     func expand(from sourceFrame: NSRect) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return showAtRest() }
         let generation = beginTransition()
         isHidden = false
         settle(frame: sourceFrame, contentAlpha: 0)
@@ -417,11 +417,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func collapse(to destinationFrame: NSRect, completion: @escaping () -> Void) {
         recentIndexing.end()
         let generation = beginTransition()
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            isTransitioning = false
-            isHidden = true
-            return completion()
-        }
         animate(duration: 0.26) {
             self.frame = destinationFrame
             self.content.alphaValue = 0
@@ -482,7 +477,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             snappedAxes.insert(.vertical)
         }
         let guideView = guideView ?? {
-            let view = SearchPanelGuideView()
+            let view = SearchPanelGuideView(motion: motion)
             view.fadeIn(in: superview, below: self)
             self.guideView = view
             return view
@@ -733,7 +728,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // pauses and the first stage runs.
         if isRanked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
         searchTask = Task {
-            if debounced { try? await Task.sleep(for: .milliseconds(200)) }
+            if debounced { try? await clock.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
             // What is indexed while the search runs may be missing from its answer.
             let lacksRecentFrames = !query.isEmpty && recentIndexing.isLacking
@@ -789,7 +784,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         resultsQuery = query
         scrollView.isHidden = newResults.isEmpty
         for edge in [resultsTopEdge, resultsBottomEdge] { edge.isHidden = newResults.isEmpty }
-        guard isSameQuery, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard isSameQuery else {
             results = newResults
             closeCount = newCloseCount
             updateFrame(animated: true)
@@ -850,8 +845,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         await searchTask?.value
         await indexingTask?.value
         guard runningAnimationCount > 0 else { return }
-        // An animation ends with the displays' frames: while they sleep it does not end, so
-        // a wait that is cancelled stops waiting.
+        // An animation of the system's motion ends with the displays' frames: while they
+        // sleep it does not end, so a wait that is cancelled stops waiting.
         let waiter = UUID()
         await withTaskCancellationHandler {
             await withCheckedContinuation { waitingForRest[waiter] = $0 }
@@ -873,7 +868,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
                 showIndexing(fraction)
                 guard fraction != nil else { break }
                 wasIncomplete = true
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await clock.sleep(for: .milliseconds(500))
             }
             if wasIncomplete, !Task.isCancelled, !query.isEmpty { queryDidChange(debounced: false) }
         }

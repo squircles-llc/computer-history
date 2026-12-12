@@ -83,11 +83,11 @@ final class TimelineViewController: NSViewController {
     private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: "More", shape: .circle, target: self, action: #selector(showMoreMenu))
     private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: "Return to Now", shape: .circle, target: self, action: #selector(returnToNow))
     /// Holds the zoom as the base-2 logarithm of points per second.
-    private let zoomControl = TimelineZoomControl(range: -4...5, value: 3)
+    private lazy var zoomControl = TimelineZoomControl(range: -4...5, value: 3, motion: services.motion)
     private lazy var searchPanel = SearchPanelView(
         library: services.library, people: services.people, imageProvider: services.imageProvider,
         semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, reranker: services.reranker,
-        searchModel: services.searchModel, recentIndexing: services.recentIndexing
+        searchModel: services.searchModel, recentIndexing: services.recentIndexing, motion: services.motion, clock: services.clock
     )
 
     private var layout = TimelineLayout()
@@ -733,10 +733,7 @@ final class TimelineViewController: NSViewController {
     /// Fades the recorded frame in over the live desktop, or back out at "Now".
     private func setFrameVisible(_ isVisible: Bool) {
         let alpha: CGFloat = isVisible ? 1 : 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            frameView.animator().alphaValue = alpha
-        }
+        services.motion.fade(0.15) { frameView.animator().alphaValue = alpha }
     }
 
     /// Shows a moment a link named, while the overlay is open.
@@ -1134,7 +1131,7 @@ final class TimelineViewController: NSViewController {
     private func toggleMarker(in library: Library) async throws {
         if isAtNow {
             try await library.addMarker(at: Date())
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
             // The present moment is later than the end of this timeline, which is when
             // the overlay opened. Bring the timeline up to date so the marker can be
             // seen, searched for and opened right away.
@@ -1142,10 +1139,10 @@ final class TimelineViewController: NSViewController {
         } else if hasMarker {
             let range = markerRange
             try await library.deleteMarkers(from: range.lowerBound, to: range.upperBound)
-            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: "Marker Deleted")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: "Marker Deleted", motion: services.motion)
         } else {
             try await library.addMarker(at: layout.date(at: playheadOffset))
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added")
+            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: "Marker Added", motion: services.motion)
         }
     }
 
@@ -1171,7 +1168,7 @@ final class TimelineViewController: NSViewController {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
-        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: "Copied")
+        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: "Copied", motion: services.motion)
     }
 
     @objc private func saveImage() {
@@ -1220,7 +1217,7 @@ final class TimelineViewController: NSViewController {
         Task {
             guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
-                details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences
+                details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences, motion: services.motion
             )
             infoReadings = MomentInfoReadings(latest: momentDate)
             infoPopover.show(controller, relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)

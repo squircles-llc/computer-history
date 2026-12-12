@@ -13,8 +13,9 @@ extension PermissionSystem {
 
 extension SystemSources {
     /// A Mac with nothing on it, for services made in a test: no display, no sound, no
-    /// window, no input and no network, announcements only from the test, and a clock that
-    /// moves only when the test moves it. Nothing of the Mac that runs the test is read or asked.
+    /// window, no input and no network, announcements only from the test, a clock that
+    /// moves only when the test moves it, and changes of the interface that do not wait on
+    /// the displays. Nothing of the Mac that runs the test is read or asked.
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool = { _ in true }, clock: TestClock = TestClock()) -> SystemSources {
         SystemSources(
             permissions: .test(isGranted: isGranted),
@@ -42,8 +43,25 @@ extension SystemSources {
             applications: .none,
             modelDownloads: .test(network: .none),
             clock: clock,
-            readPictureText: { _ in nil }
+            readPictureText: { _ in nil },
+            motion: .test
         )
+    }
+}
+
+extension Motion {
+    /// Each change made at once, and ended on a later turn of the main actor, after what
+    /// the caller does next: a change can still be interrupted by the next, as on a Mac, and
+    /// it ends whether or not the displays are awake.
+    static var test: Motion {
+        Motion { _, changes, completion in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                changes()
+            }
+            Task { @MainActor in completion() }
+        }
     }
 }
 

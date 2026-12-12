@@ -2,7 +2,13 @@ import AppKit
 import Testing
 @testable import App
 
+/// The panel's changes are made at once and end on a later turn of the main actor
+/// (`Motion.test`), and its pauses are on a clock the test moves, so that nothing here waits
+/// on the displays or on real time.
 @Suite(.temporaryFolder) @MainActor struct SearchPanelLayoutTests {
+    /// The clock of the panel's pause for typing.
+    private let clock = TestClock()
+
     /// A search panel inside a window that is never shown. Auto Layout only resolves
     /// fully for views that are in a window.
     private func makePanel() async throws -> (SearchPanelView, NSWindow) {
@@ -12,10 +18,6 @@ import Testing
 
     /// Takes the window's views out, then closes it. AppKit keeps a closed window that held
     /// a button for minutes, and with it whatever its views hold, the library among them.
-    /// An animation steps with the displays' frames, also in a window not shown, so it ends
-    /// only while the displays are awake. A test that awaits its end needs them awake.
-    nonisolated static var displaysAreAwake: Bool { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
-
     private func close(_ window: NSWindow) {
         window.contentView = NSView()
         window.close()
@@ -24,12 +26,13 @@ import Testing
     private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?) async throws -> (SearchPanelView, NSWindow) {
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
-            library: library, seeds: try await library.identifierSeeds(), system: .test()
+            library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
         )
         let panel = SearchPanelView(
             library: library, people: services.people, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
-            reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing
+            reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
+            motion: services.motion, clock: services.clock
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
@@ -39,6 +42,13 @@ import Testing
         panel.anchor = CGPoint(x: 600, y: 600)
         window.contentView?.layoutSubtreeIfNeeded()
         return (panel, window)
+    }
+
+    /// Types `text` in the field as the user would, then lets the pause for typing pass.
+    private func type(_ text: String, in field: NSTextField, of panel: SearchPanelView) async {
+        field.stringValue = text
+        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        await clock.advance(by: .milliseconds(200))
     }
 
     /// Dragged near its home position (centered, top edge at 78% of the height), the panel
@@ -120,7 +130,7 @@ import Testing
     /// its glass at its size, however transitions interrupt one another. (Off screen the
     /// frame still steps to its end over the animation's duration; how the display draws
     /// the steps is in the UI tests.)
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
+    @Test(.timeLimit(.minutes(1))) func panelGrowsFromTheButtonAndItsGlassStaysInStep() async throws {
         let (panel, window) = try await makePanel()
         defer { close(window) }
         let resting = panel.frame
@@ -154,7 +164,7 @@ import Testing
 
     /// A change of filter resizes the panel about its top edge and its centre, with its
     /// glass at its size. (The steps between, as the display draws them, are in the UI tests.)
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func thePanelAndItsGlassResizeAsOne() async throws {
+    @Test(.timeLimit(.minutes(1))) func thePanelAndItsGlassResizeAsOne() async throws {
         let (panel, window) = try await makePanel()
         defer { close(window) }
         let compact = panel.frame
@@ -272,13 +282,12 @@ import Testing
     /// While the index of words lacks passages, a line along the panel's bottom edge says
     /// so and the results end above it. An image goes to the preview folder when one is
     /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theIndexingLineStandsBelowTheResults() async throws {
+    @Test(.timeLimit(.minutes(1))) func theIndexingLineStandsBelowTheResults() async throws {
         let (panel, window) = try await makePanel()
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
-        field.stringValue = "budget"
-        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        await type("budget", in: field, of: panel)
         await panel.settled()
         let scrollView = try #require(descendants(of: panel).compactMap { $0 as? NSScrollView }.first)
         let bar = try #require(descendants(of: panel).compactMap { $0 as? NSProgressIndicator }.first { $0.style == .bar })
@@ -321,7 +330,7 @@ import Testing
     /// edge, or has a line along it with a row of the panel beyond: the field and the
     /// filters above, and the indexing row below while it shows. Images of the scrolled
     /// results with the row go to the preview folder when one is given.
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theResultsEndAtALineOrAtThePanelsEdge() async throws {
+    @Test(.timeLimit(.minutes(1))) func theResultsEndAtALineOrAtThePanelsEdge() async throws {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -358,14 +367,18 @@ import Testing
             return lines().contains { $0.height == 1 && (isTop ? $0.maxY == results.maxY : $0.minY == results.minY) }
         }
         func search(_ text: String) async {
-            field.stringValue = text
-            panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            await type(text, in: field, of: panel)
             await panel.settled()
+        }
+        /// Lays the window out, as its next display would: the grid sizes itself only then.
+        func showIndexing(_ fraction: Double?) async {
+            panel.showIndexing(fraction)
+            await panel.settled()
+            window.contentView?.layoutSubtreeIfNeeded()
         }
         panel.showAtRest()
         await search("budget")
-        panel.showIndexing(nil)
-        await panel.settled()
+        await showIndexing(nil)
         let collectionView = try #require(scrollView.documentView as? NSCollectionView)
         #expect(collectionView.numberOfItems(inSection: 0) == 24)
         #expect(collectionView.frame.height > scrollView.contentSize.height, "the results scroll")
@@ -377,8 +390,7 @@ import Testing
         #expect(lines().count == 1)
 
         // The indexing row shows: it stands below the results, across a line.
-        panel.showIndexing(0.4)
-        await panel.settled()
+        await showIndexing(0.4)
         #expect(!bar.isHiddenOrHasHiddenAncestor && frame(of: bar).maxY < frame(of: scrollView).minY)
         #expect(hasLine(alongTop: true) && hasLine(alongTop: false))
         #expect(lines().count == 2)
@@ -389,15 +401,13 @@ import Testing
 
         // Nothing found: there are no results to end anywhere, and no lines.
         await search("zebra")
-        panel.showIndexing(0.4)
-        await panel.settled()
+        await showIndexing(0.4)
         #expect(scrollView.isHidden && !bar.isHiddenOrHasHiddenAncestor)
         #expect(lines().isEmpty)
 
         // The row goes: the results end at the panel's edge again, and the line goes with it.
         await search("budget")
-        panel.showIndexing(nil)
-        await panel.settled()
+        await showIndexing(nil)
         #expect(bar.isHiddenOrHasHiddenAncestor)
         #expect(frame(of: scrollView).minY == panel.bounds.minY)
         #expect(hasLine(alongTop: true) && lines().count == 1)
@@ -409,7 +419,7 @@ import Testing
     /// The indicator spins from the moment the query changes, through the pause for typing,
     /// until the results are shown; "No results" is not said while it spins. Results of the
     /// same query found again stay in the list, moved to their new places.
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theIndicatorSpinsUntilTheResultsAreFinal() async throws {
+    @Test(.timeLimit(.minutes(1))) func theIndicatorSpinsUntilTheResultsAreFinal() async throws {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -437,12 +447,14 @@ import Testing
         field.stringValue = "zebra"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
         #expect(panel.isSearching && empty.isHidden)
+        await clock.advance(by: .milliseconds(200))
         await panel.settled()
         #expect(!panel.isSearching && !empty.isHidden)
 
         field.stringValue = "budget"
         panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
         #expect(panel.isSearching && empty.isHidden)
+        await clock.advance(by: .milliseconds(200))
         await panel.settled()
         #expect(!panel.isSearching)
         let collectionView = try #require(descendants(of: panel).compactMap { $0 as? NSCollectionView }.first)
@@ -547,32 +559,24 @@ import Testing
 
     /// The heading comes in with the second stage's order, in the one animation that moves
     /// the results. Images of the panel with it go to the preview folder when one is given.
-    @Test(.timeLimit(.minutes(1)), .enabled(if: displaysAreAwake, "The displays sleep")) func theHeadingComesInWithTheNewOrder() async throws {
+    @Test(.timeLimit(.minutes(1))) func theHeadingComesInWithTheNewOrder() async throws {
         let (panel, window, library) = try await makePanelWithBudgets()
         defer { close(window) }
         let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
         let collectionView = try #require(panel.descendants(ofType: NSCollectionView.self).first)
         panel.showAtRest()
-        field.stringValue = "budget"
-        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        await type("budget", in: field, of: panel)
         await panel.settled()
         let ranked = Array(try await library.search(SearchQuery(text: "budget")).reversed())
         for (closeCount, name) in [(3, "search-results-heading"), (0, "search-results-heading-first")] {
             panel.show(ranked, of: panel.query, closeCount: closeCount)
             await panel.settled()
             window.contentView?.layoutSubtreeIfNeeded()
-            // The grid makes its views on a later turn of the run loop.
             let expected = try #require(collectionView.layoutAttributesForSupplementaryElement(
                 ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1)
             )).frame
             func shownHeading() -> SearchResultsHeading? {
                 collectionView.descendants(ofType: SearchResultsHeading.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.frame == expected }
-            }
-            // The grid shows the heading when it has laid out its views; the test's time limit
-            // ends a wait for one it never shows.
-            while shownHeading() == nil {
-                try await Task.sleep(for: .milliseconds(20))
-                window.contentView?.layoutSubtreeIfNeeded()
             }
             let heading = try #require(shownHeading())
             #expect(heading.alphaValue == 1 && heading.frame.height == SearchResultsHeading.height)
@@ -685,8 +689,7 @@ import Testing
         defer { close(window) }
         func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
         let field = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.isEditable })
-        field.stringValue = query
-        panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        await type(query, in: field, of: panel)
         panel.showAtRest()
         let collectionView = try #require(descendants(of: panel).compactMap { $0 as? NSCollectionView }.first)
         func thumbnails() -> [NSImageView] {

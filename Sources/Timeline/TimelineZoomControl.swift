@@ -41,7 +41,12 @@ final class TimelineZoomControl: NSView {
     private let platterSymbolButton = NSButton(title: "", target: nil, action: nil)
     private var widthConstraint: NSLayoutConstraint!
 
-    init(range: ClosedRange<Double>, value: Double) {
+    /// How the platter opens and closes.
+    private let motion: Motion
+
+    /// - Parameter motion: How the platter opens and closes.
+    init(range: ClosedRange<Double>, value: Double, motion: Motion) {
+        self.motion = motion
         slider = NSSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -132,7 +137,7 @@ final class TimelineZoomControl: NSView {
         // The platter is on screen whenever the control is wider than its button. While it
         // is exactly the button's circle, either view can stand for the other.
         if isExpanded { showPlatter(true) }
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard animated else {
             widthConstraint.constant = extraWidth
             slider.alphaValue = isExpanded ? 1 : 0
             showPlatter(isExpanded)
@@ -141,16 +146,12 @@ final class TimelineZoomControl: NSView {
         // The width is animated through its constraint, which lays the control out anew on
         // every frame. The trailing edge is held by a constraint, so the symbol cannot
         // move, and the platter, its corner radius and its slider are resized together.
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        motion.animate(0.25, {
             widthConstraint.animator().constant = extraWidth
             slider.animator().alphaValue = isExpanded ? 1 : 0
-        }, completionHandler: {
-            MainActor.assumeIsolated {
-                // Still collapsed once the platter has drawn in: hand back to the button.
-                if !self.isExpanded { self.showPlatter(false) }
-            }
+        }, {
+            // Still collapsed once the platter has drawn in: hand back to the button.
+            if !self.isExpanded { self.showPlatter(false) }
         })
     }
 
