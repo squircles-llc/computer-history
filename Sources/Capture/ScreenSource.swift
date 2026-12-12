@@ -6,10 +6,12 @@ nonisolated struct ScreenSource: Sendable {
     /// Whether every display sleeps.
     var areDisplaysAsleep: @Sendable () -> Bool
 
-    /// The Mac's displays, with the private windows that `privateWindows` finds left out.
-    static func real(privateWindows: PrivateWindows) -> ScreenSource {
-        ScreenSource(
-            displays: { try await ScreenContent.displays(for: $0, privateWindows: privateWindows) },
+    /// The Mac's displays, with the private windows that `privateWindows` finds left out, and
+    /// the senders of notifications read from `biomeStore`.
+    static func real(privateWindows: PrivateWindows, biomeStore: BiomeStore) -> ScreenSource {
+        let senders = NotificationSenders(store: biomeStore)
+        return ScreenSource(
+            displays: { try await ScreenContent.displays(for: $0, privateWindows: privateWindows, notifications: .real, senders: senders) },
             areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
         )
     }

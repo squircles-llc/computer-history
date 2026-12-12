@@ -43,10 +43,11 @@ struct SystemSources {
 
     static var real: SystemSources {
         let privateWindows = PrivateWindows(sources: .real)
+        let biomeStore = BiomeStore.real
         return SystemSources(
-            permissions: .real, announcements: .real, screen: .real(privateWindows: privateWindows), sound: .real(privateWindows: privateWindows), privateWindows: privateWindows,
+            permissions: .real, announcements: .real, screen: .real(privateWindows: privateWindows, biomeStore: biomeStore), sound: .real(privateWindows: privateWindows), privateWindows: privateWindows,
             activity: { .real(privateWindows: privateWindows) }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
-            agentSocketPath: AgentServer.socketPath(), biomeStore: .real, contacts: .real,
+            agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real,
             openSystemSettings: { NSWorkspace.shared.open($0) }

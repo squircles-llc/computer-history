@@ -1,15 +1,137 @@
+import CoreGraphics
+import Foundation
 import Testing
 @testable import App
 
-/// Which apps' windows are left out of the images of the screen.
-struct WindowImagesTests {
-    /// While any app is excluded, Notification Center's window is left out with it: a
-    /// notification of the excluded app cannot be told apart in it from the others.
-    @Test func notificationsAreLeftOutWhileAnyAppIsExcluded() {
-        let excluded: Set<String> = ["com.example.vault"]
-        #expect(WindowImages.isLeftOut("com.example.vault", excluded: excluded))
-        #expect(WindowImages.isLeftOut(WindowImages.notificationCenter, excluded: excluded))
-        #expect(!WindowImages.isLeftOut("com.example.editor", excluded: excluded))
-        #expect(!WindowImages.isLeftOut(WindowImages.notificationCenter, excluded: []))
+/// What the images of the screen hold of Notification Center's window while apps are excluded.
+@Suite(.temporaryFolder) struct WindowImagesTests {
+    private let excluded = ExcludedApps(["com.example.vault"], counterparts: { _ in [] })
+    private let vault = UUID(), editor = UUID(), unknown = UUID()
+
+    private func sender(_ identifier: UUID) -> String? {
+        switch identifier {
+        case vault: "COM.EXAMPLE.VAULT"
+        case editor: "com.example.editor"
+        default: nil
+        }
+    }
+
+    private func banner(_ identifier: UUID?, y: CGFloat) -> NotificationBanners.Banner {
+        let frame = CGRect(x: 1100, y: y, width: 340, height: 70)
+        return NotificationBanners.Banner(identifier: identifier, frame: frame, area: frame)
+    }
+
+    /// Only the notifications of apps not excluded are drawn; an excluded app's are named
+    /// so that nothing is drawn there.
+    @Test func onlyNotificationsOfAppsNotExcludedAreDrawn() {
+        let banners = [banner(editor, y: 40), banner(vault, y: 120)]
+        #expect(WindowImages.plan(for: banners, excluded: excluded, sender: sender) == .shown(areas: [banners[0].frame], hidden: [banners[1].area]))
+        #expect(WindowImages.plan(for: [banners[0]], excluded: excluded, sender: sender) == .shown(areas: [banners[0].frame], hidden: []))
+    }
+
+    /// The window is left out whole when what it shows cannot be told: a tree not read, a
+    /// notification without a record, or a record that names no app. A window that shows no
+    /// notification of an app not excluded has nothing to draw.
+    @Test func whatCannotBeToldIsLeftOutWhole() {
+        #expect(WindowImages.plan(for: nil, excluded: excluded, sender: sender) == .leftOut)
+        #expect(WindowImages.plan(for: [], excluded: excluded, sender: sender) == .leftOut)
+        #expect(WindowImages.plan(for: [banner(vault, y: 40)], excluded: excluded, sender: sender) == .leftOut)
+        #expect(WindowImages.plan(for: [banner(editor, y: 40), banner(nil, y: 120)], excluded: excluded, sender: sender) == .leftOut)
+        #expect(WindowImages.plan(for: [banner(editor, y: 40), banner(unknown, y: 120)], excluded: excluded, sender: sender) == .leftOut)
+    }
+
+    private static func image(width: Int, height: Int, color: CGColor?) throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ))
+        if let color {
+            context.setFillColor(color)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return try #require(context.makeImage())
+    }
+
+    /// Notification Center's window, composed alone, is drawn over the image only around
+    /// the notification of an app not excluded, at the display's scale with the origin at the
+    /// top left, and never from an excluded app's notification's edge to the side of the
+    /// screen it slides from, even where the margins meet.
+    @Test(arguments: [false, true]) func theWindowIsDrawnOnlyAroundAllowedNotifications(onTheLeft: Bool) throws {
+        // A display of 400 × 200 points at 2 pixels a point, placed right of another.
+        let bounds = CGRect(x: 1000, y: 0, width: 400, height: 200)
+        let layer = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        let x: CGFloat = onTheLeft ? 1040 : 1260
+        let allowed = CGRect(x: x, y: 20, width: 100, height: 40), hidden = CGRect(x: x, y: 70, width: 100, height: 40)
+        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: [allowed], except: [hidden], bounds: bounds)))
+        func isLayer(x: CGFloat, y: CGFloat) -> Bool {
+            image.withPixels { pixels in
+                let offset = Int(y * 2) * image.bytesPerRow + Int((x - bounds.minX) * 2) * 4
+                return pixels[offset + 2] > 200 && pixels[offset] < 50
+            }
+        }
+        #expect(isLayer(x: allowed.midX, y: allowed.midY))
+        #expect(isLayer(x: allowed.minX + 0.5, y: allowed.minY + 0.5))
+        #expect(!isLayer(x: allowed.minX - 1, y: allowed.midY))
+        #expect(!isLayer(x: allowed.maxX + 1, y: allowed.midY))
+        #expect(!isLayer(x: allowed.midX, y: allowed.minY - 1))
+        // The excluded notification's margin wins over the other's frame.
+        #expect(!isLayer(x: allowed.midX, y: hidden.minY - WindowImages.margin + 1))
+        #expect(isLayer(x: allowed.midX, y: hidden.minY - WindowImages.margin - 1))
+        #expect(!isLayer(x: hidden.midX, y: hidden.midY))
+        let side = onTheLeft ? bounds.minX + 0.5 : bounds.maxX - 0.5
+        #expect(!isLayer(x: side, y: hidden.midY))
+    }
+
+    /// Where frames overlap, a translucent part of the window is drawn once, as anywhere else.
+    @Test func overlappingFramesDrawTheWindowOnce() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let layer = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5))
+        let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        let frames = [CGRect(x: 100, y: 20, width: 100, height: 40), CGRect(x: 150, y: 20, width: 100, height: 40)]
+        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: frames, except: [], bounds: bounds)))
+        func red(x: Int) -> UInt8 { image.withPixels { $0[80 * image.bytesPerRow + x * 2 * 4 + 2] } }
+        #expect(red(x: 120) > 100)
+        #expect(red(x: 175) == red(x: 120))
+    }
+
+    /// Where the window composed alone holds nothing, the image is unchanged.
+    @Test func anEmptyPartOfTheWindowLeavesTheImage() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let layer = try Self.image(width: 800, height: 400, color: nil)
+        let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: [CGRect(x: 250, y: 20, width: 100, height: 40)], except: [], bounds: bounds)))
+        let isBase = image.withPixels { pixels in
+            let offset = 80 * image.bytesPerRow + 600 * 4
+            return pixels[offset] > 200 && pixels[offset + 2] < 50
+        }
+        #expect(isBase)
+    }
+
+    /// The app that sent a notification is found by its record in the system's stream of
+    /// notifications, including a record written after the stream was first read.
+    @Test func aNotificationsSenderIsFoundByItsRecord() throws {
+        let fixture = BiomeFixture(directory: TemporaryFolder.current.appending(path: "Biome"))
+        let first = UUID(), second = UUID()
+        var records = [BiomeFixture.notification(from: "com.example.vault", identifier: first.uuidString, at: Date())]
+        try fixture.write(records, to: .notificationUsage)
+        let senders = NotificationSenders(store: fixture.store)
+        #expect(senders.app(of: first) == "com.example.vault")
+        #expect(senders.app(of: second) == nil)
+        records.append(BiomeFixture.notification(from: "com.example.editor", identifier: second.uuidString, at: Date()))
+        try fixture.write(records, to: .notificationUsage)
+        #expect(senders.app(of: second) == "com.example.editor")
+        // Another device's notifications are not on this Mac's screen.
+        let third = UUID()
+        try fixture.write([BiomeFixture.notification(from: "com.example.phone", identifier: third.uuidString, at: Date())], to: .notificationUsage, device: "PHONE")
+        #expect(senders.app(of: third) == nil)
+        // An identifier that records give to two apps names neither.
+        let fourth = UUID()
+        records += [
+            BiomeFixture.notification(from: "com.example.vault", identifier: fourth.uuidString, at: Date()),
+            BiomeFixture.notification(from: "com.example.editor", identifier: fourth.uuidString, at: Date()),
+        ]
+        try fixture.write(records, to: .notificationUsage)
+        #expect(senders.app(of: fourth) == nil)
     }
 }

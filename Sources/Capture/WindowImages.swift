@@ -6,12 +6,18 @@ import Synchronization
 /// window on screen but this app's own, those of excluded apps, private browser windows
 /// (`PrivateWindows`), and the pointer's layer.
 ///
-/// While any app is excluded, Notification Center's window is left out too. It shows every
-/// app's notifications, several at once in the one window, and nothing ties a part of its
-/// pixels to the app that sent it at the moment the image is composed: its accessibility
-/// tree is read apart from the image, and can show one notification while the image holds
-/// the next. So a notification of an excluded app is in no frame, nor are the others while
-/// an app is excluded.
+/// Notification Center shows every app's notifications in its own window, several at once,
+/// so while any app is excluded its window is not composed with the others. The
+/// notifications it shows are read from its accessibility tree (`NotificationBanners`), and
+/// each is matched to the app that sent it by its record (`NotificationSenders`). The image
+/// is composed without Notification Center, and the window, composed alone, is drawn over it
+/// only inside the frame of a notification of an app not excluded, never where an excluded
+/// app's is, from its edge to the side of the screen it slides in and out from. So a notification the
+/// tree does not show yet, or no longer shows, is in no image. The tree is read apart from
+/// the images, so it is read again after them, and when the notifications changed in
+/// between, the window is left out. It is left out too when the tree cannot be read, when a
+/// notification names no record, or when no record names its app. While any app is
+/// excluded, a window whose app cannot be told is left out as well.
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
@@ -40,18 +46,25 @@ nonisolated final class WindowImages: Sendable {
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
     private let excludedBundleIDs: Set<String>
+    /// The excluded apps as a notification's record names them.
+    private let excludedApps: ExcludedApps
     private let privateWindows: PrivateWindows
+    private let notifications: NotificationBanners
+    private let senders: NotificationSenders
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
     /// The bundle identifier of each process with a window on screen at the last image.
     private let bundleIDs = Mutex<[pid_t: String]>([:])
 
-    init(excludedBundleIDs: Set<String>, privateWindows: PrivateWindows) throws {
+    init(excludedBundleIDs: Set<String>, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
             Logger(subsystem: "Capture", category: "WindowImages").fault("\(Unavailable().localizedDescription, privacy: .public)")
             throw Unavailable()
         }
         self.excludedBundleIDs = excludedBundleIDs
+        excludedApps = ExcludedApps(excludedBundleIDs)
         self.privateWindows = privateWindows
+        self.notifications = notifications
+        self.senders = senders
     }
 
     /// An image of `bounds`, in global display coordinates, at the pixels of the display.
@@ -83,24 +96,127 @@ nonisolated final class WindowImages: Sendable {
             }
         }
         let leftOut = privateWindows.leftOut(of: shown)
-        var included: [UnsafeRawPointer?] = []
-        for window in shown where !Self.isLeftOut(window.bundleID, excluded: excludedBundleIDs) && !leftOut.contains(window.id) {
-            included.append(UnsafeRawPointer(bitPattern: UInt(window.id)))
+        let isExcluding = !excludedBundleIDs.isEmpty
+        // While any app is excluded, a window whose app cannot be told may be an excluded app's.
+        let included = shown.filter {
+            !excludedBundleIDs.contains($0.bundleID) && !leftOut.contains($0.id) && !(isExcluding && $0.bundleID.isEmpty)
         }
-        let list = included.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
-        guard let list, let image = createImage(bounds, list, CGWindowImageOption.bestResolution.rawValue)?.takeRetainedValue() else {
-            throw ScreenContent.NoImage()
+        func compose(_ windows: [PrivateWindows.Window]) throws -> CGImage {
+            var list = windows.map { UnsafeRawPointer(bitPattern: UInt($0.id)) }
+            let array = list.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
+            guard let array, let image = createImage(bounds, array, CGWindowImageOption.bestResolution.rawValue)?.takeRetainedValue() else {
+                throw ScreenContent.NoImage()
+            }
+            return image
         }
-        return try ScreenImage(image)
+        let centerWindows = included.filter { $0.bundleID == Self.notificationCenter }
+        guard isExcluding, !centerWindows.isEmpty else { return try ScreenImage(compose(included)) }
+        let others = included.filter { $0.bundleID != Self.notificationCenter }
+        let centers = Set(centerWindows.map(\.processID))
+        let before = shownNotifications(of: centers)
+        guard case .shown(let areas, let hidden) = Self.plan(for: before, excluded: excludedApps, sender: senders.app(of:)),
+              areas.contains(where: { $0.intersects(bounds) })
+        else { return try ScreenImage(compose(others)) }
+        let base = try compose(others)
+        guard let layer = try? compose(centerWindows), shownNotifications(of: centers) == before,
+              let image = Self.paste(layer, over: base, in: areas, except: hidden, bounds: bounds),
+              let screenImage = try? ScreenImage(image)
+        else { return try ScreenImage(base) }
+        return screenImage
+    }
+
+    /// The notifications that the processes show; `nil` when one cannot be read.
+    private func shownNotifications(of processIDs: Set<pid_t>) -> [NotificationBanners.Banner]? {
+        var banners: [NotificationBanners.Banner] = []
+        for processID in processIDs.sorted() {
+            guard let shown = notifications.read(processID) else { return nil }
+            banners += shown
+        }
+        return banners
     }
 
     /// The process that shows notifications on the screen.
     static let notificationCenter = "com.apple.notificationcenterui"
 
-    /// Whether the windows of the app `bundleID` are left out of the images while the apps
-    /// `excluded` are excluded.
-    static func isLeftOut(_ bundleID: String, excluded: Set<String>) -> Bool {
-        guard !excluded.isEmpty else { return false }
-        return excluded.contains(bundleID) || bundleID == notificationCenter
+    /// What an image holds of Notification Center's window.
+    enum NotificationPlan: Equatable {
+        /// Nothing.
+        case leftOut
+        /// Only the notifications' frames `areas`, of apps not excluded; the excluded apps' are
+        /// at `hidden`, with the stacks they are in.
+        case shown(areas: [CGRect], hidden: [CGRect])
+    }
+
+    /// What an image holds of Notification Center's window while it shows `banners` (`nil`
+    /// when they could not be read) and the apps `excluded` are excluded. `sender` gives the
+    /// app that sent a notification.
+    static func plan(for banners: [NotificationBanners.Banner]?, excluded: ExcludedApps, sender: (UUID) -> String?) -> NotificationPlan {
+        guard let banners else { return .leftOut }
+        var areas: [CGRect] = [], hidden: [CGRect] = []
+        for banner in banners {
+            guard let identifier = banner.identifier, let app = sender(identifier), !app.isEmpty else { return .leftOut }
+            if excluded.isExcluded(app) { hidden.append(banner.area) } else { areas.append(banner.frame) }
+        }
+        return areas.isEmpty ? .leftOut : .shown(areas: areas, hidden: hidden)
+    }
+
+    /// How far around an excluded app's notification nothing of Notification Center is
+    /// drawn: its shadow and the glass's edge are outside its frame.
+    static let margin: CGFloat = 20
+
+    /// `base` with what `layer` holds inside the frames `areas`, but not at `hidden`, each
+    /// from its edge, with the margin, to the side of `bounds` that it slides in and out
+    /// from. Nothing is drawn outside the frames, not even their shadows: a notification that
+    /// the tree does not show yet can be drawn right beside one it shows. `bounds` is what
+    /// the images are of, in global display coordinates with the origin at the top left.
+    /// `nil` when the images differ in size or cannot be drawn.
+    static func paste(_ layer: CGImage, over base: CGImage, in areas: [CGRect], except hidden: [CGRect], bounds: CGRect) -> CGImage? {
+        guard layer.width == base.width, layer.height == base.height, !bounds.isEmpty, let space = base.colorSpace,
+              let context = CGContext(
+                data: nil, width: base.width, height: base.height, bitsPerComponent: base.bitsPerComponent, bytesPerRow: 0,
+                space: space, bitmapInfo: base.bitmapInfo.rawValue
+              )
+        else { return nil }
+        let whole = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        let scaleX = CGFloat(base.width) / bounds.width, scaleY = CGFloat(base.height) / bounds.height
+        /// The pixels of a part of `bounds`, whole pixels inside it or, `outward`, every pixel
+        /// it touches; the context's origin is at the bottom left.
+        func pixels(_ rect: CGRect, outward: Bool) -> CGRect? {
+            let rect = rect.intersection(bounds)
+            guard !rect.isNull, !rect.isEmpty else { return nil }
+            let minX = (rect.minX - bounds.minX) * scaleX, maxX = (rect.maxX - bounds.minX) * scaleX
+            let minY = (bounds.maxY - rect.maxY) * scaleY, maxY = (bounds.maxY - rect.minY) * scaleY
+            let place = outward
+                ? CGRect(x: minX.rounded(.down), y: minY.rounded(.down), width: maxX.rounded(.up) - minX.rounded(.down), height: maxY.rounded(.up) - minY.rounded(.down))
+                : CGRect(x: minX.rounded(.up), y: minY.rounded(.up), width: maxX.rounded(.down) - minX.rounded(.up), height: maxY.rounded(.down) - minY.rounded(.up))
+            return place.width > 0 && place.height > 0 ? place : nil
+        }
+        context.interpolationQuality = .none
+        context.setBlendMode(.copy)
+        context.draw(base, in: whole)
+        // One drawing clipped to every frame at once, so that where frames overlap the layer is not drawn twice.
+        let places = areas.compactMap { pixels($0, outward: false) }
+        if !places.isEmpty {
+            context.saveGState()
+            context.clip(to: places)
+            context.setBlendMode(.normal)
+            context.draw(layer, in: whole)
+            context.restoreGState()
+        }
+        for area in hidden {
+            var band = area.insetBy(dx: -margin, dy: -margin)
+            if band.midX >= bounds.midX {
+                band.size.width = bounds.maxX - band.minX
+            } else {
+                band.size.width = band.maxX - bounds.minX
+                band.origin.x = bounds.minX
+            }
+            guard let place = pixels(band, outward: true) else { continue }
+            context.saveGState()
+            context.clip(to: place)
+            context.draw(base, in: whole)
+            context.restoreGState()
+        }
+        return context.makeImage()
     }
 }
