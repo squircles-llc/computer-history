@@ -4,7 +4,7 @@
 #   Scripts/stage.sh <scenes file> <pictures folder> [library folder]
 #
 # Builds the Debug configuration, launches it with `-stage` on a copy of the library (an
-# empty library when none is given), with recording off, and reads the scenes file line by
+# empty library when none is given), and reads the scenes file line by
 # line. A line is a command of the stage (`help` lists them), or one of:
 #
 #   shot <name>             save <pictures folder>/<name>.png, a picture of the stage's display
@@ -19,8 +19,13 @@
 # de_DE`), words twice as long (`-NSDoubleLocalizedStrings YES`), the layout of a language
 # written from right to left (`-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES`, as
 # Xcode's right-to-left pseudolanguage sets them) or `-AppleAccentColor 4` for a Mac whose accent
-# colour is blue in place of Multicolor, `-stagePermissions "screen=refused"` to read permissions in
-# states from launch on, or `-isRecordingEnabled YES` to have recording on. The app quits at the end.
+# colour is blue in place of Multicolor, or `-stagePermissions "screen=refused"` to read permissions in
+# states from launch on. The app quits at the end.
+#
+# The stage never records anything real: the app's recorders on the stage have no screen,
+# sound or activity to read, the switches are launched off and STAGE_ARGUMENTS may not set
+# them, and the run fails if the copy of the library gained a frame, a sound or an event.
+# A scene shows the states of recording with the stage's own `recording` and `capture`.
 set -eu
 [[ $# -ge 2 ]] || { sed -n '2,15p' "$0"; exit 64 }
 # One stage at a time on the Mac, whoever starts it: with others alongside, most runs lost
@@ -90,9 +95,29 @@ fi
 
 send() { print -r -- "$*" | nc -U "$socket" }
 
-arguments=(-stage "$socket" -stageOwner $$ -isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
+recordingKeys=(isRecordingEnabled audioRecording recordsTypedText recordsClipboard allowsAgents)
+arguments=(-stage "$socket" -stageOwner $$)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
-[[ -n ${STAGE_ARGUMENTS:-} ]] && arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
+if [[ -n ${STAGE_ARGUMENTS:-} ]]; then
+    for word in ${(Q)${(z)STAGE_ARGUMENTS}}; do
+        (( ${recordingKeys[(Ie)${word#-}]} )) && { print -u2 "STAGE_ARGUMENTS may not set $word: the stage never records. A scene turns the switch with \`recording on\`."; exit 64 }
+    done
+    arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
+fi
+arguments+=(-isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
+# What the copy holds before the app opens it: a run that adds to it recorded something.
+recorded() {
+    local database=$work/Library/Library.sqlite table count files
+    files=$(find "$work/Library/Chunks" "$work/Library/Sounds" -type f 2>/dev/null | sort | shasum)
+    print -n "$files"
+    for table in frame sound event; do
+        # Read only while the app is not running; a library not yet made is left unmade.
+        count=0
+        [[ -f $database ]] && { count=$(sqlite3 "$database" "SELECT coalesce(max(rowid), 0) FROM $table" 2>/dev/null) || count=0 }
+        print -n " $table:${count:-0}"
+    done
+}
+before=$(recorded)
 # Metal adds a record of Core Image's shader archives to a database of the Debug build's that
 # nothing empties while it is in use; the stage is not a use of the app, so it adds none
 # (`Documentation/Lessons.md`, "Metal's record of shader archives").
@@ -114,3 +139,10 @@ while IFS= read -r line || [[ -n $line ]]; do
     esac
     [[ $answer == ok || $answer == pressed ]] || print -r -- "$line: $answer"
 done < "$scenes"
+
+endStage "$socket"
+after=$(recorded)
+if [[ $after != $before ]]; then
+    print -u2 "The stage recorded something real: the copy of the library changed from \"$before\" to \"$after\"."
+    exit 1
+fi

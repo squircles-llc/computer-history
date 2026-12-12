@@ -68,56 +68,6 @@ extension Motion {
     }
 }
 
-extension NowPlayingSource.Methods {
-    /// A Mac on which nothing plays and no helper starts.
-    static var none: Self {
-        Self(startHelper: { _, _ in nil }, askScript: { nil }, soundPlayers: { [] }, knownPlayers: { [] })
-    }
-}
-
-/// A source with no state to report.
-struct NoStates: StateSource {
-    let kinds: Set<String>
-
-    func read() async -> [StateReading] { [] }
-}
-
-/// Input that never comes.
-@MainActor final class NoInput: InputEventSource {
-    func start(handler: @escaping (InputEvent, Date) -> Void) {}
-    func restart() {}
-    func stop() {}
-}
-
-/// A Mac that plays nothing.
-@MainActor final class NoSystemSound: SystemSoundInput {
-    func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {}
-    func stop() {}
-    func exclude(_ excludedBundleIDs: Set<String>) {}
-}
-
-/// A microphone that hears nothing.
-@MainActor final class NoMicrophone: MicrophoneRecording {
-    let device: MicrophoneDevice
-
-    init(device: MicrophoneDevice) {
-        self.device = device
-    }
-
-    func start(sink: @escaping AudioDeviceInput.Sink, onInterruption: @escaping @MainActor () -> Void) throws {}
-    func stop() {}
-}
-
-/// An output that hears nothing: it never has room for sound, so a player makes none for it.
-nonisolated final class NoSoundOutput: SoundOutput {
-    func start() throws {}
-    func stop() {}
-    func flush() {}
-    func enqueue(_ samples: [Float]) {}
-    var waitingSampleCount: Int { .max }
-    func heardSampleCount(at hostTime: TimeInterval) -> Double { 0 }
-}
-
 extension ModelDownloader.Conditions {
     /// A Mac whose network stays in one state, whose disk has the room given (or says
     /// nothing of it), and which does not wait between tries but notes each wait it was asked

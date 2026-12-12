@@ -51,6 +51,9 @@ final class Stage {
         /// Gives a global shortcut, `timeline` or `marker`, other keys (⌃⌥J) or its default
         /// back (`reset`), as the recorder would; false for a name that is none.
         var setShortcut: (String, String) -> Bool
+        /// Turns the Recording switch on or off. On the stage the recorders have nothing to read
+        /// (`SystemSources.recordingNothing()`), so nothing real is recorded either way.
+        var setRecording: (Bool) -> Void
         /// Has screen capture stand in a state of failure, `start`, `save` or `full`, as if it
         /// had met it; false for a name that is none.
         var setCaptureFailure: (String) -> Bool
@@ -301,6 +304,7 @@ final class Stage {
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
     alert <name>          open an alert: pause, offer <bundle identifier of a running app>, or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
+    recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
@@ -435,6 +439,12 @@ final class Stage {
             let words = rest.split(separator: " ").map(String.init)
             guard words.count == 2, actions?.setShortcut(words[0], words[1]) == true else { return "shortcut <timeline|marker> <other|reset>" }
             return "ok"
+        case "recording":
+            switch rest.trimmingCharacters(in: .whitespaces) {
+            case "on": actions?.setRecording(true)
+            case "off": actions?.setRecording(false)
+            default: return "recording <on|off>"
+            }
         case "capture":
             guard actions?.setCaptureFailure(rest.trimmingCharacters(in: .whitespaces)) == true else { return "capture <start|save|full>" }
             return "ok"

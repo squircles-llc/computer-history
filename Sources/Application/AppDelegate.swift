@@ -54,7 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await SoundRecorder.endInterruptedSounds(in: library)
             var system = SystemSources.real
             #if DEBUG
-            if let stage { system.permissions = stage.permissionSystem }
+            // The stage records nothing real, whatever its switches say: its recorders have no
+            // screen, sound or activity to read.
+            if let stage {
+                system = system.recordingNothing()
+                system.permissions = stage.permissionSystem
+            }
             #endif
             services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             await AppCatalog.shared.restore(from: library, sources: system.applications)
@@ -144,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 preferences.shortcutsDidChange()
                 return true
             },
+            setRecording: { [preferences] isOn in preferences.setRecordingOnStage(isOn) },
             setCaptureFailure: { [services] name in
                 let states: [String: CaptureController.State] = ["start": .couldNotStart, "save": .couldNotSave(nil), "full": .couldNotSave(.diskFull)]
                 guard let services, let state = states[name] else { return false }

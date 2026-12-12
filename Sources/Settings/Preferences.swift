@@ -235,6 +235,17 @@ final class Preferences {
         NotificationCenter.default.post(name: .preferencesDidChange, object: self)
     }
 
+    #if DEBUG
+    /// Turns the Recording switch for the stage alone: in the launch arguments' domain, which
+    /// the stage launches with the switch off, so the app's stored settings stay as they are.
+    func setRecordingOnStage(_ isOn: Bool) {
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[Key.isRecordingEnabled] = isOn
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        NotificationCenter.default.post(name: .preferencesDidChange, object: self)
+    }
+    #endif
+
     private func set(_ value: Any, for key: String) {
         defaults.set(value, forKey: key)
         NotificationCenter.default.post(name: .preferencesDidChange, object: self)
