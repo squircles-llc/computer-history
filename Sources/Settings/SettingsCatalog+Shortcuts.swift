@@ -18,11 +18,10 @@ extension SettingsCatalog {
                     control: .shortcut(GlobalShortcut.marker.name, changed: preferences.shortcutsDidChange)
                 ),
             ])),
-            SettingsPage.Group(id: "shortcuts.scroll", content: .rows([
+            SettingsPage.Group(id: "shortcuts.scroll", preview: examples.gesture, content: .rows([
                 SettingsPage.Row(
-                    "shortcuts.scroll", s(.init("Use Control + Option + Scroll to open \(LocalizedText.appName)", comment: "In Settings, Shortcuts: a switch. While it is on, scrolling while holding the Control and Option keys opens the app’s timeline. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")),
-                    searchTitle: s(.init("Open with Scroll", comment: "In Settings, Shortcuts: the short name of the switch that opens the app by scrolling while holding Control and Option, shown as a search result.")),
-                    note: s(.init("Works over any app.", comment: "In Settings, Shortcuts: the note under the switch that opens the app by scrolling while holding Control and Option: the scroll may be over any app’s window.")),
+                    "shortcuts.scroll", s(.init("Open with Scroll", comment: "In Settings, Shortcuts: the name of the switch that opens the timeline by scrolling while holding Control and Option. Also shown in Settings search.")),
+                    note: s(.init("Hold Control and Option while scrolling over any app.", comment: "Under Open with Scroll in Settings, Shortcuts. Control and Option are the two modifier keys to hold together.")),
                     keywords: k(.init("trackpad, mouse, gesture, wheel", comment: "Search words for the switch Open with Scroll in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
                     control: .toggle(isOn: { preferences.opensWithScrollGesture }) { isOn, _ in preferences.opensWithScrollGesture = isOn }
                 ),

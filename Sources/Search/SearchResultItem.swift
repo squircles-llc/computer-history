@@ -5,17 +5,7 @@ final class SearchResultItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("SearchResultItem")
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
 
-    private static let iconSide: CGFloat = 20
-
-    private let thumbnailView = NSImageView()
-    private let iconView = NSImageView()
-    private let nameLabel = NSTextField(labelWithString: "")
-    private let dateLabel = NSTextField(labelWithString: "")
-    /// Why the result was found, on a line of its own under the time; empty where the picture
-    /// shows why.
-    private let reasonLabel = NSTextField(labelWithString: "")
-    /// Said in the tile, under the symbol of a message or call that this Mac did not record.
-    private let tileNote = NSTextField(labelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
+    private let tile = SearchResultTile(frame: NSRect(origin: .zero, size: SearchResultItem.size))
     private var thumbnailTask: Task<Void, Never>?
 
     /// What the thumbnail of a recorded moment shows.
@@ -37,67 +27,11 @@ final class SearchResultItem: NSCollectionViewItem {
     private static let selectionWidth: CGFloat = 3
 
     override func loadView() {
-        let itemView = ItemView(frame: NSRect(origin: .zero, size: Self.size))
-        itemView.onAppearanceChange = { [weak self] in self?.updateSelection() }
-        itemView.onLayout = { [weak self] in self?.updateSelection() }
-        itemView.onHoverChange = { [weak self] in self?.isHovered = $0 }
-        view = itemView
-        thumbnailView.imageScaling = .scaleAxesIndependently
-        thumbnailView.wantsLayer = true
-        thumbnailView.layer?.cornerRadius = 8
-        thumbnailView.layer?.cornerCurve = .continuous
-        thumbnailView.layer?.masksToBounds = true
-        thumbnailView.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.25).cgColor
+        tile.onAppearanceChange = { [weak self] in self?.updateSelection() }
+        tile.onLayout = { [weak self] in self?.updateSelection() }
+        tile.onHoverChange = { [weak self] in self?.isHovered = $0 }
+        view = tile
         updateSelection()
-        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        nameLabel.lineBreakMode = .byTruncatingTail
-        for label in [nameLabel, dateLabel, reasonLabel] {
-            if label !== nameLabel {
-                label.font = .systemFont(ofSize: 11)
-                label.textColor = .secondaryLabelColor
-            }
-            // A line cut short shows itself whole under the pointer, as Finder's names do.
-            label.lineBreakMode = .byTruncatingTail
-            label.allowsExpansionToolTips = true
-        }
-        // By leading and trailing edges, so that the icon comes first in a language written
-        // from right to left too.
-        tileNote.font = .systemFont(ofSize: 10)
-        tileNote.textColor = .secondaryLabelColor
-        tileNote.alignment = .center
-        tileNote.lineBreakMode = .byTruncatingTail
-        tileNote.isHidden = true
-        for subview in [thumbnailView, tileNote, iconView, nameLabel, dateLabel, reasonLabel] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(subview)
-        }
-        for label in [nameLabel, dateLabel, reasonLabel, tileNote] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        NSLayoutConstraint.activate([
-            thumbnailView.topAnchor.constraint(equalTo: view.topAnchor),
-            thumbnailView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            thumbnailView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            thumbnailView.heightAnchor.constraint(equalToConstant: SearchThumbnail.pointSize.height),
-            // Under the symbol, which stands in the middle of the tile.
-            tileNote.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
-            tileNote.leadingAnchor.constraint(greaterThanOrEqualTo: thumbnailView.leadingAnchor, constant: 6),
-            tileNote.topAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 20),
-            iconView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            iconView.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
-            iconView.heightAnchor.constraint(equalToConstant: Self.iconSide),
-            nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            nameLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -30),
-            nameLabel.heightAnchor.constraint(equalToConstant: 16),
-            dateLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
-            dateLabel.heightAnchor.constraint(equalToConstant: 14),
-            reasonLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            reasonLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            reasonLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
-            reasonLabel.heightAnchor.constraint(equalToConstant: 14),
-        ])
     }
 
     /// - Parameter person: The person a message or call was with, when it was with one the
@@ -116,7 +50,7 @@ final class SearchResultItem: NSCollectionViewItem {
         if let displayName {
             facts.append(String(localized: "result.onDisplay", defaultValue: "On \(displayName)", comment: "Under a search result: the display its moment was recorded on, by the name the system gives it, when that is not the display the timeline is shown on."))
         }
-        reasonLabel.stringValue = facts.isEmpty ? "" : LocalizedText.facts(facts)
+        tile.reasonLabel.stringValue = facts.isEmpty ? "" : LocalizedText.facts(facts)
     }
 
     /// The result shown, whose name line `namesWindow` chooses.
@@ -130,7 +64,7 @@ final class SearchResultItem: NSCollectionViewItem {
     private func updateName() {
         guard let result else { return }
         let title = result.frame?.windowTitle.flatMap { $0.isEmpty ? nil : $0 }
-        nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
+        tile.nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
             ?? (namesWindow ? title : nil) ?? result.frame.map(Self.appName(of:)) ?? ""
     }
 
@@ -144,34 +78,27 @@ final class SearchResultItem: NSCollectionViewItem {
         self.namesWindow = namesWindow
         self.displayName = displayName
         if let interaction = result.interaction?.value {
-            // A message or call stands for the person it was with, badged with its app; with
-            // several people, for none in particular.
-            let people = interaction.counterparts
-            iconView.image = PersonAvatar.image(
-                picture: person?.card?.picture, name: person?.name ?? (people.count == 1 ? people[0].name : nil),
-                badge: interaction.bundleID.map { AppCatalog.shared.icon(for: $0) }, side: Self.iconSide
-            )
+            tile.showPerson(person, in: interaction, apps: .shared)
         } else {
-            iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
+            tile.iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
+            tile.iconView.setAccessibilityLabel(result.frame.map(Self.appName(of:)))
         }
-        // The app the icon shows: an interaction's own app, or the frame's.
-        iconView.setAccessibilityLabel(result.interaction?.value.bundleID.map { AppCatalog.shared.name(for: $0) } ?? result.frame.map(Self.appName(of:)))
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
-        dateLabel.stringValue = MomentFormatter().string(for: result.date)
+        tile.dateLabel.stringValue = MomentFormatter().string(for: result.date)
         // Why it was found, where the picture does not mark the words.
         updateReason()
         // The same picture with the same marks is not drawn again, for a result given anew.
         if let frame = result.frame, previous?.frame?.id == frame.id, previous?.matches == result.matches,
            previous?.pictureBox == result.pictureBox, thumbnailState != nil { return }
         thumbnailTask?.cancel()
-        tileNote.isHidden = result.frame != nil
+        tile.unrecordedNote.isHidden = result.frame != nil
         guard let frame = result.frame else {
             // An interaction that this Mac did not record has no picture: what it is stands in for one.
             let symbol = result.interaction.map { InteractionSymbol.name(for: $0.value) }
-            thumbnailView.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+            tile.thumbnailView.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
-            thumbnailView.imageScaling = .scaleNone
-            thumbnailView.contentTintColor = .secondaryLabelColor
+            tile.thumbnailView.imageScaling = .scaleNone
+            tile.thumbnailView.contentTintColor = .secondaryLabelColor
             thumbnailState = nil
             return
         }
@@ -199,20 +126,20 @@ final class SearchResultItem: NSCollectionViewItem {
     private func showThumbnail(_ thumbnail: Thumbnail) {
         switch thumbnail {
         case .loading:
-            thumbnailView.image = nil
+            tile.thumbnailView.image = nil
             thumbnailState = .loading
         case .missing:
-            thumbnailView.image = NSImage(
+            tile.thumbnailView.image = NSImage(
                 systemSymbolName: "photo.badge.exclamationmark",
                 accessibilityDescription: String(localized: "Picture Not Available", comment: "What VoiceOver says of a search result's thumbnail when the recorded picture could not be read.")
             )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
-            thumbnailView.imageScaling = .scaleNone
-            thumbnailView.contentTintColor = .secondaryLabelColor
+            tile.thumbnailView.imageScaling = .scaleNone
+            tile.thumbnailView.contentTintColor = .secondaryLabelColor
             thumbnailState = .missing
         case .shown(let image):
-            thumbnailView.image = image
-            thumbnailView.imageScaling = .scaleAxesIndependently
-            thumbnailView.contentTintColor = nil
+            tile.thumbnailView.image = image
+            tile.thumbnailView.imageScaling = .scaleAxesIndependently
+            tile.thumbnailView.contentTintColor = nil
             thumbnailState = .shown
         }
     }
@@ -249,7 +176,7 @@ final class SearchResultItem: NSCollectionViewItem {
     private let stateTint = CALayer()
 
     private func updateSelection() {
-        guard isViewLoaded, let layer = thumbnailView.layer else { return }
+        guard isViewLoaded, let layer = tile.thumbnailView.layer else { return }
         if innerRing.superlayer == nil {
             for sublayer in [stateTint, innerRing] {
                 sublayer.cornerCurve = .continuous
@@ -279,41 +206,6 @@ final class SearchResultItem: NSCollectionViewItem {
             stateTint.backgroundColor = NSColor.labelColor.withAlphaComponent(tint).cgColor
         }
         CATransaction.commit()
-    }
-
-    /// The cell's view, which tells it when the appearance changes: a layer's colours are fixed
-    /// when they are set, so the selection's are set again.
-    private final class ItemView: NSView {
-        var onAppearanceChange: (() -> Void)?
-        var onHoverChange: ((Bool) -> Void)?
-        var onLayout: (() -> Void)?
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            onAppearanceChange?()
-        }
-
-        override func layout() {
-            super.layout()
-            onLayout?()
-        }
-
-        /// Follows the pointer over the whole view, whatever its size, so it is added once.
-        private lazy var hoverArea: NSTrackingArea = {
-            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-            addTrackingArea(area)
-            return area
-        }()
-
-        // The area follows the visible part, so it is added once, as the view enters a window:
-        // AppKit asks for tracking areas again only once the pointer moves, and a view the
-        // pointer already rests over must know it at once.
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil { _ = hoverArea }
-        }
-
-        override func mouseEntered(with event: NSEvent) { onHoverChange?(true) }
-        override func mouseExited(with event: NSEvent) { onHoverChange?(false) }
     }
 
     /// What says that a result was found by a name and where the name stood, in the words

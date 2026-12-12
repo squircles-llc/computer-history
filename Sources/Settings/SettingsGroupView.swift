@@ -17,6 +17,7 @@ final class SettingsGroupView: NSView {
     /// The line over each row but the first, by the row's place.
     private var separators: [Int: NSView] = [:]
     private(set) var apps: SettingsAppList?
+    private(set) var preview: SettingsPreview?
     /// The description over the plate and the footer under it, where the group has them.
     private(set) var descriptionLabel: NSTextField?
     private(set) var footerLabel: NSTextField?
@@ -100,10 +101,22 @@ final class SettingsGroupView: NSView {
                 content = stack
             }
         }
+        var top = plate.topAnchor
+        if let preview = group.preview?() {
+            self.preview = preview
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            plate.addSubview(preview)
+            constraints += [
+                preview.topAnchor.constraint(equalTo: top),
+                preview.leadingAnchor.constraint(equalTo: plate.leadingAnchor),
+                preview.trailingAnchor.constraint(equalTo: plate.trailingAnchor),
+            ]
+            top = preview.bottomAnchor
+        }
         content.translatesAutoresizingMaskIntoConstraints = false
         plate.addSubview(content)
         constraints += [
-            content.topAnchor.constraint(equalTo: plate.topAnchor), content.bottomAnchor.constraint(equalTo: plate.bottomAnchor),
+            content.topAnchor.constraint(equalTo: top), content.bottomAnchor.constraint(equalTo: plate.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: plate.leadingAnchor), content.trailingAnchor.constraint(equalTo: plate.trailingAnchor),
         ]
         NSLayoutConstraint.activate(constraints)

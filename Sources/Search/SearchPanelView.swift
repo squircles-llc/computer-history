@@ -54,7 +54,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// canvas whose middle is at the height of its optical centre: the row centres its
     /// views, so what the eye sees of each glyph stands on the line through the middle of
     /// the field. Across, each keeps its image's sides, which the row's spacing counts from.
-    private static func fieldRowSymbol(_ name: String, accessibilityDescription: String?) -> NSImage {
+    static func fieldRowSymbol(_ name: String, accessibilityDescription: String?) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)!
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 17, weight: .medium))!
             .opticallyCentred(horizontally: false)
@@ -76,7 +76,19 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Made by AppKit's text field initializer, which sets the natural alignment: a field made
     /// by `init(frame:)` keeps the cell's left alignment and stays left in a language written
     /// from right to left.
-    private let field = NSTextField(string: "")
+    private let field = SearchPanelView.makeField()
+
+    /// The field shared with the read-only example of a person search in Settings.
+    static func makeField() -> NSTextField {
+        let field = NSTextField(string: "")
+        field.placeholderString = SystemString.search.text
+        field.font = .systemFont(ofSize: 20, weight: .regular)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        return field
+    }
     private let glass = NSGlassEffectView()
     private let content = NSView()
     private let appsButton = TitledButton(title: SearchPanelView.appsTitle, target: nil, action: nil)
@@ -219,12 +231,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchIcon.contentTintColor = .secondaryLabelColor
         searchIcon.setContentHuggingPriority(.required, for: .horizontal)
 
-        field.placeholderString = SystemString.search.text
-        field.font = .systemFont(ofSize: 20, weight: .regular)
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.usesSingleLineMode = true
         field.delegate = self
         if offersTokens { field.suggestionsDelegate = self }
 

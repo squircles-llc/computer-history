@@ -59,7 +59,7 @@ extension SettingsCatalog {
                         "\(LocalizedText.appName) recognizes people in recordings by your contacts: in window titles and messages on this Mac, and in activity from your other devices.",
                         comment: "In Settings, Search: the line under the title People, over the Contacts permission. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
                     )),
-                    content: .rows([permissionRow(.contacts, id: "search.people.\(Permission.contacts.rawValue)")]),
+                    preview: examples.people, content: .rows([permissionRow(.contacts, id: "search.people.\(Permission.contacts.rawValue)")]),
                     keywords: k(.init("people, contacts, names, person, messages", comment: "Search words for the People group of Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
                 ),
             ],

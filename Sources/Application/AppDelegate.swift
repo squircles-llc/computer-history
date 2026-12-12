@@ -61,7 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A Debug build records nothing real, however it was launched and whatever its
             // switches say: its recorders have no screen, sound or activity to read.
             system = system.recordingNothing()
-            if let stage { system.permissions = stage.permissionSystem }
+            if let stage {
+                system.permissions = stage.permissionSystem
+                if UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
+                    system.motion = .system(reducesMotion: { true })
+                }
+            }
             #endif
             services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             // The menu opens Settings and About, which need the services.

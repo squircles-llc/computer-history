@@ -8,7 +8,7 @@ extension SettingsCatalog {
             symbolName: "display", section: .recording,
             keywords: k(.init("pictures, screenshots, capture, display, monitor", comment: "Search words for the Screen pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             groups: [
-                about("screen.about", s(.init("Takes pictures of the screen, which you can scroll back through and search by the text and things in them.", comment: "In Settings, Screen: the line at the top of the pane that says what the source records."))),
+                about("screen.about", examples.screen, s(.init("Takes pictures of the screen, which you can scroll back through and search by the text and things in them.", comment: "In Settings, Screen: the line at the top of the pane that says what the source records."))),
                 SettingsPage.Group(id: "screen.switch", content: .rows([
                     recordingSwitch(.screen, id: "screen.records", title: s(.init("Record Screen", comment: "In Settings, Screen: a switch that turns the pictures of the screen on and off. While it is off, the rest of the recording goes on.")),
                                     keywords: k(.init("pictures, screenshots, off, stop", comment: "Search words for the switch Record Screen in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))),

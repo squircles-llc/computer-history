@@ -29,12 +29,12 @@ extension SettingsCatalog {
             section: .recording,
             keywords: k(.init("sound, microphone, recording, transcription, speech, privacy, local", comment: "Search words for the Audio pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             groups: [
-                about("audio.about", s(.init("Audio recording records the sound your Mac plays and what the microphone hears while it is on. What is said is transcribed on this Mac for search.", comment: "In Settings, Audio: the line at the top of the pane that says what audio recording is."))),
+                about("audio.about", examples.audio, s(.init("Audio recording records the sound your Mac plays and what the microphone hears while it is on. What is said is transcribed on this Mac for search.", comment: "In Settings, Audio: the line at the top of the pane that says what audio recording is."))),
                 SettingsPage.Group(id: "audio.switch", content: .rows([recording])),
                 SettingsPage.Group(
                     id: "audio.suggestion", title: s(.init("Recording Suggestions", comment: "In Settings, Audio: the title of the group with the switch that suggests recording audio when an app uses the microphone, and the list of apps it is not suggested for.")),
                     footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")),
-                    content: .rows(notificationRows(for: suggestion) + [notSuggested])
+                    preview: examples.notification, content: .rows(notificationRows(for: suggestion) + [notSuggested])
                 ),
                 permissionsGroup(on: .audio, [.microphone, .systemAudio]),
             ],

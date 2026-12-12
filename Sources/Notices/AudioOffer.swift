@@ -235,15 +235,23 @@ final class AudioOffer {
         String(localized: "Don’t Suggest for \(app)", comment: "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name.")
     }
 
+    /// The banner shared by the notification and its example in Settings.
+    static func banner(for app: String) -> (title: String, body: String) {
+        (
+            title: String(localized: "Record Audio with \(LocalizedText.appName)?", comment: "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
+            body: String(localized: "\(app) is using the microphone.", comment: "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone.")
+        )
+    }
+
     /// The offer for an app: the notification and the alert its click opens. It holds, and
     /// is answered, only while it is the offer that stands.
     func notice(for app: App, identifier: String) -> Notice {
         let dontSuggest = Self.dontSuggestTitle(app.name)
+        let banner = Self.banner(for: app.name)
         return Notice(
             identifier: identifier,
             category: Self.category,
-            title: String(localized: "Record Audio with \(LocalizedText.appName)?", comment: "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
-            body: String(localized: "\(app.name) is using the microphone.", comment: "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."),
+            title: banner.title, body: banner.body,
             actions: [
                 .init(choice: Self.recordThisTimeOnly, title: Self.recordThisTimeOnlyTitle),
                 .init(choice: Self.keepRecordingOn, title: Self.keepRecordingOnTitle),

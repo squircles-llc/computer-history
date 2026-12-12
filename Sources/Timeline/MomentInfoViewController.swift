@@ -45,7 +45,7 @@ final class MomentInfoViewController: NSViewController {
     private let infoScrollView = NSScrollView()
 
     private let stack = NSStackView()
-    private let header = HeaderView()
+    private let header = MomentHeaderView(apps: .shared)
     /// The line of what was happening, with what it says.
     private var headline: (shown: MomentDescription.Headline, view: NSView)?
     /// What played on this Mac at the moment, under the line of what was happening.
@@ -353,15 +353,15 @@ final class MomentInfoViewController: NSViewController {
 
     private func makeRow(_ row: Row) -> NSView {
         switch row {
-        case .quote(let quote): makeQuote(quote)
+        case .quote(let quote): Self.makeQuote(quote, showAll: quote.isInPart ? makeShowAll(quote.whole) : nil)
         case .action(let action): makeActionRow(action)
         case .run(let run): makeRun(run)
-        case .moment(let time): makeMomentMark(time: time)
+        case .moment(let time): Self.makeMomentMark(time: time)
         case .text(let text): makeText(text)
         case .window(let window): makeOtherWindow(window)
-        case .stateLine(let line): makeState(line)
+        case .stateLine(let line): Self.makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
-        case .detail(let detail): makeDetail(detail)
+        case .detail(let detail): Self.makeDetail(detail)
         case .note(let text): Self.quietLabel(text, width: Metrics.groupWidth)
         case .device(let name): makeDevice(name)
         case .reported(let item): makeReported(item)
@@ -369,7 +369,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// Something said, as a quote with who said it and when under it.
-    private func makeQuote(_ quote: MomentDescription.Quote) -> NSView {
+    static func makeQuote(_ quote: MomentDescription.Quote, showAll: NSView? = nil) -> NSView {
         let bar = NSBox()
         bar.boxType = .custom
         bar.borderWidth = 0
@@ -385,7 +385,7 @@ final class MomentInfoViewController: NSViewController {
             quote.symbolName, LocalizedText.facts([quote.source, quote.time]), color: .secondaryLabelColor
         ))
         var lines: [NSView] = [text, source]
-        if quote.isInPart { lines.append(makeShowAll(quote.whole)) }
+        if let showAll { lines.append(showAll) }
         let column = NSStackView(views: lines)
         column.orientation = .vertical
         column.alignment = .leading
@@ -401,7 +401,7 @@ final class MomentInfoViewController: NSViewController {
     /// time at the leading edge, and a dot in the symbol column from which a line runs across
     /// the list, with "This Moment" at its end. It is not a control, so it is drawn in the
     /// quiet colours of text, never in the accent colour.
-    private func makeMomentMark(time: String) -> NSView {
+    static func makeMomentMark(time: String) -> NSView {
         let label = NSTextField(labelWithString: String(localized: "This Moment", comment: "In a moment's What Was Done, at the end of a line between the actions before and after the moment."))
         label.font = Metrics.small
         label.textColor = .secondaryLabelColor
@@ -437,7 +437,7 @@ final class MomentInfoViewController: NSViewController {
     /// hold more rows than the rest of the info.
     private func makeRun(_ run: MomentDescription.Run) -> NSView {
         // The run's text leaves room for the chevron at the row's trailing end.
-        let row = makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false, reserving: RunRow.chevronRoom)
+        let row = Self.makeActionRow(time: run.time, symbolName: run.symbolName, text: run.text, lines: [], isSelectable: false, reserving: RunRow.chevronRoom)
         let whole = NSStackView()
         whole.orientation = .vertical
         whole.alignment = .leading
@@ -466,14 +466,14 @@ final class MomentInfoViewController: NSViewController {
         var lines: [NSView] = []
         if let detail = action.detail, !detail.isEmpty { lines.append(Self.quietLabel(detail, width: width)) }
         if action.isInPart { lines.append(makeShowAll(action.whole)) }
-        return makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines, isInRun: isInRun)
+        return Self.makeActionRow(time: action.time, symbolName: action.symbolName, text: action.text, lines: lines, isInRun: isInRun)
     }
 
     /// A row of What Was Done: the time, the symbol, the text and the lines under it. A row of
     /// an action of a run is secondary to the run's row, as a child row in an outline is: one
     /// level in, so that its symbol stands under the run's text, with its symbol at the small
     /// scale and its text in the secondary colour, on the same baselines as every row.
-    private func makeActionRow(
+    static func makeActionRow(
         time: String, symbolName: String, text string: String, lines: [NSView], isSelectable: Bool = true, isInRun: Bool = false, reserving: CGFloat = 0
     ) -> NSView {
         let text = NSTextField(wrappingLabelWithString: string)
@@ -530,7 +530,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// A state of the Mac that changes what the moment was.
-    private func makeState(_ line: MomentDescription.StateLine) -> NSView {
+    static func makeState(_ line: MomentDescription.StateLine) -> NSView {
         let label = NSTextField(wrappingLabelWithString: line.text)
         label.font = Metrics.body
         label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
@@ -539,7 +539,7 @@ final class MomentInfoViewController: NSViewController {
 
     /// A row of the rest of the record: a label and a value, as the rows of Get Info's
     /// sections are, the labels of all rows in one column that ends where the values begin.
-    private func makeDetail(_ detail: MomentDescription.Detail) -> NSView {
+    static func makeDetail(_ detail: MomentDescription.Detail) -> NSView {
         let valueWidth = Metrics.groupWidth - Metrics.detailsLabelWidth - 8
         let label = NSTextField(labelWithString: detail.label)
         label.font = Metrics.small
@@ -843,13 +843,15 @@ final class MomentInfoViewController: NSViewController {
 /// What the moment is, at the top of its info: the app's icon beside the window's title, the
 /// site or document, and the time. While a recording plays, the time is another at every
 /// second and the rest stays; then only the time's label changes.
-private final class HeaderView: NSStackView {
+final class MomentHeaderView: NSStackView {
+    private let apps: AppCatalog
     private var shown: MomentDescription.Header?
     private var shownSiteIcon: Data?
     private let siteView = NSImageView()
     private var timeLabel: NSTextField?
 
-    init() {
+    init(apps: AppCatalog) {
+        self.apps = apps
         super.init(frame: .zero)
         alignment = .top
         spacing = 10
@@ -883,7 +885,7 @@ private final class HeaderView: NSStackView {
     private func fill(_ header: MomentDescription.Header) {
         let icon = NSImageView()
         if let bundleID = header.bundleID {
-            icon.image = AppCatalog.shared.icon(for: bundleID)
+            icon.image = apps.icon(for: bundleID)
         } else {
             icon.image = NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: String(localized: "Unknown app", comment: "What VoiceOver says of the icon shown when no app in front was recorded."))?
                 .withSymbolConfiguration(.init(pointSize: 28, weight: .light))

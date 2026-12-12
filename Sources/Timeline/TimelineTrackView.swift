@@ -261,6 +261,16 @@ final class TimelineTrackView: NSView {
         layoutContentIfNeeded()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // An offscreen display link cannot take the last step of a settling trail.
+        if window == nil {
+            wakeLink?.invalidate()
+            wakeLink = nil
+            endWake()
+        }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         invalidateContent()

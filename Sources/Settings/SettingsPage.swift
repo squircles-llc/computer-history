@@ -140,6 +140,12 @@ struct SettingsPage {
     }
 
     struct Row {
+        /// A symbol aligned with the first line or a square icon beside the whole label.
+        enum Image {
+            case symbol(String)
+            case icon(() -> NSImage?)
+        }
+
         /// Unique among all rows of Settings: the pane's identifier, a period, and a name.
         let id: String
         let title: String
@@ -154,9 +160,8 @@ struct SettingsPage {
         var keywords: [String]
         /// Whether the title is set in a fixed-width font and can be selected, as for a command.
         var isCode = false
-        /// A symbol in front of the title, that is not a state's, with its colour; without one,
-        /// the symbol has its own colours (its multicolour rendering).
-        var symbol: (name: String, color: NSColor?)?
+        /// An icon or symbol before the title, made only when the pane is opened.
+        var image: Image?
         /// What the title's help tag says.
         var toolTip: String?
         /// Whether the note comes and goes while the row is shown. A note that is always
@@ -279,6 +284,8 @@ struct SettingsPage {
         var description: String?
         /// A note under a short group, read after its rows.
         var footer: String?
+        /// A noninteractive example at the top of the plate, above its controls.
+        var preview: (() -> SettingsPreview)?
         var content: Content
         /// Words a group is found by under its own title, as a pane is: for a list that is a
         /// place of its own within its pane. Without them search finds only its rows.

@@ -20,6 +20,8 @@ final class Stage {
     static let argument = "stage"
     /// The launch argument that names the appearance the app is shown in: `Light` or `Dark`.
     static let appearanceArgument = "stageAppearance"
+    /// A still demonstration without changing the Mac's accessibility settings.
+    static let reduceMotionArgument = "stageReduceMotion"
     /// The launch argument that reads permissions in states from the start, as the
     /// `permission` command reads them later: `screen=refused contacts=notDecided`. What the
     /// app does at launch, such as starting to record, then sees them already.

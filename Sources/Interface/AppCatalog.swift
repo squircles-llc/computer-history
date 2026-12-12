@@ -29,6 +29,14 @@ import AppKit
 final class AppCatalog {
     static let shared = AppCatalog()
 
+    /// For illustrations, resolve only the named local apps. Neither read nor save looks
+    /// in the library, and never ask another device or the App Store.
+    func installedOnly() -> AppCatalog {
+        let catalog = AppCatalog()
+        catalog.sources.installed = sources.installed
+        return catalog
+    }
+
     /// Posted when the look of apps changed after it was first given; `userInfo` holds the
     /// bundle identifiers in lower case under `bundleIDsKey`.
     nonisolated static let didChangeNotification = Notification.Name("AppCatalogDidChange")

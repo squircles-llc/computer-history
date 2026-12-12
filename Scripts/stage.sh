@@ -25,7 +25,8 @@
 # written from right to left (`-AppleTextDirection YES -NSForceRightToLeftWritingDirection YES`, as
 # Xcode's right-to-left pseudolanguage sets them) or `-AppleAccentColor 4` for a Mac whose accent
 # colour is blue in place of Multicolor, or `-stagePermissions "screen=refused"` to read permissions in
-# states from launch on. The app quits at the end.
+# states from launch on. `-stageReduceMotion YES` shows the still form of demonstrations
+# without changing the Mac's accessibility settings. The app quits at the end.
 #
 # STAGE_VISIBLE_TO_TOOLS=1 builds the app without `LSUIElement` (VISIBLE_TO_TOOLS = YES, read by
 # the Debug configuration only), so that tools that leave out apps with the key list the app and

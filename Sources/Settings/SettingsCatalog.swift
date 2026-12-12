@@ -14,6 +14,8 @@ final class SettingsCatalog {
     private(set) var pages: [SettingsPage] = []
     /// Where the panes take the names and icons of apps from.
     let apps: AppCatalog
+    /// The illustrations at the head of panes and groups.
+    let examples: SettingsExamples
     /// How far the recordings are prepared for search, read while the Search pane is shown.
     let readiness: SearchReadinessReader
 
@@ -21,6 +23,7 @@ final class SettingsCatalog {
         self.services = services
         self.strings = strings
         self.apps = apps
+        examples = SettingsExamples(apps: apps, motion: services.motion, strings: strings)
         readiness = SearchReadinessReader(
             clock: services.clock, models: [services.searchModel, services.transcriptionModel, services.pictureModel, services.rerankerModel],
             missingModels: { services.missingSearchModels }

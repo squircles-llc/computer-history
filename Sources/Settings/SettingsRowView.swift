@@ -29,7 +29,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     var hasUncommittedText: Bool { editError != nil || saving != nil || field?.currentEditor() != nil }
 
     /// The views a row has only when its declaration needs them.
-    private lazy var symbol = NSImageView()
     /// The symbol or circle of a row's state.
     private(set) lazy var status = SettingsStatusButton()
     private let titleLabel: NSTextField
@@ -113,12 +112,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         }
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var hasSymbol = false
         var trailing: [NSView] = []
-        if let symbol = row.symbol {
-            show(symbolName: symbol.name, color: symbol.color)
-            hasSymbol = true
-        }
         var below: NSView?
         switch row.control {
         case .none:
@@ -245,16 +239,29 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             titleLabel.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
         ]
         for view in under where view !== titleLabel && !(view is NSButton) { constraints.append(view.widthAnchor.constraint(equalTo: column.widthAnchor)) }
-        if hasSymbol {
+        if let image = row.image {
+            let symbol = NSImageView()
+            symbol.setAccessibilityElement(false)
             symbol.translatesAutoresizingMaskIntoConstraints = false
-            symbol.setContentHuggingPriority(.required, for: .horizontal)
-            symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
             addSubview(symbol)
             constraints += [
                 symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-                symbol.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2),
                 column.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8),
             ]
+            switch image {
+            case .symbol(let name):
+                symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.preferringMulticolor())
+                symbol.setContentHuggingPriority(.required, for: .horizontal)
+                symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+                constraints.append(symbol.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2))
+            case .icon(let make):
+                symbol.image = make()
+                symbol.imageScaling = .scaleProportionallyUpOrDown
+                constraints += [
+                    symbol.widthAnchor.constraint(equalToConstant: 24), symbol.heightAnchor.constraint(equalTo: symbol.widthAnchor),
+                    symbol.centerYAnchor.constraint(equalTo: column.centerYAnchor),
+                ]
+            }
         } else {
             constraints.append(column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset))
         }
@@ -325,6 +332,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         if hasNote {
             noteLabel.stringValue = note ?? ""
             noteLabel.isHidden = note == nil
+            toggle?.setAccessibilityHelp(note)
         }
         let isEnabled = row.isEnabled()
         for control in [toggle, popUp, button, recorder, field] + actionButtons as [NSControl?] { control?.isEnabled = isEnabled }
@@ -403,15 +411,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         case .none, .button, .textField, .view, .link:
             break
         }
-    }
-
-    /// Shows a symbol in a colour, or in its own colours (its multicolour rendering) where
-    /// none is given.
-    private func show(symbolName: String, color: NSColor?) {
-        let view = symbol
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-        view.image = color == nil ? image?.withSymbolConfiguration(.preferringMulticolor()) : image
-        view.contentTintColor = color
     }
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for

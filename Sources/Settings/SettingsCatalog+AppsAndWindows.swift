@@ -10,7 +10,7 @@ extension SettingsCatalog {
             symbolName: "macwindow", section: .recording,
             keywords: k(.init("app, window, title, website, browser, address, text, focus", comment: "Search words for the Apps & Windows pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             groups: [
-                about("appsAndWindows.about", s(.init("Records the app and window in front, the titles of windows, the websites open in them and the text of windows.", comment: "In Settings, Apps & Windows: the line at the top of the pane that says what the source records."))),
+                about("appsAndWindows.about", examples.appsAndWindows, s(.init("Records the app and window in front, the titles of windows, the websites open in them and the text of windows.", comment: "In Settings, Apps & Windows: the line at the top of the pane that says what the source records."))),
                 SettingsPage.Group(id: "appsAndWindows.switches", content: .rows([
                     always,
                     recordingSwitch(.windowText, id: "appsAndWindows.windowText", title: s(.init("Record Window Text", comment: "In Settings, Apps & Windows: a switch that turns the recording of the text of the window in front, and of what is selected in it, on and off.")),

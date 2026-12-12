@@ -10,6 +10,8 @@ struct SettingsSystem {
     /// Whether the app opens when the user logs in.
     var opensAtLogin: () -> Bool
     var setOpensAtLogin: (Bool) throws -> Void
+    /// The Privacy & Security pane's own icon, in the system's current icon style.
+    var privacyIcon: () -> NSImage? = { nil }
     /// How Settings asks before it does what can't be undone, and tells what went wrong.
     var ask: Ask = Self.sheet
 
@@ -23,7 +25,11 @@ struct SettingsSystem {
     static var real: SettingsSystem {
         SettingsSystem(
             opensAtLogin: { SMAppService.mainApp.status == .enabled },
-            setOpensAtLogin: { if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+            setOpensAtLogin: { if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } },
+            privacyIcon: {
+                guard Bundle(path: SystemSettingsNames.privacyPath) != nil else { return nil }
+                return NSWorkspace.shared.icon(forFile: SystemSettingsNames.privacyPath)
+            }
         )
     }
 }

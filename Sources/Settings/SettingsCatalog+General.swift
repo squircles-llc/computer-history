@@ -25,6 +25,10 @@ extension SettingsCatalog {
         var local = SettingsPage.Row("general.local", s(.init("Recordings are stored locally and never leave this Mac.", comment: "In Settings, General: a note at the top of the pane.")))
         // It says something and sets nothing.
         local.isSearchable = false
+        local.image = .icon {
+            system.privacyIcon() ?? NSImage(systemSymbolName: "hand.raised.square.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [.white, .systemBlue]))
+        }
         var excluded = SettingsPage.AppList(
             rowPrefix: "general.excludedApps.", chosen: { preferences.excludedBundleIDs },
             add: { preferences.excludedBundleIDs.formUnion($0) }, remove: { preferences.excludedBundleIDs.subtract($0) }, isEnabled: { true },

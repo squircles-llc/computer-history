@@ -1,12 +1,12 @@
 import AppKit
 
 extension SettingsCatalog {
-    /// What a page of a source says first, in one or two lines: what the source records.
-    func about(_ id: String, _ text: String) -> SettingsPage.Group {
+    /// The example and description at the head of each recording pane.
+    func about(_ id: String, _ preview: @escaping () -> SettingsPreview, _ text: String) -> SettingsPage.Group {
         var row = SettingsPage.Row(id, text)
         // It says something and sets nothing: the page is found by its words.
         row.isSearchable = false
-        return SettingsPage.Group(id: id, content: .rows([row]))
+        return SettingsPage.Group(id: id, preview: preview, content: .rows([row]))
     }
 
     /// The switch of a source of recording, which stops it at once while it is off.
