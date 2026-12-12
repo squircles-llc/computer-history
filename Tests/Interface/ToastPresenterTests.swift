@@ -20,6 +20,43 @@ import Testing
         #expect(labels == [["Deleted"], ["Added"]])
     }
 
+    /// A title longer than the square's width makes the toast wider, then wraps onto a second
+    /// line; every word stays inside the toast. A short title keeps the square.
+    @Test func theToastGrowsToHoldItsTitle() throws {
+        var shown: [NSWindow] = []
+        let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
+        let titles = ["Copied", "Markierung hinzugefügt", "Добавлена метка на временной шкале для этого момента записи"]
+        for title in titles { presenter.show(symbol: MarkerSymbol.add, title: title) }
+        try #require(shown.count == titles.count)
+        for (window, title) in zip(shown, titles) {
+            let content = try #require(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            let label = try #require(allSubviews(of: content).compactMap { $0 as? NSTextField }.first)
+            let frame = label.convert(label.bounds, to: content)
+            #expect(content.bounds.contains(frame), "\(title): \(frame) outside \(content.bounds)")
+            // The text needs no more room than the label has.
+            let needed = label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: label.bounds.width, height: .greatestFiniteMagnitude))
+            #expect(needed.height <= label.bounds.height + 0.5, "\(title) needs \(needed.height) in \(label.bounds.height)")
+            #expect(window.frame.width >= 132 && window.frame.height >= 132)
+        }
+        #expect(shown[0].frame.size == NSSize(width: 132, height: 132))
+        #expect(shown[1].frame.width > 132)
+        #expect(shown[2].frame.height > 132)
+    }
+
+    /// A toast that confirms a command given in a window stands in the middle of that window's
+    /// screen, wherever the pointer is.
+    @Test func aToastStandsOnTheScreenOfItsWindow() throws {
+        var shown: [NSWindow] = []
+        let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
+        let screen = try #require(NSScreen.screens.first)
+        let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        presenter.show(symbol: MarkerSymbol.add, title: "Added", over: window)
+        let toast = try #require(shown.first)
+        #expect(abs(toast.frame.midX - screen.frame.midX) <= 1 && abs(toast.frame.midY - screen.frame.midY) <= 1)
+    }
+
     private func allSubviews(of view: NSView) -> [NSView] {
         view.subviews + view.subviews.flatMap(allSubviews(of:))
     }

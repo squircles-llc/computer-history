@@ -1190,9 +1190,9 @@ final class TimelineViewController: NSViewController {
     private func show(_ change: Library.MarkerChange) async {
         switch change {
         case .added:
-            toasts.show(symbol: MarkerSymbol.add, title: Self.markerAdded)
+            toasts.show(symbol: MarkerSymbol.add, title: Self.markerAdded, over: view.window)
         case .deleted:
-            toasts.show(symbol: MarkerSymbol.delete, title: Self.markerDeleted)
+            toasts.show(symbol: MarkerSymbol.delete, title: Self.markerDeleted, over: view.window)
         }
         // A marker added at "Now" is later than the end of this timeline, which is when the
         // overlay opened. The timeline is brought up to date so the marker can be seen,
@@ -1253,7 +1253,7 @@ final class TimelineViewController: NSViewController {
             NSSound.beep()
             return
         }
-        toasts.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: String(localized: "toast.copied", defaultValue: "Copied", comment: "Shown briefly after the user copied the picture of the screen."))
+        toasts.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: String(localized: "toast.copied", defaultValue: "Copied", comment: "Shown briefly after the user copied the picture of the screen."), over: view.window)
     }
 
     @objc private func saveImage() {
