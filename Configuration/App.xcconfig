@@ -49,9 +49,7 @@ INFOPLIST_FILE = Configuration/Info.plist
 // The form of Apple’s apps; the year is the first of publication, a range once a later year is published.
 INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Squircles LLC. All rights reserved.
 
-// The word index (Packages/WordIndex/) is a Rust library that a script phase builds with Cargo.
-// Cargo reads its toolchain and its packages outside the project folder, which a
+// The script phase that writes the acknowledgments lists the word index's Rust packages with
+// Cargo, which reads its toolchain and its packages outside the project folder, which a
 // sandboxed script may not.
 ENABLE_USER_SCRIPT_SANDBOXING = NO
-LIBRARY_SEARCH_PATHS = $(inherited) $(TARGET_TEMP_DIR)/WordIndex
-OTHER_LDFLAGS = $(inherited) -lwordindex

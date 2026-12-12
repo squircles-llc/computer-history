@@ -1,0 +1,11 @@
+// The word index (Packages/WordIndex/): a Rust library that this target's build rule compiles
+// with Cargo, one object for each architecture, archived as libWordIndex.a for the app to link.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = WordIndex
+SKIP_INSTALL = YES
+CODE_SIGNING_ALLOWED = NO
+// Cargo reads its toolchain and its packages outside the project folder, which a sandboxed
+// script may not.
+ENABLE_USER_SCRIPT_SANDBOXING = NO

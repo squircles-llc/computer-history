@@ -53,7 +53,7 @@ One process. Capture and encoding run on background actors at utility priority; 
 | `Sources/Interface` | Shared interface pieces (bringing a window in front, glass buttons, app names, icons and colors, from this Mac, the user's other devices and the App Store, light or dark from the backdrop, confirmations, trackpad taps, date formatting). |
 | `Packages/NowPlayingHelper` | The library that the system's `perl` loads to read what plays on this Mac from the system's media service, which answers only processes that Apple signed (`NowPlayingSource`). The app embeds it in its `Frameworks` folder. |
 | `Packages/VectorScan` | The C loops that search the vectors, and the module that gives them to Swift. |
-| `Packages/WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that builds it for the app target. |
+| `Packages/WordIndex` | The Rust library under the word index: the search engine behind a C interface, and the script that the `WordIndex` target's build rule runs to compile it, for each architecture, into the object that target archives as `libWordIndex.a` for the app to link. |
 | `bom.json` | The bill of materials, in CycloneDX: what the app depends on (manifests of packages, copied sources and models), each with its upstream and the version in use (`Dependencies.md`). |
 | `Configuration` | Build settings (`.xcconfig`) and entitlements. |
 | `Resources` | `AppIcon.icon`, the app icon as an Icon Composer file, and the asset catalog with the menu bar icon's symbols. |

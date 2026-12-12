@@ -16,6 +16,7 @@
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
     { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
+    { "path": "Packages/WordIndex/Cargo.toml", "target-membership": [ { "build-phase": "WordIndex/compile-sources" } ] },
     {
       "kind": "group",
       "path": "Configuration",
@@ -25,7 +26,8 @@
         { "path": "App.entitlements" },
         { "path": "Tests.xcconfig" },
         { "path": "UITests.xcconfig" },
-        { "path": "NowPlayingHelper.xcconfig" }
+        { "path": "NowPlayingHelper.xcconfig" },
+        { "path": "WordIndex.xcconfig" }
       ]
     },
     {
@@ -38,6 +40,10 @@
         {
           "path": "<PRODUCTS>/libNowPlayingHelper.dylib", "id": "A00000000000000000000007", "type": "compiled.mach-o.dylib", "index": false,
           "target-membership": [ { "build-phase": "App/copy/Embed Now Playing Helper", "code-sign-on-copy": true } ]
+        },
+        {
+          "path": "<PRODUCTS>/libWordIndex.a", "id": "A00000000000000000000009", "type": "archive.ar", "index": false,
+          "target-membership": [ { "build-phase": "App/frameworks" } ]
         }
       ]
     }
@@ -52,24 +58,8 @@
         { "name": "Debug", "file": "Configuration/App.xcconfig" },
         { "name": "Release", "file": "Configuration/App.xcconfig" }
       ],
-      "dependencies": [ "NowPlayingHelper" ],
+      "dependencies": [ "NowPlayingHelper", "WordIndex" ],
       "build-phases": [
-        {
-          "kind": "script",
-          "name": "Build Word Index",
-          "shell": "/bin/sh",
-          "script": "exec \"$SRCROOT/Packages/WordIndex/build.sh\"\n",
-          "input-paths": [
-            "$(SRCROOT)/Packages/WordIndex/build.sh",
-            "$(SRCROOT)/Packages/WordIndex/Cargo.toml",
-            "$(SRCROOT)/Packages/WordIndex/Cargo.lock",
-            "$(SRCROOT)/Packages/WordIndex/rust-toolchain.toml",
-            "$(SRCROOT)/Packages/WordIndex/src/lib.rs"
-          ],
-          "output-paths": [
-            "$(TARGET_TEMP_DIR)/WordIndex/libwordindex.a"
-          ]
-        },
         "compile-sources",
         "frameworks",
         "resources",
@@ -144,6 +134,30 @@
       "build-phases": [
         "compile-sources",
         "frameworks"
+      ]
+    },
+    {
+      "name": "WordIndex",
+      "id": "A0000000000000000000000A",
+      "product": "id:A00000000000000000000009",
+      "product-type": "library.static",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/WordIndex.xcconfig" },
+        { "name": "Release", "file": "Configuration/WordIndex.xcconfig" }
+      ],
+      "build-rules": [
+        {
+          "name": "Compile Rust Package",
+          "file-type": "pattern.proxy",
+          "file-patterns": "*/Cargo.toml",
+          "processor": "com.apple.compilers.proxy.script",
+          "script": "exec \"$SRCROOT/Packages/WordIndex/build.sh\"\n",
+          "output-files": [ "$(DERIVED_FILE_DIR)/$(CURRENT_ARCH)/wordindex.o" ],
+          "dependency-file": "$(DERIVED_FILE_DIR)/$(CURRENT_ARCH)/wordindex.d"
+        }
+      ],
+      "build-phases": [
+        "compile-sources"
       ]
     }
   ],
