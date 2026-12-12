@@ -5,6 +5,12 @@
       "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it as macOS names its own apps in your language: the system's word for the computer and its word for a history of what happened (as Activity Monitor's GPU History window says it), joined the way your language joins two such nouns. Keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "سجل تاريخ الكمبيوتر"
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -77,6 +83,18 @@
             "value" : "Historique de l’ordinateur"
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "היסטוריית המחשב"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कंप्यूटर हिस्ट्री"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -87,6 +105,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Számítógép-előzmények"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Riwayat Komputer"
           }
         },
         "it" : {
@@ -105,6 +129,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sejarah Komputer"
           }
         },
         "nb" : {
@@ -167,6 +197,12 @@
             "value" : "Datorhistorik"
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ประวัติคอมพิวเตอร์"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -177,6 +213,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Історія компʼютера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lịch sử máy tính"
           }
         },
         "zh-Hans" : {
@@ -203,6 +245,12 @@
       "comment" : "The app's name, as the Finder, the Dock and the menu bar show it. Translate it as macOS names its own apps in your language: the system's word for the computer and its word for a history of what happened (as Activity Monitor's GPU History window says it), joined the way your language joins two such nouns. Keep the character of the English, two plain, common words, not a coined brand word and not a transliteration, unless your language's convention for app names demands one. Use the same name in every sentence that names the app. The same as the display name.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "سجل تاريخ الكمبيوتر"
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -275,6 +323,18 @@
             "value" : "Historique de l’ordinateur"
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "היסטוריית המחשב"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कंप्यूटर हिस्ट्री"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -285,6 +345,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Számítógép-előzmények"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Riwayat Komputer"
           }
         },
         "it" : {
@@ -303,6 +369,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sejarah Komputer"
           }
         },
         "nb" : {
@@ -365,6 +437,12 @@
             "value" : "Datorhistorik"
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ประวัติคอมพิวเตอร์"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -375,6 +453,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Історія компʼютера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lịch sử máy tính"
           }
         },
         "zh-Hans" : {
@@ -401,6 +485,12 @@
       "comment" : "Shown by macOS when the app asks to record the sound the Mac plays. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "عندما يكون الصوت قيد التشغيل، يسجل سجل تاريخ الكمبيوتر الصوت الذي يشغله الـ Mac ويحوله إلى نص."
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -473,6 +563,18 @@
             "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit le son que votre Mac diffuse."
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "כאשר ״שמע״ פועל, ״היסטוריית המחשב״ מקליטה ומתמללת את השמע שה-Mac משמיע."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ऑडियो चालू होने पर कंप्यूटर हिस्ट्री आपके Mac पर चलने वाली ध्वनि रिकॉर्ड और ट्रांसक्राइब करता है।"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -483,6 +585,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Amíg a Hang be van kapcsolva, a Számítógép-előzmények app rögzíti és átírja a Mac által lejátszott hangot."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Saat Audio aktif, Riwayat Komputer merekam dan mentranskripsikan bunyi yang diputar Mac Anda."
           }
         },
         "it" : {
@@ -501,6 +609,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 Mac에서 재생되는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Semasa Audio aktif, Sejarah Komputer merakam dan mentranskripsikan bunyi yang dimainkan oleh Mac anda."
           }
         },
         "nb" : {
@@ -563,6 +677,12 @@
             "value" : "När Ljud är på spelar Datorhistorik in och transkriberar ljudet som datorn spelar upp."
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ขณะที่ “เสียง” เปิดอยู่ ประวัติคอมพิวเตอร์จะบันทึกและถอดเสียงที่ Mac ของคุณเล่น"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -573,6 +693,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Поки ввімкнено «Аудіо», програма «Історія компʼютера» записує й транскрибує звук, який відтворює Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Khi Âm thanh bật, Lịch sử máy tính ghi và chép lại âm thanh mà máy Mac của bạn phát."
           }
         },
         "zh-Hans" : {
@@ -598,6 +724,12 @@
     "NSContactsUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to read the user's contacts. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يستخدم سجل تاريخ الكمبيوتر جهات الاتصال لعرض أسماء وصور الأشخاص الذين راسلتهم أو اتصلت بهم."
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -670,6 +802,18 @@
             "value" : "L’app Historique de l’ordinateur utilise Contacts pour afficher le nom et la photo des personnes avec qui vous avez échangé des messages ou des appels."
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "״היסטוריית המחשב״ משתמשת ב״אנשי קשר״ כדי להציג את השמות והתמונות של האנשים שאיתם התכתבת או שוחחת."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कंप्यूटर हिस्ट्री संपर्क का उपयोग उन लोगों के नाम और तस्वीरें दिखाने के लिए करता है, जिन्हें आपने संदेश भेजा या कॉल किया।"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -680,6 +824,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "A Számítógép-előzmények app a Kontaktok segítségével jeleníti meg azoknak a nevét és képét, akiknek üzenetet küldött, vagy akiket hívott."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Riwayat Komputer menggunakan Kontak untuk menampilkan nama dan gambar orang yang Anda kirimi pesan atau telepon."
           }
         },
         "it" : {
@@ -698,6 +848,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록은 연락처를 사용하여 메시지를 주고받거나 통화한 사람의 이름과 사진을 표시합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sejarah Komputer menggunakan Kenalan untuk menunjukkan nama dan gambar orang yang anda hantar mesej atau panggil."
           }
         },
         "nb" : {
@@ -760,6 +916,12 @@
             "value" : "Datorhistorik använder Kontakter för att visa namn och bilder för personerna som du har skickat meddelanden till eller ringt."
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ประวัติคอมพิวเตอร์ใช้รายชื่อเพื่อแสดงชื่อและรูปภาพของผู้ที่คุณส่งข้อความหรือโทรหา"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -770,6 +932,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Програма «Історія компʼютера» використовує контакти, щоб показувати імена та фото людей, з якими ви листувалися чи розмовляли."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lịch sử máy tính sử dụng Danh bạ để hiển thị tên và ảnh của những người bạn đã nhắn tin hoặc gọi."
           }
         },
         "zh-Hans" : {
@@ -797,6 +965,12 @@
       "comment" : "The app’s copyright line, shown in Settings, About. Keep the year and the name as they are; write the rest as Apple’s apps write their copyright line in your language.",
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. جميع الحقوق محفوظة."
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -869,6 +1043,18 @@
             "value" : "Copyright © 2026 Squircles LLC. Tous droits réservés."
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. כל הזכויות שמורות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. सर्वाधिकार सुरक्षित।"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -879,6 +1065,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Minden jog fenntartva."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Semua hak cipta dilindungi undang-undang."
           }
         },
         "it" : {
@@ -897,6 +1089,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. 모든 권리 보유."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Hak cipta terpelihara."
           }
         },
         "nb" : {
@@ -959,6 +1157,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Alla rättigheter förbehålls."
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. สงวนสิทธิ์ทุกประการ"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -969,6 +1173,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Усі права захищено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Mọi quyền được bảo lưu."
           }
         },
         "zh-Hans" : {
@@ -994,6 +1204,12 @@
     "NSMicrophoneUsageDescription" : {
       "comment" : "Shown by macOS when the app asks to record the microphone. It names the app: write the app’s name as translated for CFBundleDisplayName.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "عندما يكون الصوت قيد التشغيل، يسجل سجل تاريخ الكمبيوتر ما يسمعه الميكروفون ويحوله إلى نص."
+          }
+        },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -1066,6 +1282,18 @@
             "value" : "Lorsque l’option Audio est activée, l’app Historique de l’ordinateur enregistre et transcrit ce que votre micro capte."
           }
         },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "כאשר ״שמע״ פועל, ״היסטוריית המחשב״ מקליטה ומתמללת את מה שהמיקרופון קולט."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ऑडियो चालू होने पर कंप्यूटर हिस्ट्री आपका माइक्रोफ़ोन जो सुनता है, उसे रिकॉर्ड और ट्रांसक्राइब करता है।"
+          }
+        },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -1076,6 +1304,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Amíg a Hang be van kapcsolva, a Számítógép-előzmények app rögzíti és átírja, amit a mikrofon hall."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Saat Audio aktif, Riwayat Komputer merekam dan mentranskripsikan apa yang didengar mikrofon Anda."
           }
         },
         "it" : {
@@ -1094,6 +1328,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 마이크에 들리는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Semasa Audio aktif, Sejarah Komputer merakam dan mentranskripsikan perkara yang didengar oleh mikrofon anda."
           }
         },
         "nb" : {
@@ -1156,6 +1396,12 @@
             "value" : "När Ljud är på spelar Datorhistorik in och transkriberar det som mikrofonen hör."
           }
         },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ขณะที่ “เสียง” เปิดอยู่ ประวัติคอมพิวเตอร์จะบันทึกและถอดเสียงสิ่งที่ไมโครโฟนของคุณได้ยิน"
+          }
+        },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -1166,6 +1412,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Поки ввімкнено «Аудіо», програма «Історія компʼютера» записує й транскрибує те, що чує мікрофон."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Khi Âm thanh bật, Lịch sử máy tính ghi và chép lại những gì micrô của bạn nghe được."
           }
         },
         "zh-Hans" : {
