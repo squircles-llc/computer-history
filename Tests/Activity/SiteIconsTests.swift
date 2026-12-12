@@ -4,12 +4,17 @@ import Synchronization
 import Testing
 @testable import App
 
-/// The icons of web sites: asked once, kept in the library, never asked while offline, asked
-/// again later when the site could not be reached; and what is asked of a site.
+/// The icons of web sites: asked once, kept in the library, never asked while offline or over
+/// a network the user limits, asked again later when the site could not be reached; and what
+/// is asked of a site.
 @Suite(.temporaryFolder) struct SiteIconsTests {
     private final class Calls: Sendable {
         let hosts = Mutex<[String]>([])
         let fails = Mutex(false)
+    }
+
+    private static func network(_ state: NetworkState) -> @Sendable () -> AsyncStream<NetworkState> {
+        { AsyncStream { $0.yield(state) } }
     }
 
     private func makeLibrary() throws -> Library {
@@ -29,7 +34,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aSiteIsAskedOnceAndKept() async throws {
         let library = try makeLibrary()
         let calls = Calls()
-        let icons = SiteIcons(library: library, isOnline: true) { host in
+        let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host in
             calls.hosts.withLock { $0.append(host) }
             if calls.fails.withLock({ $0 }) { throw URLError(.cannotConnectToHost) }
             return host == "example.com" ? SiteIcons.png(from: Self.icon, side: SiteIcons.side) : nil
@@ -53,10 +58,13 @@ import Testing
         #expect(try await library.site(host: "down.example") == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func nothingIsAskedWhileOffline() async throws {
+    /// Offline, in Low Data Mode, on cellular or on a hotspot, no site is asked: WebKit, which
+    /// loads the page, takes no such limit of its own.
+    @Test(.timeLimit(.minutes(1)), arguments: [NetworkState.none, .constrained, .expensive])
+    func nothingIsAskedOverANetworkThatIsOfflineOrLimited(network: NetworkState) async throws {
         let library = try makeLibrary()
         let calls = Calls()
-        let icons = SiteIcons(library: library, isOnline: false) { host in
+        let icons = SiteIcons(library: library, networkStates: Self.network(network)) { host in
             calls.hosts.withLock { $0.append(host) }
             return nil
         }

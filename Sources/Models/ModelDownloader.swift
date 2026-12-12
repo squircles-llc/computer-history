@@ -1,7 +1,6 @@
 import AppleArchive
 import CryptoKit
 import Foundation
-import Network
 import OSLog
 import Synchronization
 import System
@@ -16,22 +15,6 @@ import System
 /// full) ends the download with the reason. The model's folder appears only when every
 /// product is in it.
 nonisolated final class ModelDownloader: Sendable {
-    /// What the network the Mac is on allows.
-    enum NetworkState: Sendable, Equatable {
-        /// No connection.
-        case none
-        /// The user turned on Low Data Mode for the network.
-        case constrained
-        /// A cellular connection or a personal hotspot.
-        case expensive
-        /// A connection without either limit.
-        case unlimited
-
-        init(_ path: NWPath) {
-            self = path.status != .satisfied ? .none : path.isConstrained ? .constrained : path.isExpensive ? .expensive : .unlimited
-        }
-    }
-
     /// Why a download is not receiving bytes although it runs.
     enum Wait: Sendable, Equatable {
         /// The Mac has no network connection.
@@ -67,14 +50,7 @@ nonisolated final class ModelDownloader: Sendable {
                 availableSpace: { folder in
                     (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
                 },
-                networkStates: {
-                    AsyncStream { continuation in
-                        let monitor = NWPathMonitor()
-                        monitor.pathUpdateHandler = { continuation.yield(NetworkState($0)) }
-                        continuation.onTermination = { _ in monitor.cancel() }
-                        monitor.start(queue: DispatchQueue(label: "ModelDownloader.network"))
-                    }
-                },
+                networkStates: NetworkState.monitored,
                 pause: { try await Task.sleep(for: $0) },
                 jitter: { $0 * Double.random(in: 0...1) }
             )

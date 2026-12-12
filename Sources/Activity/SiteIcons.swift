@@ -1,13 +1,13 @@
 import AppKit
 import LinkPresentation
-import Network
 import UniformTypeIdentifiers
 import os
 
 /// The icons of the web sites seen in windows. A site is asked for its icon once, the first
 /// time the interface shows it, and what it gives is kept in the library as part of the site
-/// (`SiteRecord`). Nothing is asked while the Mac is offline, and a site that could not be
-/// reached is asked again later.
+/// (`SiteRecord`). Nothing is asked over a network in Low Data Mode, cellular or a hotspot, as
+/// for Apple's lookup of apps (`AppStoreLookup`), nor while the Mac is offline; a site that
+/// could not be reached is asked again later.
 ///
 /// Only the site's own front page is asked for, at `https://<host>/`: the address of the page
 /// that was shown never leaves the Mac. LinkPresentation loads it in WebKit, which also
@@ -21,8 +21,14 @@ actor SiteIcons {
 
     private let library: Library
     private let fetch: Fetch
-    private let network = NWPathMonitor()
-    private var isOnline: Bool
+    /// The state of the network, once it is known. WebKit takes no limit on the networks it
+    /// loads over, so the limit is kept here, before a site is asked.
+    private var network: NetworkState?
+    /// Those waiting for the network's state to be known.
+    private var networkWaiters: [CheckedContinuation<Void, Never>] = []
+    private let networkStates: @Sendable () -> AsyncStream<NetworkState>
+    /// Follows the network's state from the first time a site is to be asked.
+    private var networkObservation: Task<Void, Never>?
     /// The hosts being asked now.
     private var asking: Set<String> = []
     /// When each host that could not be reached was last tried, so that it is not tried
@@ -34,33 +40,39 @@ actor SiteIcons {
     private nonisolated static let logger = Logger(subsystem: "Activity", category: "SiteIcons")
 
     /// - Parameters:
-    ///   - isOnline: Whether the Mac is online. When `nil`, the system's network path says.
+    ///   - networkStates: The state of the network now and at every change.
     ///   - fetch: Asks a site for its icon.
-    init(library: Library, isOnline: Bool?, fetch: @escaping Fetch) {
+    init(library: Library, networkStates: @escaping @Sendable () -> AsyncStream<NetworkState>, fetch: @escaping Fetch) {
         self.library = library
         self.fetch = fetch
-        self.isOnline = isOnline ?? true
-        if isOnline == nil {
-            network.pathUpdateHandler = { [weak self] path in
-                let isOnline = path.status == .satisfied
-                Task { await self?.setOnline(isOnline) }
-            }
-            network.start(queue: DispatchQueue(label: "SiteIcons.network", qos: .utility))
-        }
+        self.networkStates = networkStates
     }
 
-    deinit { network.cancel() }
+    deinit { networkObservation?.cancel() }
 
-    private func setOnline(_ isOnline: Bool) {
-        self.isOnline = isOnline
-        if isOnline { failures.removeAll() }
+    private func setNetwork(_ state: NetworkState) {
+        if state == .unlimited, network != .unlimited { failures.removeAll() }
+        network = state
+        let waiters = networkWaiters
+        networkWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     /// The icon of the site at `host`, asking the site when it was never asked. `nil` when
     /// the site has none, cannot be asked now, or while it is being asked elsewhere.
     func icon(for host: String) async -> Data? {
         if let site = try? await library.site(host: host) { return site.icon }
-        guard isOnline, !asking.contains(host),
+        if networkObservation == nil {
+            networkObservation = Task { [weak self, networkStates] in
+                for await state in networkStates() {
+                    await self?.setNetwork(state)
+                }
+                // A stream that ends says nothing more of the network, which is then taken as none.
+                await self?.setNetwork(.none)
+            }
+        }
+        if network == nil { await withCheckedContinuation { networkWaiters.append($0) } }
+        guard network == .unlimited, !asking.contains(host),
               failures[host].map({ Date().timeIntervalSince($0) > Self.retryInterval }) ?? true else { return nil }
         asking.insert(host)
         defer { asking.remove(host) }

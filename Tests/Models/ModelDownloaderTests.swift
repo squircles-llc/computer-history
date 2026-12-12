@@ -56,7 +56,7 @@ nonisolated struct ModelDownloaderTests {
         }
 
         func downloader(
-            network: ModelDownloader.NetworkState = .unlimited, availableSpace: Int64? = nil, allowsLimitedNetwork: Bool = false
+            network: NetworkState = .unlimited, availableSpace: Int64? = nil, allowsLimitedNetwork: Bool = false
         ) -> ModelDownloader {
             ModelDownloader(
                 conditions: .test(network: network, availableSpace: availableSpace) { [self] duration in pauses.withLock { $0.append(duration) } },
@@ -242,7 +242,7 @@ nonisolated struct ModelDownloaderTests {
     @Test func aDownloadGoesOnWhenTheNetworkComesBack() async throws {
         let scene = try await Scene()
         let package = scene.package()
-        let network = AsyncStream<ModelDownloader.NetworkState>.makeStream()
+        let network = AsyncStream<NetworkState>.makeStream()
         network.continuation.yield(.none)
         let downloader = ModelDownloader(conditions: .test(networkStates: { network.stream }), allowsLimitedNetwork: false)
         let task = Task { try await downloader.fetch(package, into: scene.staging) }
@@ -252,8 +252,8 @@ nonisolated struct ModelDownloaderTests {
         #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
     }
 
-    @Test(arguments: [(ModelDownloader.NetworkState.constrained, ModelDownloader.Wait.constrainedNetwork), (.expensive, .expensiveNetwork)])
-    func aLimitedNetworkIsUsedOnlyWhenAllowed(network: ModelDownloader.NetworkState, wait: ModelDownloader.Wait) async throws {
+    @Test(arguments: [(NetworkState.constrained, ModelDownloader.Wait.constrainedNetwork), (.expensive, .expensiveNetwork)])
+    func aLimitedNetworkIsUsedOnlyWhenAllowed(network: NetworkState, wait: ModelDownloader.Wait) async throws {
         let scene = try await Scene()
         let package = scene.package()
         let downloader = scene.downloader(network: network)

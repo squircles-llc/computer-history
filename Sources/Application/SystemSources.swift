@@ -40,7 +40,7 @@ struct SystemSources {
     static var real: SystemSources {
         SystemSources(
             permissions: .real, announcements: .real, screen: .real, sound: .real,
-            activity: { .real }, siteIcons: { SiteIcons(library: $0, isOnline: nil, fetch: SiteIcons.askSite) },
+            activity: { .real }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: .real, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real
