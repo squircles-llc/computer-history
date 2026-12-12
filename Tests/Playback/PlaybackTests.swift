@@ -263,9 +263,10 @@ import Testing
         #expect(output.samples.isEmpty)
         output.hearAll()
         #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start, turn: 7))
-        // The block is read, and the player gives its sound at once.
+        // The block is read, and the player gives its sound at once, a hop at a time, until
+        // the sound it was ahead of the output is given.
         await clock.advance(by: .milliseconds(150))
-        while output.samples.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        while output.samples.count < Int(SoundPlayer.lead * Double(Self.rate)) { try await Task.sleep(for: .milliseconds(1)) }
         // Of what was given, the output has heard 480 samples: 30 ms.
         output.hear(480)
         #expect(player.playing(at: 0) == SoundPlayer.Playing(date: Self.start.addingTimeInterval(0.03), turn: 7))
@@ -297,8 +298,8 @@ import Testing
             case 0, 1, 2:
                 turn += 1
                 player?.send(.play(from: moment, until: limit, turn: turn))
-            case 3: player?.send(.pause)
-            default: await player?.fill()
+            case 3: await player?.fill()
+            default: player?.send(.pause)
             }
             output?.hearAll()
             if step % 50 == 0 { try await Task.sleep(for: .milliseconds(10)) }

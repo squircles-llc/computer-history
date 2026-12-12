@@ -341,16 +341,17 @@ import Testing
         await performed(overlay)
         let origin = overlay.strip.playheadOffset
         // A wheel that turns in steps: positions change, and no gesture is announced.
+        var lastMovement = overlay.clock.hostTime
         for _ in 0..<5 {
             scroll(overlay.strip, bySeconds: -10)
+            lastMovement = overlay.clock.hostTime
             try await advance(overlay, by: .milliseconds(30))
         }
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 50) < 1e-6)
         #expect(!overlay.controller.isFollowingPlayback)
         // The movement is over when none has followed for 150 ms of the clock.
-        let lastMovement = overlay.clock.hostTime
-        try await advance(overlay, by: .milliseconds(140))
+        try await advance(overlay, by: .milliseconds(110))
         #expect(!overlay.controller.isFollowingPlayback)
         try await advance(overlay, by: .seconds(1)) { overlay.controller.isFollowingPlayback }
         #expect(overlay.controller.isFollowingPlayback)

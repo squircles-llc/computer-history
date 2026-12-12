@@ -902,7 +902,8 @@ final class TimelineViewController: NSViewController {
         }
         unannouncedRest?.cancel()
         unannouncedRest = restIsAnnounced ? nil : Task { [weak self, clock = services.clock] in
-            guard (try? await clock.sleep(for: Self.unannouncedRestDelay)) != nil else { return }
+            // A movement after the sleep ended, before this task ran again, cancels it too.
+            guard (try? await clock.sleep(for: Self.unannouncedRestDelay)) != nil, !Task.isCancelled else { return }
             self?.timelineDidRest()
         }
     }

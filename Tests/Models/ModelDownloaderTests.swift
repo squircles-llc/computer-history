@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Synchronization
 import Testing
 @testable import App
@@ -18,13 +19,19 @@ nonisolated struct ModelDownloaderTests {
         let pauses = Mutex<[Duration]>([])
 
         static let archiveName = "test-model.aar"
+        /// Bytes that do not compress, made once for every test: drawing them byte by byte
+        /// for each test held every thread of the tasks' pool while tests ran together.
+        static let weights: Data = {
+            var bytes = Data(count: 300_000)
+            bytes.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+            return bytes
+        }()
 
         init() async throws {
             server = try await TestHTTPServer()
             directory = TemporaryFolder.current.appending(path: "ModelDownloaderTests-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var generator = SystemRandomNumberGenerator()
-            weights = Data((0..<300_000).map { _ in UInt8.random(in: 0...255, using: &generator) })
+            weights = Self.weights
             let file = directory.appending(path: Self.archiveName)
             try TestArchive.make(["Model.mlmodelc/weights/weight.bin": weights, "tokenizer.json": tokenizer], at: file)
             archive = try Data(contentsOf: file)
