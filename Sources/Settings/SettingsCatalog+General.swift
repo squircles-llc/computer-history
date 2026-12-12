@@ -139,7 +139,8 @@ extension SettingsCatalog {
         while true {
             let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
             guard !deletion.isComplete else { return }
-            let problem = deletionAlert(deleted: deletion.deleted != .zero, reasons: reasons(deletion.problems, strings: s), strings: s)
+            let deleted = deletion.deleted != .zero
+            let problem = deletionAlert(deleted: deleted, reasons: reasons(deletion.problems, someDeleted: deleted, strings: s), strings: s)
             guard await ask(problem, window) == .alertSecondButtonReturn else { return }
         }
     }
@@ -159,9 +160,11 @@ extension SettingsCatalog {
     /// What an alert says of a failure whose cause the user can do nothing about; the log has the cause.
     static let unexpectedError = LocalizedStringResource("An unexpected error occurred.", comment: "In Settings: in an alert, when an operation failed for a reason the user can do nothing about.")
 
-    /// Why recordings are still there, a sentence each, each said once.
-    static func reasons(_ problems: [RecordingsDeletion.Problem], forApps: Bool = true, strings s: SettingsStrings) -> [String] {
-        var reasons = forApps ? [s(.init("Some of what was recorded in the apps is still in the library.", comment: "In Settings, General: the first sentence of the alert shown when part of the earlier recordings of apps just excluded couldn’t be deleted."))] : []
+    /// Why recordings are still there, a sentence each, each said once. When part of the
+    /// recordings of apps went, the first sentence says that the rest is still there; when
+    /// none went, the alert's title says so.
+    static func reasons(_ problems: [RecordingsDeletion.Problem], forApps: Bool = true, someDeleted: Bool = false, strings s: SettingsStrings) -> [String] {
+        var reasons = forApps && someDeleted ? [s(.init("Some of what was recorded in the apps is still in the library.", comment: "In Settings, General: the first sentence of the alert shown when part of the earlier recordings of apps just excluded couldn’t be deleted."))] : []
         for problem in problems {
             let reason = switch problem {
             case .chunksBeingWritten:

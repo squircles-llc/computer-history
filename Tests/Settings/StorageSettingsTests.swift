@@ -17,7 +17,7 @@ import Testing
         index: @escaping @Sendable (Library) async throws -> Void = { try await $0.indexWords() }
     ) async throws -> AppServices {
         let folder = TemporaryFolder.current.appending(path: "StorageSettingsTests-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: folder), indexAfterDeletion: index)
+        let library = try Library(location: LibraryLocation(directory: folder), commitInterval: .zero, indexAfterDeletion: index)
         let device = try await library.deviceID(identifier: "test", model: "Test")
         try await library.insert(EventRecord(kind: "test", deviceID: device, date: Date(timeIntervalSince1970: 10), identifier: nil, value: "{}", source: "Tests"))
         try await library.commit()

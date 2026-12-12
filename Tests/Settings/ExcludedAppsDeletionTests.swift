@@ -125,7 +125,7 @@ import Testing
         struct Failure: LocalizedError { var errorDescription: String? { "The disk is full." } }
         let reasons = SettingsCatalog.reasons(
             [.statesStillHold(spanCount: 1), .recordsNotDeleted(error: Failure()), .cleanUpNotFinished(error: Failure()), .statesStillHold(spanCount: 2)],
-            strings: .app
+            someDeleted: true, strings: .app
         )
         #expect(reasons == [
             "Some of what was recorded in the apps is still in the library.",

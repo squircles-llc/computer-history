@@ -8,7 +8,7 @@ import Testing
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct DevicesSettingsTests {
     @Test func eachReportedDeviceIsListedAndCanBeNamed() async throws {
         let folder = TemporaryFolder.current.appending(path: "Devices-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")))
+        let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")), commitInterval: .zero)
         let fixture = BiomeFixture(directory: folder.appending(path: "Biome"))
         let base = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 86_400).rounded(.down))
         try fixture.writePeers([.init(identifier: "PHONE", platform: 2, build: "24C65"), .init(identifier: "TV", platform: 5, build: "23K54")])
@@ -94,7 +94,7 @@ import Testing
 
     @Test func aReadFailureCanBeRetriedAndOnlyARefusalExplainsAnEmptyListByAccess() async throws {
         let directory = TemporaryFolder.current.appending(path: "Devices-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: directory))
+        let library = try Library(location: LibraryLocation(directory: directory), commitInterval: .zero)
         var access = PermissionState.allowed
         var system = SystemSources.test()
         system.permissions.state = { $0 == .fullDiskAccess ? access : .allowed }
