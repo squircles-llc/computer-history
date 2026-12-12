@@ -9,9 +9,9 @@ final class PreviewTimeline: NSView {
     private let transport: NSStackView
     private let formatter: MomentFormatter
     private let pictures = [
-        PreviewLandscape(sky: .day, sunPosition: 0.74),
-        PreviewLandscape(sky: .sunset, sunPosition: 0.28),
-        PreviewLandscape(sky: .twilight, sunPosition: 0.66),
+        PreviewLandscape(sky: .day, sun: .at(0.74)),
+        PreviewLandscape(sky: .sunset, sun: .at(0.28)),
+        PreviewLandscape(sky: .twilight, sun: .at(0.66)),
     ]
     private var shownSecond = -1
 

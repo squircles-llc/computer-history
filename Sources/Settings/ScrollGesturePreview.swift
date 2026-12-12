@@ -124,19 +124,21 @@ final class ScrollGesturePreview: NSView {
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            let ink = NSColor(white: 0.22, alpha: 1)
-            NSColor(white: 0.98, alpha: 1).setFill()
+            // The system's fills and label colours, which AppKit resolves in the view's own
+            // appearance while it draws, so the diagram stands on the plate in light and dark.
+            let ink = NSColor.labelColor
+            NSColor.quaternarySystemFill.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
             let pad = NSRect(x: 14, y: 22, width: bounds.width - 28, height: 84)
             let outline = NSBezierPath(roundedRect: pad, xRadius: 7, yRadius: 7)
             outline.lineWidth = 1.5
-            NSColor(white: 0.62, alpha: 1).setStroke()
+            NSColor.tertiaryLabelColor.setStroke()
             outline.stroke()
 
             for (index, key) in keys.enumerated() {
                 let rect = NSRect(x: bounds.midX + (index == 0 ? -47 : 4), y: 123, width: 43, height: 40)
                 let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-                NSColor(white: 0.9, alpha: 1).blended(withFraction: step.held, of: blue)?.setFill()
+                (NSColor.systemFill.blended(withFraction: step.held, of: blue) ?? .systemFill).setFill()
                 path.fill()
                 if let key {
                     let color = ink.blended(withFraction: step.held, of: .white) ?? ink

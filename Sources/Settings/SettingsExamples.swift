@@ -57,7 +57,7 @@ final class SettingsExamples {
 
     func nowPlaying() -> SettingsPreview {
         let details = moment.details
-        let artwork = PreviewLandscape(sky: .sunset, sunPosition: 0.66)
+        let artwork = PreviewLandscape(sky: .sunset, sun: .at(0.66))
         artwork.wantsLayer = true
         artwork.layer?.cornerRadius = 8
         artwork.layer?.cornerCurve = .continuous
@@ -151,7 +151,7 @@ final class SettingsExamples {
     /// The two invented pictures in the search grid. The reply is the same place as in
     /// the audio and typed text examples.
     private func messagePicture() -> NSView {
-        let picture = PreviewLandscape(sky: .day, sunPosition: 0.82)
+        let picture = PreviewLandscape(sky: .day, sun: .at(0.82))
         func bubble(_ text: String, reply: Bool) -> NSView {
             let box = NSBox()
             box.boxType = .custom
@@ -187,7 +187,7 @@ final class SettingsExamples {
     }
 
     private func callPicture() -> NSView {
-        let picture = PreviewLandscape(sky: .sunset, sunPosition: 0.22)
+        let picture = PreviewLandscape(sky: .sunset, sun: .at(0.22))
         let portrait = icon(PersonAvatar.image(picture: nil, name: moment.name, badge: nil, side: 56), side: 56)
         portrait.translatesAutoresizingMaskIntoConstraints = false
         picture.addSubview(portrait)

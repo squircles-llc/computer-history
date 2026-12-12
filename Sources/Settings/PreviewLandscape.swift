@@ -21,13 +21,40 @@ final class PreviewLandscape: NSView {
         }
     }
 
-    let sky: Sky
-    /// On a wide desktop the sun is in the open sky beside the card.
-    private let sunPosition: CGFloat
+    /// Where the sun stands across the picture.
+    enum Sun {
+        /// A fraction of the picture's width from its left edge.
+        case at(CGFloat)
+        /// In the middle of the open sky at the right of a card of this width centred
+        /// over the picture, so neither the card nor the picture's edge cuts it. Where that
+        /// sky is too narrow for a sun, the picture has none.
+        case besideCard(width: CGFloat)
 
-    init(sky: Sky, sunPosition: CGFloat = 0.91) {
+        fileprivate func x(in width: CGFloat) -> CGFloat {
+            switch self {
+            case .at(let fraction): width * fraction
+            case .besideCard(let card): width - max(0, width - card) / 4
+            }
+        }
+
+        /// The sun's radius, kept clear of the card and the picture's edge; nil where the
+        /// sky beside the card has no room for one.
+        fileprivate func radius(_ natural: CGFloat, in width: CGFloat) -> CGFloat? {
+            switch self {
+            case .at: return natural
+            case .besideCard(let card):
+                let room = max(0, width - card) / 4 - 4
+                return room >= 6 ? min(natural, room) : nil
+            }
+        }
+    }
+
+    let sky: Sky
+    private let sun: Sun
+
+    init(sky: Sky, sun: Sun) {
         self.sky = sky
-        self.sunPosition = sunPosition
+        self.sun = sun
         super.init(frame: .zero)
     }
 
@@ -49,21 +76,22 @@ final class PreviewLandscape: NSView {
         NSGradient(starting: colors[1], ending: colors[0])?.draw(in: NSRect(x: 0, y: horizon, width: w, height: h - horizon), angle: 90)
         NSGradient(starting: colors[3], ending: colors[1])?.draw(in: water, angle: 90)
 
-        let sun = NSPoint(x: w * sunPosition, y: h * 0.74)
-        let radius = min(h * 0.108, w * 0.056)
-        let glow = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.52)
-        NSGradient(starting: glow, ending: .white.withAlphaComponent(0))?.draw(
-            fromCenter: sun, radius: radius, toCenter: sun, radius: radius * 4, options: []
-        )
-        NSColor.white.withAlphaComponent(0.92).setFill()
-        NSBezierPath(ovalIn: NSRect(x: sun.x - radius, y: sun.y - radius, width: 2 * radius, height: 2 * radius)).fill()
+        let sun = NSPoint(x: self.sun.x(in: w), y: h * 0.74)
+        if let radius = self.sun.radius(min(h * 0.108, w * 0.056), in: w) {
+            let glow = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.52)
+            NSGradient(starting: glow, ending: .white.withAlphaComponent(0))?.draw(
+                fromCenter: sun, radius: radius, toCenter: sun, radius: radius * 4, options: []
+            )
+            NSColor.white.withAlphaComponent(0.92).setFill()
+            NSBezierPath(ovalIn: NSRect(x: sun.x - radius, y: sun.y - radius, width: 2 * radius, height: 2 * radius)).fill()
 
-        // The reflection breaks into shorter ripples toward the foreground.
-        for i in 0..<9 {
-            let length = radius * (2.1 - CGFloat(i) * 0.17)
-            let x = sun.x - length / 2 + sin(CGFloat(i) * 2) * radius * 0.28
-            NSColor.white.withAlphaComponent(0.7 - CGFloat(i) * 0.06).setFill()
-            NSBezierPath(roundedRect: NSRect(x: x, y: horizon - CGFloat(i + 1) * h * 0.034, width: length, height: 1.2), xRadius: 0.6, yRadius: 0.6).fill()
+            // The reflection breaks into shorter ripples toward the foreground.
+            for i in 0..<9 {
+                let length = radius * (2.1 - CGFloat(i) * 0.17)
+                let x = sun.x - length / 2 + sin(CGFloat(i) * 2) * radius * 0.28
+                NSColor.white.withAlphaComponent(0.7 - CGFloat(i) * 0.06).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: horizon - CGFloat(i + 1) * h * 0.034, width: length, height: 1.2), xRadius: 0.6, yRadius: 0.6).fill()
+            }
         }
 
         // Overlapping headlands. Each pair of control points describes a slope from
