@@ -1229,7 +1229,9 @@ private final class GroupView: NSStackView {
     var onToggle: ((Bool) -> Void)?
     let canOpen: Bool
     private let disclosure = NSButton()
-    private let summary = NSTextField(labelWithString: "")
+    private let summary = NSTextField(wrappingLabelWithString: "")
+    /// The space between the title and the summary.
+    private static let titleSpacing: CGFloat = 12
     /// The group's contents, indented under the row; `nil` when the group does not open.
     private(set) var contents: RevealView?
     /// The rows of the contents.
@@ -1258,27 +1260,25 @@ private final class GroupView: NSStackView {
         summary.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         summary.textColor = .tertiaryLabelColor
         summary.alignment = .trailing
-        summary.lineBreakMode = .byTruncatingTail
+        // A summary longer than the room beside the title, as in languages with longer words,
+        // goes on in more lines in its column instead of being cut short.
+        summary.isSelectable = false
+        summary.preferredMaxLayoutWidth = width - indent - title.intrinsicContentSize.width - Self.titleSpacing
         summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let holder = NSView()
-        disclosure.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(disclosure)
-        holder.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            holder.widthAnchor.constraint(equalToConstant: indent),
-            disclosure.centerXAnchor.constraint(equalTo: holder.leadingAnchor, constant: column / 2),
-        ])
-        let row = NSStackView(views: [holder, title, summary])
-        row.spacing = 0
-        row.setCustomSpacing(12, after: title)
+        // The triangle stands in the indent, outside the arranged views, so that the row's
+        // views align by the title's and the summary's first baselines alone.
+        let row = NSStackView(views: [title, summary])
+        row.spacing = Self.titleSpacing
+        row.edgeInsets = NSEdgeInsets(top: 0, left: indent, bottom: 0, right: 0)
         row.alignment = .firstBaseline
         row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(equalToConstant: width).isActive = true
-        // The holder has no text; it takes the title's height and the triangle its centre.
+        disclosure.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(disclosure)
         NSLayoutConstraint.activate([
-            holder.topAnchor.constraint(equalTo: title.topAnchor), holder.bottomAnchor.constraint(equalTo: title.bottomAnchor),
+            disclosure.centerXAnchor.constraint(equalTo: row.leadingAnchor, constant: column / 2),
             disclosure.centerYAnchor.constraint(equalTo: title.centerYAnchor),
         ])
         if canOpen { row.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(rowClicked))) }
