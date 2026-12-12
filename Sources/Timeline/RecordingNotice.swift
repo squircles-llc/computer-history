@@ -96,7 +96,7 @@ final class RecordingNotice: NSView {
         guard let reason else { return }
         switch reason {
         case .paused:
-            titleLabel.stringValue = StatusItemController.statusLine(isRecordingEnabled: false, state: .paused)
+            titleLabel.stringValue = LocalizedText.recordingPaused
             actionButton.title = String(localized: "Resume Recording", comment: "A command that starts recording again after a pause.")
         case .notAllowed:
             titleLabel.stringValue = Permission.screenRecording.consequence

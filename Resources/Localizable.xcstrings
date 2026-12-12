@@ -99982,7 +99982,7 @@
       }
     },
     "Recording Paused" : {
-      "comment" : "The name of the state the user puts recording in by pausing it, as a title: the status under the app's name in its menu, under Audio while Audio is on, and the title of the notification and of the alert that remind the user of a pause.",
+      "comment" : "The name of the state the user puts recording in by pausing it, as a title: the status under the app's name in its menu, under Audio while Audio is on, the timeline's line at Now, and the title of the notification and of the alert that remind the user of a pause.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
