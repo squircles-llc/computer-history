@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timelineWindowController: TimelineWindowController!
     private lazy var settingsWindowController = SettingsWindowController(services: services)
     private let scrollGestureMonitor = ScrollGestureMonitor()
+    /// Has the scroll gesture taken by an event tap once the Accessibility permission allows it.
+    private var permissionsObserver: (any NSObjectProtocol)?
     /// How every window the app opens comes in front of the user, and the app's place in
     /// the menu bar and the Dock.
     #if DEBUG
@@ -73,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }
         statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
         scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
+        permissionsObserver = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: services.permissions, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scrollGestureMonitor.permissionsDidChange() }
+        }
         #if DEBUG
         stage?.actions = Stage.Actions(
             openTimeline: { [weak self] in self?.timelineWindowController.show() },
