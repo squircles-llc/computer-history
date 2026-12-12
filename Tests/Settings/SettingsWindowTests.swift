@@ -112,7 +112,7 @@ import Testing
 
     /// The results of the search in the sidebar at its width, each row's frame and the
     /// frames of its title and place in the list's coordinates.
-    private func resultFrames(for words: String, in controller: SettingsWindowController) throws -> [(row: NSRect, title: NSRect, place: NSRect?, line: CGFloat)] {
+    private func resultFrames(for words: String, in controller: SettingsWindowController) throws -> [(row: NSRect, title: NSRect, place: NSRect?, needed: CGFloat, text: String)] {
         let sidebar = controller.sidebar
         type(words, into: sidebar)
         let table = sidebar.tableView
@@ -123,13 +123,14 @@ import Testing
             cell.layoutSubtreeIfNeeded()
             let title = try #require(cell.textField)
             let place = cell.placeField
-            let line = try #require(title.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000)).height
+            // The height the whole title takes at the width it has.
+            let needed = try #require(title.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: title.bounds.width, height: 10_000)).height
             #expect(cell.bounds.insetBy(dx: -0.5, dy: -0.5).contains(title.convert(title.bounds, to: cell)), "\(title.stringValue)")
-            return (table.rect(ofRow: row), title.convert(title.bounds, to: table), place.isHidden ? nil : place.convert(place.bounds, to: table), line)
+            return (table.rect(ofRow: row), title.convert(title.bounds, to: table), place.isHidden ? nil : place.convert(place.bounds, to: table), needed, title.stringValue)
         }
     }
 
-    @Test(arguments: [false, true]) func aResultIsOneLineOfTitleAndOneOfPlaceAndNoRowCoversAnother(isRightToLeft: Bool) async throws {
+    @Test(arguments: [false, true]) func aResultShowsItsWholeTitleAndOneLineOfPlaceAndNoRowCoversAnother(isRightToLeft: Bool) async throws {
         let long = "An Application Whose Name Goes On And On Far Past The Width Of Any Sidebar"
         let services = try await makeServices(applications: [.init(bundleID: "com.example.long", name: long), .init(bundleID: "com.example.notes", name: "Notes")])
         let strings: SettingsStrings = isRightToLeft ? .rightToLeft : .accented
@@ -138,12 +139,16 @@ import Testing
         if isRightToLeft { controller.window?.contentView?.userInterfaceLayoutDirection = .rightToLeft }
         await controller.indexed()
         controller.sidebar.loadViewIfNeeded()
+        // The longest title of the catalog, in words twice as long as the app's own, at the sidebar's one width.
+        let longest = try #require(controller.catalog.entries.map(\.title).max { $0.count < $1.count })
+        var wrapped = 0
         // The name of a pane finds the pane and every row in it; the long name, its app.
-        for words in [strings("Permissions"), strings("General"), strings("Storage"), "application", "e"] {
+        for words in [strings("Permissions"), strings("General"), strings("Storage"), longest, "application", "e"] {
             let frames = try resultFrames(for: words, in: controller)
             #expect(!frames.isEmpty, "\(words)")
             for (index, frame) in frames.enumerated() {
-                #expect(frame.title.height <= frame.line + 0.5, "\(words) \(index)")
+                #expect(frame.needed <= frame.title.height + 0.5, "\(frame.text) is cut")
+                if frame.title.height > 24 { wrapped += 1 }
                 #expect(frame.row.insetBy(dx: -0.5, dy: -0.5).contains(frame.title))
                 if let place = frame.place {
                     #expect(frame.row.insetBy(dx: -0.5, dy: -0.5).contains(place))
@@ -151,7 +156,10 @@ import Testing
                 }
                 if index > 0 { #expect(frame.row.minY >= frames[index - 1].row.maxY - 0.5, "\(words) \(index)") }
             }
+            if words == longest { #expect(frames.first?.text == longest) }
         }
+        // Some titles did need a second line, so the check above saw them.
+        #expect(wrapped > 0)
     }
 
     @Test func noResultTitleIsASentenceACommandOrAPath() async throws {

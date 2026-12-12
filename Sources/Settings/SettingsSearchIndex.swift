@@ -28,6 +28,10 @@ nonisolated struct SettingsSearchIndex: Sendable {
         let page: String
         /// What else is said of the row: a longer label, its note, its group's footer.
         var note: String?
+
+        /// Where the row is, the outermost part first: its pane, then its group when the
+        /// group has a name. Empty for a pane itself.
+        var place: [String] { destination.row == nil ? [] : [page] + (group.map { [$0] } ?? []) }
     }
 
     struct Result: Sendable, Equatable {
@@ -117,7 +121,7 @@ nonisolated struct SettingsSearchIndex: Sendable {
             }
             guard matchesAll else { continue }
             let entry = indexed.entry
-            found.append(((rank.mistakes, rank.fields, rank.beginnings, order), Result(destination: entry.destination, title: entry.title, matches: matches, place: entry.destination.row == nil ? [] : [entry.page] + (entry.group.map { [$0] } ?? []))))
+            found.append(((rank.mistakes, rank.fields, rank.beginnings, order), Result(destination: entry.destination, title: entry.title, matches: matches, place: entry.place)))
         }
         return found.sorted { $0.rank < $1.rank }.prefix(limit).map(\.result)
     }

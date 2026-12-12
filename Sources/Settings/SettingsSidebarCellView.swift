@@ -3,8 +3,9 @@ import AppKit
 /// A row of the sidebar of Settings: a pane by its symbol and name, or a result of the
 /// search by its title with the place it is in under it, the parts of the place parted by
 /// a chevron as the system parts the steps of a path. The symbol and the title are the
-/// cell's own image view and text field, which the list styles; each text is one line, cut
-/// at its end when the sidebar is too narrow for it, and the row is as high as they are.
+/// cell's own image view and text field, which the list styles. A title is shown whole, on
+/// more lines when the sidebar is too narrow for one; the place is one line, cut at its end;
+/// and the row is as high as they are.
 final class SettingsSidebarCellView: NSTableCellView {
     /// The room for a symbol, so that titles begin on one line whatever their symbols' widths.
     private static let symbolWidth: CGFloat = 20
@@ -19,11 +20,14 @@ final class SettingsSidebarCellView: NSTableCellView {
         let symbol = NSImageView()
         let title = NSTextField(labelWithString: "")
         place.font = .preferredFont(forTextStyle: .subheadline)
-        for label in [title, place] {
-            label.lineBreakMode = .byTruncatingTail
-            label.maximumNumberOfLines = 1
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        }
+        // A title is shown whole, on as many lines as it needs; the place is one line.
+        title.lineBreakMode = .byWordWrapping
+        title.cell?.wraps = true
+        title.maximumNumberOfLines = 0
+        title.setContentCompressionResistancePriority(.required, for: .vertical)
+        place.lineBreakMode = .byTruncatingTail
+        place.maximumNumberOfLines = 1
+        for label in [title, place] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         let text = NSStackView(views: [title, place])
         text.orientation = .vertical
         text.alignment = .leading
@@ -99,7 +103,8 @@ final class SettingsSidebarCellView: NSTableCellView {
                 line.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
                 let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular, scale: .small)
                     .applying(NSImage.SymbolConfiguration(paletteColors: [chevronColor]))
-                // The side is chosen here, so that it does not depend on what draws the text mirroring a picture in it.
+                // A picture in a text is not mirrored: `chevron.forward` in a paragraph that reads from
+                // the right is drawn pointing right. So the side is chosen here.
                 if let chevron = NSImage(systemSymbolName: isRightToLeft ? "chevron.left" : "chevron.right", accessibilityDescription: nil)?
                     .withSymbolConfiguration(configuration) {
                     let attachment = NSTextAttachment()
