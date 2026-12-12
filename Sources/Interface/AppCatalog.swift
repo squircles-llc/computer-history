@@ -65,9 +65,8 @@ final class AppCatalog {
         var pixels: Int { Int((points * scale).rounded()) }
     }
 
-    /// An app found in the folders that hold apps: its bundle identifier and its name as
-    /// the Finder shows it.
-    nonisolated struct FolderApplication: Sendable, Equatable {
+    /// An app in a list of apps: its bundle identifier and its name.
+    nonisolated struct Application: Sendable, Equatable {
         let bundleID: String
         let name: String
     }
@@ -88,8 +87,13 @@ final class AppCatalog {
         var otherDevices: @MainActor @Sendable (String) -> SystemApplication?
         /// Apple's lookup, keeping what it says in the library; `nil` to ask no one.
         var store: @MainActor @Sendable (Library) -> AppStoreLookup?
-        /// Every app in the folders that hold apps. Called away from the main thread.
-        var folderApplications: @Sendable () -> [FolderApplication]
+        /// Every app installed on this Mac that a user opens, in any folder and on any
+        /// volume, by the name the Finder shows. Called away from the main thread.
+        var installedApplications: @Sendable () -> [Application]
+        /// The apps running now that show in the Dock.
+        var runningApplications: @MainActor @Sendable () -> [Application]
+        /// The app in a bundle; `nil` for a bundle without a bundle identifier.
+        var applicationAt: @Sendable (URL) -> Application?
         /// The icon of an app installed or on another device, as the system shows it, drawn
         /// in a style; `nil` for an app the system does not know. Called away from the main
         /// thread.
@@ -97,7 +101,8 @@ final class AppCatalog {
 
         /// Nothing is known of any app but what the library holds.
         static let none = Sources(
-            installed: { _ in nil }, otherDevices: { _ in nil }, store: { _ in nil }, folderApplications: { [] }, systemIcon: { _, _ in nil }
+            installed: { _ in nil }, otherDevices: { _ in nil }, store: { _ in nil }, installedApplications: { [] }, runningApplications: { [] },
+            applicationAt: { _ in nil }, systemIcon: { _, _ in nil }
         )
 
         static var real: Sources {
@@ -110,7 +115,14 @@ final class AppCatalog {
                     OtherDeviceApplications.application(bundleID: bundleID).map { systemApplication(at: $0.url, name: $0.name) }
                 },
                 store: { AppStoreLookup(library: $0, service: .real) },
-                folderApplications: applicationsInFolders,
+                installedApplications: installedApplications,
+                runningApplications: {
+                    NSWorkspace.shared.runningApplications.compactMap { running in
+                        guard running.activationPolicy == .regular, let bundleID = running.bundleIdentifier else { return nil }
+                        return Application(bundleID: bundleID, name: running.localizedName ?? bundleID)
+                    }
+                },
+                applicationAt: application(at:),
                 systemIcon: { bundleID, style in
                     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
                         ?? OtherDeviceApplications.application(bundleID: bundleID)?.url else { return nil }
@@ -119,19 +131,28 @@ final class AppCatalog {
             )
         }
 
-        /// The apps in the folders the system installs apps in, by the name the Finder shows.
-        private static func applicationsInFolders() -> [FolderApplication] {
-            let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-            var applications: [FolderApplication] = []
-            for folder in folders {
-                for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".app") {
-                    let path = folder + "/" + name
-                    guard let bundleID = Bundle(path: path)?.bundleIdentifier else { continue }
-                    let shown = FileManager.default.displayName(atPath: path)
-                    applications.append(FolderApplication(bundleID: bundleID, name: shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown))
-                }
+        /// The application bundles Spotlight knows, as the system's own lists of apps find
+        /// them: in every folder and on every indexed volume. Left out are the bundles
+        /// inside another bundle and in a Library folder, which are parts of the system or
+        /// of another app, and the apps that never show anything (`LSBackgroundOnly`).
+        private static func installedApplications() -> [Application] {
+            guard let query = MDQueryCreate(kCFAllocatorDefault, "kMDItemContentTypeTree == 'com.apple.application-bundle'" as CFString, nil, nil),
+                  MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
+            return (0 ..< MDQueryGetResultCount(query)).compactMap { index -> Application? in
+                let item = unsafeBitCast(MDQueryGetResultAtIndex(query, index), to: MDItem.self)
+                guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { return nil }
+                let url = URL(fileURLWithPath: path)
+                guard !path.contains(".app/"), !url.pathComponents.contains("Library") else { return nil }
+                let isBackgroundOnly = Bundle(url: url)?.object(forInfoDictionaryKey: "LSBackgroundOnly")
+                guard isBackgroundOnly as? Bool != true, isBackgroundOnly as? String != "1" else { return nil }
+                return application(at: url)
             }
-            return applications
+        }
+
+        private static func application(at url: URL) -> Application? {
+            guard let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else { return nil }
+            let shown = FileManager.default.displayName(atPath: url.path)
+            return Application(bundleID: bundleID, name: shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown)
         }
 
         @MainActor private static func systemApplication(at url: URL, name: String) -> SystemApplication {
@@ -316,12 +337,32 @@ final class AppCatalog {
         return look
     }
 
-    // MARK: - Apps in folders and drawn icons
+    // MARK: - Lists of apps and drawn icons
 
-    /// Every app in the folders that hold apps, read away from the main thread.
-    func folderApplications() async -> [FolderApplication] {
-        let read = sources.folderApplications
-        return await Self.onSystemThread { read() }
+    /// Every app that can be on the screen, each once, by name: the apps installed on this
+    /// Mac, the apps running now and the apps the library has records of. The installed
+    /// apps are read away from the main thread.
+    func applications() async -> [Application] {
+        let read = sources.installedApplications
+        let installed = await Self.onSystemThread { read() }
+        let recorded = ((try? await library?.applicationIdentifiers()) ?? []).filter { !$0.isEmpty }
+        var known: [String: Application] = [:]
+        for application in installed + sources.runningApplications() where known[application.bundleID.lowercased()] == nil {
+            known[application.bundleID.lowercased()] = application
+        }
+        for bundleID in recorded where known[bundleID.lowercased()] == nil {
+            known[bundleID.lowercased()] = Application(bundleID: bundleID, name: name(for: bundleID))
+        }
+        return known.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The app in a bundle the user chose; `nil` for a bundle without a bundle identifier.
+    /// Its look is kept from now on, so it has
+    /// its name after it is moved or deleted.
+    func application(at url: URL) -> Application? {
+        guard let application = sources.applicationAt(url) else { return nil }
+        _ = look(for: application.bundleID)
+        return application
     }
 
     /// The app's icon drawn in `style`, if it has been (`drawIcons(for:style:first:)`).

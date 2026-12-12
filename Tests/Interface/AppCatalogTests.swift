@@ -50,7 +50,7 @@ import Testing
     ) -> AppCatalog.Sources {
         AppCatalog.Sources(
             installed: { installed[$0.lowercased()] }, otherDevices: { otherDevices[$0.lowercased()] }, store: store ?? { _ in nil },
-            folderApplications: { [] }, systemIcon: { _, _ in nil }
+            installedApplications: { [] }, runningApplications: { [] }, applicationAt: { _ in nil }, systemIcon: { _, _ in nil }
         )
     }
 

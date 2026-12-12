@@ -146,12 +146,15 @@ final class SettingsPageViewController: NSViewController {
             return
         }
         for group in groupViews {
+            // A group is found for what can be added to its list.
+            if group.group.id == id {
+                show(group.bounds, of: group)
+                return
+            }
             // A row of a list is a row of its table.
-            let found: (table: NSTableView, row: Int)? = group.applications.flatMap { list in list.row(withID: id).map { (list.tableView, $0) } }
-                ?? group.removable.flatMap { list in list.row(withID: id).map { (list.tableView, $0) } }
-            guard let found else { continue }
-            show(found.table.rect(ofRow: found.row), of: found.table)
-            (found.table.view(atColumn: 0, row: found.row, makeIfNecessary: true) as? SettingsListCellView)?.flash(motion: motion, clock: clock)
+            guard let list = group.apps, let row = list.row(withID: id) else { continue }
+            show(list.tableView.rect(ofRow: row), of: list.tableView)
+            (list.tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? SettingsListCellView)?.flash(motion: motion, clock: clock)
         }
     }
 

@@ -63,4 +63,41 @@ import Testing
         // The button is named after the pane it opens, as Date & Time's "Open Privacy Settings…".
         #expect(SettingsCatalog.reminderButtonTitle() == "Open Notifications Settings…" || Permission.notifications.settingsPlace == SystemSettingsNames.systemSettings)
     }
+
+    /// In every pane, a row's note is under its title and ends before the row's control,
+    /// which stands at the middle of the title's first line; and a pop-up button has no bezel.
+    @Test func aNoteWrapsBeforeTheControlWhichIsOnTheTitlesLine() async throws {
+        let directory = TemporaryFolder.current.appending(path: "GeneralSettingsTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "GeneralSettingsTests-\(UUID().uuidString)")))
+        var system = SystemSources.test()
+        system.permissions.state = { _ in .refused }
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        var checked: [String] = []
+        for id in SettingsPage.ID.allCases {
+            let (pane, window) = settingsPane(id, services: services, apps: AppCatalog())
+            defer { window.close() }
+            await pane.loaded()
+            pane.viewWillAppear()
+            pane.view.layoutSubtreeIfNeeded()
+            for row in pane.rowViews {
+                #expect(row.popUp?.isBordered != true, "\(row.row.id)")
+                guard let controls = row.controls else { continue }
+                let title = row.titleFrame, note = row.noteFrame, control = controls.frame
+                // The control is at the middle of the title's first line, inside the row.
+                let firstLineMiddle = row.isFlipped ? title.minY + 8 : title.maxY - 8
+                #expect(abs(control.midY - firstLineMiddle) <= 1, "\(row.row.id)")
+                #expect(row.bounds.insetBy(dx: 0, dy: 5).contains(control), "\(row.row.id)")
+                // A button is as wide as its title, not as the row.
+                if let button = row.button { #expect(button.frame.width <= button.intrinsicContentSize.width + 1, "\(row.row.id)") }
+                #expect(title.maxX <= control.minX - 8 + 0.5, "\(row.row.id)")
+                guard note != .zero else { continue }
+                checked.append(row.row.id)
+                #expect(note.maxX <= control.minX - 8 + 0.5 && abs(note.minX - title.minX) <= 0.5, "\(row.row.id)")
+                let gap = row.isFlipped ? note.minY - title.maxY : title.minY - note.maxY
+                #expect(gap >= 0 && gap <= 4, "\(row.row.id)")
+            }
+        }
+        #expect(Set(["storage.retention", "general.agents", "general.agentCommand", "general.reminder", "audio.record", "permissions.microphone", "audio.microphone"]).isSubset(of: Set(checked)), "\(checked)")
+    }
 }

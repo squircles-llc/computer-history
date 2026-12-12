@@ -109,7 +109,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
             if !window.setFrameUsingName(Self.frameName) { window.center() }
             window.setFrameAutosaveName(Self.frameName)
         }
-        if !window.isVisible { catalog.forgetApplications() }
         readIndex()
         foreground.show(window)
     }

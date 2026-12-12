@@ -1,7 +1,8 @@
 import AppKit
 
 /// A group of rows in a pane of Settings: a rounded plate that holds the rows, one under
-/// the other with a separator between them, a header above it and a footer below it.
+/// the other with a separator between them, a header and a description above it and a
+/// footer below it.
 final class SettingsGroupView: NSView {
     static let cornerRadius: CGFloat = 12
 
@@ -9,9 +10,11 @@ final class SettingsGroupView: NSView {
     /// Called after a row stored a text.
     var onCommit: () -> Void = {}
     private(set) var rowViews: [SettingsRowView] = []
-    private(set) var applications: ExcludedApplicationsList?
-    private(set) var removable: SettingsRemovableList?
-    private let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: SettingsGroupView.cornerRadius)
+    private(set) var apps: SettingsAppList?
+    /// The description over the plate and the footer under it, where the group has them.
+    private(set) var descriptionLabel: NSTextField?
+    private(set) var footerLabel: NSTextField?
+    let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: SettingsGroupView.cornerRadius)
     private let rows = NSStackView()
 
     init(group: SettingsPage.Group, page: SettingsPage.ID) {
@@ -40,12 +43,15 @@ final class SettingsGroupView: NSView {
             header.isSelectable = false
             add(header, inset: SettingsRowView.inset, gap: 0)
         }
+        if let description = group.description {
+            let label = Self.makeNote(description)
+            descriptionLabel = label
+            add(label, inset: SettingsRowView.inset, gap: 2)
+        }
         add(plate, inset: 0, gap: 8)
         if let footer = group.footer {
-            let label = NSTextField(wrappingLabelWithString: footer)
-            label.font = .preferredFont(forTextStyle: .callout)
-            label.textColor = .secondaryLabelColor
-            label.isSelectable = false
+            let label = Self.makeNote(footer)
+            footerLabel = label
             add(label, inset: SettingsRowView.inset, gap: 8)
         }
         if let last { constraints.append(bottomAnchor.constraint(equalTo: last.bottomAnchor)) }
@@ -59,14 +65,10 @@ final class SettingsGroupView: NSView {
             content = rows
             // Nothing is known of its rows until they are read.
             isHidden = true
-        case .applications(let list):
-            let applications = ExcludedApplicationsList(list: list, page: page)
-            self.applications = applications
-            content = applications.view
-        case .removable(let list):
-            let removable = SettingsRemovableList(list: list, title: group.title)
-            self.removable = removable
-            content = removable.view
+        case .apps(let list):
+            let apps = SettingsAppList(list: list, title: group.title)
+            self.apps = apps
+            content = apps.view
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         plate.addSubview(content)
@@ -83,22 +85,19 @@ final class SettingsGroupView: NSView {
     /// Reads again what the rows show, and the rows themselves where they come from data.
     func refresh() {
         rowViews.forEach { $0.refresh() }
-        applications?.refresh()
-        removable?.refresh()
+        apps?.refresh()
     }
 
     /// Reads the rows of a group whose rows come from data.
     func load() async {
         switch group.content {
-        case .rows, .removable:
+        case .rows, .apps:
             break
         case .loaded(let read, let empty):
             var loaded = await read()
             if loaded.isEmpty, let empty { loaded = [SettingsPage.Row(group.id + ".empty", empty)] }
             show(loaded)
             isHidden = loaded.isEmpty
-        case .applications:
-            await applications?.load()
         }
     }
 
@@ -111,6 +110,15 @@ final class SettingsGroupView: NSView {
             rows.addArrangedSubview(view)
         }
         NSLayoutConstraint.activate(rows.arrangedSubviews.map { $0.widthAnchor.constraint(equalTo: rows.widthAnchor) })
+    }
+
+    /// What is said of a group over or under its plate, in the secondary colour.
+    private static func makeNote(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = false
+        return label
     }
 
     /// The system's separator, kept away from the plate's edges as a row's content is.

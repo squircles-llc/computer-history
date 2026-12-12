@@ -9,11 +9,11 @@ import Testing
     /// The apps the window knows: those a test gives `makeServices`.
     private let apps = AppCatalog()
 
-    private func makeServices(applications: [SettingsPage.Application] = [.init(bundleID: "com.example.notes", name: "Notes"), .init(bundleID: "com.example.cafe", name: "Café")]) async throws -> AppServices {
+    private func makeServices(applications: [AppCatalog.Application] = [.init(bundleID: "com.example.notes", name: "Notes"), .init(bundleID: "com.example.cafe", name: "Café")]) async throws -> AppServices {
         let folder = TemporaryFolder.current.appending(path: "Settings-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")))
         var system = SystemSources.test()
-        system.applications.folderApplications = { applications.map { AppCatalog.FolderApplication(bundleID: $0.bundleID, name: $0.name) } }
+        system.applications.installedApplications = { applications }
         await apps.restore(from: library, sources: system.applications)
         return AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
@@ -26,7 +26,9 @@ import Testing
         #expect(catalog.pages.map(\.id) == SettingsPage.ID.allCases)
         let entries = catalog.entries + (await catalog.loadedEntries())
         let destinations = entries.map(\.destination)
-        #expect(Set(destinations).count == destinations.count)
+        // Each row is one place. The apps that are not excluded all lead to one: the list they are added to.
+        let rows = destinations.filter { $0 != SettingsDestination(.screen, row: "screen.exclude") }
+        #expect(Set(rows).count == rows.count && rows.count == destinations.count - 2)
         let index = SettingsSearchIndex(entries: entries, locale: catalog.strings.locale)
         for entry in entries {
             #expect(index.results(for: entry.title, limit: .max).contains { $0.destination == entry.destination }, "\(entry.title)")
@@ -46,7 +48,8 @@ import Testing
         defer { controller.close() }
         await controller.indexed()
         let index = controller.sidebar.index
-        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.screen, row: SettingsPage.applicationRowID("com.example.cafe"))])
+        // An app that is not excluded leads to the list it can be added to.
+        #expect(index.results(for: "cafe").map(\.destination) == [SettingsDestination(.screen, row: "screen.exclude")])
         #expect(index.results(for: "microphone").first?.destination == SettingsDestination(.permissions, row: "permissions.\(Permission.microphone.rawValue)"))
         #expect(index.results(for: "shortcut").first?.destination == SettingsDestination(.shortcuts))
     }
@@ -295,11 +298,6 @@ import Testing
 
     @Test func aSwitchWritesItsPreferenceAndFollowsIt() async throws {
         let services = try await makeServices()
-        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
-        defer { window.close() }
-        await pane.loaded()
-        let list = try #require(pane.groupViews.compactMap(\.applications).first)
-        #expect(list.tableView.numberOfRows == 2)
         let shortcuts = settingsPane(.shortcuts, services: services)
         defer { shortcuts.window.close() }
         let scroll = try #require(shortcuts.pane.rowView("shortcuts.scroll")?.toggle)
@@ -308,69 +306,5 @@ import Testing
         #expect(services.preferences.opensWithScrollGesture == !before)
         services.preferences.opensWithScrollGesture = before
         #expect((scroll.state == .on) == before)
-    }
-
-    private func type(_ words: String, intoList list: ExcludedApplicationsList) {
-        list.searchField.stringValue = words
-        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: list.searchField))
-    }
-
-    @Test func aLongListOfAppsHasASearchFieldThatKeepsWhatItsWordsMatch() async throws {
-        let names = (0..<40).map { String(format: "App %02d", $0) } + ["Café Noté", "Calendar"]
-        let services = try await makeServices(applications: names.map { .init(bundleID: "com.example." + $0.lowercased().replacing(" ", with: "-"), name: $0) })
-        services.preferences.excludedBundleIDs = ["com.example.calendar", "com.example.app-30"]
-        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
-        defer { window.close() }
-        await pane.loaded()
-        let list = try #require(pane.groupViews.compactMap(\.applications).first)
-        #expect(!list.searchField.isHiddenOrHasHiddenAncestor)
-        // The excluded apps come first, then the others, each by name.
-        #expect(list.applications.prefix(4).map(\.name) == ["App 30", "Calendar", "App 00", "App 01"])
-        #expect(list.tableView.numberOfRows == 42)
-
-        type("cafe", intoList: list)
-        #expect(list.applications.map(\.name) == ["Café Noté"])
-        type("calender", intoList: list)
-        #expect(list.applications.map(\.name) == ["Calendar"])
-        type("note caf", intoList: list)
-        #expect(list.applications.map(\.name) == ["Café Noté"])
-        type("zzz", intoList: list)
-        #expect(list.applications.isEmpty && list.tableView.isHidden)
-
-        // A row looked for from the window's search is shown, whatever the field held.
-        await pane.reveal(SettingsPage.applicationRowID("com.example.app-07"))
-        #expect(list.searchField.stringValue.isEmpty && list.applications.count == 42 && !list.tableView.isHidden)
-
-        // A switch that is turned keeps its row where it is.
-        let row = try #require(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")))
-        let cell = try #require(list.tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? ExcludedApplicationCellView)
-        cell.exclusionControl.performClick(nil)
-        #expect(services.preferences.excludedBundleIDs.contains("com.example.app-07"))
-        #expect(list.row(withID: SettingsPage.applicationRowID("com.example.app-07")) == row)
-    }
-
-    @Test func aShortListOfAppsHasNoSearchField() async throws {
-        let (pane, window) = settingsPane(.screen, services: try await makeServices(), apps: apps)
-        defer { window.close() }
-        await pane.loaded()
-        let list = try #require(pane.groupViews.compactMap(\.applications).first)
-        #expect(list.searchField.isHiddenOrHasHiddenAncestor)
-    }
-
-    @Test func onlyTheRowsInSightAreMade() async throws {
-        let services = try await makeServices(applications: (0..<600).map { .init(bundleID: "com.example.app\($0)", name: String(format: "App %03d", $0)) })
-        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
-        defer { window.close() }
-        await pane.loaded()
-        pane.view.layoutSubtreeIfNeeded()
-        let list = try #require(pane.groupViews.compactMap(\.applications).first)
-        var made = 0
-        list.tableView.enumerateAvailableRowViews { _, _ in made += 1 }
-        #expect(list.tableView.numberOfRows == 600)
-        #expect(made > 0 && made < 60)
-        // The line under the toolbar is for rows scrolled under it: none at rest.
-        #expect(!pane.isScrolledUnderToolbar)
-        await pane.reveal(SettingsPage.applicationRowID("com.example.app400"))
-        #expect(pane.isScrolledUnderToolbar)
     }
 }

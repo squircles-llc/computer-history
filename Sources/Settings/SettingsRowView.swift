@@ -1,15 +1,23 @@
 import AppKit
 
-/// One row of a group in Settings: a title, a note under it, and at the trailing edge the
-/// control the row's declaration names. Every pane's rows are this view.
+/// One row of a group in Settings: a title with a note under it in one column, and at the
+/// trailing edge, on the title's line, the control the row's declaration names. The note
+/// wraps before the control. Every pane's rows are this view.
 final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The least height of a row: one line of text with the tallest control beside it.
     static let minimumHeight: CGFloat = 38
     /// The space between a row's content and the edges of its group.
     static let inset: CGFloat = 10
-    private static let lineHeight: CGFloat = 24
-    /// The space over and under the row's line.
-    private static let edge = (minimumHeight - lineHeight) / 2
+    /// The height of the title's line, and the space over a row's title and under the last
+    /// thing in its column: one line of title makes the least height.
+    private static let titleHeight: CGFloat = 16
+    private static let edge = (minimumHeight - titleHeight) / 2
+    /// The space between the title and the note under it.
+    private static let noteGap: CGFloat = 2
+    /// The empty space after the chevrons of a pop-up button without a bezel.
+    private static let popUpMargin: CGFloat = 6
+    /// The least space under the controls.
+    private static let controlEdge: CGFloat = 7
 
     let row: SettingsPage.Row
     /// Called after the row stored a text, so that what depends on it is read again.
@@ -20,7 +28,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private let titleLabel: NSTextField
     private lazy var noteLabel: NSTextField = {
         let label = NSTextField(wrappingLabelWithString: "")
-        label.font = .preferredFont(forTextStyle: .callout)
+        label.font = .preferredFont(forTextStyle: .subheadline)
         label.textColor = .secondaryLabelColor
         label.isSelectable = false
         return label
@@ -36,7 +44,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private let hasNote: Bool
     private(set) var noteButton: NSButton?
     /// Holds the row's bottom edge under what is under the title; less while nothing is there.
-    private var underBottom: NSLayoutConstraint?
+    /// The controls at the trailing edge, at the middle of the title's line.
+    private(set) var controls: NSStackView?
+    /// The frames of the title and of the note, in the row, for tests.
+    var titleFrame: NSRect { frame(of: titleLabel) }
+    var noteFrame: NSRect { hasNote && !noteLabel.isHidden ? frame(of: noteLabel) : .zero }
+    private func frame(of label: NSTextField) -> NSRect { convert(label.alignmentRect(forFrame: label.frame), from: label.superview) }
     private(set) var toggle: NSSwitch?
     private(set) var popUp: NSPopUpButton?
     private(set) var button: NSButton?
@@ -66,17 +79,11 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         }
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let line = NSStackView()
-        line.orientation = .horizontal
-        line.alignment = .centerY
-        line.spacing = 8
-        line.translatesAutoresizingMaskIntoConstraints = false
-        var leading: [NSView] = []
+        var hasSymbol = false
         var trailing: [NSView] = []
         if let symbol = row.symbol {
             show(symbolName: symbol.name, color: symbol.color)
-            self.symbol.setContentHuggingPriority(.required, for: .horizontal)
-            leading.append(self.symbol)
+            hasSymbol = true
         }
         var below: NSView?
         switch row.control {
@@ -91,7 +98,9 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.toggle = toggle
             trailing.append(toggle)
         case .popUp(let options, _, _):
+            // As in a form of System Settings: the value and the chevrons without a bezel.
             let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+            popUp.isBordered = false
             popUp.addItems(withTitles: options)
             popUp.target = self
             popUp.action = #selector(popUpChanged)
@@ -124,8 +133,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.field = field
             trailing.append(field)
         case .status:
-            symbol.setContentHuggingPriority(.required, for: .horizontal)
-            leading.append(symbol)
+            hasSymbol = true
             let button = NSButton(title: "", target: self, action: #selector(buttonPressed))
             self.button = button
             trailing.append(button)
@@ -133,21 +141,12 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             below = make()
             content = below
         }
-        leading.append(titleLabel)
-        for view in leading { line.addView(view, in: .leading) }
-        for view in trailing { line.addView(view, in: .trailing) }
         // Whoever presses a row's control by name finds it by the row's identifier.
         (toggle ?? popUp ?? field ?? recorder ?? button)?.setAccessibilityIdentifier(row.id)
-        addSubview(line)
 
-        var constraints = [
-            line.topAnchor.constraint(equalTo: topAnchor, constant: (Self.minimumHeight - Self.lineHeight) / 2),
-            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            line.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.lineHeight),
-        ]
-        // What is under the title begins where the title does, after a symbol.
-        var under: [NSView] = hasNote ? [noteLabel] : []
+        // The title with what is said under it, in one column that ends before the controls.
+        var under: [NSView] = [titleLabel]
+        if hasNote { under.append(noteLabel) }
         if row.noteButton != nil {
             let button = NSButton(title: "", target: self, action: #selector(noteButtonPressed))
             button.controlSize = .small
@@ -155,23 +154,61 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             under.append(button)
         }
         if let below { under.append(below) }
-        if under.isEmpty {
-            constraints.append(bottomAnchor.constraint(equalTo: line.bottomAnchor, constant: Self.edge))
-        } else {
-            let stack = NSStackView(views: under)
-            stack.orientation = .vertical
-            stack.alignment = .leading
-            stack.spacing = 6
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(stack)
-            let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.edge + 3)
-            underBottom = bottom
+        let column = NSStackView(views: under)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = Self.noteGap
+        if hasNote { column.setCustomSpacing(6, after: noteLabel) }
+        if !hasNote, below != nil { column.setCustomSpacing(4, after: titleLabel) }
+        column.translatesAutoresizingMaskIntoConstraints = false
+        column.setHuggingPriority(.defaultLow, for: .horizontal)
+        addSubview(column)
+        // The line of the title: a symbol before it and the controls after it stand at its middle.
+        var constraints = [
+            column.topAnchor.constraint(equalTo: topAnchor, constant: Self.edge),
+            bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: Self.edge),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
+        ]
+        for view in under where view !== titleLabel && !(view is NSButton) { constraints.append(view.widthAnchor.constraint(equalTo: column.widthAnchor)) }
+        if hasSymbol {
+            symbol.translatesAutoresizingMaskIntoConstraints = false
+            symbol.setContentHuggingPriority(.required, for: .horizontal)
+            symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+            addSubview(symbol)
             constraints += [
-                stack.topAnchor.constraint(equalTo: line.bottomAnchor), stack.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset), bottom,
+                symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+                symbol.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2),
+                column.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8),
             ]
-            if let below { constraints.append(below.widthAnchor.constraint(equalTo: stack.widthAnchor)) }
-            if hasNote { constraints.append(noteLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)) }
+        } else {
+            constraints.append(column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset))
+        }
+        if trailing.isEmpty {
+            constraints.append(column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset))
+        } else {
+            let controls = NSStackView(views: trailing)
+            controls.orientation = .horizontal
+            controls.alignment = .centerY
+            controls.spacing = 8
+            controls.translatesAutoresizingMaskIntoConstraints = false
+            controls.setHuggingPriority(.required, for: .horizontal)
+            for view in trailing {
+                view.setContentCompressionResistancePriority(.required, for: .horizontal)
+                view.setContentHuggingPriority(.required, for: .horizontal)
+            }
+            addSubview(controls)
+            self.controls = controls
+            constraints += [
+                // A pop-up button without a bezel keeps the bezel's margin after its chevrons.
+                controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset + (popUp == nil ? 0 : Self.popUpMargin)),
+                controls.leadingAnchor.constraint(greaterThanOrEqualTo: column.trailingAnchor, constant: 8),
+                controls.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2),
+                bottomAnchor.constraint(greaterThanOrEqualTo: controls.bottomAnchor, constant: Self.controlEdge),
+            ]
+            // The column takes the width the controls leave.
+            let fill = column.trailingAnchor.constraint(equalTo: controls.leadingAnchor, constant: -8)
+            fill.priority = .defaultHigh
+            constraints.append(fill)
         }
         NSLayoutConstraint.activate(constraints)
         refresh()
@@ -206,7 +243,6 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             noteButton.title = declared.title()
             noteButton.isHidden = note == nil
         }
-        if content == nil { underBottom?.constant = Self.edge + (note == nil ? 0 : 3) }
         let isEnabled = row.isEnabled()
         for control in [toggle, popUp, button, recorder, field] as [NSControl?] { control?.isEnabled = isEnabled }
 

@@ -111,6 +111,9 @@
     "%@ before" : {
       "comment" : "Under the first line of a moment's info: how long before the moment what it says happened. The placeholder is a length of time, such as 12 seconds or 1 minute, 5 seconds."
     },
+    "%@ can’t be added because no bundle identifier was found." : {
+      "comment" : "In Settings, an alert after the user chose apps to add to a list. The placeholder is the name of one app in quotation marks, or several joined as a list. A bundle identifier is what macOS tells apps apart by."
+    },
     "%@ can’t open its library." : {
       "comment" : "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
@@ -127,6 +130,9 @@
           }
         }
       }
+    },
+    "%@ doesn’t suggest recording audio when these apps use the microphone." : {
+      "comment" : "In Settings, Audio: the description of the list of apps under Don’t Suggest For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder."
     },
     "%@ Focus on" : {
       "comment" : "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated."
@@ -183,7 +189,7 @@
       "comment" : "The alert that offers to record audio. The placeholder is the name of the app that uses the microphone."
     },
     "%@ keeps working without a permission and records what it can. Each permission is given in %@." : {
-      "comment" : "In Settings, Permissions: the note under the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "comment" : "In Settings, Permissions: the description over the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -556,6 +562,9 @@
     "Activity that macOS reports from your devices is not being added." : {
       "comment" : "What the app cannot do without the Full Disk Access permission."
     },
+    "Add" : {
+      "comment" : "In Settings, a list of apps: the VoiceOver label and tooltip of the button “+” under the list, which opens a sheet that adds apps to it, and the button of that sheet that adds the selected apps."
+    },
     "Add Marker" : {
       "comment" : "A command that adds a marker at the moment shown, to find it again."
     },
@@ -601,6 +610,9 @@
     "Apps on Other Devices" : {
       "comment" : "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices."
     },
+    "Apps you exclude in Screen settings are left out of the sound your Mac plays. While one of them uses the microphone, the microphone isn’t recorded." : {
+      "comment" : "In Settings, Audio: the note under the switch Record Audio. Screen is the name of another pane of Settings, where apps are excluded from the recording."
+    },
     "Are you sure you want to permanently delete all %@ recordings?" : {
       "comment" : "In Settings, Storage: an alert shown before all recordings are deleted. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
@@ -617,7 +629,10 @@
       "comment" : "A switch of the app's menu that turns the recording of sound on and off."
     },
     "Audio Recording Suggestions" : {
-      "comment" : "In Settings, General: the short name of the switch that offers to record audio when an app uses the microphone, shown as a search result."
+      "comment" : "In Settings, Audio: the short name of the switch that offers to record audio when an app uses the microphone, shown as a search result."
+    },
+    "Audio recordings are stored locally and never leave this Mac." : {
+      "comment" : "In Settings, Audio: a note at the top of the pane."
     },
     "Audio was off" : {
       "comment" : "Why sound was not recorded at a moment: the user had turned Audio off."
@@ -915,7 +930,7 @@
       "comment" : "A label in a moment's details: the file of the document in front."
     },
     "Don’t Suggest For" : {
-      "comment" : "In Settings, General: the title of the list of apps for which the app no longer offers to record audio when they use the microphone."
+      "comment" : "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio."
     },
     "Don’t Suggest for %@" : {
       "comment" : "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name."
@@ -981,7 +996,7 @@
       "comment" : "In Settings: nothing is left to prepare for search."
     },
     "Exclude Apps" : {
-      "comment" : "In Settings, Screen: the title of the list of apps, each with a switch that leaves its windows out of the recording."
+      "comment" : "In Settings, Screen: the title of the list of the apps whose windows are left out of the recording."
     },
     "External Agents" : {
       "comment" : "In Settings, General: the short name of the switch that lets AI agents on this Mac read the recordings, shown as a search result."
@@ -996,7 +1011,7 @@
       "comment" : "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it."
     },
     "Follow the laws on recording other people where you and they are." : {
-      "comment" : "In Settings, General: a note under the settings about recording audio."
+      "comment" : "In Settings, Audio: a note under the switch that suggests recording audio."
     },
     "Forever" : {
       "comment" : "In Settings, Storage: the retention period that keeps recordings forever."
@@ -1133,7 +1148,7 @@
       "comment" : "Why the screen was not recorded at a moment: the Mac was asleep."
     },
     "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info." : {
-      "comment" : "In Settings, Devices: the note under the list of the user’s other devices, each with a field for its name. A moment’s info is the panel that tells what was done at a moment of the recording."
+      "comment" : "In Settings, Devices: the description over the list of the user’s other devices, each with a field for its name. A moment’s info is the panel that tells what was done at a moment of the recording."
     },
     "Marked" : {
       "comment" : "A button of the search panel that keeps the results to moments the user added markers at."
@@ -1328,7 +1343,7 @@
       "comment" : "A button of the calendar that goes to the month after."
     },
     "No Apps" : {
-      "comment" : "In Settings, General: what the list of apps under Don’t Suggest For shows when it is empty."
+      "comment" : "In Settings, what a list of apps the user chose shows when it is empty."
     },
     "No input" : {
       "comment" : "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."
@@ -1349,7 +1364,7 @@
       "comment" : "Shown in the search panel when nothing was found."
     },
     "No Results" : {
-      "comment" : "In Settings, Screen: what the list of apps to exclude shows when its search finds nothing."
+      "comment" : "In Settings, what the list of apps to add shows when its search finds nothing."
     },
     "No Results for “%@”" : {
       "comment" : "In the sidebar of the Settings window, when a search finds nothing. The placeholder is the words searched for; use the quotation marks of your language."
@@ -1469,6 +1484,9 @@
     },
     "Other Windows" : {
       "comment" : "A group of a moment's info: the windows on screen besides the one in front."
+    },
+    "Other…" : {
+      "comment" : "In Settings, a button of the sheet that adds apps to a list, which opens a panel to choose an app that is not listed."
     },
     "Paste" : {
       "comment" : "A command of the Edit menu."
@@ -1674,6 +1692,9 @@
     "Record" : {
       "comment" : "The button of the alert that offers to record audio, which records."
     },
+    "Record Audio" : {
+      "comment" : "In Settings, Audio: a switch. While it is on, the app records the sound the Mac plays and what the microphone hears."
+    },
     "Record audio with %@?" : {
       "comment" : "The title of the alert that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
     },
@@ -1743,10 +1764,7 @@
       "comment" : "An action of the notification and a button of the alert about paused recording: reminds the user again an hour later."
     },
     "Remove" : {
-      "comment" : "In Settings, a button under a list that removes the selected items from it."
-    },
-    "Remove All" : {
-      "comment" : "In Settings, a button under a list that removes every item from it."
+      "comment" : "In Settings, the VoiceOver label and tooltip of the button “−” under a list of apps, which removes the selected apps from the list."
     },
     "Reported by macOS" : {
       "comment" : "Under a row of a moment's Your Devices, after its time: what the row says was not recorded by the app, but reported by macOS."
@@ -1808,9 +1826,6 @@
     "Search %@…" : {
       "comment" : "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name."
     },
-    "Search Apps" : {
-      "comment" : "In Settings, Screen: the VoiceOver label of the search field above the list of apps to exclude."
-    },
     "Search doesn’t include similar wording or what pictures show until their models are installed." : {
       "comment" : "In Settings: what search leaves out until the search and picture models are downloaded."
     },
@@ -1859,6 +1874,12 @@
     "Select All" : {
       "comment" : "A command of the Edit menu."
     },
+    "Select apps to exclude from recordings." : {
+      "comment" : "In Settings, Screen: the sentence at the top of the sheet that adds apps to the list of apps to exclude."
+    },
+    "Select apps to stop audio recording suggestions for." : {
+      "comment" : "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest For."
+    },
     "Selected" : {
       "comment" : "A row of a moment's Text: the text the user had selected."
     },
@@ -1881,7 +1902,7 @@
       "comment" : "A command that opens the app's settings."
     },
     "settings.audio" : {
-      "comment" : "In Settings, General: the title of the group of settings about recording audio.",
+      "comment" : "The name of the Audio pane of Settings, which holds the settings about recording audio, in its sidebar and its window’s title.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
@@ -1967,6 +1988,12 @@
     "Sound playing from an app" : {
       "comment" : "A state of the Mac in a moment's info: an app not known by name played sound."
     },
+    "sound, microphone, mic, speaker, voice, call, meeting, transcribe, transcript" : {
+      "comment" : "Search words for the switch Record Audio in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
+    },
+    "sound, microphone, recording, transcription, speech, privacy, local" : {
+      "comment" : "Search words for the Audio pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
+    },
     "Source unknown" : {
       "comment" : "Where something said in a moment's info came from, when that is not known."
     },
@@ -1989,7 +2016,7 @@
       "comment" : "Search words for the row Disk Space Used in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."
     },
     "Suggest recording audio when an app uses the microphone" : {
-      "comment" : "In Settings, General: a switch. While it is on, the app offers to record audio when another app starts to use the microphone."
+      "comment" : "In Settings, Audio: a switch. While it is on, the app offers to record audio when another app starts to use the microphone."
     },
     "System Audio" : {
       "comment" : "A source of recording that was not available at a moment: the sound the Mac played."
@@ -2071,6 +2098,12 @@
     "The sound the Mac plays is not being recorded." : {
       "comment" : "What the app cannot do without the System Audio Recording permission."
     },
+    "The sound your Mac plays and what the microphone hears. What is said is transcribed on this Mac and found by search." : {
+      "comment" : "In Settings, Audio: the note under the switch Record Audio, which says what is recorded and what is done with it."
+    },
+    "The sound your Mac plays and what the microphone hears. What is said is transcribed on this Mac and found by search. Recording stops when the microphone is no longer in use." : {
+      "comment" : "In Settings, Audio: the note under the switch Record Audio while audio is recorded only for as long as an app uses the microphone."
+    },
     "The transcription model could not be downloaded. %@" : {
       "comment" : "When the transcription model could not be downloaded. The placeholder is the system's description of why, a sentence."
     },
@@ -2079,6 +2112,9 @@
     },
     "The transcription model could not be verified. It may be damaged." : {
       "comment" : "When the downloaded transcription model is not the one expected."
+    },
+    "The windows of these apps are left out of every frame." : {
+      "comment" : "In Settings, Screen: the description of the list of apps to exclude from the recording, between the list’s title and the list."
     },
     "There is not enough disk space available to download the picture model." : {
       "comment" : "When the picture model could not be downloaded."
@@ -2178,9 +2214,6 @@
     },
     "Transcription Model" : {
       "comment" : "In Settings, Search: the name of the model that writes down what was said in recorded audio."
-    },
-    "Turn on the apps you do not want recorded. Their windows are left out of every frame." : {
-      "comment" : "In Settings, Screen: the note under the list of apps to exclude from the recording."
     },
     "Type Shortcut…" : {
       "comment" : "In Settings, Shortcuts: the title of the button that records a keyboard shortcut, while it waits for the keys."

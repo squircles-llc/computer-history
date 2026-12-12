@@ -34,6 +34,10 @@ final class Stage {
         /// Opens one of the alerts a click on a notification opens, by name; answers with
         /// what went wrong, or "ok".
         var openAlert: (String) -> String
+        /// Puts these apps, by bundle identifier, on the list of apps for which recording
+        /// audio is not suggested, in place of the ones on it.
+        /// Sets a list of apps of Settings, `excluded` or `notsuggested`; false for another name.
+        var setApps: (String, Set<String>) -> Bool
     }
 
     var actions: Actions?
@@ -252,6 +256,7 @@ final class Stage {
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
     alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
+    apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     windows               the app's windows on the stage
     tree                  the accessibility elements of those windows
     press <name>          press the element with this label, title or identifier
@@ -362,6 +367,10 @@ final class Stage {
             pictures.film(to: URL(filePath: parts[1]), seconds: seconds)
         case "permission":
             return setPermission(rest)
+        case "apps":
+            let words = rest.split(separator: " ").map(String.init)
+            guard let list = words.first, actions?.setApps(list, Set(words.dropFirst())) == true else { return "apps <excluded|notsuggested> [<bundle identifier> …]" }
+            return "ok"
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.
             pictures.whenFilmsEnd {

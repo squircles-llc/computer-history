@@ -16,7 +16,7 @@ nonisolated struct SettingsDestination: Hashable, Sendable {
 /// tests all read this.
 struct SettingsPage {
     nonisolated enum ID: String, CaseIterable, Sendable {
-        case general, screen, storage, search, devices, permissions, shortcuts
+        case general, screen, audio, storage, search, devices, permissions, shortcuts
     }
 
     /// What a row holds besides its title and note.
@@ -89,44 +89,26 @@ struct SettingsPage {
         }
     }
 
-    /// An app that can be left out of recordings.
-    nonisolated struct Application: Sendable, Equatable {
-        let bundleID: String
-        let name: String
-    }
-
-    /// The apps that can be excluded, read away from the main thread, and which of them are.
-    struct ApplicationList {
-        var load: () async -> [Application]
-        var isExcluded: (String) -> Bool
-        var setExcluded: (String, Bool) -> Void
-        /// Where the rows take their icons from, drawn at the size shown.
+    /// A list of apps the user chose: the pane shows the chosen apps, and a sheet adds
+    /// others to them.
+    struct AppList {
+        /// What comes before an app's bundle identifier in the identifier of its row.
+        var rowPrefix: String
+        /// The chosen apps now, by bundle identifier.
+        var chosen: () -> Set<String>
+        var add: ([String]) -> Void
+        var remove: ([String]) -> Void
+        /// Whether the list can be changed now. It keeps its apps while it cannot.
+        var isEnabled: () -> Bool
+        /// What the list says while it has no apps.
+        var empty: String
+        /// What the sheet that adds apps says to select.
+        var prompt: String
+        /// Whether search finds the apps that are not on the list, and leads to the list.
+        var findsOtherApps = false
+        /// Where the names and icons of apps come from, and every app there is.
         var icons: AppCatalog
         /// The words of the list's own controls, and the language its search works in.
-        var strings: SettingsStrings
-    }
-
-    /// Things on a list that the user takes off it: rows that are selected, several at
-    /// once, and removed.
-    struct RemovableList {
-        struct Item {
-            /// The identifier of the item's row, unique among all rows of Settings.
-            let id: String
-            let title: String
-            /// Other words the item is found by.
-            var keywords: [String] = []
-            var icon: (() -> NSImage)?
-        }
-
-        /// The items now, in the order shown.
-        var items: () -> [Item]
-        /// Takes the items of these rows off the list.
-        var remove: ([String]) -> Void
-        /// Whether the list can be changed now. It keeps its items while it cannot.
-        var isEnabled: () -> Bool
-        /// What the list says while it has no items.
-        var empty: String
-        /// The words of the list's own buttons.
         var strings: SettingsStrings
     }
 
@@ -135,15 +117,17 @@ struct SettingsPage {
         /// Rows read when the pane is shown. `empty` is said when there are none; without it
         /// the group is not shown then.
         case loaded(() async -> [Row], empty: String?)
-        /// The list of apps to exclude, one row each, in a table that reuses its rows.
-        case applications(ApplicationList)
-        /// A list whose rows are selected and removed.
-        case removable(RemovableList)
+        /// A list of the apps the user chose, with the buttons that add and remove.
+        case apps(AppList)
     }
 
     struct Group {
         let id: String
         var title: String?
+        /// What the group is for, between its title and its rows: for a list, and for a
+        /// group that can grow long.
+        var description: String?
+        /// A note under a short group, read after its rows.
         var footer: String?
         var content: Content
     }
@@ -158,9 +142,6 @@ struct SettingsPage {
     var refreshes: [(name: Notification.Name, object: AnyObject?)] = []
     /// Called each time the pane is about to be shown.
     var willAppear: () -> Void = {}
-
-    /// The identifier of the row of an app in the list of apps to exclude.
-    nonisolated static func applicationRowID(_ bundleID: String) -> String { "screen.exclude." + bundleID }
 }
 
 /// A view of the app's own in a row that does work only while its pane is shown.

@@ -1,0 +1,81 @@
+# Settings: every pane, the search, each list of apps empty and with apps, and the sheet
+# that adds apps.
+apps excluded
+apps notsuggested
+settings
+wait 1.5
+shot general
+permission notifications refused
+wait 1.2
+shot general-notifications-off
+permission notifications allowed
+wait 0.5
+settings screen
+wait 2
+shot screen-empty
+apps excluded com.apple.Safari com.apple.MobileSMS com.example.unknown
+wait 1.5
+shot screen
+# The sheet that adds apps: opened, searching, several selected, and what it added selected in the list.
+press screen.exclude.add
+wait 2.5
+shot screen-add
+type ma
+wait 1
+shot screen-add-search
+key down
+key shift+down
+wait 0.8
+shot screen-add-selected
+press Add
+wait 1.5
+shot screen-added
+press screen.exclude.add
+wait 2
+type zzzz
+wait 1
+shot screen-add-no-results
+press Cancel
+wait 1
+apps excluded
+settings audio
+wait 2
+shot audio-empty
+apps notsuggested com.apple.FaceTime com.apple.Safari com.example.unknown
+wait 1.5
+shot audio
+press audio.suggestion
+wait 1
+shot audio-suggestion-off
+press audio.suggestion
+apps notsuggested
+settings storage
+wait 2
+shot storage
+settings search
+wait 2
+shot search
+# With no library given, no other device has reported.
+settings devices
+wait 2
+shot devices-empty
+settings permissions
+wait 2
+shot permissions
+settings shortcuts
+wait 2
+shot shortcuts
+settings general
+wait 0.8
+click 460 222
+wait 0.5
+type remi
+wait 1.2
+shot results
+key escape
+wait 0.3
+type zzzz
+wait 1
+shot results-none
+key escape
+wait 0.5

@@ -1,26 +1,25 @@
 import AppKit
 
-/// A row of a list in a group of Settings: a picture and a name, laid out as a row of a
-/// group is, with a control before or after them where the list has one.
+/// A row of a list of Settings: a picture and a name, laid out as a row of a group is.
 class SettingsListCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let separator = SettingsGroupView.makeSeparator()
     private let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
 
-    init(identifier: NSUserInterfaceItemIdentifier, iconPoints: CGFloat, leading: NSView? = nil, trailing: NSView? = nil) {
+    init(identifier: NSUserInterfaceItemIdentifier, iconPoints: CGFloat) {
         super.init(frame: .zero)
         self.identifier = identifier
         mark.alphaValue = 0
         iconView.imageScaling = .scaleProportionallyUpOrDown
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for view in [mark, leading, iconView, label, trailing, separator].compactMap({ $0 }) {
+        for view in [mark, iconView, label, separator] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         let inset = SettingsRowView.inset
-        var constraints = [
+        NSLayoutConstraint.activate([
             mark.topAnchor.constraint(equalTo: topAnchor), mark.bottomAnchor.constraint(equalTo: bottomAnchor),
             mark.leadingAnchor.constraint(equalTo: leadingAnchor), mark.trailingAnchor.constraint(equalTo: trailingAnchor),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -29,24 +28,9 @@ class SettingsListCellView: NSTableCellView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor), separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ]
-        if let leading {
-            constraints += [
-                leading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset), leading.centerYAnchor.constraint(equalTo: centerYAnchor),
-                iconView.leadingAnchor.constraint(equalTo: leading.trailingAnchor, constant: 8),
-            ]
-        } else {
-            constraints.append(iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset))
-        }
-        if let trailing {
-            constraints += [
-                trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset), trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-                trailing.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
-            ]
-        } else {
-            constraints.append(label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset))
-        }
-        NSLayoutConstraint.activate(constraints)
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset),
+        ])
         imageView = iconView
         textField = label
     }

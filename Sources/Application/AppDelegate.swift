@@ -83,7 +83,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings: { [weak self] in self?.openSettings(at: $0) },
             statusMenu: { [statusItemController] in statusItemController!.menu },
             checkPermissions: { [services] in services!.permissions.check() },
-            openAlert: { [weak self] name in self?.openAlertOnStage(name) ?? "no app" }
+            openAlert: { [weak self] name in self?.openAlertOnStage(name) ?? "no app" },
+            setApps: { [preferences] list, apps in
+                switch list {
+                case "excluded": preferences.excludedBundleIDs = apps
+                case "notsuggested": preferences.audioNotSuggestedBundleIDs = apps
+                default: return false
+                }
+                return true
+            }
         )
         #endif
 

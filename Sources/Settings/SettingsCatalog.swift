@@ -13,14 +13,12 @@ final class SettingsCatalog {
     private(set) var pages: [SettingsPage] = []
     /// Where the panes take the names and icons of apps from.
     private let apps: AppCatalog
-    private let applications: Applications
 
     init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         self.services = services
         self.strings = strings
         self.apps = apps
-        applications = Applications(apps: apps, preferences: services.preferences)
-        pages = [general, screen, storage, search, devices, permissions, shortcuts]
+        pages = [general, screen, audio, storage, search, devices, permissions, shortcuts]
     }
 
     func page(_ id: SettingsPage.ID) -> SettingsPage {
@@ -40,10 +38,6 @@ final class SettingsCatalog {
         }
     }
 
-    /// Reads the apps again the next time they are asked for: an app may have been installed
-    /// since the window was last shown.
-    func forgetApplications() { applications.forget() }
-
     /// The rows that come from data, read now: the apps, the devices.
     func loadedEntries() async -> [SettingsSearchIndex.Entry] {
         var entries: [SettingsSearchIndex.Entry] = []
@@ -52,17 +46,22 @@ final class SettingsCatalog {
                 switch group.content {
                 case .rows:
                     break
-                case .removable(let list):
-                    entries += list.items().map {
-                        SettingsSearchIndex.Entry(destination: SettingsDestination(page.id, row: $0.id), title: $0.title, keywords: $0.keywords, group: group.title, page: page.title)
-                    }
                 case .loaded(let read, _):
                     entries += await read().compactMap { entry(for: $0, in: group, of: page) }
-                case .applications(let list):
-                    entries += await list.load().map {
+                case .apps(let list):
+                    let chosen = list.chosen()
+                    entries += chosen.map {
                         SettingsSearchIndex.Entry(
-                            destination: SettingsDestination(page.id, row: SettingsPage.applicationRowID($0.bundleID)), title: $0.name,
-                            keywords: [$0.bundleID], group: group.title, page: page.title
+                            destination: SettingsDestination(page.id, row: list.rowPrefix + $0), title: list.icons.name(for: $0), keywords: [$0],
+                            group: group.title, page: page.title
+                        )
+                    }
+                    // An app that is not on the list is found too, and leads to the list, where it is added.
+                    guard list.findsOtherApps else { break }
+                    let known = Set(chosen.map { $0.lowercased() } + [Bundle.main.bundleIdentifier?.lowercased()].compactMap { $0 })
+                    entries += await list.icons.applications().filter { !known.contains($0.bundleID.lowercased()) }.map {
+                        SettingsSearchIndex.Entry(
+                            destination: SettingsDestination(page.id, row: group.id), title: $0.name, keywords: [$0.bundleID], group: group.title, page: page.title
                         )
                     }
                 }
@@ -78,7 +77,7 @@ final class SettingsCatalog {
         return SettingsSearchIndex.Entry(
             destination: SettingsDestination(page.id, row: row.id), title: row.searchTitle ?? row.title, keywords: row.keywords, group: group.title,
             page: page.title,
-            note: [row.searchTitle == nil || row.isCode ? nil : row.title, row.note(), group.footer].compactMap { $0 }.joined(separator: "\n")
+            note: [row.searchTitle == nil || row.isCode ? nil : row.title, row.note(), group.description, group.footer].compactMap { $0 }.joined(separator: "\n")
         )
     }
 
@@ -112,26 +111,6 @@ final class SettingsCatalog {
             }
         )
         command.isCode = true
-        let apps = apps
-        let suggestion = SettingsPage.Row(
-            "general.audioSuggestion", s(.init("Suggest recording audio when an app uses the microphone", comment: "In Settings, General: a switch. While it is on, the app offers to record audio when another app starts to use the microphone.")),
-            searchTitle: s(.init("Audio Recording Suggestions", comment: "In Settings, General: the short name of the switch that offers to record audio when an app uses the microphone, shown as a search result.")),
-            keywords: k(.init("microphone, call, meeting, offer, suggest, sound, record audio", comment: "Search words for the switch that offers to record audio in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
-            control: .toggle(isOn: { preferences.suggestsAudioRecording }) { isOn, _ in preferences.suggestsAudioRecording = isOn }
-        )
-        // The apps the user answered "Don’t Suggest" for, by name. While the suggestion is
-        // off the list cannot be changed and keeps its apps.
-        let rowPrefix = "general.audioNotSuggested."
-        let notSuggested = SettingsPage.RemovableList(
-            items: {
-                preferences.audioNotSuggestedBundleIDs
-                    .sorted { apps.name(for: $0).localizedStandardCompare(apps.name(for: $1)) == .orderedAscending }
-                    .map { bundleID in .init(id: rowPrefix + bundleID, title: apps.name(for: bundleID), keywords: [bundleID], icon: { apps.icon(for: bundleID) }) }
-            },
-            remove: { rows in preferences.audioNotSuggestedBundleIDs.subtract(rows.map { String($0.dropFirst(rowPrefix.count)) }) },
-            isEnabled: { preferences.suggestsAudioRecording },
-            empty: s(.init("No Apps", comment: "In Settings, General: what the list of apps under Don’t Suggest For shows when it is empty.")), strings: strings
-        )
         return SettingsPage(id: .general, title: s(.init("General", comment: "The name of the General pane of Settings, in its sidebar and its window’s title.")), symbolName: "gearshape", groups: [
             SettingsPage.Group(id: "general.application", content: .rows([
                 SettingsPage.Row(
@@ -146,11 +125,6 @@ final class SettingsCatalog {
                 ),
             ])),
             SettingsPage.Group(id: "general.reminder", content: .rows([reminder])),
-            SettingsPage.Group(
-                id: "general.audio", title: s(.init("settings.audio", defaultValue: "Audio", comment: "In Settings, General: the title of the group of settings about recording audio.")),
-                footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, General: a note under the settings about recording audio.")), content: .rows([suggestion])
-            ),
-            SettingsPage.Group(id: "general.audioNotSuggested", title: s(.init("Don’t Suggest For", comment: "In Settings, General: the title of the list of apps for which the app no longer offers to record audio when they use the microphone.")), content: .removable(notSuggested)),
             SettingsPage.Group(id: "general.agents", title: s(.init("Agents", comment: "In Settings, General: the title of the group of settings about AI agents that read the recordings.")), content: .rows([
                 SettingsPage.Row(
                     "general.agents", AgentServer.allowTitle, searchTitle: s(.init("External Agents", comment: "In Settings, General: the short name of the switch that lets AI agents on this Mac read the recordings, shown as a search result.")),
@@ -163,7 +137,7 @@ final class SettingsCatalog {
                 ),
                 command,
             ])),
-        ], refreshes: [(.permissionsDidChange, monitor), (.preferencesDidChange, preferences)], willAppear: { monitor.check() })
+        ], refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() })
     }
 
     /// What the note under the reminder says in a state of the Notifications permission;
@@ -177,6 +151,9 @@ final class SettingsCatalog {
     }
 
     /// The row that deletes every recording, and its alert's button that does.
+    /// What a list of apps says while it is empty.
+    private static let noApps = LocalizedStringResource("No Apps", comment: "In Settings, what a list of apps the user chose shows when it is empty.")
+
     private static let deleteAllDataTitle = LocalizedStringResource("Delete All Data", comment: "In Settings, Storage: the row that deletes all recordings, and the button of its alert that deletes them.")
 
     /// What plays on the Mac, by the name macOS gives it.
@@ -195,17 +172,13 @@ final class SettingsCatalog {
 
     private var screen: SettingsPage {
         let preferences = services.preferences
-        let list = SettingsPage.ApplicationList(
-            load: { [applications] in await applications.value },
-            isExcluded: { preferences.excludedBundleIDs.contains($0) },
-            setExcluded: { bundleID, isExcluded in
-                var excluded = preferences.excludedBundleIDs
-                if isExcluded { excluded.insert(bundleID) } else { excluded.remove(bundleID) }
-                preferences.excludedBundleIDs = excluded
-            },
-            icons: apps, strings: strings
-        )
         let s = strings, k = strings.words
+        let list = SettingsPage.AppList(
+            rowPrefix: "screen.exclude.", chosen: { preferences.excludedBundleIDs },
+            add: { preferences.excludedBundleIDs.formUnion($0) }, remove: { preferences.excludedBundleIDs.subtract($0) }, isEnabled: { true },
+            empty: s(Self.noApps), prompt: s(.init("Select apps to exclude from recordings.", comment: "In Settings, Screen: the sentence at the top of the sheet that adds apps to the list of apps to exclude.")),
+            findsOtherApps: true, icons: apps, strings: strings
+        )
         var local = SettingsPage.Row("screen.local", s(.init("Screen recordings are stored locally and never leave this Mac.", comment: "In Settings, Screen: a note at the top of the pane.")))
         // It says something and sets nothing: the pane is found by its words.
         local.isSearchable = false
@@ -215,45 +188,107 @@ final class SettingsCatalog {
             groups: [
                 SettingsPage.Group(id: "screen.local", content: .rows([local])),
                 SettingsPage.Group(
-                    id: "screen.exclude", title: s(.init("Exclude Apps", comment: "In Settings, Screen: the title of the list of apps, each with a switch that leaves its windows out of the recording.")),
-                    footer: s(.init("Turn on the apps you do not want recorded. Their windows are left out of every frame.", comment: "In Settings, Screen: the note under the list of apps to exclude from the recording.")), content: .applications(list)
+                    id: "screen.exclude", title: s(.init("Exclude Apps", comment: "In Settings, Screen: the title of the list of the apps whose windows are left out of the recording.")),
+                    description: s(.init("The windows of these apps are left out of every frame.", comment: "In Settings, Screen: the description of the list of apps to exclude from the recording, between the list’s title and the list.")), content: .apps(list)
                 ),
             ]
         )
     }
 
-    /// The apps in the folders that hold apps and the excluded apps that are no longer there,
-    /// by name; this app is left out. Read away from the main thread, once until forgotten.
-    private final class Applications {
-        private let apps: AppCatalog
-        private let preferences: Preferences
-        private var reading: Task<[SettingsPage.Application], Never>?
+    // MARK: - Audio
 
-        init(apps: AppCatalog, preferences: Preferences) {
-            self.apps = apps
-            self.preferences = preferences
+    private var audio: SettingsPage {
+        let preferences = services.preferences
+        let monitor = services.permissions
+        let s = strings, k = strings.words
+        var local = SettingsPage.Row("audio.local", s(.init("Audio recordings are stored locally and never leave this Mac.", comment: "In Settings, Audio: a note at the top of the pane.")))
+        // It says something and sets nothing: the pane is found by its words.
+        local.isSearchable = false
+        // The menu's Audio switch. While recording is paused it is dimmed and keeps its state.
+        var record = SettingsPage.Row(
+            "audio.record", s(.init("Record Audio", comment: "In Settings, Audio: a switch. While it is on, the app records the sound the Mac plays and what the microphone hears.")),
+            note: preferences.audioRecording == .thisTimeOnly
+                ? s(.init("The sound your Mac plays and what the microphone hears. What is said is transcribed on this Mac and found by search. Recording stops when the microphone is no longer in use.", comment: "In Settings, Audio: the note under the switch Record Audio while audio is recorded only for as long as an app uses the microphone."))
+                : s(.init("The sound your Mac plays and what the microphone hears. What is said is transcribed on this Mac and found by search.", comment: "In Settings, Audio: the note under the switch Record Audio, which says what is recorded and what is done with it.")),
+            keywords: k(.init("sound, microphone, mic, speaker, voice, call, meeting, transcribe, transcript", comment: "Search words for the switch Record Audio in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            control: .toggle(isOn: { preferences.audioRecording.isOn }) { isOn, _ in preferences.audioRecording = isOn ? .on : .off }
+        )
+        record.noteVaries = true
+        record.isEnabled = { preferences.isRecordingEnabled }
+        let apps = apps
+        let suggestion = SettingsPage.Row(
+            "audio.suggestion", s(.init("Suggest recording audio when an app uses the microphone", comment: "In Settings, Audio: a switch. While it is on, the app offers to record audio when another app starts to use the microphone.")),
+            searchTitle: s(.init("Audio Recording Suggestions", comment: "In Settings, Audio: the short name of the switch that offers to record audio when an app uses the microphone, shown as a search result.")),
+            keywords: k(.init("microphone, call, meeting, offer, suggest, sound, record audio", comment: "Search words for the switch that offers to record audio in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            control: .toggle(isOn: { preferences.suggestsAudioRecording }) { isOn, _ in preferences.suggestsAudioRecording = isOn }
+        )
+        // The apps the user answered "Don’t Suggest" for, and those added here. While the
+        // suggestion is off the list cannot be changed and keeps its apps.
+        let notSuggested = SettingsPage.AppList(
+            rowPrefix: "audio.notSuggested.", chosen: { preferences.audioNotSuggestedBundleIDs },
+            add: { preferences.audioNotSuggestedBundleIDs.formUnion($0) }, remove: { preferences.audioNotSuggestedBundleIDs.subtract($0) },
+            isEnabled: { preferences.suggestsAudioRecording }, empty: s(Self.noApps),
+            prompt: s(.init("Select apps to stop audio recording suggestions for.", comment: "In Settings, Audio: the sentence at the top of the sheet that adds apps to the list under Don’t Suggest For.")),
+            icons: apps, strings: strings
+        )
+        let permissions = [Permission.microphone, .systemAudio].map { permission in
+            var row = permissionRow(permission, id: "audio.\(permission.rawValue)", keywords: [])
+            // Search finds the permission in the Permissions pane.
+            row.isSearchable = false
+            return row
         }
+        return SettingsPage(
+            id: .audio, title: s(.init("settings.audio", defaultValue: "Audio", comment: "The name of the Audio pane of Settings, which holds the settings about recording audio, in its sidebar and its window’s title.")), symbolName: "waveform",
+            keywords: k(.init("sound, microphone, recording, transcription, speech, privacy, local", comment: "Search words for the Audio pane in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+            groups: [
+                SettingsPage.Group(id: "audio.local", content: .rows([local])),
+                SettingsPage.Group(
+                    id: "audio.recording",
+                    footer: s(.init("Apps you exclude in Screen settings are left out of the sound your Mac plays. While one of them uses the microphone, the microphone isn’t recorded.", comment: "In Settings, Audio: the note under the switch Record Audio. Screen is the name of another pane of Settings, where apps are excluded from the recording.")),
+                    content: .rows([record])
+                ),
+                SettingsPage.Group(
+                    id: "audio.suggestion",
+                    footer: s(.init("Follow the laws on recording other people where you and they are.", comment: "In Settings, Audio: a note under the switch that suggests recording audio.")), content: .rows([suggestion])
+                ),
+                SettingsPage.Group(
+                    id: "audio.notSuggested", title: s(.init("Don’t Suggest For", comment: "In Settings, Audio: the title of the list of apps for which the app no longer suggests recording audio.")),
+                    description: s(.init("\(LocalizedText.appName) doesn’t suggest recording audio when these apps use the microphone.", comment: "In Settings, Audio: the description of the list of apps under Don’t Suggest For, between the list’s title and the list. The placeholder is the app’s name as translated for the Finder.")),
+                    content: .apps(notSuggested)
+                ),
+                SettingsPage.Group(
+                    id: "audio.permissions", title: s(.init("Permissions", comment: "The name of the Permissions pane of Settings, in its sidebar and its window’s title.")),
+                    content: .rows(permissions)
+                ),
+            ],
+            refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
+        )
+    }
 
-        func forget() { reading = nil }
-
-        var value: [SettingsPage.Application] {
-            get async {
-                if reading == nil {
-                    let apps = apps
-                    let excluded = preferences.excludedBundleIDs
-                    let own = Bundle.main.bundleIdentifier
-                    reading = Task {
-                        var names: [String: String] = [:]
-                        for application in await apps.folderApplications() { names[application.bundleID] = application.name }
-                        for bundleID in excluded where names[bundleID] == nil { names[bundleID] = apps.name(for: bundleID) }
-                        if let own { names[own] = nil }
-                        return names.map { SettingsPage.Application(bundleID: $0.key, name: $0.value) }
-                            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                    }
-                }
-                return await reading?.value ?? []
-            }
-        }
+    /// A permission's row: its name in System Settings, whether it is allowed, what it is
+    /// for, and the button that asks for it or opens where it is given.
+    private func permissionRow(_ permission: Permission, id: String, keywords: [String]) -> SettingsPage.Row {
+        let monitor = services.permissions
+        let s = strings
+        return SettingsPage.Row(
+                id, permission.settingsPlace,
+                note: LocalizedText.sentences([permission.purpose, permission.advice(in: monitor.state(of: permission))].compactMap { $0 }),
+                keywords: keywords,
+                control: .status({
+                    let isGranted = !monitor.missing.contains(permission)
+                    // Allowing shows the system's request where it still shows one, else the
+                    // list in System Settings; what is allowed is taken away there.
+                    return SettingsPage.Status(
+                        isGood: isGranted,
+                        text: isGranted
+                            ? s(.init("Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has given it."))
+                            : s(.init("Not Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has not given it.")),
+                        buttonTitle: isGranted
+                            ? s(.init("Open \(SystemSettingsNames.systemSettings)", comment: "In Settings, Permissions: a button beside a permission that is given, which opens where it can be taken away. The placeholder is the name of System Settings."))
+                            : s(.init("Allow…", comment: "In Settings, Permissions: a button beside a permission that is not given, which asks for it or opens where it is given."))
+                    )
+                }, action: { monitor.allow(permission) })
+            )
     }
 
     // MARK: - Storage
@@ -408,9 +443,9 @@ final class SettingsCatalog {
             groups: [
                 SettingsPage.Group(
                     id: "devices.list",
-                    footer: s(.init(
+                    description: s(.init(
                         "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.",
-                        comment: "In Settings, Devices: the note under the list of the user’s other devices, each with a field for its name. A moment’s info is the panel that tells what was done at a moment of the recording."
+                        comment: "In Settings, Devices: the description over the list of the user’s other devices, each with a field for its name. A moment’s info is the panel that tells what was done at a moment of the recording."
                     )),
                     content: .loaded({
                         let reported = (try? await library.reportedDevices()) ?? []
@@ -468,27 +503,7 @@ final class SettingsCatalog {
             .contacts: k(.init("privacy, security, access, allow, permission, people, names, address book", comment: "Search words for the Contacts permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             .notifications: k(.init("privacy, security, access, allow, permission, alerts, banner, reminder", comment: "Search words for the Notifications permission in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
         ]
-        let rows = Permission.allCases.map { permission in
-            SettingsPage.Row(
-                "permissions.\(permission.rawValue)", permission.settingsPlace,
-                note: LocalizedText.sentences([permission.purpose, permission.advice(in: monitor.state(of: permission))].compactMap { $0 }),
-                keywords: keywords[permission] ?? [],
-                control: .status({
-                    let isGranted = !monitor.missing.contains(permission)
-                    // Allowing shows the system's request where it still shows one, else the
-                    // list in System Settings; what is allowed is taken away there.
-                    return SettingsPage.Status(
-                        isGood: isGranted,
-                        text: isGranted
-                            ? s(.init("Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has given it."))
-                            : s(.init("Not Allowed", comment: "In Settings, Permissions: beside a permission’s name, when the user has not given it.")),
-                        buttonTitle: isGranted
-                            ? s(.init("Open \(SystemSettingsNames.systemSettings)", comment: "In Settings, Permissions: a button beside a permission that is given, which opens where it can be taken away. The placeholder is the name of System Settings."))
-                            : s(.init("Allow…", comment: "In Settings, Permissions: a button beside a permission that is not given, which asks for it or opens where it is given."))
-                    )
-                }, action: { monitor.allow(permission) })
-            )
-        }
+        let rows = Permission.allCases.map { permissionRow($0, id: "permissions.\($0.rawValue)", keywords: keywords[$0] ?? []) }
         var unreadable = SettingsPage.Row(
             "permissions.nowPlaying", s(.init("Now Playing can’t be read on this version of macOS.", comment: "In Settings, Permissions: a warning that the app can’t read what is playing on the Mac. Now Playing is the name macOS gives it in Control Center.")),
             searchTitle: s(Self.nowPlaying), keywords: k(.init("music, media", comment: "Search words for the warning that Now Playing can’t be read in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
@@ -500,9 +515,9 @@ final class SettingsCatalog {
             groups: [
                 SettingsPage.Group(
                     id: "permissions.list",
-                    footer: s(.init(
+                    description: s(.init(
                         "\(LocalizedText.appName) keeps working without a permission and records what it can. Each permission is given in \(SystemSettingsNames.systemSettings).",
-                        comment: "In Settings, Permissions: the note under the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
+                        comment: "In Settings, Permissions: the description over the list of permissions. The second placeholder is the name of System Settings. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."
                     )),
                     content: .rows(rows)
                 ),
