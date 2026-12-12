@@ -238,10 +238,18 @@ nonisolated final class SQLiteDatabase {
     /// Moves the pages of the log of writes into the database file. The log reaches the disk
     /// first and the database file after it, so what was committed before the call survives a
     /// loss of power.
-    func checkpoint() throws {
+    /// - Parameter completely: Waits for readers in other processes and syncs the database
+    ///   file (`SQLITE_CHECKPOINT_FULL`), for what must be on the disk before a step that
+    ///   cannot be undone.
+    /// - Returns: Whether every page of the log was moved.
+    @discardableResult
+    func checkpoint(completely: Bool = false) throws -> Bool {
         var (logged, moved): (Int32, Int32) = (0, 0)
-        try check(sqlite3_wal_checkpoint_v2(handle, nil, SQLITE_CHECKPOINT_PASSIVE, &logged, &moved))
-        if moved == logged { logPageCount = 0 }
+        let code = sqlite3_wal_checkpoint_v2(handle, nil, completely ? SQLITE_CHECKPOINT_FULL : SQLITE_CHECKPOINT_PASSIVE, &logged, &moved)
+        // A reader that held on past the busy wait leaves part of the log for later.
+        guard code == SQLITE_OK || code == SQLITE_BUSY else { throw error(code) }
+        if code == SQLITE_OK, moved == logged { logPageCount = 0 }
+        return code == SQLITE_OK && moved == logged
     }
 
     private func prepare(_ sql: String, _ bindings: [(any SQLiteBindable)?]) throws -> OpaquePointer {

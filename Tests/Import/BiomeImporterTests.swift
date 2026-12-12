@@ -16,7 +16,7 @@ import Testing
 
     private final class Settings: @unchecked Sendable {
         var isOn = true
-        var excluded: Set<String> = []
+        var excluded = ExcludedApps.none
         var cutoff: Date?
     }
 
@@ -31,7 +31,7 @@ import Testing
         mutating func relaunch(as device: DeviceIdentity) {
             importer = BiomeImporter(
                 library: library, store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
-                excludedBundleIDs: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
+                excludedApps: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
             )
         }
     }
@@ -43,7 +43,7 @@ import Testing
         let settings = Settings()
         let importer = BiomeImporter(
             library: library, store: fixture.store, device: mac, isOn: { settings.isOn },
-            excludedBundleIDs: { settings.excluded }, cutoff: { settings.cutoff }, now: { [now] in now }
+            excludedApps: { settings.excluded }, cutoff: { settings.cutoff }, now: { [now] in now }
         )
         return Setup(library: library, fixture: fixture, importer: importer, settings: settings, now: now)
     }
@@ -568,7 +568,7 @@ import Testing
 
     @Test func nothingIsStoredOfAnExcludedAppOrFromBeforeWhatIsKept() async throws {
         let setup = try makeSetup()
-        setup.settings.excluded = ["com.example.private"]
+        setup.settings.excluded = ExcludedApps(["com.example.private"], counterparts: { _ in [] })
         setup.settings.cutoff = at(50)
         try setup.fixture.write([
             Fixture.nowPlaying("Kept", state: 1, bundleID: "com.example.music", storeIdentifier: "1", at: at(100)),
@@ -589,6 +589,33 @@ import Testing
         #expect(playing.count == 1)
         #expect(playing[0].endDate == at(200))
         #expect(!playing[0].value.contains("Private"))
+    }
+
+    /// An excluded app is left out under its identifiers on every platform, in any letter
+    /// case, and a message that names no app is left out while any app is excluded: it could
+    /// be of that one.
+    @Test func anExcludedAppIsLeftOutUnderItsIdentifiersOnEveryPlatform() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.interaction(message: "UNNAMED-BEFORE", app: nil, at: at(0))], to: .messageHistory, device: phone)
+        _ = await setup.importer.read()
+        setup.settings.excluded = ExcludedApps(["com.example.Chat", "maccatalyst.com.example.notes"]) {
+            $0 == "com.example.Chat" ? ["com.example.chat-ios"] : []
+        }
+        try setup.fixture.write([
+            Fixture.interaction(message: "UNNAMED-BEFORE", app: nil, at: at(0)),
+            Fixture.interaction(message: "COUNTERPART", app: "COM.EXAMPLE.CHAT-IOS", at: at(10)),
+            Fixture.interaction(message: "UNNAMED", app: nil, at: at(20)),
+            Fixture.interaction(message: "KEPT", at: at(30)),
+        ], to: .messageHistory, device: tablet)
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.notes", starting: true, at: at(40)),
+            Fixture.appInFocus("com.example.other", starting: true, at: at(50)),
+        ], to: .appInFocus, device: tablet)
+        let reports = await setup.importer.read()
+        #expect(reports[.messageHistory]?.excludedCount == 3)
+        #expect(reports[.appInFocus]?.excludedCount == 1)
+        #expect(try await events(setup.library, SpanRecord.interactionKind).map(\.identifier) == ["message:UNNAMED-BEFORE", "message:KEPT"])
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.identifier) == ["com.example.other"])
     }
 
     @Test func whatWasDeletedIsNotReadAgain() async throws {
@@ -621,7 +648,7 @@ import Testing
 
     @Test func anExcludedAppInFrontEndsTheAppBeforeItAtTheLatest() async throws {
         let setup = try makeSetup()
-        setup.settings.excluded = ["com.example.private"]
+        setup.settings.excluded = ExcludedApps(["com.example.private"], counterparts: { _ in [] })
         try setup.fixture.write([
             Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
             Fixture.appInFocus("com.example.private", starting: true, at: at(40)),
@@ -708,7 +735,7 @@ import Testing
             let fixture = Fixture(directory: folder.appending(path: "Biome-\(index)"))
             // A folder that no row of the table names comes first: the old phone's.
             try fixture.write([Fixture.appInFocus("com.example.old", starting: true, at: at(-86_400))], to: .appInFocus, device: "PHONE-OLD")
-            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil }, now: { [now] in now })
+            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedApps: { .none }, cutoff: { nil }, now: { [now] in now })
             _ = await importer.read()
             try fixture.writePeers(peers)
             try fixture.write([Fixture.appInFocus("com.example.new", starting: true, at: at(0))], to: .appInFocus, device: "PHONE-NEW")

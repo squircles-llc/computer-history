@@ -50,6 +50,11 @@ actor Library {
     private var commitFailure: (any Error)?
     /// The vectors of the pictures, once `preparePictures` said which files and code make them.
     private var pictureVectors: VectorStore?
+    /// The files listed to remove that are being written now, by their paths in the library's
+    /// folder: they are listed before they are made, and are not removed while they are.
+    private var filesBeingWritten: Set<String> = []
+    /// Whether `close()` was called: work that was under way must not commit after it.
+    private var isClosed = false
 
     /// The longest that a change waits for its commit: what the app loses of the last
     /// seconds when it stops without notice. Chromium's history database commits at the
@@ -78,6 +83,8 @@ actor Library {
         try database.execute("PRAGMA auto_vacuum = INCREMENTAL")
         // The log of writes keeps the size it reached until it is cut: a VACUUM or a large
         // deletion would leave it as large as the pages it wrote. 512 KB is Android's default.
+        // Deleted rows are written over with zeros, so that what is deleted is not left in
+        // the file's free space.
         // A change that is undone alone (`change`) needs the pages as they were before it.
         // SQLite keeps them in a temporary file unless told to keep them in memory, and in a
         // file they were a third of all the bytes the library wrote.
@@ -85,6 +92,7 @@ actor Library {
             """
             PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 524288; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
             PRAGMA temp_store = MEMORY;
+            PRAGMA secure_delete = ON;
             """
         )
         try Self.migrate(database, at: location, from: version, device: device)
@@ -99,8 +107,15 @@ actor Library {
         wordIndex = WordIndex(directory: location.wordIndexDirectory)
         // A migration may have deleted much.
         try Self.giveBackFreePages(of: database)
-        // What the last run and the migrations left in the log of writes goes into the file.
-        try database.checkpoint()
+        // What the last run and the migrations left in the log of writes goes into the file,
+        // before the files that the last run stopped naming and did not get to remove go.
+        // Nothing writes a file of the library yet.
+        if try database.checkpoint(completely: true) {
+            let unnamed = try database.query("SELECT path FROM fileToRemove") { $0.text(0) }
+            for path in Self.remove(unnamed, at: location).removed {
+                try database.run("DELETE FROM fileToRemove WHERE path = ?", path)
+            }
+        }
     }
 
     /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
@@ -847,6 +862,13 @@ actor Library {
         """
         CREATE INDEX span_nowPlayingLeftOutEnd ON span(deviceID, endDate) WHERE kind = 'unavailable' AND identifier = 'nowPlaying';
         """,
+        // The files that no row names any more and are still to be removed from the disk, by
+        // their paths in the library's folder: written in the transaction that stops naming a
+        // file (or, for a file being made, before it is made), and cleared once the file is
+        // gone, so that a file is removed even when the app stops in between.
+        """
+        CREATE TABLE fileToRemove (path TEXT PRIMARY KEY) WITHOUT ROWID;
+        """,
     ]
 
     /// The statements of schema version 39 that keep the conversation of one message, or of
@@ -1446,6 +1468,7 @@ actor Library {
     /// loses are found missing when the library is next opened (`reconcilePictureVectors`)
     /// and made again.
     func close() async throws {
+        isClosed = true
         defer { lock.release() }
         await wordIndex.close()
         try commit()
@@ -1485,13 +1508,25 @@ actor Library {
     /// holds are dropped, so every remaining frame row is guaranteed to have an image.
     func sealChunk(id: Int64, frameCount: Int, byteCount: Int64) throws {
         try change(commit: .atOnce) {
-            try database.run("DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ?", id, frameCount)
+            let trimmed = try database.query(
+                "DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ? RETURNING id", [id, frameCount], map: { $0.integer(0) }
+            )
+            if !trimmed.isEmpty { try noteOrphanedRows() }
             if frameCount == 0 {
+                // A file that holds no frame goes with its row.
+                if let path = try database.query("SELECT relativePath FROM chunk WHERE id = ?", [id], map: { $0.text(0) }).first {
+                    try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: path))
+                }
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
             } else {
                 try database.run(
                     "UPDATE chunk SET frameCount = ?, byteCount = ?, isSealed = 1 WHERE id = ?", frameCount, byteCount, id
                 )
+            }
+        }
+        if frameCount == 0 {
+            for (path, error) in try removeUnnamedFiles() {
+                logger.error("Could not remove \(path): \(String(describing: error))")
             }
         }
     }
@@ -1764,24 +1799,23 @@ actor Library {
         return TextReading(source: source, passages: passages, layout: layout)
     }
 
-    /// Attaches the text recognized in a frame to it, and returns the reading's row.
+    /// Attaches the text recognized in a frame to it, and returns the reading's row; `nil`
+    /// when the frame was deleted while it was read, which leaves the text unstored.
     @discardableResult
-    func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64 {
+    func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64? {
         try change {
+            guard try frameExists(frameID) else { return nil }
             let id = try Self.store(reading, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
             try show(readingID: id, inFrame: frameID)
             return id
         }
     }
 
-    /// Attaches the text of a reading that is stored already to a frame that shows the same
-    /// text: the reading itself, or the reading of that text in the document of the frame's
-    /// window when the stored one was read in another.
-    func setReading(id readingID: Int64, forFrame frameID: Int64) throws {
-        try change {
-            let id = try Self.reading(readingID, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
-            try show(readingID: id, inFrame: frameID)
-        }
+    /// Whether a frame is in the library. Text read from a frame that was deleted while it was
+    /// read is not stored: nothing would name it, and it would be the text of what the user
+    /// deleted.
+    private func frameExists(_ frameID: Int64) throws -> Bool {
+        try !database.query("SELECT 1 FROM frame WHERE id = ?", [frameID]) { $0.integer(0) }.isEmpty
     }
 
     private func show(readingID: Int64?, inFrame frameID: Int64) throws {
@@ -1802,6 +1836,23 @@ actor Library {
     /// before stays: it is the best there is of the frame.
     func setTextState(_ state: TextState, forFrame frameID: Int64) throws {
         try change { try database.run("UPDATE frame SET textState = ? WHERE id = ?", state.rawValue, frameID) }
+    }
+
+    /// Notes the text state of frames that were looked up in the chunk file at
+    /// `chunkRelativePath` and decoded from it. A frame whose chunk was written again since is
+    /// in another file (`deleteRecordings(ofApps:)`) and keeps its state.
+    func setTextState(_ state: TextState, forFrames frameIDs: [Int64], readFrom chunkRelativePath: String) throws {
+        try change {
+            try database.run(
+                "UPDATE frame SET textState = ? WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.isInChunkFile("?"))",
+                state.rawValue, Self.jsonArray(frameIDs), chunkRelativePath
+            )
+        }
+    }
+
+    /// The SQL that holds when a row of `frame` is in the chunk whose file is `path`.
+    private static func isInChunkFile(_ path: String) -> String {
+        "(SELECT relativePath FROM chunk WHERE chunk.id = frame.chunkID) = \(path)"
     }
 
     /// Deletes the text that frames showed before they were read again and no frame or span
@@ -3372,6 +3423,8 @@ actor Library {
             )
         }
         try reconcilePictureVectors()
+        // A deletion that could not compare the vectors without them finishes now.
+        try deleteOrphanedRowsIfNoted()
     }
 
     /// Makes the pictures and the vectors in the files those of each other. The two are
@@ -3415,6 +3468,8 @@ actor Library {
         let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
         try change {
+            // Pictures of a frame deleted while they were found are not stored.
+            guard try frameExists(frameID) else { return }
             var state = FramePictureState.lookedAt
             var new: [(identifier: Int64, vector: Data)] = []
             func identifier(of picture: FramePicture) throws -> Int64? {
@@ -3445,6 +3500,18 @@ actor Library {
 
     func setPictureState(_ state: FramePictureState, forFrame frameID: Int64) throws {
         try change { try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID) }
+    }
+
+    /// Notes the picture state of frames that were looked up in the chunk file at
+    /// `chunkRelativePath` and decoded from it. A frame whose chunk was written again since is
+    /// in another file (`deleteRecordings(ofApps:)`) and keeps its state.
+    func setPictureState(_ state: FramePictureState, forFrames frameIDs: [Int64], readFrom chunkRelativePath: String) throws {
+        try change {
+            try database.run(
+                "UPDATE frame SET pictureState = ? WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.isInChunkFile("?"))",
+                state.rawValue, Self.jsonArray(frameIDs), chunkRelativePath
+            )
+        }
     }
 
     /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
@@ -4641,12 +4708,14 @@ actor Library {
         ) { ($0.integer(0), $0.text(1)) }
         let sounds = try database.query("SELECT id, relativePath FROM sound WHERE endDate < ?", [cutoff]) { ($0.integer(0), $0.text(1)) }
         try change(commit: .atOnce) {
-            for (id, _) in chunks {
+            for (id, relativePath) in chunks {
                 try database.run("DELETE FROM frame WHERE chunkID = ?", id)
                 try database.run("DELETE FROM chunk WHERE id = ?", id)
+                try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: relativePath))
             }
-            for (id, _) in sounds {
+            for (id, relativePath) in sounds {
                 try database.run("DELETE FROM sound WHERE id = ?", id)
+                try noteRemoval(ofFileAt: location.pathInLibrary(ofSound: relativePath))
             }
             // The activity log goes by the same cutoff: events, and spans that ended before
             // it. The span of a window stays while a remaining frame shows that window.
@@ -4668,14 +4737,425 @@ actor Library {
         }
         try reconcilePictureVectors()
         try giveBackFreePages()
-        for (_, relativePath) in sounds {
-            try? FileManager.default.removeItem(at: location.soundURL(relativePath: relativePath))
-        }
+        try removeUnnamedFiles()
         guard !chunks.isEmpty else { return }
-        for (_, relativePath) in chunks {
-            try? FileManager.default.removeItem(at: location.chunkURL(relativePath: relativePath))
-        }
         logger.info("Purged \(chunks.count) chunks older than \(cutoff)")
+    }
+
+    /// Lists a file that no row names any more, to be removed from the disk once the change
+    /// that stops naming it is committed (`removeUnnamedFiles()`).
+    private func noteRemoval(ofFileAt path: String) throws {
+        try database.run("INSERT OR IGNORE INTO fileToRemove (path) VALUES (?)", path)
+    }
+
+    /// Removes the files listed to remove, but those being written now, and forgets each one
+    /// that is gone. Returns those that could not be removed, which stay listed.
+    @discardableResult
+    private func removeUnnamedFiles() throws -> [(path: String, error: any Error)] {
+        let paths = try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.filter { !filesBeingWritten.contains($0) }
+        guard !paths.isEmpty else { return [] }
+        // The commits that stopped naming the files go to the disk first: a loss of power
+        // must not bring back rows that name a file already removed.
+        try commit()
+        guard try database.checkpoint(completely: true) else { return paths.map { ($0, CheckpointNotCompleteError()) } }
+        let (removed, failed) = Self.remove(paths, at: location)
+        if !removed.isEmpty {
+            try change { for path in removed { try database.run("DELETE FROM fileToRemove WHERE path = ?", path) } }
+        }
+        for (path, error) in failed { logger.error("Could not remove \(path, privacy: .public): \(error.localizedDescription)") }
+        return failed
+    }
+
+    /// Removes files by their paths in the library's folder. A file that is not there is removed.
+    private static func remove(_ paths: [String], at location: LibraryLocation) -> (removed: [String], failed: [(path: String, error: any Error)]) {
+        var removed: [String] = []
+        var failed: [(path: String, error: any Error)] = []
+        for path in paths {
+            do {
+                try FileManager.default.removeItem(at: location.directory.appending(path: path))
+                removed.append(path)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                removed.append(path)
+            } catch {
+                failed.append((path, error))
+            }
+        }
+        return (removed, failed)
+    }
+
+    /// Deletes what was recorded of apps: the frames taken while one of them was in front on
+    /// the frame's display, with their pixels, text and pictures; their windows, the text of
+    /// their windows, what they played and their other states; what was typed and clicked in
+    /// them and their other events; and the text that only those showed. Frames of other
+    /// displays taken while one of them was in front stay, no longer of its window, with their
+    /// text in no document. An input record or a selection that names no app (stored before
+    /// records named one) goes when it falls in a stretch when one of the apps was in front.
+    /// Sound is not deleted: each track is one mix of every app, so the stretches in which
+    /// the apps played sound or used a microphone (the spans that playback silences them by)
+    /// stay. A state that still holds stays until the activity log ends it.
+    ///
+    /// Each chunk that holds such frames is written again without them, in a new file
+    /// (`ChunkRewrite`), and its rows are changed in one commit with the new file named and
+    /// the old one listed to remove; once that commit is on the disk the old file goes. A chunk
+    /// left with no frame goes. Capture goes on meanwhile: a chunk is checked again at the
+    /// commit, and written again from the start when it changed. A chunk that capture is still
+    /// writing is left as it is; sealing the open chunks first leaves none. Then the activity
+    /// records go, with what only they or the deleted frames showed, in one commit. A step that
+    /// fails leaves what it would have changed as it was, and the next step goes on.
+    ///
+    /// The word index and the vectors of entries notice the deleted entries the next time they
+    /// compare themselves with the library (`indexWords()`, `SemanticIndex`).
+    /// - Parameter bundleIDs: The apps, in any letter case.
+    /// - Returns: What was deleted, what is left, and why.
+    /// - Throws: Only when what to delete could not be looked up; then nothing was deleted.
+    func deleteRecordings(ofApps bundleIDs: Set<String>) async throws -> AppRecordingsDeletion {
+        // Under every identifier the system gives the same apps, in lower case.
+        let apps = String(decoding: try JSONEncoder().encode(ExcludedApps(bundleIDs).identifiers.sorted()), as: UTF8.self)
+        let chunkIDs = try database.query(
+            """
+            SELECT DISTINCT frame.chunkID FROM span AS window
+            JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
+            WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID
+            ORDER BY frame.chunkID
+            """,
+            [apps]
+        ) { $0.integer(0) }
+
+        var deleted = AppRecordingsDeletion.Counts()
+        var problems: [AppRecordingsDeletion.Problem] = []
+        for id in chunkIDs {
+            // A library closed meanwhile may have given its folder to another.
+            guard !isClosed else { throw LibraryClosedError() }
+            switch await deleteFrames(ofApps: apps, inChunk: id) {
+            case .deleted(let count): deleted.frames += count
+            case .beingWritten(let count): problems.append(.chunkBeingWritten(chunkID: id, frameCount: count))
+            case .failed(let count, let error):
+                logger.error("Could not write chunk \(id) again without the frames of excluded apps: \(String(describing: error))")
+                problems.append(.chunkNotRewritten(chunkID: id, frameCount: count, error: error))
+            }
+            // The old file goes as soon as the commit that stopped naming it is on the disk,
+            // so that the disk never holds every chunk twice.
+            problems += removeUnnamedFilesReportingProblems()
+        }
+        guard !isClosed else { throw LibraryClosedError() }
+        do {
+            (deleted.spans, deleted.events) = try deleteRecords(ofApps: apps)
+        } catch {
+            logger.error("Could not delete the activity records of excluded apps: \(String(describing: error))")
+            problems.append(.recordsNotDeleted(error: error))
+        }
+        do {
+            try deleteOrphanedRowsIfNoted()
+        } catch {
+            logger.error("Could not finish deleting the recordings of excluded apps: \(String(describing: error))")
+            problems.append(.cleanUpNotFinished(error: error))
+        }
+        problems += removeUnnamedFilesReportingProblems()
+        var remaining: AppRecordingsDeletion.Counts?
+        do {
+            remaining = try database.query(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM span AS window JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
+                        WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID),
+                    (SELECT COUNT(*) FROM span WHERE \(Self.isSpan(ofApps: "?1")) AND NOT (kind = '\(SpanRecord.windowKind)'
+                        AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.windowSpanID = span.id) AND EXISTS (
+                        SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
+                        WHERE chunk.displayID = json_extract(span.value, '$.displayID') AND frame.date >= span.startDate
+                            AND frame.date < COALESCE(span.endDate, 1e300)))),
+                    (SELECT COUNT(*) FROM event WHERE \(Self.isEvent(ofApps: "?1")))
+                """,
+                [apps]
+            ) { AppRecordingsDeletion.Counts(frames: Int($0.integer(0)), spans: Int($0.integer(1)), events: Int($0.integer(2))) }.first
+            let open = try database.query(
+                "SELECT COUNT(*) FROM span WHERE endDate IS NULL AND \(Self.isSpan(ofApps: "?1"))", [apps]
+            ) { Int($0.integer(0)) }.first ?? 0
+            if open > 0 { problems.append(.statesStillHold(spanCount: open)) }
+        } catch {
+            remaining = nil
+            problems.append(.remainderNotCounted(error: error))
+        }
+        return AppRecordingsDeletion(deleted: deleted, remaining: remaining, problems: problems)
+    }
+
+    /// The SQL that holds when the span `span` is a window of one of the apps in the JSON array
+    /// `apps`, in lower case.
+    private static func isWindow(ofApps apps: String, span: String) -> String {
+        "\(span).kind = '\(SpanRecord.windowKind)' AND lower(json_extract(\(span).value, '$.bundleID')) IN (SELECT value FROM json_each(\(apps)))"
+    }
+
+    /// The SQL that holds when the date `date` falls in a stretch when a window of one of the
+    /// apps in the JSON array `apps` was in front: from its start up to, not including, its end.
+    private static func isInFront(ofApps apps: String, at date: String) -> String {
+        """
+        EXISTS (SELECT 1 FROM span AS front WHERE \(isWindow(ofApps: apps, span: "front")) AND json_extract(front.value, '$.isFront')
+            AND front.startDate <= \(date) AND \(date) < COALESCE(front.endDate, 1e300))
+        """
+    }
+
+    /// The SQL that holds when a row of `span` is a record of one of the apps in the JSON array
+    /// `apps`, in lower case: by its app; for what played, by the app it played for; for a
+    /// selection that names no app, by when one of them was in front. The stretches in which
+    /// an app used sound are not among them: playback silences the app by them.
+    private static func isSpan(ofApps apps: String) -> String {
+        """
+        kind NOT IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (
+            lower(CASE WHEN kind = '\(SpanRecord.nowPlayingKind)' THEN COALESCE(json_extract(value, '$.parentBundleID'), json_extract(value, '$.bundleID'))
+                ELSE json_extract(value, '$.bundleID') END) IN (SELECT value FROM json_each(\(apps)))
+            OR (kind = '\(SelectionStateSource.kind)' AND json_extract(value, '$.bundleID') IS NULL AND \(isInFront(ofApps: apps, at: "span.startDate"))))
+        """
+    }
+
+    /// The SQL that holds when a row of `event` is a record of one of the apps in the JSON array
+    /// `apps`, in lower case: by its app; a launch or a quit by its identifier; a click stored
+    /// before clicks named their app by the element clicked; input that names no app by when
+    /// one of them was in front.
+    private static func isEvent(ofApps apps: String) -> String {
+        let input = [InputEventRecorder.clickKind, InputEventRecorder.dragKind, InputEventRecorder.keyPressKind, InputEventRecorder.typedTextKind, InputEventRecorder.clipboardKind]
+        return """
+        (lower(COALESCE(json_extract(value, '$.bundleID'), json_extract(value, '$.target.bundleID'))) IN (SELECT value FROM json_each(\(apps)))
+            OR (kind IN ('\(ActivityController.applicationLaunchedKind)', '\(ActivityController.applicationQuitKind)') AND lower(identifier) IN (SELECT value FROM json_each(\(apps))))
+            OR (kind IN (\(input.map { "'\($0)'" }.joined(separator: ", "))) AND json_extract(value, '$.bundleID') IS NULL
+                AND json_extract(value, '$.target.bundleID') IS NULL AND \(isInFront(ofApps: apps, at: "event.date"))))
+        """
+    }
+
+    /// How the frames of one chunk stand to apps whose recordings are deleted.
+    private struct ChunkOfApps: Equatable {
+        let id: Int64
+        let relativePath: String
+        let isSealed: Bool
+        let width: Int
+        let height: Int
+        /// Every frame of the chunk, in the order it holds them.
+        let frames: [(id: Int64, index: Int)]
+        /// The frames taken while one of the apps was in front on the chunk's display.
+        let deleted: Set<Int64>
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.id == rhs.id && lhs.relativePath == rhs.relativePath && lhs.isSealed == rhs.isSealed
+                && lhs.width == rhs.width && lhs.height == rhs.height && lhs.deleted == rhs.deleted
+                && lhs.frames.elementsEqual(rhs.frames) { $0.id == $1.id && $0.index == $1.index }
+        }
+    }
+
+    /// What became of the frames of apps in one chunk.
+    private enum ChunkDeletion {
+        case deleted(Int)
+        case beingWritten(Int)
+        case failed(Int, any Error)
+    }
+
+    /// The chunk changed between the reading of its frames and the commit that would have
+    /// changed them.
+    private struct ChunkChangedError: LocalizedError {
+        var errorDescription: String? { "The chunk changed while it was written again." }
+    }
+
+    /// The log of writes could not be moved into the database file in full, so the files that
+    /// rows stopped naming wait: a loss of power could still bring the rows back.
+    private struct CheckpointNotCompleteError: LocalizedError {
+        var errorDescription: String? { "The database's log of writes could not be written into its file yet." }
+    }
+
+    /// The library was closed while a chunk was written again; the chunk is as it was.
+    private struct LibraryClosedError: LocalizedError {
+        var errorDescription: String? { "The library was closed." }
+    }
+
+    /// How many times a chunk that keeps changing while it is written again is tried.
+    private static let chunkRewriteAttempts = 3
+
+    /// The chunk with the apps' frames in it; `nil` when it is gone.
+    private func chunkOfApps(_ id: Int64, apps: String) throws -> ChunkOfApps? {
+        guard let (relativePath, isSealed, width, height) = try database.query(
+            "SELECT relativePath, isSealed, width, height FROM chunk WHERE id = ?", [id],
+            map: { ($0.text(0), $0.integer(1) != 0, Int($0.integer(2)), Int($0.integer(3))) }
+        ).first else { return nil }
+        var frames: [(id: Int64, index: Int)] = []
+        var deleted = Set<Int64>()
+        for (frame, index, isOfApps) in try database.query(
+            """
+            SELECT frame.id, frame.chunkIndex,
+                COALESCE(\(Self.isWindow(ofApps: "?2", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID, 0)
+            FROM frame JOIN chunk ON chunk.id = frame.chunkID LEFT JOIN span AS window ON window.id = frame.windowSpanID
+            WHERE frame.chunkID = ?1 ORDER BY frame.chunkIndex
+            """,
+            [id, apps],
+            map: { ($0.integer(0), Int($0.integer(1)), $0.integer(2) != 0) }
+        ) {
+            frames.append((frame, index))
+            if isOfApps { deleted.insert(frame) }
+        }
+        return ChunkOfApps(id: id, relativePath: relativePath, isSealed: isSealed, width: width, height: height, frames: frames, deleted: deleted)
+    }
+
+    /// Deletes the frames of apps in one chunk, with their pixels.
+    private func deleteFrames(ofApps apps: String, inChunk id: Int64) async -> ChunkDeletion {
+        var attempt = 1
+        while true {
+            let chunk: ChunkOfApps?
+            do {
+                chunk = try chunkOfApps(id, apps: apps)
+            } catch {
+                return .failed(0, error)
+            }
+            guard let chunk, !chunk.deleted.isEmpty else { return .deleted(0) }
+            guard chunk.isSealed else { return .beingWritten(chunk.deleted.count) }
+            do {
+                try await deleteFrames(of: chunk, apps: apps)
+                return .deleted(chunk.deleted.count)
+            } catch let error as ChunkChangedError {
+                guard attempt < Self.chunkRewriteAttempts else { return .failed(chunk.deleted.count, error) }
+                attempt += 1
+            } catch {
+                return .failed(chunk.deleted.count, error)
+            }
+        }
+    }
+
+    private func deleteFrames(of chunk: ChunkOfApps, apps: String) async throws {
+        let kept = chunk.frames.filter { !chunk.deleted.contains($0.id) }
+        let path = location.pathInLibrary(ofChunk: chunk.relativePath)
+        guard !kept.isEmpty else {
+            try change(commit: .atOnce) {
+                guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
+                try database.run("DELETE FROM frame WHERE chunkID = ?", chunk.id)
+                try database.run("DELETE FROM chunk WHERE id = ?", chunk.id)
+                try noteRemoval(ofFileAt: path)
+                try noteOrphanedRows()
+            }
+            return
+        }
+        let rewritten = location.chunkRelativePath(rewriting: chunk.relativePath, id: chunk.id)
+        let rewrittenPath = location.pathInLibrary(ofChunk: rewritten)
+        // Listed before it is made, so that a file the chunk never comes to name goes even
+        // when the app stops while it is written.
+        try change(commit: .atOnce) { try noteRemoval(ofFileAt: rewrittenPath) }
+        filesBeingWritten.insert(rewrittenPath)
+        defer { filesBeingWritten.remove(rewrittenPath) }
+        // The actor is free while the file is written: capture and the indexers go on.
+        let byteCount = try await ChunkRewrite.write(
+            kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: chunk.relativePath),
+            to: location.chunkURL(relativePath: rewritten), width: chunk.width, height: chunk.height
+        )
+        try change(commit: .atOnce) {
+            // A library closed meanwhile may have given its folder to another, which removed
+            // the new file as one that no row names.
+            guard !isClosed else { throw LibraryClosedError() }
+            guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
+            try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
+            for (index, frame) in kept.enumerated() where frame.index != index {
+                try database.run("UPDATE frame SET chunkIndex = ? WHERE id = ?", index, frame.id)
+            }
+            try database.run(
+                "UPDATE chunk SET relativePath = ?, frameCount = ?, byteCount = ? WHERE id = ?", rewritten, kept.count, byteCount, chunk.id
+            )
+            try database.run("DELETE FROM fileToRemove WHERE path = ?", rewrittenPath)
+            try noteRemoval(ofFileAt: path)
+            try noteOrphanedRows()
+        }
+    }
+
+    /// Deletes the apps' activity records and what only they and deleted frames showed, and
+    /// takes the frames of other displays off the apps' windows. Returns how many spans and
+    /// events were deleted. A window that a frame still shows stays, and so does a state
+    /// that still holds: the activity log still knows it by its row, and ends it there.
+    private func deleteRecords(ofApps apps: String) throws -> (spans: Int, events: Int) {
+        try change(commit: .atOnce) {
+            // A frame of another display than the app's window, taken while that window was in
+            // front, shows other apps. It points to no window from now on, as a frame taken
+            // while an excluded app is in front does, and its text is in no document.
+            let detached = try database.query(
+                """
+                SELECT frame.id, frame.readingID FROM span AS window
+                JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
+                WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') != chunk.displayID
+                """,
+                [apps]
+            ) { ($0.integer(0), $0.optionalInteger(1)) }
+            var inNoDocument: [Int64: Int64] = [:]
+            for (frameID, readingID) in detached {
+                var moved: Int64?
+                if let readingID {
+                    if let known = inNoDocument[readingID] {
+                        moved = known
+                    } else {
+                        let id = try Self.reading(readingID, under: nil, in: database, hashes: hashes)
+                        try Self.makeEntries(ofReading: id, in: database)
+                        inNoDocument[readingID] = id
+                        moved = id
+                    }
+                }
+                try database.run("UPDATE frame SET windowSpanID = NULL, readingID = ? WHERE id = ?", moved, frameID)
+            }
+            // What names no app is told by the apps' windows in front, so it goes before them.
+            let events = try database.query(
+                "DELETE FROM event WHERE \(Self.isEvent(ofApps: "?1")) RETURNING id", [apps], map: { $0.integer(0) }
+            ).count
+            // A marker goes with the moments it marked.
+            try database.run("DELETE FROM marker WHERE \(Self.isInFront(ofApps: "?1", at: "marker.date"))", apps)
+            var spans = try database.query(
+                "DELETE FROM span WHERE kind != '\(SpanRecord.windowKind)' AND endDate IS NOT NULL AND \(Self.isSpan(ofApps: "?1")) RETURNING id",
+                [apps], map: { $0.integer(0) }
+            ).count
+            // A window that a frame still shows stays: a window behind the one in front, in a
+            // frame that stays, still tells that the frame shows the app.
+            spans += try database.query(
+                """
+                DELETE FROM span WHERE \(Self.isWindow(ofApps: "?1", span: "span")) AND endDate IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.windowSpanID = span.id)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
+                        WHERE chunk.displayID = json_extract(span.value, '$.displayID') AND frame.date >= span.startDate AND frame.date < span.endDate
+                    )
+                RETURNING id
+                """,
+                [apps], map: { $0.integer(0) }
+            ).count
+            try deleteOrphanedRows()
+            return (spans, events)
+        }
+    }
+
+    /// Notes, in a change that deletes frames, that text and pictures may be left that nothing
+    /// shows any more, until they and their vectors are gone (`finishDeletingOrphanedRows()`):
+    /// when the app stops before, or that fails, the next launch does it
+    /// (`deleteOrphanedRowsIfNoted()`).
+    private func noteOrphanedRows() throws {
+        try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('\(Self.orphanedRowsProperty)', '1')")
+    }
+
+    private static let orphanedRowsProperty = "orphanedRowsLeft"
+
+    /// Deletes the text and pictures that nothing shows any more, when a deletion that was
+    /// stopped left them (`noteOrphanedRows()`).
+    func deleteOrphanedRowsIfNoted() throws {
+        guard try !database.query("SELECT 1 FROM property WHERE name = ?", [Self.orphanedRowsProperty], map: { $0.integer(0) }).isEmpty else { return }
+        try change(commit: .atOnce) { try deleteOrphanedRows() }
+        try finishDeletingOrphanedRows()
+    }
+
+    /// Removes the vectors of deleted pictures and gives the space of deleted rows back to the
+    /// disk, after `deleteOrphanedRows()`, and clears the note that they were left.
+    private func finishDeletingOrphanedRows() throws {
+        // The vectors of a picture model that is not in use now are compared with the library
+        // when it is again; until then the note stays.
+        if pictureVectors == nil, try !database.query("SELECT 1 FROM property WHERE name = 'pictureProvenance'", map: { $0.integer(0) }).isEmpty {
+            throw PictureStorageError.notPrepared
+        }
+        try reconcilePictureVectors()
+        try giveBackFreePages()
+        try change(commit: .atOnce) { try database.run("DELETE FROM property WHERE name = ?", Self.orphanedRowsProperty) }
+    }
+
+    /// Removes the files listed to remove, and says which could not be removed.
+    private func removeUnnamedFilesReportingProblems() -> [AppRecordingsDeletion.Problem] {
+        do {
+            return try removeUnnamedFiles().map { .fileNotRemoved(path: $0.path, error: $0.error) }
+        } catch {
+            return [.cleanUpNotFinished(error: error)]
+        }
     }
 
     /// Deletes text that no frame or span refers to any more, and the looks of apps of which no
@@ -4749,13 +5229,6 @@ actor Library {
             )
             """
         )
-    }
-
-    /// Removes rows left without frames after interrupted chunks were trimmed at launch.
-    func cleanUpAfterRecovery() throws {
-        try change(commit: .atOnce) { try deleteOrphanedRows() }
-        try reconcilePictureVectors()
-        try giveBackFreePages()
     }
 
     /// Deletes all recordings. Capture of the screen and of sound and the activity log must

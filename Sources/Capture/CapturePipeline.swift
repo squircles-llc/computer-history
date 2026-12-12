@@ -161,9 +161,17 @@ actor CapturePipeline {
 
     private func sealChunk(of displayID: CGDirectDisplayID) async {
         guard let open = openChunks.removeValue(forKey: displayID) else { return }
-        let byteCount = await open.writer.finish()
+        var frameCount = open.writer.frameCount
+        let byteCount: Int64
         do {
-            try await library.sealChunk(id: open.record.id, frameCount: open.writer.frameCount, byteCount: byteCount)
+            byteCount = try await open.writer.finish()
+        } catch {
+            // The frames that reached the disk before the failure stay.
+            logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
+            (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
+        }
+        do {
+            try await library.sealChunk(id: open.record.id, frameCount: frameCount, byteCount: byteCount)
         } catch {
             logger.error("Failed to seal chunk \(open.record.id): \(error.localizedDescription)")
         }

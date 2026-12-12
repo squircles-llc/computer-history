@@ -94,7 +94,7 @@ actor PictureIndexer {
         } catch {
             if Task.isCancelled { return .continuing }
             logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
-            for frame in waiting { try? await library.setPictureState(.unreadable, forFrame: frame.id) }
+            try? await library.setPictureState(.unreadable, forFrames: waiting.map(\.id), readFrom: chunk)
             return .continuing
         }
         while !shouldStop() {
@@ -108,7 +108,7 @@ actor PictureIndexer {
             }
             guard let next, let id = ids[next.index] else {
                 // The file holds no more of the frames: they cannot be looked at.
-                for id in frames.missing.compactMap({ ids[$0] }) { try? await library.setPictureState(.unreadable, forFrame: id) }
+                try? await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
                 return .continuing
             }
             guard let screen = try? PixelImage(next.pixelBuffer) else {

@@ -89,9 +89,11 @@ final class InputEventMonitor: InputEventSource {
             guard let location = event.cgEvent?.location else { return nil }
             return .mouseUp(button: button(of: event), location: location)
         case .keyDown:
+            let process = event.cgEvent.map { pid_t(truncatingIfNeeded: $0.getIntegerValueField(.eventTargetUnixProcessID)) }
             return .keyDown(
                 characters: event.characters ?? "", name: event.charactersIgnoringModifiers ?? "",
-                keyCode: event.keyCode, modifiers: modifiers(of: event.modifierFlags), isRepeat: event.isARepeat
+                keyCode: event.keyCode, modifiers: modifiers(of: event.modifierFlags), isRepeat: event.isARepeat,
+                process: process.flatMap { $0 > 0 ? $0 : nil }
             )
         default:
             return nil

@@ -24,7 +24,10 @@ actor InputEventRecorder {
     /// Copied text beyond this length is cut; the event says so.
     private static let maximumClipboardLength = 20_000
 
+    // Every value names the app the input went to, the same app the exclusion of apps
+    // decides by, so that what is stored of an app is found by it alone.
     private struct ClickValue: Encodable {
+        let bundleID: String?
         let button: InputEvent.MouseButton
         let clickCount: Int
         let modifiers: [InputEvent.Modifier]?
@@ -34,6 +37,7 @@ actor InputEventRecorder {
     }
 
     private struct DragValue: Encodable {
+        let bundleID: String?
         let button: InputEvent.MouseButton
         let fromX: Double
         let fromY: Double
@@ -44,12 +48,14 @@ actor InputEventRecorder {
     /// A key pressed: the key and the modifiers by their identifiers, and how the system's
     /// menus would show them.
     private struct KeyPressValue: Encodable {
+        let bundleID: String?
         let keys: String
         let keyCode: UInt16
         let modifiers: [InputEvent.Modifier]?
     }
 
     private struct TypedTextValue: Encodable {
+        let bundleID: String?
         let text: String
         /// How many characters from before this typing were deleted with the delete key.
         let deletedBefore: Int?
@@ -57,6 +63,7 @@ actor InputEventRecorder {
     }
 
     private struct ClipboardValue: Encodable {
+        let bundleID: String?
         let types: [String]
         let text: String?
         let isTruncated: Bool?
@@ -83,7 +90,9 @@ actor InputEventRecorder {
     private var recordsClipboard = true
     private var typing: Typing?
     private var typingTimeout: Task<Void, Never>?
-    private var press: (button: InputEvent.MouseButton, location: CGPoint)?
+    /// The button held, where it was pressed, and the app the press went to, which a drag
+    /// belongs to.
+    private var press: (button: InputEvent.MouseButton, location: CGPoint, bundleID: String?)?
 
     /// - Parameter context: What is asked about the Mac when the user does something.
     init(log: ActivityRecorder, context: InputContext, typingPause: Duration = .seconds(3)) {
@@ -123,11 +132,11 @@ actor InputEventRecorder {
                 guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
                 bundleID = front.bundleID
             }
-            press = (button, location)
+            press = (button, location, bundleID)
             log.record(
                 event: Self.clickKind, identifier: nil,
                 value: ClickValue(
-                    button: button, clickCount: clickCount, modifiers: modifiers.isEmpty ? nil : modifiers,
+                    bundleID: bundleID, button: button, clickCount: clickCount, modifiers: modifiers.isEmpty ? nil : modifiers,
                     x: location.x, y: location.y, target: target
                 ),
                 bundleID: bundleID, at: date
@@ -140,11 +149,23 @@ actor InputEventRecorder {
             guard !front.isPrivateWindow else { return }
             log.record(
                 event: Self.dragKind, identifier: nil,
-                value: DragValue(button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y),
-                bundleID: front.bundleID, at: date
+                value: DragValue(
+                    bundleID: press.bundleID, button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y
+                ),
+                bundleID: press.bundleID, at: date
             )
-        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
-            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, at: date)
+        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat, let process):
+            // A key belongs to the app it was sent to; an app's panel that takes keys without
+            // coming to the front is not the app in front.
+            let bundleID: String?
+            if let process {
+                // A process that is gone cannot say its app, and the app in front is not it.
+                guard let app = context.bundleID(process) else { return }
+                bundleID = app
+            } else {
+                bundleID = await context.front().bundleID
+            }
+            await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, bundleID: bundleID, at: date)
         case .clipboard(let types, let text, let files, let since):
             guard recordsClipboard else { return }
             // What is copied in a private window is not kept. The clipboard is only looked
@@ -160,7 +181,7 @@ actor InputEventRecorder {
             log.record(
                 event: Self.clipboardKind, identifier: nil,
                 value: ClipboardValue(
-                    types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
+                    bundleID: front.bundleID, types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
                     files: files.isEmpty ? nil : files.map { ClipboardValue.File(path: $0.path(percentEncoded: false), name: $0.lastPathComponent) }
                 ),
                 bundleID: front.bundleID, at: date
@@ -178,7 +199,7 @@ actor InputEventRecorder {
         log.record(
             event: Self.typedTextKind, identifier: nil,
             value: TypedTextValue(
-                text: SecretRedactor.redact(typing.text), deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
+                bundleID: typing.bundleID, text: SecretRedactor.redact(typing.text), deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
                 duration: typing.last.timeIntervalSince(typing.start)
             ),
             bundleID: typing.bundleID, at: typing.start
@@ -186,8 +207,10 @@ actor InputEventRecorder {
     }
 
     private func keyDown(
-        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, at date: Date
+        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, bundleID: String?, at date: Date
     ) async {
+        // Keys sent to another app end the typing before them: what follows is typed there.
+        if let typing, typing.bundleID != bundleID { await finishTyping() }
         let scalar = characters.unicodeScalars.first
         let isDelete = keyCode == UInt16(kVK_Delete)
         // Keys that do something rather than type: with Command or Control held, and
@@ -201,10 +224,10 @@ actor InputEventRecorder {
             log.record(
                 event: Self.keyPressKind, identifier: nil,
                 value: KeyPressValue(
-                    keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
+                    bundleID: bundleID, keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
                     keyCode: keyCode, modifiers: modifiers.isEmpty ? nil : modifiers
                 ),
-                bundleID: front.bundleID, at: date
+                bundleID: bundleID, at: date
             )
             return
         }
@@ -225,7 +248,7 @@ actor InputEventRecorder {
         }
         if typing == nil {
             guard !context.isSecureEntry() else { return }
-            typing = Typing(start: date, last: date, bundleID: front.bundleID)
+            typing = Typing(start: date, last: date, bundleID: bundleID)
         }
         if isDelete {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }

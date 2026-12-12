@@ -209,7 +209,7 @@ struct ValueBlockTests {
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
         let reading = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "a passage"), .init(part: .elsewhere, text: "another")])
-        let id = try await library.setReading(reading, forFrame: 1)
+        let id = try #require(try await library.setReading(reading, forFrame: 1))
         try await library.commit()
         #expect(try await library.reading(id: id) == reading)
         #expect(try await library.passage(hash: reading.passages[0].hash)?.text == "a passage")

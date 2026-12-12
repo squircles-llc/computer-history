@@ -59,6 +59,25 @@ nonisolated struct LibraryLocation: Sendable {
         Self.relativePath(id: id, startDate: startDate, pathExtension: "m4a")
     }
 
+    /// A new file for a chunk written again, beside its first. A chunk is never written again
+    /// in place: a reader that has the file open, or looked up which frame is where in it,
+    /// goes on reading the file it found until the file is removed.
+    func chunkRelativePath(rewriting relativePath: String, id: Int64) -> String {
+        let folder = (relativePath as NSString).deletingLastPathComponent
+        let name = "\(id)-\(UUID().uuidString.lowercased()).mov"
+        return folder.isEmpty ? name : "\(folder)/\(name)"
+    }
+
+    /// A chunk's file by its path in the library's folder, as files to remove are named.
+    func pathInLibrary(ofChunk relativePath: String) -> String {
+        "\(chunksDirectory.lastPathComponent)/\(relativePath)"
+    }
+
+    /// A sound's file by its path in the library's folder, as files to remove are named.
+    func pathInLibrary(ofSound relativePath: String) -> String {
+        "\(soundsDirectory.lastPathComponent)/\(relativePath)"
+    }
+
     /// Files are grouped by month and day so no directory grows without bound.
     private static func relativePath(id: Int64, startDate: Date, pathExtension: String) -> String {
         let components = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: startDate)

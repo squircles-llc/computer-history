@@ -232,7 +232,8 @@ struct BiomeFixture {
     /// interaction under an identifier of its own; the message's identifier is the same.
     static func interaction(
         type: String = "INSendMessageIntent", message: String? = nil, contentHash: Int64? = nil, direction: Int64 = 1,
-        sender: String = "Alex Example", handle: String = "+15555550100", duration: Double? = nil, at date: Date, writtenAt written: Date? = nil
+        sender: String = "Alex Example", handle: String = "+15555550100", duration: Double? = nil, app: String? = "com.apple.MobileSMS",
+        at date: Date, writtenAt written: Date? = nil
     ) -> Record {
         Record(
             body: ProtobufWriter.message {
@@ -240,7 +241,7 @@ struct BiomeFixture {
                     $0.string(1, UUID().uuidString)
                     $0.string(2, type)
                     $0.string(3, "Messages")
-                    $0.string(4, "com.apple.MobileSMS")
+                    $0.string(4, app)
                     $0.integer(5, 4)
                     $0.integer(6, direction)
                     $0.double(8, date.timeIntervalSince1970)

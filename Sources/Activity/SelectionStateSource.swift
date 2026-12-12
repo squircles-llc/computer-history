@@ -16,6 +16,8 @@ nonisolated struct SelectionStateSource: StateSource {
     let privateWindows: PrivateWindows
 
     struct Value: Codable, Equatable {
+        /// The app of the element, which the exclusion of apps decides by.
+        var bundleID: String?
         var text: String
         var isTruncated: Bool?
         /// The accessibility role of the element that holds the selection.
@@ -51,7 +53,7 @@ nonisolated struct SelectionStateSource: StateSource {
         let isTruncated = redacted.count > maximumLength
         return StateReading(
             kind: kind,
-            value: Value(text: String(redacted.prefix(maximumLength)), isTruncated: isTruncated ? true : nil, role: role),
+            value: Value(bundleID: bundleID, text: String(redacted.prefix(maximumLength)), isTruncated: isTruncated ? true : nil, role: role),
             bundleID: bundleID
         )
     }

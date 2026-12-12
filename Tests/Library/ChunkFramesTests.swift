@@ -10,7 +10,7 @@ import Testing
         let url = TemporaryFolder.current.appending(path: "ChunkFramesTests-\(UUID().uuidString)/chunk.mov")
         let writer = try ChunkWriter(url: url, width: 640, height: 360)
         for index in 0..<40 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360)) }
-        _ = await writer.finish()
+        _ = try await writer.finish()
 
         let frames = try await ChunkFrames([2, 5, 31, 39, 40, 52], ofChunkAt: url)
         var given: [Int] = []

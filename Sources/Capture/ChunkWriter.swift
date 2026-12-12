@@ -62,28 +62,37 @@ nonisolated final class ChunkWriter {
     }
 
     /// Finishes the movie and returns its size in bytes.
-    func finish() async -> Int64 {
+    /// - Throws: When the movie could not be finished (the disk was full, for one): then the
+    ///   file holds only the fragments written before (`ChunkRecovery.measure`).
+    func finish() async throws -> Int64 {
         if writer.status == .writing {
             receiver.finish()
             writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frameCount), timescale: ChunkRecord.frameRate))
             await writer.finishWriting()
         }
-        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        return try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 ?? 0
     }
 }
 
 nonisolated enum ChunkRecovery {
     /// Seals chunks left open by a crash or forced quit, keeping the frames that reached disk.
     static func sealInterruptedChunks(in library: Library) async {
-        guard let chunks = try? await library.unsealedChunks(), !chunks.isEmpty else { return }
-        for chunk in chunks {
+        for chunk in (try? await library.unsealedChunks()) ?? [] {
             let url = library.location.chunkURL(relativePath: chunk.relativePath)
-            let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
-            let frameCount = duration.isNumeric ? Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()) : 0
-            let byteCount = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-            if frameCount == 0 { try? FileManager.default.removeItem(at: url) }
+            let (frameCount, byteCount) = await measure(url)
             try? await library.sealChunk(id: chunk.id, frameCount: frameCount, byteCount: byteCount)
         }
-        try? await library.cleanUpAfterRecovery()
+        // Sealing deletes the frames that did not reach the disk; a deletion of recordings
+        // that was stopped leaves rows that nothing shows as well.
+        try? await library.deleteOrphanedRowsIfNoted()
+    }
+
+    /// How many frames the movie at `url` holds, as far as it was written, and its size.
+    static func measure(_ url: URL) async -> (frameCount: Int, byteCount: Int64) {
+        let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
+        let frameCount = duration.isNumeric ? Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()) : 0
+        let byteCount = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        return (frameCount, byteCount)
     }
 }

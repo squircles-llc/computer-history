@@ -68,7 +68,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         let bundleID = try message.required(6, message.string)
         let date = Date(timeIntervalSinceReferenceDate: try message.required(4, message.double))
         guard try message.required(3, message.bool) else {
-            return ImportedFact(change: .end(kind: SpanRecord.appFocusKind, identifier: bundleID, exactly: true), date: date, bundleID: bundleID)
+            return ImportedFact(change: .end(kind: SpanRecord.appFocusKind, identifier: bundleID, exactly: true), date: date, app: .named(bundleID))
         }
         let displayTypes = ["Unknown", "MainDisplay", "", "", "Continuity"]
         let value = AppFocusValue(
@@ -79,7 +79,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         )
         return ImportedFact(
             change: .begin(kind: SpanRecord.appFocusKind, identifier: bundleID, value: StateReading.encoded(value), endsOthersExactly: false),
-            date: date, bundleID: bundleID
+            date: date, app: .named(bundleID)
         )
     }
 
@@ -89,7 +89,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         let states = ["Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking"]
         guard try name(try message.required(3, message.integer), in: states, of: "playbackState") == "Playing" else {
             // The system reports what plays for the device as a whole, one item at a time.
-            return ImportedFact(change: .end(kind: SpanRecord.nowPlayingKind, identifier: nil, exactly: true), date: date, bundleID: bundleID)
+            return ImportedFact(change: .end(kind: SpanRecord.nowPlayingKind, identifier: nil, exactly: true), date: date, app: .named(bundleID))
         }
         let outputTypes = ["Unknown", "AirPlay", "Bluetooth", "CarPlay", "BuiltIn", "Wired"]
         var outputs: [NowPlayingValue.OutputDevice] = []
@@ -107,7 +107,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         )
         return ImportedFact(
             change: .begin(kind: SpanRecord.nowPlayingKind, identifier: storeIdentifier, value: StateReading.encoded(value), endsOthersExactly: true),
-            date: date, bundleID: bundleID
+            date: date, app: .named(bundleID)
         )
     }
 
@@ -136,7 +136,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         let value = NotificationValue(bundleID: bundleID, usageType: Int(try message.required(3, message.integer)))
         return ImportedFact(
             change: .event(kind: EventRecord.notificationKind, identifier: try message.string(5), value: StateReading.encoded(value)),
-            date: Date(timeIntervalSinceReferenceDate: try message.required(2, message.double)), bundleID: bundleID
+            date: Date(timeIntervalSinceReferenceDate: try message.required(2, message.double)), app: .named(bundleID)
         )
     }
 
@@ -197,7 +197,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
             change: .shared(
                 kind: SpanRecord.interactionKind, key: key, value: StateReading.encoded(value), duration: duration.flatMap { $0 > 0 ? $0 : nil }
             ),
-            date: Date(timeIntervalSince1970: start), bundleID: bundleID
+            date: Date(timeIntervalSince1970: start), app: bundleID.map(ImportedFact.App.named) ?? .unnamed
         )
     }
 }

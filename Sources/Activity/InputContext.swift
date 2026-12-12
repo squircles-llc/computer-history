@@ -14,6 +14,8 @@ nonisolated struct InputContext: Sendable {
     }
 
     var front: @Sendable () async -> Front
+    /// The app of a running process, by its bundle identifier.
+    var bundleID: @Sendable (pid_t) -> String?
     /// Whether what is typed now is a secret: the system's secure input is on, or a
     /// password field has the keyboard.
     var isSecureEntry: @Sendable () -> Bool
@@ -32,6 +34,7 @@ nonisolated struct InputContext: Sendable {
                     )
                 )
             },
+            bundleID: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
             isSecureEntry: { IsSecureEventInputEnabled() || isPasswordFieldFocused() },
             element: { element(at: $0, privateWindows: privateWindows) }
         )

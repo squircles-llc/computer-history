@@ -37,7 +37,7 @@ import Testing
         // Frame 39 may not have: the frame before it stands in until it does.
         _ = try await provider.image(for: frame(39))
 
-        _ = await writer.finish()
+        _ = try await writer.finish()
         _ = try await provider.image(for: frame(39))
     }
 
@@ -49,7 +49,7 @@ import Testing
         do {
             let writer = try ChunkWriter(url: url, width: 640, height: 360)
             for index in 0..<6 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"])) }
-            _ = await writer.finish()
+            _ = try await writer.finish()
         }
         /// Whether this process has the chunk's file open.
         func isOpen() -> Bool {

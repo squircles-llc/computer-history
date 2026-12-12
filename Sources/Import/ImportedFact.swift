@@ -21,5 +21,13 @@ nonisolated struct ImportedFact: Sendable, Equatable {
     /// When it happened, by the clock of the device that reported it.
     var date: Date
     /// The app it is about, for leaving out apps the user has excluded.
-    var bundleID: String?
+    var app: App = .none
+
+    enum App: Sendable, Equatable {
+        /// It is not about an app.
+        case none
+        /// It is about an app that the record does not name.
+        case unnamed
+        case named(String)
+    }
 }

@@ -112,7 +112,7 @@ final class AppServices {
         let permissionStates = permissions.states
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
+            excludedApps: { ExcludedApps(await preferences.excludedBundleIDs) }, cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
             onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
         )
         self.importer = importer

@@ -1,0 +1,313 @@
+import CoreVideo
+import Foundation
+import Testing
+@testable import App
+
+/// Deleting what was recorded of apps: the frames in front go with their pixels, the frames
+/// of other displays stay without the app's window, the activity records go, and what is left
+/// is said with its reason.
+@Suite(.temporaryFolder)
+struct AppRecordingsDeletionTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let width = 320
+    private let height = 192
+
+    private func makeLocation() -> LibraryLocation {
+        LibraryLocation(directory: TemporaryFolder.current.appending(path: "AppRecordingsDeletionTests-\(UUID().uuidString)"))
+    }
+
+    /// A frame of one grey, which a decoded frame is told by.
+    private func frame(grey level: Int) -> CVReadOnlyPixelBuffer {
+        TestImages.pixelBuffer(width: width, height: height) { context in
+            context.setFillColor(CGColor(gray: CGFloat(level) / 255, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+    }
+
+    /// The greys of the frames of a chunk's file, in its order.
+    private func greys(ofChunkAt url: URL, count: Int) async throws -> [Int] {
+        let frames = try await ChunkFrames(Array(0..<count + 1), ofChunkAt: url)
+        var greys: [Int] = []
+        while let frame = try await frames.next() {
+            greys.append(frame.pixelBuffer.withUnsafeBuffer { buffer in
+                CVPixelBufferLockBaseAddress(buffer, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                let row = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: CVPixelBufferGetBytesPerRow(buffer) * height / 2)
+                return Int(row.load(fromByteOffset: width / 2 * 4 + 1, as: UInt8.self))
+            })
+        }
+        return greys
+    }
+
+    /// A window in front of `app` on `display`, from `minutes` after the start for a minute.
+    private func window(_ id: Int64, app: String, display: UInt32, minutes: Double, in library: Library) async throws {
+        let date = start.addingTimeInterval(minutes * 60)
+        try await library.insert(frontWindow(
+            id: id, bundleID: app, appName: app, windowTitle: "\(app) window \(id)", url: nil, displayID: display,
+            startDate: date, endDate: date.addingTimeInterval(60)
+        ))
+    }
+
+    /// Writes a sealed chunk of `display` whose frames are of the greys given, each pointing to
+    /// its window and showing its words, and returns its file.
+    @discardableResult
+    private func chunk(
+        _ id: Int64, display: UInt32, frames: [(id: Int64, grey: Int, window: Int64?, words: String)], in library: Library,
+        location: LibraryLocation, isSealed: Bool = true
+    ) async throws -> URL {
+        let record = ChunkRecord(
+            id: id, relativePath: location.chunkRelativePath(id: id, startDate: start), displayID: display, width: width, height: height,
+            startDate: start
+        )
+        try await library.insert(record)
+        let url = location.chunkURL(relativePath: record.relativePath)
+        let writer = try ChunkWriter(url: url, width: width, height: height)
+        for frame in frames {
+            let index = try await writer.append(self.frame(grey: frame.grey))
+            try await library.insert(FrameRecord(
+                // Within its window's minute, as `window` places window n at minute n − 1.
+                id: frame.id, date: start.addingTimeInterval(Double(max((frame.window ?? 1) - 1, 0) * 60 + frame.id)), chunkID: id,
+                chunkIndex: index, windowSpanID: frame.window
+            ))
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: frame.words)]), forFrame: frame.id)
+        }
+        let byteCount = try await writer.finish()
+        if isSealed { try await library.sealChunk(id: id, frameCount: frames.count, byteCount: byteCount) }
+        return url
+    }
+
+    /// The frames that a search for `text` shows, which stand for the moments found.
+    private func found(_ text: String, in library: Library) async throws -> [Int64] {
+        try await library.commit()
+        return try await library.search(SearchQuery(text: text)).compactMap(\.frame?.id)
+    }
+
+    /// The passages of the reading a frame shows.
+    private func text(ofFrame id: Int64, in library: Library) async throws -> [String]? {
+        try await library.commit()
+        let database = try SQLiteDatabase(url: library.location.databaseURL)
+        guard let reading = try database.query("SELECT readingID FROM frame WHERE id = ?", [id], map: { $0.optionalInteger(0) }).first ?? nil else { return nil }
+        return try await library.reading(id: reading)?.passages.map(\.text)
+    }
+
+    private func event(_ kind: String, app: String, minutes: Double, in library: Library) async throws {
+        try await library.insert(EventRecord(
+            kind: kind, deviceID: try await library.deviceID(identifier: "test-device", model: "Test"),
+            date: start.addingTimeInterval(minutes * 60), identifier: nil, value: "{\"bundleID\":\"\(app)\"}", source: "Tests"
+        ))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theAppsFramesGoWithTheirPixelsAndTheirRecords() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        // A chunk of display 1 in which the excluded app and another take turns in front.
+        let mixed = try await chunk(1, display: 1, frames: [
+            (1, 20, 1, "alpha secret one"), (2, 60, 1, "alpha secret two"), (3, 100, 2, "bravo public three"),
+            (4, 140, 1, "alpha secret four"), (5, 180, 2, "bravo public five"),
+        ], in: library, location: location)
+        // A chunk taken only while the excluded app was in front.
+        let only = try await chunk(2, display: 1, frames: [(6, 220, 1, "alpha secret six")], in: library, location: location)
+        // Display 2, taken while the excluded app's window on display 1 was in front: it shows other apps.
+        let other = try await chunk(3, display: 2, frames: [(7, 120, 1, "charlie elsewhere")], in: library, location: location)
+        let otherBytes = try Data(contentsOf: other)
+        let mixedGreys = try await greys(ofChunkAt: mixed, count: 5)
+        // The excluded app's window text, what was typed in it, and what it played; the other app's typing.
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(
+            SpanRecord(
+                kind: WindowContentSource.kind, deviceID: device, startDate: start, endDate: start.addingTimeInterval(60), resolution: 0,
+                value: StateReading.encoded(WindowContentValue(bundleID: "excluded", elementCount: 1)), source: "Tests"
+            ),
+            text: TextReading(source: .accessibility, passages: [.init(part: .frontWindow, text: "delta window text")])
+        )
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: start, endDate: start.addingTimeInterval(60), resolution: 0,
+            value: StateReading.encoded(NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "excluded", title: "echo song")),
+            source: "Tests"
+        ))
+        try await event(InputEventRecorder.typedTextKind, app: "excluded", minutes: 0.5, in: library)
+        try await event(InputEventRecorder.typedTextKind, app: "kept", minutes: 1.5, in: library)
+        #expect(try await !found("alpha", in: library).isEmpty)
+
+        let deletion = try await library.deleteRecordings(ofApps: ["excluded"])
+
+        #expect(deletion.isComplete)
+        #expect(deletion.deleted == AppRecordingsDeletion.Counts(frames: 4, spans: 3, events: 1))
+        #expect(deletion.remaining == .zero)
+        // The kept frames are in a new file, at places 0 and 1, and the old file is gone.
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let rows = try database.query("SELECT id, chunkID, chunkIndex, windowSpanID FROM frame ORDER BY id") {
+            [$0.integer(0), $0.integer(1), $0.integer(2), $0.isNull(3) ? -1 : $0.integer(3)]
+        }
+        #expect(rows == [[3, 1, 0, 2], [5, 1, 1, 2], [7, 3, 0, -1]])
+        let path = try #require(try database.query("SELECT relativePath, frameCount FROM chunk WHERE id = 1") { ($0.text(0), $0.integer(1)) }.first)
+        #expect(path.1 == 2)
+        let rewritten = location.chunkURL(relativePath: path.0)
+        #expect(rewritten != mixed)
+        #expect(!FileManager.default.fileExists(atPath: mixed.path(percentEncoded: false)))
+        // Encoded once more, a frame decodes to nearly the same pixels.
+        let greys = try await greys(ofChunkAt: rewritten, count: 2)
+        #expect(greys.count == 2 && abs(greys[0] - mixedGreys[2]) <= 2 && abs(greys[1] - mixedGreys[4]) <= 2, "\(greys) of \(mixedGreys)")
+        // The chunk with nothing left goes; the other display's file is as it was.
+        #expect(try database.query("SELECT COUNT(*) FROM chunk WHERE id = 2") { $0.integer(0) } == [0])
+        #expect(!FileManager.default.fileExists(atPath: only.path(percentEncoded: false)))
+        #expect(try Data(contentsOf: other) == otherBytes)
+        try await library.commit()
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        // The excluded app's text is found nowhere; the rest is, the other display's in no document.
+        #expect(try await found("alpha", in: library).isEmpty)
+        #expect(try await found("delta", in: library).isEmpty)
+        #expect(try await found("echo", in: library).isEmpty)
+        #expect(try await !found("bravo", in: library).isEmpty)
+        #expect(try await text(ofFrame: 7, in: library) == ["charlie elsewhere"])
+        #expect(try database.query("SELECT descriptionID FROM reading WHERE id = (SELECT readingID FROM frame WHERE id = 7)") { $0.optionalInteger(0) } == [nil])
+        // Of the activity log, only the other app's records stay.
+        #expect(try database.query("SELECT DISTINCT json_extract(value, '$.bundleID') FROM span") { $0.text(0) } == ["kept"])
+        #expect(try database.query("SELECT json_extract(value, '$.bundleID') FROM event") { $0.text(0) } == ["kept"])
+        try await library.close()
+    }
+
+    /// Records are of an app however they name it, in any letter case: an input event or a
+    /// state by the app it names, a click stored before clicks named their app by the element
+    /// clicked, a launch by its identifier, input that names no app by when the app was in
+    /// front, what played by the app it played for. The stretches in which the app used sound
+    /// stay, for playback silences it by them, and a state that still holds stays and is said.
+    @Test(.timeLimit(.minutes(1))) func recordsGoByEveryWayTheyNameTheirApp() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await window(1, app: "com.example.Vault", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        func event(_ kind: String, identifier: String? = nil, value: String, minutes: Double) async throws {
+            try await library.insert(EventRecord(
+                kind: kind, deviceID: device, date: start.addingTimeInterval(minutes * 60), identifier: identifier, value: value, source: "Tests"
+            ))
+        }
+        try await event(InputEventRecorder.typedTextKind, value: #"{"bundleID":"com.example.Vault","text":"a"}"#, minutes: 0.1)
+        try await event(InputEventRecorder.clickKind, value: #"{"button":"left","target":{"bundleID":"com.example.Vault"}}"#, minutes: 0.2)
+        try await event(ActivityController.applicationLaunchedKind, identifier: "com.example.Vault", value: #"{"name":"Vault"}"#, minutes: 0.3)
+        try await event(InputEventRecorder.typedTextKind, value: #"{"text":"typed in front"}"#, minutes: 0.4)
+        try await event(InputEventRecorder.typedTextKind, value: #"{"text":"typed elsewhere"}"#, minutes: 1.5)
+        func span(_ kind: String, value: String, ended: Bool = true) async throws {
+            try await library.insert(SpanRecord(
+                kind: kind, deviceID: device, startDate: start.addingTimeInterval(10), endDate: ended ? start.addingTimeInterval(20) : nil,
+                resolution: 0, value: value, source: "Tests"
+            ))
+        }
+        try await span(AudioStateSource.outputUseKind, value: #"{"bundleID":"com.example.Vault"}"#)
+        try await span(SpanRecord.nowPlayingKind, value: #"{"bundleID":"com.example.Vault","parentBundleID":"kept","title":"t"}"#)
+        try await span(SelectionStateSource.kind, value: #"{"bundleID":"com.example.Vault","text":"still selected"}"#, ended: false)
+
+        let deletion = try await library.deleteRecordings(ofApps: ["com.example.vault"])
+
+        #expect(deletion.deleted == AppRecordingsDeletion.Counts(frames: 0, spans: 1, events: 4))
+        #expect(deletion.remaining == AppRecordingsDeletion.Counts(frames: 0, spans: 1, events: 0))
+        guard case .statesStillHold(let count) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
+            Issue.record("Expected one state still holding, got \(deletion.problems)")
+            return
+        }
+        #expect(count == 1)
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT value FROM event") { $0.text(0) } == [#"{"text":"typed elsewhere"}"#])
+        #expect(try database.query("SELECT kind FROM span ORDER BY kind") { $0.text(0) }.sorted() == [
+            AudioStateSource.outputUseKind, SpanRecord.nowPlayingKind, SelectionStateSource.kind, SpanRecord.windowKind,
+        ].sorted())
+        try await library.close()
+    }
+
+    /// A chunk that capture is still writing keeps its frames, and the windows they show, and
+    /// says so; the rest goes.
+    @Test(.timeLimit(.minutes(1))) func aChunkBeingWrittenIsLeftAndReported() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "excluded", display: 1, minutes: 1, in: library)
+        try await chunk(1, display: 1, frames: [(1, 20, 1, "alpha one")], in: library, location: location)
+        try await chunk(2, display: 1, frames: [(2, 60, 2, "alpha two"), (3, 100, 2, "alpha three")], in: library, location: location, isSealed: false)
+        try await event(InputEventRecorder.clickKind, app: "excluded", minutes: 0.5, in: library)
+
+        let deletion = try await library.deleteRecordings(ofApps: ["excluded"])
+
+        #expect(!deletion.isComplete)
+        #expect(deletion.deleted == AppRecordingsDeletion.Counts(frames: 1, spans: 1, events: 1))
+        #expect(deletion.remaining == AppRecordingsDeletion.Counts(frames: 2, spans: 1, events: 0))
+        guard case .chunkBeingWritten(let chunkID, let frameCount) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
+            Issue.record("Expected one chunk being written, got \(deletion.problems)")
+            return
+        }
+        #expect(chunkID == 2 && frameCount == 2)
+        #expect(try await text(ofFrame: 2, in: library) == ["alpha two"])
+        try await library.close()
+    }
+
+    /// A chunk whose file cannot be read is left as it was, with no new file beside it.
+    @Test(.timeLimit(.minutes(1))) func aChunkThatCannotBeWrittenAgainIsLeftAsItWas() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        let url = try await chunk(1, display: 1, frames: [(1, 20, 1, "alpha one"), (2, 60, 2, "bravo two")], in: library, location: location)
+        try Data("not a movie".utf8).write(to: url)
+
+        let deletion = try await library.deleteRecordings(ofApps: ["excluded"])
+
+        guard case .chunkNotRewritten(1, 1, _) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
+            Issue.record("Expected one chunk not written again, got \(deletion.problems)")
+            return
+        }
+        #expect(deletion.remaining == AppRecordingsDeletion.Counts(frames: 1, spans: 1, events: 0))
+        #expect(try Data(contentsOf: url) == Data("not a movie".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path(percentEncoded: false)) == [url.lastPathComponent])
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT id, chunkIndex FROM frame ORDER BY id") { [$0.integer(0), $0.integer(1)] } == [[1, 0], [2, 1]])
+        try await library.commit()
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        try await library.close()
+    }
+
+    /// A file listed to remove when the app stopped is removed when the library is next opened.
+    @Test(.timeLimit(.minutes(1))) func aFileListedToRemoveGoesWhenTheLibraryIsOpened() async throws {
+        let location = makeLocation()
+        try await Library(location: location).close()
+        let file = location.chunkURL(relativePath: "2026-12/11/9-left.mov")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.run(
+            "INSERT INTO fileToRemove (path) VALUES (?), (?)", location.pathInLibrary(ofChunk: "2026-12/11/9-left.mov"),
+            location.pathInLibrary(ofSound: "2026-12/11/gone.m4a")
+        )
+
+        let library = try Library(location: location)
+
+        #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        try await library.close()
+    }
+
+    /// Text read from a frame that was deleted meanwhile is not stored, and the state of a frame
+    /// read from a chunk file that was written again since stays.
+    @Test(.timeLimit(.minutes(1))) func whatIsReadFromADeletedOrMovedFrameIsNotStored() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        try await chunk(1, display: 1, frames: [(1, 20, 1, "alpha one"), (2, 60, 2, "bravo two")], in: library, location: location)
+        let before = try #require(try await library.frame(id: 2)).chunkRelativePath
+        _ = try await library.deleteRecordings(ofApps: ["excluded"])
+
+        #expect(try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "alpha late")]), forFrame: 1) == nil)
+        #expect(try await found("alpha", in: library).isEmpty)
+        try await library.setTextState(.unreadable, forFrames: [2], readFrom: before)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try await library.commit()
+        #expect(try database.query("SELECT textState FROM frame WHERE id = 2") { $0.integer(0) } == [TextState.read.rawValue])
+        try await library.setTextState(.unreadable, forFrames: [2], readFrom: try #require(try await library.frame(id: 2)).chunkRelativePath)
+        try await library.commit()
+        #expect(try database.query("SELECT textState FROM frame WHERE id = 2") { $0.integer(0) } == [TextState.unreadable.rawValue])
+        try await library.close()
+    }
+}

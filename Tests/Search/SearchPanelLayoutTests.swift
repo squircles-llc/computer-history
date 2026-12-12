@@ -699,7 +699,7 @@ import Testing
                 )
             }
         }
-        _ = await writer.finish()
+        _ = try await writer.finish()
         try await library.sealChunk(id: 1, frameCount: screens.count, byteCount: 0)
 
         let (panel, window) = try await makePanel(library: library, pictureEncoder: encoder)

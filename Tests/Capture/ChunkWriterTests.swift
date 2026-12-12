@@ -31,6 +31,6 @@ import Testing
         while surfaces.count(where: { IOSurfaceIsInUse($0) }) > 1 {
             try await Task.sleep(for: .milliseconds(50))
         }
-        _ = await writer.finish()
+        _ = try await writer.finish()
     }
 }

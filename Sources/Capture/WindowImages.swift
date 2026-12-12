@@ -6,6 +6,13 @@ import Synchronization
 /// window on screen but this app's own, those of excluded apps, private browser windows
 /// (`PrivateWindows`), and the pointer's layer.
 ///
+/// While any app is excluded, Notification Center's window is left out too. It shows every
+/// app's notifications, several at once in the one window, and nothing ties a part of its
+/// pixels to the app that sent it at the moment the image is composed: its accessibility
+/// tree is read apart from the image, and can show one notification while the image holds
+/// the next. So a notification of an excluded app is in no frame, nor are the others while
+/// an app is excluded.
+///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
 /// is shared, and so does a single ScreenCaptureKit image taken as a sample buffer, for a
@@ -77,7 +84,7 @@ nonisolated final class WindowImages: Sendable {
         }
         let leftOut = privateWindows.leftOut(of: shown)
         var included: [UnsafeRawPointer?] = []
-        for window in shown where !excludedBundleIDs.contains(window.bundleID) && !leftOut.contains(window.id) {
+        for window in shown where !Self.isLeftOut(window.bundleID, excluded: excludedBundleIDs) && !leftOut.contains(window.id) {
             included.append(UnsafeRawPointer(bitPattern: UInt(window.id)))
         }
         let list = included.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
@@ -85,5 +92,15 @@ nonisolated final class WindowImages: Sendable {
             throw ScreenContent.NoImage()
         }
         return try ScreenImage(image)
+    }
+
+    /// The process that shows notifications on the screen.
+    static let notificationCenter = "com.apple.notificationcenterui"
+
+    /// Whether the windows of the app `bundleID` are left out of the images while the apps
+    /// `excluded` are excluded.
+    static func isLeftOut(_ bundleID: String, excluded: Set<String>) -> Bool {
+        guard !excluded.isEmpty else { return false }
+        return excluded.contains(bundleID) || bundleID == notificationCenter
     }
 }

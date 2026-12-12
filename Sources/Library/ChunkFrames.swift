@@ -25,7 +25,10 @@ nonisolated final class ChunkFrames {
     private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
 
     /// - Parameter indexes: The frames' places in the chunk, in ascending order.
-    init(_ indexes: [Int], ofChunkAt url: URL) async throws {
+    /// - Parameter pixelFormat: The format the frames are decoded into. Four bytes a pixel
+    ///   is what the text reader and the picture models read; a chunk written again takes
+    ///   the encoder's own 4:2:0, which the decoder gives without a conversion.
+    init(_ indexes: [Int], ofChunkAt url: URL, pixelFormat: OSType = kCVPixelFormatType_32BGRA) async throws {
         precondition(zip(indexes, indexes.dropFirst()).allSatisfy { $0 < $1 }, "The frames of a chunk are read in the order it holds them.")
         wanted = indexes
         let asset = AVURLAsset(url: url)
@@ -33,11 +36,11 @@ nonisolated final class ChunkFrames {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
         }
         reader = try AVAssetReader(asset: asset)
-        // Four bytes a pixel, which is what the picture models read. A frame just captured is
-        // 4:2:0, as the encoder takes it, and its pixels are converted on the processor when
-        // read (7 to 8 ms for 5,120 × 2,880); here the decoder converts as it decodes, off the
-        // processor (2 ms for decoding and reading together), and the values are the same.
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        // A frame just captured is 4:2:0, as the encoder takes it, and its pixels are converted
+        // to four bytes a pixel on the processor when read (7 to 8 ms for 5,120 × 2,880); here
+        // the decoder converts as it decodes, off the processor (2 ms for decoding and reading
+        // together), and the values are the same.
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixelFormat])
         if let first = indexes.first, let last = indexes.last {
             // Decoding starts at the key frame before the first frame asked for.
             reader.timeRange = CMTimeRange(start: Self.time(of: first), end: Self.time(of: last + 1))

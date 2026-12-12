@@ -32,7 +32,8 @@ import Testing
         // The pause that ends typing is measured in real time; a test that is slow to run
         // must not have its typing cut in two by it.
         let context = InputContext(
-            front: { InputContext.Front(bundleID: frontBundleID, isPrivateWindow: isPrivateWindow()) }, isSecureEntry: { isSecureEntry }, element: element
+            front: { InputContext.Front(bundleID: frontBundleID, isPrivateWindow: isPrivateWindow()) }, bundleID: { _ in nil },
+            isSecureEntry: { isSecureEntry }, element: element
         )
         let input = InputEventRecorder(log: recorder, context: context, typingPause: .seconds(3600))
         return Log(library: library, location: location, recorder: recorder, input: input)
@@ -52,6 +53,37 @@ import Testing
 
     private func text(of event: App.EventRecord) throws -> String? {
         (try JSONSerialization.jsonObject(with: Data(event.value.utf8)) as? [String: Any])?["text"] as? String
+    }
+
+    /// Keys belong to the app they were sent to, also when it is not in front: a panel that
+    /// takes keys without coming forward. Each record names its app, and an excluded app's
+    /// keys are not kept.
+    @Test(.timeLimit(.minutes(1))) func keysBelongToTheAppTheyWereSentTo() async throws {
+        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
+        recorder.start()
+        recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
+        await recorder.drain()
+        let apps: [pid_t: String] = [10: "com.example.editor", 20: "com.example.vault"]
+        let context = InputContext(frontBundleID: { "com.example.editor" }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
+        let input = InputEventRecorder(log: recorder, context: context, typingPause: .seconds(3600))
+        func key(_ character: String, to process: pid_t?, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = [], at offset: TimeInterval) async {
+            await input.handle(.keyDown(characters: character, name: character, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false, process: process), at: start.addingTimeInterval(offset))
+        }
+        await key("a", to: 10, at: 0)
+        await key("b", to: 10, at: 0.1)
+        // The excluded app's panel takes the keyboard while the editor stays in front.
+        await key("s", to: 20, at: 0.2)
+        await key("t", to: 20, at: 0.3)
+        await key("c", to: 20, code: kVK_ANSI_C, modifiers: [.command], at: 0.4)
+        await key("d", to: nil, at: 0.5)
+        await input.finishTyping()
+        await recorder.drain()
+        let events = try await library.events(from: .distantPast, to: .distantFuture)
+        let values = try events.map { try #require(JSONSerialization.jsonObject(with: Data($0.value.utf8)) as? [String: Any]) }
+        #expect(values.map { $0["text"] as? String } == ["ab", "d"])
+        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.editor"])
     }
 
     @Test(.timeLimit(.minutes(1))) func nothingTypedIsKeptWhileEntryIsSecure() async throws {
@@ -78,9 +110,9 @@ import Testing
         #expect(try text(of: events[0]) == "hello")
         #expect(events[0].value.contains("\"deletedBefore\":1"))
         #expect(events[0].date == start)
-        #expect(events[1].value == #"{"keyCode":1,"keys":"⌘S","modifiers":["command"]}"#)
+        #expect(events[1].value == #"{"bundleID":"com.example.editor","keyCode":1,"keys":"⌘S","modifiers":["command"]}"#)
         #expect(try text(of: events[2]) == "x")
-        #expect(events[3].value == #"{"keyCode":36,"keys":"↩"}"#)
+        #expect(events[3].value == #"{"bundleID":"com.example.editor","keyCode":36,"keys":"↩"}"#)
     }
 
     /// A key press keeps the key and the modifiers by their identifiers beside how the
@@ -93,10 +125,10 @@ import Testing
         await log.input.handle(.keyDown(characters: " ", name: " ", keyCode: UInt16(kVK_Space), modifiers: [.command], isRepeat: false), at: start)
         let events = try await log.events()
         #expect(events.map(\.value) == [
-            #"{"keyCode":123,"keys":"⌘←","modifiers":["command"]}"#,
-            #"{"keyCode":51,"keys":"⌘⌫","modifiers":["command"]}"#,
-            #"{"keyCode":122,"keys":"⌃⇧F1","modifiers":["control","shift"]}"#,
-            #"{"keyCode":49,"keys":"⌘␣","modifiers":["command"]}"#,
+            #"{"bundleID":"com.example.editor","keyCode":123,"keys":"⌘←","modifiers":["command"]}"#,
+            #"{"bundleID":"com.example.editor","keyCode":51,"keys":"⌘⌫","modifiers":["command"]}"#,
+            #"{"bundleID":"com.example.editor","keyCode":122,"keys":"⌃⇧F1","modifiers":["control","shift"]}"#,
+            #"{"bundleID":"com.example.editor","keyCode":49,"keys":"⌘␣","modifiers":["command"]}"#,
         ])
     }
 
@@ -232,7 +264,7 @@ import Testing
     @Test func aSelectionIsRecordedWithItsRole() throws {
         let reading = try #require(SelectionStateSource.reading(text: "the quarterly plan", role: "AXTextArea", subrole: nil, bundleID: "com.apple.TextEdit"))
         let value = try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data(reading.value.utf8))
-        #expect(value == .init(text: "the quarterly plan", isTruncated: nil, role: "AXTextArea"))
+        #expect(value == .init(bundleID: "com.apple.TextEdit", text: "the quarterly plan", isTruncated: nil, role: "AXTextArea"))
         #expect(reading.bundleID == "com.apple.TextEdit")
     }
 

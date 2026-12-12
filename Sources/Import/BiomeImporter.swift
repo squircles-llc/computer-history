@@ -69,7 +69,7 @@ actor BiomeImporter {
     private let store: BiomeStore
     private let device: DeviceIdentity
     private let isOn: @Sendable () -> Bool
-    private let excludedBundleIDs: @Sendable () async -> Set<String>
+    private let excludedApps: @Sendable () async -> ExcludedApps
     private let cutoff: @Sendable () async -> Date?
     private let now: @Sendable () -> Date
     private let onRowsWritten: @Sendable () -> Void
@@ -94,13 +94,13 @@ actor BiomeImporter {
     /// - Parameters:
     ///   - isOn: Whether the store is read: the one place that decides it. The app reads
     ///     whenever the system lets it (Full Disk Access).
-    ///   - excludedBundleIDs: The apps the user has excluded, of which nothing is stored.
+    ///   - excludedApps: The apps the user has excluded, of which nothing is stored.
     ///   - cutoff: The moment before which the library keeps nothing, when there is one.
     ///   - now: The date now, which the newest records are held back from.
     ///   - onRowsWritten: Called after a pass that stored something.
     init(
         library: Library, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
-        excludedBundleIDs: @escaping @Sendable () async -> Set<String>, cutoff: @escaping @Sendable () async -> Date?,
+        excludedApps: @escaping @Sendable () async -> ExcludedApps, cutoff: @escaping @Sendable () async -> Date?,
         now: @escaping @Sendable () -> Date, onRowsWritten: @escaping @Sendable () -> Void = {}
     ) {
         self.now = now
@@ -108,7 +108,7 @@ actor BiomeImporter {
         self.store = store
         self.device = device
         self.isOn = isOn
-        self.excludedBundleIDs = excludedBundleIDs
+        self.excludedApps = excludedApps
         self.cutoff = cutoff
         self.onRowsWritten = onRowsWritten
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
@@ -158,7 +158,7 @@ actor BiomeImporter {
             let thisDeviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
             let peers = store.peers()
             try await library.noteSyncPeers(peers, thisDeviceID: thisDeviceID)
-            let excluded = await excludedBundleIDs()
+            let excluded = await excludedApps()
             let earliest = await cutoff()
             let deleted = try await library.deletedPeriods()
             let pauses = try await library.recordingPauses(deviceID: thisDeviceID)
@@ -227,7 +227,7 @@ actor BiomeImporter {
     }
 
     private func read(
-        _ stream: BiomeStream, thisDeviceID: Int64, peers: [BiomeStore.Peer], excluded: Set<String>, earliest: Date?,
+        _ stream: BiomeStream, thisDeviceID: Int64, peers: [BiomeStore.Peer], excluded: ExcludedApps, earliest: Date?,
         deleted: [DateInterval], pauses: RecordingPauses
     ) async throws -> StreamReport {
         var report = StreamReport()
@@ -293,7 +293,7 @@ actor BiomeImporter {
     /// - Returns: Whether the file stopped at a record that waits.
     private func read(
         _ segment: BiomeSegment, named name: String, in folder: BiomeStore.Folder, of stream: BiomeStream, from readCount: Int, deviceID: Int64,
-        excluded: Set<String>, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, waitingFrom: Date?,
+        excluded: ExcludedApps, earliest: Date?, deleted: [DateInterval], pauses: RecordingPauses, waitingFrom: Date?,
         into report: inout StreamReport
     ) async throws -> Bool {
         report.segmentCount += 1
@@ -340,14 +340,25 @@ actor BiomeImporter {
                     break
                 }
             }
-            if let bundleID = fact.bundleID, excluded.contains(bundleID) {
+            let isExcluded = switch fact.app {
+            case .none: false
+            case .unnamed: excluded.isExcluded(nil)
+            case .named(let bundleID): excluded.isExcluded(bundleID)
+            }
+            if isExcluded {
                 report.excludedCount += 1
-                // What an excluded app began is not stored, and still ends what was before it.
-                if case .begin(let kind, _, _, let exactly) = fact.change {
+                // What an excluded app began is not stored, and still ends what was before it;
+                // its end still ends what it began before it was excluded.
+                switch fact.change {
+                case .begin(let kind, _, _, let exactly):
                     records.append(ImportBatch.Record(
                         offset: record.offset, length: record.length,
                         fact: ImportedFact(change: .end(kind: kind, identifier: nil, exactly: exactly), date: fact.date)
                     ))
+                case .end:
+                    records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: ImportedFact(change: fact.change, date: fact.date)))
+                case .event, .shared:
+                    break
                 }
             } else if let earliest, fact.date < earliest {
                 report.tooOldCount += 1

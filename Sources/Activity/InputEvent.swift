@@ -12,7 +12,9 @@ nonisolated enum InputEvent: Sendable {
     ///   - characters: What the key types with the modifiers held, if anything.
     ///   - name: The key without modifiers in the keyboard layout, for naming a shortcut.
     ///   - keyCode: The key's place on the keyboard, whatever the layout.
-    case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool)
+    ///   - process: The process the window server sent the key to, when the event says: the
+    ///     app with the keyboard, also a panel that takes keys without coming to the front.
+    case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool, process: pid_t? = nil)
     /// What was copied, found when the clipboard was looked at.
     /// - Parameters:
     ///   - files: The files copied, when what was copied is files.

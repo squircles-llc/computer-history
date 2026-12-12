@@ -35,7 +35,7 @@ extension SystemSources {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
                     windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: { _ in .none }, input: NoInput(),
-                    inputContext: InputContext(front: { .init() }, isSecureEntry: { false }, element: { _ in nil })
+                    inputContext: InputContext(front: { .init() }, bundleID: { _ in nil }, isSecureEntry: { false }, element: { _ in nil })
                 )
             },
             siteIcons: { SiteIcons(library: $0, networkStates: { AsyncStream { $0.yield(.none) } }) { _ in nil } },

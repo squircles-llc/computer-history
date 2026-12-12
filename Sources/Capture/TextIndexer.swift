@@ -35,7 +35,7 @@ actor TextIndexer {
     private var isPrepared = false
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
-    private var latestContent: [CGDirectDisplayID: (id: Int64, content: FrameContent)] = [:]
+    private var latestContent: [CGDirectDisplayID: FrameContent] = [:]
     /// What was read of the last captured frame of each display, from which the next is read:
     /// only what changed since is read again.
     private var latestReading: [CGDirectDisplayID: FrameText] = [:]
@@ -114,11 +114,13 @@ actor TextIndexer {
                 return
             }
             let content = recognized.partitioned(byFrontWindow: job.frontWindow)
-            if let latest = latestContent[job.displayID], latest.content.isSameScreen(as: content) {
-                try await library.setReading(id: latest.id, forFrame: job.frameID)
+            if let latest = latestContent[job.displayID], latest.isSameScreen(as: content) {
+                // The text kept for the screen before, found again by its hash: a row of it
+                // may have been deleted, or be another's by now.
+                try await library.setReading(latest.reading, forFrame: job.frameID)
             } else {
-                let id = try await library.setReading(content.reading, forFrame: job.frameID)
-                latestContent[job.displayID] = (id, content)
+                try await library.setReading(content.reading, forFrame: job.frameID)
+                latestContent[job.displayID] = content
             }
         } catch let failure as RecognitionFailure where failure.isCancellation {
             // Given up: the frame stays waiting, and is read later from its chunk.
@@ -165,7 +167,7 @@ actor TextIndexer {
         } catch {
             if Task.isCancelled { return .continuing }
             logger.error("Could not decode a stored chunk, whose frames' text is given up on: \(error.localizedDescription)")
-            for item in waiting { try? await library.setTextState(.unreadable, forFrame: item.frame.id) }
+            try? await library.setTextState(.unreadable, forFrames: waiting.map(\.frame.id), readFrom: chunk)
             return .continuing
         }
         // The frames of a chunk are of one display, in the order they were captured.
@@ -181,7 +183,7 @@ actor TextIndexer {
             }
             guard let next, let item = items[next.index] else {
                 // The file holds no more of the frames: they cannot be read.
-                for item in frames.missing.compactMap({ items[$0] }) { try? await library.setTextState(.unreadable, forFrame: item.frame.id) }
+                try? await library.setTextState(.unreadable, forFrames: frames.missing.compactMap { items[$0]?.frame.id }, readFrom: chunk)
                 return .continuing
             }
             do {
