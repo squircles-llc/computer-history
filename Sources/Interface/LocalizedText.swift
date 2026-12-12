@@ -8,6 +8,13 @@ nonisolated enum LocalizedText {
         (Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] ?? Bundle.main.infoDictionary?["CFBundleDisplayName"]) as? String ?? ProcessInfo.processInfo.processName
     }
 
+    /// The name of the state the user puts recording in by turning it off, as a title: the
+    /// menu's status line, Audio's subtitle and the pause reminder's title. The moment's info
+    /// says it in its own sentence case ("Recording paused").
+    static var recordingPaused: String {
+        String(localized: "Recording Paused", comment: "The name of the state the user puts recording in by pausing it, as a title: the status under the app's name in its menu, under Audio while Audio is on, and the title of the notification and of the alert that remind the user of a pause.")
+    }
+
     /// A text quoted, in the quotation marks of the language.
     static func quoted(_ text: String) -> String {
         String(localized: "“\(text)”", comment: "A text that was said, typed, copied or selected, quoted. Use the quotation marks of your language.")

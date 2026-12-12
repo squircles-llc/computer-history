@@ -33,6 +33,22 @@ import Testing
     }
 
     /// Without a stored value, recording is on, Audio is off, and its offer is on.
+    /// Audio on for one use of the microphone ends with the app: another launch reads it off,
+    /// also when an earlier build stored it.
+    @Test func audioOnThisTimeOnlyEndsAtQuit() throws {
+        let suite = "PreferencesTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.audioRecording = .thisTimeOnly
+        #expect(preferences.audioRecording == .thisTimeOnly)
+        #expect(Preferences(defaults: defaults).audioRecording == .off)
+        preferences.audioRecording = .on
+        #expect(Preferences(defaults: defaults).audioRecording == .on)
+        defaults.set("thisTimeOnly", forKey: "audioRecording")
+        #expect(Preferences(defaults: defaults).audioRecording == .off)
+    }
+
     @Test func recordingIsOnAndAudioOffAtFirst() throws {
         let suite = "PreferencesTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

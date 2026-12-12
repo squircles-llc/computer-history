@@ -122,13 +122,13 @@ extension PauseReminderTests {
         preferences.isRecordingEnabled = false
         while test.set[PauseReminder.identifier] == nil { await Task.yield() }
         #expect(test.actionTitles(of: PauseReminder.identifier) == ["Resume Recording", "Remind Me in an Hour"])
-        #expect(test.set[PauseReminder.identifier]?.content.title == "Resume Recording?")
+        #expect(test.set[PauseReminder.identifier]?.content.title == "Recording Paused")
         #expect(test.set[PauseReminder.identifier]?.content.body == "\(LocalizedText.appName) has not recorded anything on this Mac since 2:14\u{202F}PM.")
 
         // The alert: Resume first, Keep Paused last.
         let content = await reminder.notice().alert()
-        #expect(content.message == "Resume recording?")
-        #expect(content.informativeText == "\(LocalizedText.appName) has been paused since 2:14\u{202F}PM.")
+        #expect(content.message == "Recording Paused")
+        #expect(content.informativeText == "\(LocalizedText.appName) has not recorded anything on this Mac since 2:14\u{202F}PM.")
         #expect(content.buttons.map(\.title) == ["Resume", "Remind Me in an Hour", "Keep Paused"])
 
         // "Remind Me in an Hour" sets it again; "Keep Paused" changes nothing; "Resume" resumes.
@@ -137,7 +137,7 @@ extension PauseReminderTests {
         test.notices.respond(to: PauseReminder.identifier, action: UNNotificationDefaultActionIdentifier)
         await test.settle()
         await reminder.settled()
-        #expect(test.entries == ["alert Resume recording?", "set pauseReminder 3600 replacing"])
+        #expect(test.entries == ["alert Recording Paused", "set pauseReminder 3600 replacing"])
         test.answerAlert = { _ in 2 }
         test.notices.respond(to: PauseReminder.identifier, action: UNNotificationDefaultActionIdentifier)
         await test.settle()

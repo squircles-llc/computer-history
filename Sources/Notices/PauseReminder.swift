@@ -66,6 +66,13 @@ final class PauseReminder {
         String(localized: "Remind Me in an Hour", comment: "An action of the notification and a button of the alert about paused recording: reminds the user again an hour later.")
     }
 
+    /// What the reminder says: since when nothing has been recorded.
+    private static func body(since: String?) -> String {
+        since.map {
+            String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac since \($0).", comment: "The notification and the alert that remind the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+        } ?? String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac.", comment: "The notification and the alert that remind the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+    }
+
     /// The reminder: the notification and the alert its click opens. The notification's text
     /// is written when it is set, for the moment it will be delivered, so a pause of another
     /// day than that moment's says its day.
@@ -76,19 +83,15 @@ final class PauseReminder {
         return Notice(
             identifier: Self.identifier,
             category: Self.identifier,
-            title: String(localized: "Resume Recording?", comment: "The title of the notification that reminds the user that recording is paused."),
-            body: since.map {
-                String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac since \($0).", comment: "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-            } ?? String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac.", comment: "The notification that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
+            title: LocalizedText.recordingPaused,
+            body: Self.body(since: since),
             actions: [.init(choice: Self.resumeChoice, title: Self.resumeRecordingTitle), .init(choice: Self.remindLaterChoice, title: Self.remindLaterTitle)],
             playsSound: true,
             alert: { [pausedSince, formatter] in
                 let since = await pausedSince().map { formatter().timeInSentence($0) }
                 return Notice.Alert(
-                    message: String(localized: "Resume recording?", comment: "The title of the alert that reminds the user that recording is paused."),
-                    informativeText: since.map {
-                        String(localized: "\(LocalizedText.appName) has been paused since \($0).", comment: "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-                    } ?? String(localized: "\(LocalizedText.appName) has been paused.", comment: "The alert that reminds the user that recording is paused, when it is not known since when. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
+                    message: LocalizedText.recordingPaused,
+                    informativeText: Self.body(since: since),
                     buttons: [
                         .init(title: String(localized: "Resume", comment: "The button of the alert about paused recording that starts recording again."), role: .default, choice: Self.resumeChoice),
                         .init(title: Self.remindLaterTitle, role: .other, choice: Self.remindLaterChoice),

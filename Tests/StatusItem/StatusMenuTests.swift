@@ -103,8 +103,9 @@ import Testing
         ]
         for (state, line) in expected {
             #expect(StatusItemController.statusLine(Self.recording(state)) == line)
-            // With the switch off nothing else matters, also while capture is still stopping.
-            #expect(StatusItemController.statusLine(Self.recording(state, isRecordingEnabled: false, isLogging: false)) == "Not Recording")
+            // With the switch off recording is paused, whatever else holds, also while capture
+            // is still stopping.
+            #expect(StatusItemController.statusLine(Self.recording(state, isRecordingEnabled: false, isLogging: false)) == "Recording Paused")
         }
         // While the screen's recording starts, the line says whether anything else records.
         #expect(StatusItemController.statusLine(Self.recording(.paused)) == "Recording")
@@ -122,6 +123,8 @@ import Testing
         #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, macSound: true)) == "Mac, This Time Only")
         #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, microphone: true)) == "Microphone, This Time Only")
         #expect(subtitle(.on, Self.recording(.capturing)) == "Not Recording")
+        #expect(subtitle(.on, Self.recording(.paused, isRecordingEnabled: false, isLogging: false)) == "Recording Paused")
+        #expect(subtitle(.off, Self.recording(.paused, isRecordingEnabled: false, isLogging: false)) == "Off")
     }
 
     /// The icon, the status line, Audio's subtitle and the question before quitting follow
@@ -135,9 +138,9 @@ import Testing
         let (services, preferences) = try services(granted: { $0 != .screenRecording }, microphones: { microphones.choice })
         let controller = StatusItemController(services: services, statusBar: nil)
         let asksBeforeQuitting = { QuitConfirmation.asks(about: nil, while: services.recording) }
-        // Nothing has started.
+        // Nothing has started; the switch is on, so quitting asks.
         #expect(controller.icon.symbolName == "backward.badge.exclamationmark.slash.fill")
-        #expect(!asksBeforeQuitting())
+        #expect(asksBeforeQuitting())
 
         // The log records; the screen may not be.
         services.activity.start()
@@ -160,11 +163,11 @@ import Testing
         #expect(!services.recording.recordsMicrophone)
         #expect(controller.audioRow.subtitle == "Mac")
 
-        // The switch off: nothing records, nothing is asked.
+        // The switch off: recording is paused, nothing records, nothing is asked.
         preferences.isRecordingEnabled = false
         while services.recording.recordsSound { await Task.yield() }
         #expect(controller.icon.symbolName == "backward.badge.exclamationmark.slash.fill")
-        #expect(controller.header.statusLine == "Not Recording")
+        #expect(controller.header.statusLine == "Recording Paused")
         #expect(!asksBeforeQuitting())
         await services.activity.shutDown()
         await services.capture.shutDown()
@@ -189,7 +192,7 @@ import Testing
         header.toggleSwitch.performClick(nil)
         #expect(!preferences.isRecordingEnabled)
         #expect(header.toggleSwitch.state == .off)
-        #expect(header.statusLine == "Not Recording")
+        #expect(header.statusLine == "Recording Paused")
         #expect(header.toggleSwitch.accessibilityRole() != nil)
         #expect(header.toggleSwitch.accessibilityLabel() == LocalizedText.appName)
 
@@ -231,7 +234,7 @@ import Testing
         }
         let target = Target()
         let header = StatusMenuHeaderView(title: "Computer History", target: target, action: #selector(Target.toggle(_:)))
-        header.update(isOn: false, status: "Not Recording")
+        header.update(isOn: false, status: "Recording Paused")
         #expect(header.toggleSwitch.controlSize == .regular)
         click(header)
         #expect(header.toggleSwitch.state == .on)
@@ -264,7 +267,7 @@ import Testing
         #expect(holds(menu, opened))
         controller.header.toggle()
         #expect(!preferences.isRecordingEnabled)
-        #expect(controller.header.statusLine == "Not Recording")
+        #expect(controller.header.statusLine == "Recording Paused")
         #expect(!opened[1].isEnabled)
         #expect(holds(menu, opened))
         controller.header.toggle()

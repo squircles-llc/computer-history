@@ -254,6 +254,10 @@ import Testing
         let group = try #require(some.groups.first { $0.kind == .notRecorded })
         #expect(group.summary == "Input and Window Text, Sound")
         #expect(some.missing.map(\.reason) == ["Not allowed in Privacy & Security", "Audio was off"])
+        // A pause has one name, whichever source it kept from being recorded.
+        let pausedSound = try makeLibrary()
+        try await pausedSound.insert(span(SpanRecord.unavailableKind, from: 0, to: nil, identifier: SoundStateSource.soundIdentifier, value: #"{"reason":"paused"}"#))
+        #expect(MomentDescription(try await pausedSound.moment(at: date(100))).missing.map(\.reason) == ["Recording paused"])
 
         try await library.insert(span(SpanRecord.unavailableKind, from: 50, to: nil, identifier: "activity", value: #"{"reason":"paused"}"#))
         let none = MomentDescription(try await library.moment(at: date(100)))

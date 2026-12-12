@@ -45,7 +45,8 @@ enum AudioRecording: String, CaseIterable {
     case off
     /// On until the user turns it off.
     case on
-    /// On until no app holds a microphone, then off again (`AudioOffer`).
+    /// On until no app holds a microphone, then off again (`AudioOffer`), and never past a
+    /// quit: it is not stored.
     case thisTimeOnly
 
     /// Whether sound is recorded while recording is on.
@@ -120,10 +121,21 @@ final class Preferences {
 
     /// Whether what the Mac plays and what its microphones hear is recorded, while recording
     /// is on, and until when. Off until the user turns it on.
+    /// Audio on for one use of the microphone lasts only while the app runs: it is kept here,
+    /// and the stored value stays off, so quitting ends it and a launch never records under it.
     var audioRecording: AudioRecording {
-        get { defaults.string(forKey: Key.audioRecording).flatMap(AudioRecording.init) ?? .off }
-        set { set(newValue.rawValue, for: Key.audioRecording) }
+        get {
+            if isAudioOnThisTimeOnly { return .thisTimeOnly }
+            // A build before this one stored this time only; a launch ends it.
+            return defaults.string(forKey: Key.audioRecording).flatMap(AudioRecording.init).map { $0 == .on ? .on : .off } ?? .off
+        }
+        set {
+            isAudioOnThisTimeOnly = newValue == .thisTimeOnly
+            set((newValue == .on ? AudioRecording.on : .off).rawValue, for: Key.audioRecording)
+        }
     }
+
+    private var isAudioOnThisTimeOnly = false
 
     /// Whether a notification offers to record audio when an app uses a microphone while
     /// Audio is off (`AudioOffer`). On at first.

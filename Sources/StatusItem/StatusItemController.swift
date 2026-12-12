@@ -23,9 +23,10 @@ final class StatusItemController: NSObject {
 
     /// What Audio's row says under its title: off; or the sources of sound that are recorded
     /// now, only those, and, while Audio is on for one use of the microphone, that it turns
-    /// itself off; or, while it is on and none is recorded, that nothing is.
+    /// itself off; or, while it is on, that recording is paused, or that nothing is recorded.
     static func audioSubtitle(_ audio: AudioRecording, recording: RecordingState) -> String {
         guard audio.isOn else { return String(localized: "menu.audio.off", defaultValue: "Off", comment: "Under Audio in the app's menu, while Audio is off.") }
+        guard recording.isRecordingEnabled else { return LocalizedText.recordingPaused }
         let isThisTimeOnly = audio == .thisTimeOnly
         return switch (recording.recordsMacSound, recording.recordsMicrophone) {
         case (true, true):
@@ -41,7 +42,7 @@ final class StatusItemController: NSObject {
                 ? String(localized: "menu.audio.microphoneThisTimeOnly", defaultValue: "Microphone, This Time Only", comment: "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the microphone but not the sound the Mac plays, and that it turns itself off.")
                 : String(localized: "menu.audio.microphone", defaultValue: "Microphone", comment: "Under Audio in the app's menu: what is recorded now, the microphone but not the sound the Mac plays.")
         case (false, false):
-            String(localized: "menu.audio.notRecording", defaultValue: "Not Recording", comment: "Under Audio in the app's menu, while Audio is on and no sound is recorded: recording is paused, or neither the Mac's sound nor a microphone may or can be recorded.")
+            String(localized: "menu.audio.notRecording", defaultValue: "Not Recording", comment: "Under Audio in the app's menu, while Audio and recording are on and no sound is recorded: neither the Mac's sound nor a microphone may or can be recorded.")
         }
     }
     // The two rows that turn things on and off are made once and change in place, so that the
@@ -180,12 +181,12 @@ final class StatusItemController: NSObject {
         return items
     }
 
-    /// What the header's status line says: whether the app records, and while recording is on
-    /// but the screen is not recorded, why.
+    /// What the header's status line says: whether the app records, paused by the user, and
+    /// while recording is on but the screen is not recorded, why.
     static func statusLine(_ recording: RecordingState) -> String {
-        let notRecording = String(localized: "Not Recording", comment: "The status under the app's name in its menu: recording is off or has not started.")
+        let notRecording = String(localized: "Not Recording", comment: "The status under the app's name in its menu: recording is on but nothing records yet.")
         let isRecording = String(localized: "Recording", comment: "The app records: the status under the app's name in its menu, and what VoiceOver says of its icon in the menu bar.")
-        guard recording.isRecordingEnabled else { return notRecording }
+        guard recording.isRecordingEnabled else { return LocalizedText.recordingPaused }
         return switch recording.screen {
         case .capturing: isRecording
         // The screen's recording is starting; the rest may already record.
