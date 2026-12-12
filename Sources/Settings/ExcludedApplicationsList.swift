@@ -4,6 +4,10 @@ import AppKit
 /// without a scroll view of its own, as tall as its rows, which makes only the rows that
 /// are in sight as the pane scrolls.
 ///
+/// No row waits for its icon: each is drawn once away from the main thread at the size, the
+/// scale and the appearance shown (`AppCatalog.drawIcons`), the rows in sight first and every
+/// other row after them, so a scroll finds them drawn.
+///
 /// A list longer than the pane shows at once has a search field over it that keeps the
 /// rows its words match, by the same matching as the window's search. The apps that are
 /// excluded come first, as they were when the pane was last shown; a switch that is turned
@@ -18,7 +22,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
 
     /// The search field, the table, and the line that says that nothing was found.
     let view = NSStackView()
-    let tableView = NSTableView()
+    let tableView: NSTableView = ExcludedApplicationsTableView()
     let searchField = NSSearchField()
     private let list: SettingsPage.ApplicationList
     private let page: SettingsPage.ID
@@ -30,6 +34,11 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
     private(set) var applications: [SettingsPage.Application] = []
     /// The parts of each shown app's name that the field's words matched, by bundle identifier.
     private var matches: [String: [Range<String.Index>]] = [:]
+    /// The row of each shown app, by bundle identifier.
+    private var rows: [String: Int] = [:]
+    /// The style the rows' icons were last given in.
+    private var shownStyle: AppCatalog.IconStyle?
+    private var drawnObservation: (any NSObjectProtocol)?
     private var index: SettingsSearchIndex
     private let searchBar = NSView()
     private let noResults: NSTextField
@@ -85,6 +94,45 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         ])
         searchBar.isHidden = true
         noResults.isHidden = true
+
+        // An icon is drawn for the display and the appearance it is shown in.
+        (tableView as? ExcludedApplicationsTableView)?.styleMayHaveChanged = { [weak self] in self?.styleMayHaveChanged() }
+        drawnObservation = NotificationCenter.default.addObserver(forName: AppCatalog.didDrawIconNotification, object: list.icons, queue: nil) { [weak self] notification in
+            guard let bundleID = notification.userInfo?[AppCatalog.bundleIDKey] as? String,
+                  let style = notification.userInfo?[AppCatalog.styleKey] as? AppCatalog.IconStyle else { return }
+            MainActor.assumeIsolated { self?.iconDrawn(for: bundleID, style: style) }
+        }
+    }
+
+    isolated deinit {
+        if let drawnObservation { NotificationCenter.default.removeObserver(drawnObservation) }
+    }
+
+    /// The style icons are drawn in where the list is shown now; `nil` while it is in no window.
+    private var iconStyle: AppCatalog.IconStyle? {
+        tableView.window == nil ? nil : AppCatalog.IconStyle(points: Self.iconPoints, in: tableView)
+    }
+
+    /// When the window, its display or the appearance changed the style icons are drawn in,
+    /// the rows take icons of the new style.
+    private func styleMayHaveChanged() {
+        guard let style = iconStyle, style != shownStyle else { return }
+        shownStyle = style
+        tableView.reloadData()
+        drawIconsAhead()
+    }
+
+    /// Has every listed app's icon drawn, in the order of the list, after those of the rows
+    /// in sight, which ask for theirs first.
+    private func drawIconsAhead() {
+        guard let iconStyle else { return }
+        list.icons.drawIcons(for: all.map(\.bundleID), style: iconStyle)
+    }
+
+    private func iconDrawn(for bundleID: String, style: AppCatalog.IconStyle) {
+        guard style == iconStyle, let row = rows[bundleID],
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ExcludedApplicationCellView else { return }
+        cell.icon = list.icons.drawnIcon(for: bundleID, style: style)
     }
 
     /// Reads the apps and lists them, the excluded ones first.
@@ -100,6 +148,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         searchBar.isHidden = ordered.count <= Self.mostRowsWithoutSearch
         if searchBar.isHidden { searchField.stringValue = "" }
         filter()
+        drawIconsAhead()
     }
 
     func controlTextDidChange(_ notification: Notification) { filter() }
@@ -117,6 +166,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
             })
             applications = all.filter { matches[SettingsPage.applicationRowID($0.bundleID)] != nil }
         }
+        rows = Dictionary(applications.enumerated().map { ($1.bundleID, $0) }) { first, _ in first }
         noResults.isHidden = !applications.isEmpty || query.isEmpty
         tableView.isHidden = applications.isEmpty && !query.isEmpty
         height.constant = CGFloat(max(applications.count, 1)) * SettingsRowView.minimumHeight
@@ -155,7 +205,10 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         cell.show(name: application.name, matches: matches[SettingsPage.applicationRowID(application.bundleID)] ?? [])
         cell.toggle.state = list.isExcluded(application.bundleID) ? .on : .off
         cell.toggle.setAccessibilityIdentifier(SettingsPage.applicationRowID(application.bundleID))
-        cell.icon = AppCatalog.shared.icon(for: application.bundleID)
+        let style = iconStyle
+        shownStyle = style
+        cell.icon = style.flatMap { list.icons.drawnIcon(for: application.bundleID, style: $0) }
+        if cell.icon == nil, let style { list.icons.drawIcons(for: [application.bundleID], style: style, first: true) }
         cell.showsSeparator = row < applications.count - 1
         return cell
     }
@@ -164,5 +217,26 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         let row = tableView.row(for: sender)
         guard applications.indices.contains(row) else { return }
         list.setExcluded(applications[row].bundleID, sender.state == .on)
+    }
+}
+
+/// The list's table, which says when the window, the display or the appearance it is shown
+/// in may have changed.
+private final class ExcludedApplicationsTableView: NSTableView {
+    var styleMayHaveChanged: () -> Void = {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        styleMayHaveChanged()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        styleMayHaveChanged()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        styleMayHaveChanged()
     }
 }

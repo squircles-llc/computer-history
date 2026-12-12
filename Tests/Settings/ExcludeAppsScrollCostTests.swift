@@ -27,12 +27,10 @@ struct ExcludeAppsScrollCostTests {
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludeCost-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
-        let pane = ScreenSettingsViewController(services: services, catalog: catalog, title: "Screen", symbolName: "display")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.screen, services: services, apps: catalog)
         defer { window.close() }
-        await pane.applicationsLoaded()
-        let table = try #require(pane.view.descendants(ofType: NSTableView.self).first)
+        await pane.loaded()
+        let table = try #require(pane.groupViews.compactMap(\.applications).first).tableView
         let clip = try #require(table.enclosingScrollView?.contentView)
         var costs: [Double] = []
         var y = 0.0

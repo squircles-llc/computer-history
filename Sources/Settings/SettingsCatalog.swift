@@ -11,12 +11,15 @@ final class SettingsCatalog {
     /// The words of the panes, and the language they are searched in.
     let strings: SettingsStrings
     private(set) var pages: [SettingsPage] = []
+    /// Where the panes take the names and icons of apps from.
+    private let apps: AppCatalog
     private let applications: Applications
 
-    init(services: AppServices, strings: SettingsStrings = .app) {
+    init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         self.services = services
         self.strings = strings
-        applications = Applications(read: services.settingsSystem.applications, preferences: services.preferences)
+        self.apps = apps
+        applications = Applications(apps: apps, preferences: services.preferences)
         pages = [general, screen, storage, search, devices, permissions, shortcuts]
     }
 
@@ -55,7 +58,7 @@ final class SettingsCatalog {
                     entries += await list.load().map {
                         SettingsSearchIndex.Entry(
                             destination: SettingsDestination(page.id, row: SettingsPage.applicationRowID($0.bundleID)), title: $0.name,
-                            keywords: [$0.bundleID], group: group.title, page: page.title, context: place(of: group, in: page)
+                            keywords: [$0.bundleID], group: group.title, page: page.title
                         )
                     }
                 }
@@ -71,14 +74,8 @@ final class SettingsCatalog {
         return SettingsSearchIndex.Entry(
             destination: SettingsDestination(page.id, row: row.id), title: row.searchTitle ?? row.title, keywords: row.keywords, group: group.title,
             page: page.title,
-            note: [row.searchTitle == nil || row.isCode ? nil : row.title, row.note(), group.footer].compactMap { $0 }.joined(separator: "\n"),
-            context: place(of: group, in: page)
+            note: [row.searchTitle == nil || row.isCode ? nil : row.title, row.note(), group.footer].compactMap { $0 }.joined(separator: "\n")
         )
-    }
-
-    /// Where a group's rows are, as a result says it: the pane, then the group when it has a name.
-    private func place(of group: SettingsPage.Group, in page: SettingsPage) -> String {
-        group.title.map { strings("\(page.title) > \($0)") } ?? page.title
     }
 
     // MARK: - General
@@ -166,7 +163,7 @@ final class SettingsCatalog {
                 if isExcluded { excluded.insert(bundleID) } else { excluded.remove(bundleID) }
                 preferences.excludedBundleIDs = excluded
             },
-            strings: strings
+            icons: apps, strings: strings
         )
         let s = strings, k = strings.words
         var local = SettingsPage.Row("screen.local", s("Screen recordings are stored locally and never leave this Mac."))
@@ -187,12 +184,12 @@ final class SettingsCatalog {
     /// The apps in the folders that hold apps and the excluded apps that are no longer there,
     /// by name; this app is left out. Read away from the main thread, once until forgotten.
     private final class Applications {
-        private let read: @Sendable () -> [SettingsPage.Application]
+        private let apps: AppCatalog
         private let preferences: Preferences
         private var reading: Task<[SettingsPage.Application], Never>?
 
-        init(read: @escaping @Sendable () -> [SettingsPage.Application], preferences: Preferences) {
-            self.read = read
+        init(apps: AppCatalog, preferences: Preferences) {
+            self.apps = apps
             self.preferences = preferences
         }
 
@@ -201,13 +198,13 @@ final class SettingsCatalog {
         var value: [SettingsPage.Application] {
             get async {
                 if reading == nil {
-                    let read = read
+                    let apps = apps
                     let excluded = preferences.excludedBundleIDs
                     let own = Bundle.main.bundleIdentifier
                     reading = Task {
                         var names: [String: String] = [:]
-                        for application in await Task.detached(operation: read).value { names[application.bundleID] = application.name }
-                        for bundleID in excluded where names[bundleID] == nil { names[bundleID] = AppCatalog.shared.name(for: bundleID) }
+                        for application in await apps.folderApplications() { names[application.bundleID] = application.name }
+                        for bundleID in excluded where names[bundleID] == nil { names[bundleID] = apps.name(for: bundleID) }
                         if let own { names[own] = nil }
                         return names.map { SettingsPage.Application(bundleID: $0.key, name: $0.value) }
                             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -333,7 +330,7 @@ final class SettingsCatalog {
     // MARK: - Devices
 
     private var devices: SettingsPage {
-        let library = services.library
+        let library = services.library, apps = apps
         let s = strings, k = strings.words
         return SettingsPage(
             id: .devices, title: s("Devices"), symbolName: "laptopcomputer.and.iphone", keywords: k("iPhone, iPad, Mac, Apple Watch, name, rename"),
@@ -344,18 +341,18 @@ final class SettingsCatalog {
                     content: .loaded({
                         let reported = (try? await library.reportedDevices()) ?? []
                         // This Mac is the one with a hardware identifier; it is named by the system.
-                        return reported.filter { $0.device.identifier == nil }.sorted { $0.interval.end > $1.interval.end }.map { Self.row(for: $0, library: library, strings: s) }
+                        return reported.filter { $0.device.identifier == nil }.sorted { $0.interval.end > $1.interval.end }.map { Self.row(for: $0, library: library, strings: s, apps: apps) }
                     }, empty: s("No other device’s activity has been reported. It is read with \(Permission.fullDiskAccess.settingsPlace) once you allow it."))
                 ),
             ],
             // A device's most used apps are named once their names are known.
-            refreshes: [(AppCatalog.didChangeNotification, AppCatalog.shared)]
+            refreshes: [(AppCatalog.didChangeNotification, apps)]
         )
     }
 
     /// A device's row: what macOS says it is, its system's build, the days and number of
     /// records reported and the apps most used on it, with a field for the name the user gives it.
-    private static func row(for reported: ReportedDevice, library: Library, strings s: SettingsStrings) -> SettingsPage.Row {
+    private static func row(for reported: ReportedDevice, library: Library, strings s: SettingsStrings, apps: AppCatalog) -> SettingsPage.Row {
         let device = reported.device
         let kind = MomentDescription.platformName(device.platform)
         let format = Date.FormatStyle.dateTime.month(.abbreviated).day()
@@ -363,7 +360,7 @@ final class SettingsCatalog {
         let days = start == end ? start : s("\(start) – \(end)")
         let records = s("\(reported.recordCount) records")
         let facts = device.systemBuild.map { s("Build \($0) · \(days) · \(records)") } ?? s("\(days) · \(records)")
-        let applications = reported.applications.prefix(2).map(AppCatalog.shared.name(for:))
+        let applications = reported.applications.prefix(2).map(apps.name(for:))
         let used = applications.isEmpty ? s("Most used: none reported") : s("Most used: \(applications.formatted(.list(type: .and, width: .narrow)))")
         var row = SettingsPage.Row(
             "devices.\(device.id)", kind, note: facts + "\n" + used, keywords: [device.label ?? ""] + applications,

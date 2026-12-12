@@ -99,6 +99,8 @@ struct SettingsPage {
         var load: () async -> [Application]
         var isExcluded: (String) -> Bool
         var setExcluded: (String, Bool) -> Void
+        /// Where the rows take their icons from, drawn at the size shown.
+        var icons: AppCatalog
         /// The words of the list's own controls, and the language its search works in.
         var strings: SettingsStrings
     }

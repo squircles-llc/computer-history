@@ -6,11 +6,15 @@ import Testing
 /// The Settings window: what it declares, what its search finds, the panes it makes, and
 /// where Back and Forward lead.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SettingsWindowTests {
+    /// The apps the window knows: those a test gives `makeServices`.
+    private let apps = AppCatalog()
+
     private func makeServices(applications: [SettingsPage.Application] = [.init(bundleID: "com.example.notes", name: "Notes"), .init(bundleID: "com.example.cafe", name: "Café")]) async throws -> AppServices {
         let folder = TemporaryFolder.current.appending(path: "Settings-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")))
         var system = SystemSources.test()
-        system.settings.applications = { applications }
+        system.applications.folderApplications = { applications.map { AppCatalog.FolderApplication(bundleID: $0.bundleID, name: $0.name) } }
+        await apps.restore(from: library, sources: system.applications)
         return AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SettingsWindowTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
@@ -18,7 +22,7 @@ import Testing
     }
 
     @Test func everyRowHasItsOwnIdentifierAndCanBeFound() async throws {
-        let catalog = SettingsCatalog(services: try await makeServices())
+        let catalog = SettingsCatalog(services: try await makeServices(), apps: apps)
         #expect(catalog.pages.map(\.id) == SettingsPage.ID.allCases)
         let entries = catalog.entries + (await catalog.loadedEntries())
         let destinations = entries.map(\.destination)
@@ -38,7 +42,7 @@ import Testing
     }
 
     @Test func rowsFromDataAreFoundOnceTheyAreRead() async throws {
-        let controller = SettingsWindowController(services: try await makeServices())
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }
         await controller.indexed()
         let index = controller.sidebar.index
@@ -48,7 +52,7 @@ import Testing
     }
 
     @Test func aPaneIsMadeWhenItIsFirstOpened() async throws {
-        let controller = SettingsWindowController(services: try await makeServices())
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }
         #expect(controller.madePages == [.general])
         #expect(controller.window?.title == "General")
@@ -59,7 +63,7 @@ import Testing
     }
 
     @Test func backAndForwardLeadThroughThePlacesOpened() async throws {
-        let controller = SettingsWindowController(services: try await makeServices())
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }
         let back = NSMenuItem(title: "Back", action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
         let forward = NSMenuItem(title: "Forward", action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
@@ -81,7 +85,7 @@ import Testing
     }
 
     @Test func theWordsTypedListWhatTheyFindAndReturnOpensIt() async throws {
-        let controller = SettingsWindowController(services: try await makeServices())
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
         defer { controller.close() }
         await controller.indexed()
         let sidebar = controller.sidebar
@@ -129,7 +133,7 @@ import Testing
         let long = "An Application Whose Name Goes On And On Far Past The Width Of Any Sidebar"
         let services = try await makeServices(applications: [.init(bundleID: "com.example.long", name: long), .init(bundleID: "com.example.notes", name: "Notes")])
         let strings: SettingsStrings = isRightToLeft ? .rightToLeft : .accented
-        let controller = SettingsWindowController(services: services, strings: strings)
+        let controller = SettingsWindowController(services: services, strings: strings, apps: apps)
         defer { controller.close() }
         if isRightToLeft { controller.window?.contentView?.userInterfaceLayoutDirection = .rightToLeft }
         await controller.indexed()
@@ -151,7 +155,7 @@ import Testing
     }
 
     @Test func noResultTitleIsASentenceACommandOrAPath() async throws {
-        let catalog = SettingsCatalog(services: try await makeServices())
+        let catalog = SettingsCatalog(services: try await makeServices(), apps: apps)
         for entry in catalog.entries + (await catalog.loadedEntries()) {
             #expect(!entry.title.hasSuffix(".") && !entry.title.contains("/"), "\(entry.title)")
             #expect(entry.title.split(separator: " ").count <= 5, "\(entry.title)")
@@ -169,7 +173,7 @@ import Testing
 
     @Test(arguments: [false, true]) func everyRowIsFoundByItsOwnWordsInAnotherLanguage(isRightToLeft: Bool) async throws {
         let strings: SettingsStrings = isRightToLeft ? .rightToLeft : .accented
-        let catalog = SettingsCatalog(services: try await makeServices(), strings: strings)
+        let catalog = SettingsCatalog(services: try await makeServices(), strings: strings, apps: apps)
         let entries = catalog.entries + (await catalog.loadedEntries())
         let index = SettingsSearchIndex(entries: entries, locale: strings.locale)
         for entry in entries {
@@ -192,7 +196,7 @@ import Testing
             keys.withLock { _ = $0.insert(resource.key) }
             return String(localized: resource)
         }
-        let controller = SettingsWindowController(services: try await makeServices(), strings: strings)
+        let controller = SettingsWindowController(services: try await makeServices(), strings: strings, apps: apps)
         defer { controller.close() }
         await controller.indexed()
         controller.sidebar.loadViewIfNeeded()
@@ -210,9 +214,80 @@ import Testing
         #expect(words.count >= 25 && words.keys.allSatisfy(used.contains))
     }
 
+    /// The search field's edges are those of the list's selection, at any width of the
+    /// sidebar and in both directions: both come from the system's insets for a sidebar.
+    @Test(arguments: [200, 232, 320] as [CGFloat], [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft])
+    func theSearchFieldIsAsWideAsTheSelection(width: CGFloat, direction: NSUserInterfaceLayoutDirection) async throws {
+        let catalog = SettingsCatalog(services: try await makeServices(), apps: apps)
+        let sidebar = SettingsSidebarViewController(
+            pages: catalog.pages, strings: catalog.strings, index: SettingsSearchIndex(entries: catalog.entries, locale: catalog.strings.locale), currentPage: .general
+        )
+        let split = NSSplitViewController()
+        let item = NSSplitViewItem(sidebarWithViewController: sidebar)
+        item.canCollapse = false
+        item.minimumThickness = width
+        item.maximumThickness = width
+        item.addTopAlignedAccessoryViewController(sidebar.makeSearchAccessory())
+        split.addSplitViewItem(item)
+        split.addSplitViewItem(NSSplitViewItem(viewController: NSViewController()))
+        split.splitViewItems[1].viewController.view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        let window = NSWindow(contentViewController: split)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.userInterfaceLayoutDirection = direction
+        window.setContentSize(NSSize(width: width + 400, height: 500))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let field = sidebar.searchField
+        #expect(field.controlSize == .large)
+        let fieldFrame = field.convert(field.bounds, to: nil)
+        // The selection as it is drawn: the first and last column of the selected row that hold colour.
+        let rowView = try #require(sidebar.tableView.rowView(atRow: sidebar.tableView.selectedRow, makeIfNecessary: true))
+        let bitmap = try #require(rowView.bitmapImageRepForCachingDisplay(in: rowView.bounds))
+        rowView.cacheDisplay(in: rowView.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / rowView.bounds.width
+        let coloured = (0..<bitmap.pixelsWide).filter { (bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 0) > 0.05 }
+        let first = try #require(coloured.first), last = try #require(coloured.last)
+        let selection = rowView.convert(NSRect(x: CGFloat(first) / scale, y: 0, width: CGFloat(last + 1 - first) / scale, height: rowView.bounds.height), to: nil)
+        #expect(selection.width < rowView.bounds.width - 8)
+        #expect(abs(fieldFrame.minX - selection.minX) <= 0.5 && abs(fieldFrame.maxX - selection.maxX) <= 0.5, "\(fieldFrame) \(selection)")
+    }
+
+    @Test(arguments: [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft])
+    func aResultsPlaceIsItsPartsWithAChevronBetween(direction: NSUserInterfaceLayoutDirection) throws {
+        let font = NSFont.preferredFont(forTextStyle: .subheadline)
+        let line = SettingsSidebarCellView.placeLine(["Screen", "Exclude Apps"], font: font, layoutDirection: direction, textColor: .secondaryLabelColor, chevronColor: .tertiaryLabelColor)
+        // The parts in reading order, the pane first, with one picture between them and a thin space on each side of it.
+        let attachment = "\u{FFFC}"
+        #expect(line.string == "Screen\u{2009}\(attachment)\u{2009}Exclude Apps")
+        let at = (line.string as NSString).range(of: attachment).location
+        let chevron = try #require(line.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)
+        let image = try #require(chevron.image)
+        // No higher than the text, and centred on the height of the small letters.
+        #expect(image.size.height <= font.ascender - font.descender)
+        #expect(abs(chevron.bounds.midY - font.xHeight / 2) < 0.01)
+        let paragraph = try #require(line.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(paragraph.baseWritingDirection == (direction == .rightToLeft ? .rightToLeft : .leftToRight))
+        #expect(paragraph.lineBreakMode == .byTruncatingTail)
+        // The chevron points onward: to the right where reading goes right, to the left where it goes left.
+        let other = SettingsSidebarCellView.placeLine(["a", "b"], font: font, layoutDirection: direction == .rightToLeft ? .leftToRight : .rightToLeft, textColor: .black, chevronColor: .black)
+        let otherImage = try #require((other.attribute(.attachment, at: 2, effectiveRange: nil) as? NSTextAttachment)?.image)
+        #expect(image.tiffRepresentation != otherImage.tiffRepresentation)
+        // A place of one part has no chevron.
+        #expect(SettingsSidebarCellView.placeLine(["General"], font: font, layoutDirection: direction, textColor: .black, chevronColor: .black).string == "General")
+
+        let cell = SettingsSidebarCellView(identifier: NSUserInterfaceItemIdentifier("result"))
+        cell.userInterfaceLayoutDirection = direction
+        cell.show(title: NSAttributedString(string: "Notes"), place: ["Screen", "Exclude Apps"], locale: Locale(identifier: "en"), symbolName: "display")
+        #expect(cell.placeField.accessibilityLabel() == "Screen, Exclude Apps")
+        #expect(cell.placeField.attributedStringValue.string == line.string)
+        cell.show(title: NSAttributedString(string: "Screen"), place: [], locale: Locale(identifier: "en"), symbolName: "display")
+        #expect(cell.placeField.isHidden)
+    }
+
     @Test func aSwitchWritesItsPreferenceAndFollowsIt() async throws {
         let services = try await makeServices()
-        let (pane, window) = settingsPane(.screen, services: services)
+        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
         defer { window.close() }
         await pane.loaded()
         let list = try #require(pane.groupViews.compactMap(\.applications).first)
@@ -236,7 +311,7 @@ import Testing
         let names = (0..<40).map { String(format: "App %02d", $0) } + ["Café Noté", "Calendar"]
         let services = try await makeServices(applications: names.map { .init(bundleID: "com.example." + $0.lowercased().replacing(" ", with: "-"), name: $0) })
         services.preferences.excludedBundleIDs = ["com.example.calendar", "com.example.app-30"]
-        let (pane, window) = settingsPane(.screen, services: services)
+        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
         defer { window.close() }
         await pane.loaded()
         let list = try #require(pane.groupViews.compactMap(\.applications).first)
@@ -267,7 +342,7 @@ import Testing
     }
 
     @Test func aShortListOfAppsHasNoSearchField() async throws {
-        let (pane, window) = settingsPane(.screen, services: try await makeServices())
+        let (pane, window) = settingsPane(.screen, services: try await makeServices(), apps: apps)
         defer { window.close() }
         await pane.loaded()
         let list = try #require(pane.groupViews.compactMap(\.applications).first)
@@ -276,7 +351,7 @@ import Testing
 
     @Test func onlyTheRowsInSightAreMade() async throws {
         let services = try await makeServices(applications: (0..<600).map { .init(bundleID: "com.example.app\($0)", name: String(format: "App %03d", $0)) })
-        let (pane, window) = settingsPane(.screen, services: services)
+        let (pane, window) = settingsPane(.screen, services: services, apps: apps)
         defer { window.close() }
         await pane.loaded()
         pane.view.layoutSubtreeIfNeeded()

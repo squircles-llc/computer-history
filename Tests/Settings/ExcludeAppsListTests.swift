@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import App
 
-/// The list of apps to exclude in the Screen pane: the apps are read and their icons drawn
+/// The list of apps to exclude in the Screen pane of Settings: the apps are read and their icons drawn
 /// away from the main thread, each once, and a row keeps its layout when its icon arrives.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ExcludeAppsListTests {
     /// A square of one color, `side` pixels.
@@ -63,26 +63,24 @@ import Testing
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludeAppsListTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
-        let pane = ScreenSettingsViewController(services: services, catalog: catalog, title: "Screen", symbolName: "display")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.screen, services: services, apps: catalog)
         defer { window.close() }
-        await pane.applicationsLoaded()
-        let table = try #require(pane.view.descendants(ofType: NSTableView.self).first)
+        await pane.loaded()
+        let table = try #require(pane.groupViews.compactMap(\.applications).first).tableView
         #expect(table.numberOfRows == names.count)
 
         // At its first layout, before any icon is drawn, a row has its icon's box at its size.
         update(window)
         let first = layout(of: table)
         #expect(first.count >= 5)
-        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? ExcludedAppCellView)
-        #expect(cell.imageView?.frame.size == NSSize(width: ScreenSettingsViewController.iconPoints, height: ScreenSettingsViewController.iconPoints))
+        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? ExcludedApplicationCellView)
+        #expect(cell.imageView?.frame.size == NSSize(width: ExcludedApplicationsList.iconPoints, height: ExcludedApplicationsList.iconPoints))
 
         // Every app's icon is drawn ahead of the scroll, once, and none on the main thread.
-        let style = AppCatalog.IconStyle(points: ScreenSettingsViewController.iconPoints, in: table)
+        let style = AppCatalog.IconStyle(points: ExcludedApplicationsList.iconPoints, in: table)
         await catalog.settled()
         let drawn = try #require(catalog.drawnIcon(for: "com.example.App 59", style: style))
-        #expect(drawn.size == NSSize(width: ScreenSettingsViewController.iconPoints, height: ScreenSettingsViewController.iconPoints))
+        #expect(drawn.size == NSSize(width: ExcludedApplicationsList.iconPoints, height: ExcludedApplicationsList.iconPoints))
         #expect(drawn.representations.first?.pixelsWide == style.pixels)
         #expect(draws.withLock { $0.count.count == names.count && $0.count.values.allSatisfy { $0 == 1 } && $0.onMain == 0 })
 
@@ -93,7 +91,7 @@ import Testing
         // Rows scrolled into view come with their icons.
         table.scrollRowToVisible(names.count - 1)
         update(window)
-        let last = try #require(table.view(atColumn: 0, row: names.count - 1, makeIfNecessary: false) as? ExcludedAppCellView)
+        let last = try #require(table.view(atColumn: 0, row: names.count - 1, makeIfNecessary: false) as? ExcludedApplicationCellView)
         #expect(last.imageView?.image != nil)
     }
 }

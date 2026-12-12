@@ -1,7 +1,8 @@
 import AppKit
 
 /// A row of the sidebar of Settings: a pane by its symbol and name, or a result of the
-/// search by its title with the place it is in under it. The symbol and the title are the
+/// search by its title with the place it is in under it, the parts of the place parted by
+/// a chevron as the system parts the steps of a path. The symbol and the title are the
 /// cell's own image view and text field, which the list styles; each text is one line, cut
 /// at its end when the sidebar is too narrow for it, and the row is as high as they are.
 final class SettingsSidebarCellView: NSTableCellView {
@@ -10,6 +11,7 @@ final class SettingsSidebarCellView: NSTableCellView {
     /// The space over and under a row's text, besides what the list gives every row.
     private static let edge: CGFloat = 6
     private let place = NSTextField(labelWithString: "")
+    private var parts: [String] = []
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -17,7 +19,6 @@ final class SettingsSidebarCellView: NSTableCellView {
         let symbol = NSImageView()
         let title = NSTextField(labelWithString: "")
         place.font = .preferredFont(forTextStyle: .subheadline)
-        place.textColor = .secondaryLabelColor
         for label in [title, place] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
@@ -47,13 +48,71 @@ final class SettingsSidebarCellView: NSTableCellView {
     /// The place of a result, under its title. `nil` for a pane.
     var placeField: NSTextField { place }
 
-    func show(title: NSAttributedString, place: String?, symbolName: String) {
+    /// `place` is where a result is, the outermost part first; empty for a pane.
+    func show(title: NSAttributedString, place parts: [String], locale: Locale, symbolName: String) {
         textField?.attributedStringValue = title
-        self.place.stringValue = place ?? ""
-        self.place.isHidden = place == nil
+        self.parts = parts
+        place.isHidden = parts.isEmpty
+        showPlace()
+        // The place is read as its parts, not as the symbol between them.
+        place.setAccessibilityLabel(parts.formatted(.list(type: .and, width: .narrow).locale(locale)))
         imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
         // A title that is cut is read whole in its help tag.
         textField?.allowsExpansionToolTips = true
-        self.place.allowsExpansionToolTips = true
+        place.allowsExpansionToolTips = true
+    }
+
+    // The list tells a row's cell when the row is drawn on the selection's colour.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if backgroundStyle != oldValue { showPlace() } }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        showPlace()
+    }
+
+    private func showPlace() {
+        let isEmphasized = backgroundStyle == .emphasized
+        place.attributedStringValue = Self.placeLine(
+            parts, font: place.font ?? .preferredFont(forTextStyle: .subheadline), layoutDirection: userInterfaceLayoutDirection,
+            textColor: isEmphasized ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor,
+            chevronColor: isEmphasized ? .alternateSelectedControlTextColor.withAlphaComponent(0.6) : .tertiaryLabelColor
+        )
+    }
+
+    /// The parts of a place on one line, the outermost first in reading order, with a chevron
+    /// that points onward between each two: the symbol at the text's size, centred on the
+    /// height of its small letters, with a thin space on each side.
+    static func placeLine(
+        _ parts: [String], font: NSFont, layoutDirection: NSUserInterfaceLayoutDirection, textColor: NSColor, chevronColor: NSColor
+    ) -> NSAttributedString {
+        let isRightToLeft = layoutDirection == .rightToLeft
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        // The line reads from the side the interface does, whatever script a name is in.
+        paragraph.baseWritingDirection = isRightToLeft ? .rightToLeft : .leftToRight
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor, .paragraphStyle: paragraph]
+        let line = NSMutableAttributedString()
+        for (index, part) in parts.enumerated() {
+            if index > 0 {
+                line.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
+                let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular, scale: .small)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [chevronColor]))
+                // The side is chosen here, so that it does not depend on what draws the text mirroring a picture in it.
+                if let chevron = NSImage(systemSymbolName: isRightToLeft ? "chevron.left" : "chevron.right", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(configuration) {
+                    let attachment = NSTextAttachment()
+                    attachment.image = chevron
+                    attachment.bounds = NSRect(x: 0, y: (font.xHeight - chevron.size.height) / 2, width: chevron.size.width, height: chevron.size.height)
+                    let mark = NSMutableAttributedString(attachment: attachment)
+                    mark.addAttributes(attributes, range: NSRange(location: 0, length: mark.length))
+                    line.append(mark)
+                }
+                line.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
+            }
+            line.append(NSAttributedString(string: part, attributes: attributes))
+        }
+        return line
     }
 }

@@ -11,17 +11,6 @@
         }
       }
     },
-    "%@ > %@": {
-      "comment": "Where a setting is, under its name in a search result: the pane, then the group in the pane.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ > %2$@"
-          }
-        }
-      }
-    },
     "%@ · %@": {
       "localizations": {
         "en": {

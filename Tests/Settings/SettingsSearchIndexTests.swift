@@ -10,8 +10,8 @@ struct SettingsSearchIndexTests {
         .init(destination: SettingsDestination(.storage, row: "storage.retention"), title: "Retention Period", keywords: ["keep", "delete old"], page: "Storage", note: "If you reduce the retention period, you will save more space."),
         .init(destination: SettingsDestination(.storage, row: "storage.deleteAll"), title: "Delete All Data", keywords: ["erase", "reset"], page: "Storage"),
         .init(destination: SettingsDestination(.permissions, row: "permissions.microphone"), title: "Microphone", keywords: ["mic", "audio"], page: "Permissions"),
-        .init(destination: SettingsDestination(.screen, row: "screen.exclude.cafe"), title: "Café Noté", keywords: ["com.example.cafe"], group: "Exclude Apps", page: "Screen", context: "Screen > Exclude Apps"),
-        .init(destination: SettingsDestination(.general, row: "general.login"), title: "Open at Login", keywords: ["startup", "launch"], page: "General", context: "General"),
+        .init(destination: SettingsDestination(.screen, row: "screen.exclude.cafe"), title: "Café Noté", keywords: ["com.example.cafe"], group: "Exclude Apps", page: "Screen"),
+        .init(destination: SettingsDestination(.general, row: "general.login"), title: "Open at Login", keywords: ["startup", "launch"], page: "General"),
     ], locale: Locale(identifier: "en"))
 
     private func rows(_ query: String) -> [String?] { Self.index.results(for: query).map(\.destination.row) }
@@ -64,10 +64,10 @@ struct SettingsSearchIndexTests {
         let result = try #require(Self.index.results(for: "per ret").first)
         #expect(result.matches.map { String(result.title[$0]) }.sorted() == ["Per", "Ret"])
         let app = try #require(Self.index.results(for: "cafe").first)
-        #expect(app.context == "Screen > Exclude Apps")
+        #expect(app.place == ["Screen", "Exclude Apps"])
         #expect(app.matches.map { String(app.title[$0]) } == ["Café"])
-        #expect(Self.index.results(for: "login").first?.context == "General")
-        #expect(Self.index.results(for: "storage").first?.context == nil)
+        #expect(Self.index.results(for: "login").first?.place == ["General"])
+        #expect(Self.index.results(for: "storage").first?.place == [])
         // A match in another field marks nothing in the title.
         #expect(Self.index.results(for: "erase").first?.matches.isEmpty == true)
     }

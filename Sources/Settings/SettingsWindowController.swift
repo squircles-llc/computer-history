@@ -23,9 +23,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     private let navigation: NSSegmentedControl
     private var indexing: Task<Void, Never>?
 
-    init(services: AppServices, strings: SettingsStrings = .app) {
+    init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         preferences = services.preferences
-        catalog = SettingsCatalog(services: services, strings: strings)
+        catalog = SettingsCatalog(services: services, strings: strings, apps: apps)
         sidebar = SettingsSidebarViewController(
             pages: catalog.pages, strings: strings, index: SettingsSearchIndex(entries: [], locale: strings.locale), currentPage: .general
         )

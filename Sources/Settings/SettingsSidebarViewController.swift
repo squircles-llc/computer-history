@@ -40,22 +40,17 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The search field as the bar at the top of the sidebar. The list scrolls under it and
-    /// fades there, by the system's soft edge effect.
+    /// The search field as the sidebar's top accessory, at the size of a toolbar's controls.
+    /// The list scrolls under it and fades there, by the system's soft edge effect.
     func makeSearchAccessory() -> NSSplitViewItemAccessoryViewController {
         searchField.controlSize = .large
         searchField.placeholderString = strings("Search")
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        let bar = NSView()
-        bar.addSubview(searchField)
-        NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: bar.topAnchor, constant: 2), searchField.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
-            searchField.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10), searchField.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
-        ])
+        // The field is the accessory's view: the system gives an accessory the sidebar's
+        // content insets, which are those of the list's selection, and the space over and under it.
         let accessory = NSSplitViewItemAccessoryViewController()
-        accessory.view = bar
+        accessory.view = searchField
         accessory.preferredScrollEdgeEffectStyle = .soft
         return accessory
     }
@@ -152,7 +147,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         if let unmatched { return noResultsCell(for: unmatched) }
         guard let results else {
             let cell = tableView.makeView(withIdentifier: Self.pageCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.pageCell)
-            cell.show(title: NSAttributedString(string: pages[row].title), place: nil, symbolName: pages[row].symbolName)
+            cell.show(title: NSAttributedString(string: pages[row].title), place: [], locale: strings.locale, symbolName: pages[row].symbolName)
             return cell
         }
         let result = results[row]
@@ -163,7 +158,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         for range in result.matches {
             title.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: NSRange(range, in: result.title))
         }
-        cell.show(title: title, place: result.context, symbolName: pages.first { $0.id == result.destination.page }?.symbolName ?? "gearshape")
+        cell.show(title: title, place: result.place, locale: strings.locale, symbolName: pages.first { $0.id == result.destination.page }?.symbolName ?? "gearshape")
         return cell
     }
 
