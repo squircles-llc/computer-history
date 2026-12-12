@@ -20,6 +20,8 @@ final class Stage {
     static let argument = "stage"
     /// The launch argument that names the appearance the app is shown in: `Light` or `Dark`.
     static let appearanceArgument = "stageAppearance"
+    /// The launch argument that names the process the stage belongs to: the stage ends with it.
+    static let ownerArgument = "stageOwner"
 
     /// What the stage opens, given by the app once it has launched.
     struct Actions {
@@ -37,6 +39,8 @@ final class Stage {
     private let display: StageDisplay
     private let pictures: StagePictures
     private let logger = Logger(subsystem: "Stage", category: "Stage")
+    /// Watches the process the stage belongs to, which may end without saying so.
+    private var ownerExit: (any DispatchSourceProcess)?
     /// The tracking areas the last `hover` was inside, each with its window.
     private var hovered: [(area: NSTrackingArea, window: NSWindow)] = []
     /// The permissions that the `permission` command gave a state, in place of the system's.
@@ -71,6 +75,24 @@ final class Stage {
             logger.fault("The stage could not listen: \(error)")
             exit(EXIT_FAILURE)
         }
+        // The display must not outlive whoever works the stage, however that ends.
+        let owner = UserDefaults.standard.integer(forKey: Self.ownerArgument)
+        if owner > 0 {
+            let source = DispatchSource.makeProcessSource(identifier: pid_t(owner), eventMask: .exit, queue: .main)
+            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.quit() } }
+            source.resume()
+            ownerExit = source
+            if kill(pid_t(owner), 0) != 0 { exit(EXIT_SUCCESS) }
+        }
+    }
+
+    /// Quits the app, also while an alert or a menu runs: an alert's session is ended first,
+    /// since AppKit does not quit from inside one.
+    private func quit() {
+        later {
+            if NSApp.modalWindow != nil { NSApp.abortModal() }
+            self.later { NSApp.terminate(nil) }
+        }
     }
 
     var screen: NSScreen? { display.screen }
@@ -98,7 +120,9 @@ final class Stage {
         system.runModal = { [self] alert in
             alert.layout()
             bringIn(alert.window)
-            return NSApp.runModal(for: alert.window)
+            let response = NSApp.runModal(for: alert.window)
+            alert.window.orderOut(nil)
+            return response
         }
         // The save panel and the About panel are placed by AppKit, on the user's screen. The
         // stage does not show them; each is answered as if it were cancelled.
@@ -168,7 +192,10 @@ final class Stage {
     /// The app's windows on the stage, the front one first.
     private var windows: [NSWindow] {
         guard let screen else { return [] }
-        return (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+        // An alert's panel is drawn inside a glass window of AppKit's and is not in the window
+        // server's list itself; while it runs it is the modal window, in front of the others.
+        let listed = (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+        return ([NSApp.modalWindow].compactMap(\.self) + listed.filter { $0 !== NSApp.modalWindow })
             .filter { $0.isVisible && screen.frame.intersects($0.frame) }
     }
 
@@ -268,6 +295,18 @@ final class Stage {
             return lines.joined(separator: "\n")
         case "press":
             for window in windows {
+                // An alert's buttons are not among its window's accessibility children.
+                if let button = window.contentView.flatMap({ button(titled: rest, in: $0) }) {
+                    later {
+                        button.performClick(nil)
+                        // A modal session that a button stopped ends at the next event; a
+                        // click on the stage is no event, so one is posted.
+                        if let event = NSEvent.otherEvent(
+                            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+                        ) { NSApp.postEvent(event, atStart: false) }
+                    }
+                    return "ok"
+                }
                 if let element = find(rest, in: window, depth: 0) {
                     // A control is clicked as a whole, in a later turn: one that opens a menu
                     // returns only when the menu closes.
@@ -319,7 +358,7 @@ final class Stage {
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.
             pictures.whenFilmsEnd {
-                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { self.quit() } }
                 CFRunLoopWakeUp(CFRunLoopGetMain())
             }
         default:
@@ -466,6 +505,11 @@ final class Stage {
         for child in element.accessibilityChildren() ?? [] {
             if let child = child as? any NSAccessibilityProtocol { list(child, depth: depth + 1, into: &lines) }
         }
+    }
+
+    private func button(titled title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title, !button.isHidden { return button }
+        return view.subviews.lazy.compactMap { self.button(titled: title, in: $0) }.first
     }
 
     private func find(_ wanted: String, in element: any NSAccessibilityProtocol, depth: Int) -> (any NSAccessibilityProtocol)? {

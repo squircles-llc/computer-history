@@ -27,6 +27,26 @@ if ioreg -n Root -d1 | grep -q '"IOConsoleLocked" = Yes'; then
     exit 1
 fi
 
+# Ends a stage app by its socket: asks it to quit, then ends it. Its display goes with it.
+endStage() {
+    local socket=$1 pid
+    pid=$(pgrep -f -- "-stage $socket( |$)") || return 0
+    [[ -S $socket ]] && print -r -- quit | nc -U -w 2 "$socket" >/dev/null 2>&1
+    # It quits once its movies are written.
+    for attempt in {1..100}; do kill -0 $pid 2>/dev/null || return 0; sleep 0.1; done
+    kill $pid 2>/dev/null
+    for attempt in {1..20}; do kill -0 $pid 2>/dev/null || return 0; sleep 0.1; done
+    kill -9 $pid 2>/dev/null
+}
+# What an earlier run was made to leave: a stage whose script is gone, with its folder. Each
+# folder names the script that made it, so another agent's live stage is never touched.
+for folder in /tmp/stage.*(N/); do
+    [[ -f $folder/owner ]] || continue
+    kill -0 $(<$folder/owner) 2>/dev/null && continue
+    endStage "$folder/socket"
+    rm -rf "$folder"
+done
+
 xcodebuild build -project "$repository/App.xcodeproj" -scheme App -configuration Debug -derivedDataPath "$repository/build" -quiet
 app=("$repository"/build/Build/Products/Debug/*.app(N))
 [[ ${#app} -ge 1 ]] || { print -u2 "No Debug app was built."; exit 1 }
@@ -35,6 +55,17 @@ app=$app[1]
 # A socket's path is short, so the folder is too.
 work=$(mktemp -d /tmp/stage.XXXXXX)
 socket=$work/socket
+print $$ > "$work/owner"
+# The app, its display and the folder never outlive the script, however it ends; the app
+# also ends by itself when the script's process does (`-stageOwner`).
+finish() {
+    trap - EXIT INT TERM
+    endStage "$socket"
+    rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$work/Library"
 if [[ -n $library ]]; then
     # The copy is the stage's own: the app may change its schema.
@@ -46,17 +77,8 @@ if [[ -n $library ]]; then
 fi
 
 send() { print -r -- "$*" | nc -U "$socket" }
-finish() {
-    # The app quits once its movies are written; its library is removed after.
-    if [[ -S $socket ]]; then
-        send quit >/dev/null 2>&1 || true
-        while pgrep -f -- "-stage $socket" >/dev/null; do sleep 0.2; done
-    fi
-    rm -r "$work"
-}
-trap finish EXIT
 
-arguments=(-stage "$socket" -isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
+arguments=(-stage "$socket" -stageOwner $$ -isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
 open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --args $arguments
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
