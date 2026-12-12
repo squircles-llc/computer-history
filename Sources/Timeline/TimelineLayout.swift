@@ -16,8 +16,19 @@ nonisolated struct TimelineLayout {
         let end: Date
         /// Offset of `start` from the beginning of the layout.
         let offset: TimeInterval
+        /// How many spans before this one begin at the same offset: a window in front for no
+        /// time begins where the next one does.
+        fileprivate(set) var ordinal = 0
 
         var duration: TimeInterval { end.timeIntervalSince(start) }
+        /// What tells the span from the others in the layout, the same in a later layout of
+        /// the same recordings.
+        var id: ID { ID(offset: offset, ordinal: ordinal) }
+
+        struct ID: Hashable {
+            var offset: TimeInterval
+            var ordinal: Int
+        }
     }
 
     /// A stretch without recording shorter than this is not a gap: the bar runs through
@@ -88,16 +99,21 @@ nonisolated struct TimelineLayout {
                 gaps.append(pause)
             }
         }
+        func add(_ span: Span) {
+            var span = span
+            if let last = spans.last, last.offset == span.offset { span.ordinal = last.ordinal + 1 }
+            spans.append(span)
+        }
         // A bar shows only where there was recording: gaps are cut out of it.
         for bar in bars {
             var lower = bar.offset
             let upper = bar.offset + bar.duration
             for gap in gaps where gap.upperBound > lower && gap.lowerBound < upper {
-                if gap.lowerBound > lower { spans.append(bar.cut(from: lower, to: gap.lowerBound, layoutStart: start)) }
+                if gap.lowerBound > lower { add(bar.cut(from: lower, to: gap.lowerBound, layoutStart: start)) }
                 lower = max(lower, gap.upperBound)
             }
             if lower < upper || (bar.duration == 0 && lower == bar.offset) {
-                spans.append(bar.cut(from: lower, to: upper, layoutStart: start))
+                add(bar.cut(from: lower, to: upper, layoutStart: start))
             }
         }
         let gaps = gaps

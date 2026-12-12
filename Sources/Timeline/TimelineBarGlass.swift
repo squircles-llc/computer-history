@@ -26,7 +26,7 @@ import SwiftUI
 final class TimelineBarGlass: NSView {
     struct Bar: Equatable {
         /// What tells the bar from the others, the same for as long as it is shown.
-        var id: TimeInterval
+        var id: TimelineLayout.Span.ID
         var tint: NSColor
         /// Where the bar begins and how wide it is, in the view's coordinates.
         var minX: CGFloat
@@ -49,15 +49,23 @@ final class TimelineBarGlass: NSView {
     // The bars as elements.
     private var layers: GlassElementLayers?
     /// Whether the glass was made for an appearance that is no longer in force. It is
-    /// shown until the glass for the new appearance is there.
+    /// shown until the glass for the new appearance holds every tint of the bars.
     private var isGlassOutdated = false
+    /// The glass for the appearance in force while the glass shown is outdated.
+    private var replacement: GlassElementLayers?
     /// The view whose layer holds the glass. Its layers are this class's own, where the
     /// layers of a view that AppKit backs are AppKit's.
     private let layerHost = NSView()
-    private var elements: [TimeInterval: Element] = [:]
+    private var elements: [TimelineLayout.Span.ID: Element] = [:]
     private var spareElements: [NSColor: [Element]] = [:]
-    /// The template SwiftUI is making, and the tints it is for.
-    private var template: (view: NSView, tints: [NSColor])?
+    /// The template SwiftUI is making, and the tints it is for. A template given up or taken
+    /// is removed, and with none the display link stops.
+    private var template: (view: NSView, tints: [NSColor])? {
+        didSet {
+            if let old = oldValue?.view, old !== template?.view { old.removeFromSuperview() }
+            if template == nil { stopTemplateLink() }
+        }
+    }
     private var templateLink: CADisplayLink?
     /// At how many refreshes of the display the template in work had no layers to copy.
     private var refreshesWithoutTemplate = 0
@@ -148,6 +156,7 @@ final class TimelineBarGlass: NSView {
         self.bars = bars
         guard usesElements else { return placeShapes() }
         makeTemplateIfNeeded()
+        showReplacementIfReady()
         placeElements()
     }
 
@@ -224,7 +233,7 @@ final class TimelineBarGlass: NSView {
     /// unless it is making it already.
     private func makeTemplateIfNeeded() {
         var missing: [NSColor] = []
-        let held = isGlassOutdated ? [] : layers?.tints.map(\.color) ?? []
+        let held = (isGlassOutdated ? replacement : layers)?.tints.map(\.color) ?? []
         for bar in bars where !missing.contains(bar.tint) && !held.contains(bar.tint) {
             missing.append(bar.tint)
         }
@@ -247,9 +256,28 @@ final class TimelineBarGlass: NSView {
     private func makeGlassAgain() {
         guard usesElements else { return }
         isGlassOutdated = layers != nil
-        template?.view.removeFromSuperview()
+        replacement = nil
         template = nil
         makeTemplateIfNeeded()
+    }
+
+    /// Shows the glass made for the appearance in force once it holds every tint of the
+    /// bars, so that no bar goes without glass meanwhile.
+    private func showReplacementIfReady() {
+        guard isGlassOutdated, let replacement else { return }
+        let held = replacement.tints.map(\.color)
+        guard bars.allSatisfy({ held.contains($0.tint) }) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layers?.root.removeFromSuperlayer()
+        elements = [:]
+        spareElements = [:]
+        layerHost.layer?.addSublayer(replacement.root)
+        layers = replacement
+        isGlassOutdated = false
+        self.replacement = nil
+        CATransaction.commit()
+        placeGlass()
     }
 
     /// SwiftUI gives a template's layers their places after the turn of the run loop in
@@ -282,11 +310,6 @@ final class TimelineBarGlass: NSView {
     func glassMade() async {
         var turns = 0
         while usesElements, template != nil, turns <= Self.refreshesToWaitForTemplate {
-            if let view = template?.view {
-                view.layoutSubtreeIfNeeded()
-                view.displayIfNeeded()
-                CATransaction.flush()
-            }
             if takeTemplate() { continue }
             turns += 1
             await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
@@ -301,6 +324,7 @@ final class TimelineBarGlass: NSView {
     func takeTemplate() -> Bool {
         guard let template else { return false }
         template.view.layoutSubtreeIfNeeded()
+        template.view.layer?.layoutIfNeeded()
         guard let layer = template.view.layer, let glass = GlassElementLayers.glassLayer(in: layer) else { return false }
         let copy: GlassElementLayers
         do {
@@ -310,25 +334,26 @@ final class TimelineBarGlass: NSView {
             return true
         }
         // The template has given what it was made for.
-        template.view.removeFromSuperview()
         self.template = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if layers == nil || isGlassOutdated {
-            layers?.root.removeFromSuperlayer()
-            elements = [:]
-            spareElements = [:]
-            isGlassOutdated = false
+        if layers == nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             layerHost.layer?.addSublayer(copy.root)
             layers = copy
+            CATransaction.commit()
+            placeGlass()
+        } else if isGlassOutdated {
+            if replacement == nil { replacement = copy } else { replacement?.adoptTints(of: copy) }
         } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             layers?.adoptTints(of: copy)
+            CATransaction.commit()
+            placeGlass()
         }
-        CATransaction.commit()
-        placeGlass()
         // The bars may have tints by now that this template did not hold.
         makeTemplateIfNeeded()
-        if self.template == nil { stopTemplateLink() }
+        showReplacementIfReady()
         placeElements()
         return true
     }
@@ -340,9 +365,8 @@ final class TimelineBarGlass: NSView {
     private func useShapes(because reason: String) {
         Self.recordFault(reason)
         usesElements = false
-        stopTemplateLink()
-        template?.view.removeFromSuperview()
         template = nil
+        replacement = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         layers?.root.removeFromSuperlayer()
         layers = nil

@@ -194,6 +194,14 @@ import Testing
         #expect(layout.gaps == [102...3700])
     }
 
+    @Test func spansThatBeginTogetherAreToldApart() {
+        // A window in front for no time begins where the next one does.
+        let windows = [window(1, "a", from: 0, to: 10), window(2, "b", from: 10, to: 10), window(3, "c", from: 10, to: 20)]
+        let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 20))
+        #expect(layout.spans.map(\.offset) == [0, 10, 10])
+        #expect(Set(layout.spans.map(\.id)).count == 3)
+    }
+
     @Test func movementSkipsPausesInItsDirection() {
         let windows = [
             window(1, "a", from: 0, to: 100), window(2, "b", from: 3700, to: 3750), window(3, "a", from: 9000, to: 9100),

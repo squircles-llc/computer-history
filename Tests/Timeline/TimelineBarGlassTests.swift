@@ -18,7 +18,7 @@ import Testing
     }
 
     private func bars(_ count: Int, tints: [NSColor] = TimelineBarGlassTests.tints) -> [TimelineBarGlass.Bar] {
-        (0..<count).map { TimelineBarGlass.Bar(id: TimeInterval($0), tint: tints[$0 % tints.count], minX: CGFloat($0) * 40, width: 36) }
+        (0..<count).map { TimelineBarGlass.Bar(id: .init(offset: TimeInterval($0), ordinal: 0), tint: tints[$0 % tints.count], minX: CGFloat($0) * 40, width: 36) }
     }
 
     /// Has the glass made in the window off screen, as the overlay has before it is
@@ -100,6 +100,26 @@ import Testing
     }
 
     /// Without the system's layers the bars are one SwiftUI glass shape for each tint.
+    /// After a change of appearance the glass shown stays until the glass made for the new
+    /// appearance holds every tint of the bars, even when a tint comes while it is made.
+    @Test func theGlassOfAnotherAppearanceComesWithEveryTint() async throws {
+        let (glass, window) = makeGlass()
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua)
+        glass.show(bars(2, tints: [Self.tints[0]]))
+        try await awaitTints(1, in: glass)
+        try #require(glass.usesElements)
+        window.appearance = NSAppearance(named: .darkAqua)
+        // A tint that comes while the glass of the new appearance is made.
+        glass.show(bars(4, tints: Array(Self.tints.prefix(2))))
+        #expect(glass.elementCounts.tints == [2])
+        _ = glass.takeTemplate()
+        #expect(glass.elementCounts.shapes > 0)
+        try await awaitTints(2, in: glass)
+        #expect(glass.elementCounts.shapes == 4)
+        #expect(glass.elementCounts.tints == [2, 2])
+    }
+
     @Test func withoutTheSystemsLayersTheBarsAreSwiftUIShapes() async throws {
         let (glass, window) = makeGlass(usesElements: false)
         defer { window.close() }

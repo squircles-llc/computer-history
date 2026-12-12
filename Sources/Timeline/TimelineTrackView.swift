@@ -171,7 +171,7 @@ final class TimelineTrackView: NSView {
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
     /// The icons in use, by the offset of the session each stands for.
-    private var iconViews: [TimeInterval: NSImageView] = [:]
+    private var iconViews: [TimelineLayout.Span.ID: NSImageView] = [:]
     private var spareIconViews: [NSImageView] = []
     /// Whether the ticks the playhead passes settle behind it or are put down at once.
     private let motion: Motion
@@ -393,18 +393,18 @@ final class TimelineTrackView: NSView {
         bars = barsInContent()
         barView.show(bars.map { bar in
             let rect = rect(of: bar, from: 0, to: content.frame.width)
-            return TimelineBarGlass.Bar(id: bar.span.offset, tint: catalog.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
+            return TimelineBarGlass.Bar(id: bar.span.id, tint: catalog.color(for: bar.span.bundleID), minX: rect.minX, width: rect.width)
         })
-        let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.offset))
-        for (offset, view) in iconViews where !withIcons.contains(offset) {
+        let withIcons = Set(bars.lazy.filter(\.hasIcon).map(\.span.id))
+        for (id, view) in iconViews where !withIcons.contains(id) {
             view.isHidden = true
             spareIconViews.append(view)
-            iconViews[offset] = nil
+            iconViews[id] = nil
         }
         for bar in bars {
-            guard bar.hasIcon, iconViews[bar.span.offset] == nil else { continue }
+            guard bar.hasIcon, iconViews[bar.span.id] == nil else { continue }
             let icon = spareIconViews.popLast() ?? makeIconView()
-            iconViews[bar.span.offset] = icon
+            iconViews[bar.span.id] = icon
             icon.image = catalog.icon(for: bar.span.bundleID)
             icon.isHidden = false
         }
@@ -423,7 +423,7 @@ final class TimelineTrackView: NSView {
     private func placeIcons() {
         let visible = visibleMinX
         for bar in bars where bar.hasIcon {
-            guard let view = iconViews[bar.span.offset] else { continue }
+            guard let view = iconViews[bar.span.id] else { continue }
             let part = rect(of: bar, from: visible, to: visible + bounds.width)
             let centerX = min(
                 max(contentX(for: bar.span.offset + bar.span.duration / 2), part.minX + Self.iconSize / 2 + 2),

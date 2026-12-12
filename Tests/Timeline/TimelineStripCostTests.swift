@@ -34,14 +34,15 @@ struct TimelineStripCostTests {
         return catalog
     }
 
-    /// 18 hours of sessions of 20 s to 5 min among six apps, a pause of 3 h 17 min, and 18
-    /// hours more, in a strip as wide as a 5K display's points.
+    /// 18 hours of sessions of 20 s to 5 min among six apps, a pause of 6 h, and 18 hours
+    /// more, in a strip as wide as a 5K display's points. The pause is wider than the
+    /// stretch laid out beyond the view, so a jump across it lays the bars out again.
     private func makeStrip() async throws -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let apps = Self.apps
         var random = SystemRandomNumberGenerator.Seeded(seed: 7)
         var windows: [FrontWindowRecord] = []
-        let pause = 64_800.0...(64_800 + 11_822)
+        let pause = 64_800.0...(64_800 + 21_600)
         for range in [0.0...pause.lowerBound, pause.upperBound...(pause.upperBound + 64_800)] {
             var time = range.lowerBound
             while time < range.upperBound {
@@ -114,9 +115,13 @@ struct TimelineStripCostTests {
         let track = strip.subviews.compactMap { $0 as? TimelineTrackView }[0]
         try await awaitBars(window, track)
         _ = measure(window, track) {}
+        let glass = try #require(track.subviews.first?.subviews.compactMap { $0 as? TimelineBarGlass }.first)
+        let before = glass.bars
         var costs: [Cost] = []
         for run in 0..<(Self.runs * 2) {
             costs.append(measure(window, track) { strip.skip(to: run.isMultiple(of: 2) ? pause.upperBound : pause.lowerBound) })
+            // The jump laid the bars out again.
+            if run == 0 { #expect(glass.bars != before) }
         }
         report("jump across the pause", costs)
     }
