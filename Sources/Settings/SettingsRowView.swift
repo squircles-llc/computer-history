@@ -236,7 +236,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for
     /// a moment.
-    func flash() {
+    func flash(motion: Motion, clock: any Clock<Duration>) {
         let mark = mark ?? {
             let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
             mark.alphaValue = 0
@@ -246,7 +246,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             self.mark = mark
             return mark
         }()
-        mark.flash()
+        mark.flash(motion: motion, clock: clock)
     }
 
     // MARK: - Actions

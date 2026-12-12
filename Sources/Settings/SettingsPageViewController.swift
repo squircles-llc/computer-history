@@ -8,6 +8,9 @@ final class SettingsPageViewController: NSViewController {
 
     let page: SettingsPage
     private let preferences: Preferences
+    /// How a row that was looked for is marked, and the clock the mark's moment is on.
+    private let motion: Motion
+    private let clock: any Clock<Duration>
     private(set) var groupViews: [SettingsGroupView] = []
     private let scrollView = NSScrollView()
     private let document = Document()
@@ -19,9 +22,11 @@ final class SettingsPageViewController: NSViewController {
         override var isFlipped: Bool { true }
     }
 
-    init(page: SettingsPage, preferences: Preferences) {
+    init(page: SettingsPage, preferences: Preferences, motion: Motion, clock: any Clock<Duration>) {
         self.page = page
         self.preferences = preferences
+        self.motion = motion
+        self.clock = clock
         super.init(nibName: nil, bundle: nil)
         title = page.title
     }
@@ -137,7 +142,7 @@ final class SettingsPageViewController: NSViewController {
         view.layoutSubtreeIfNeeded()
         if let row = rowView(id) {
             show(row.bounds, of: row)
-            row.flash()
+            row.flash(motion: motion, clock: clock)
             return
         }
         for group in groupViews {
@@ -146,7 +151,7 @@ final class SettingsPageViewController: NSViewController {
                 ?? group.removable.flatMap { list in list.row(withID: id).map { (list.tableView, $0) } }
             guard let found else { continue }
             show(found.table.rect(ofRow: found.row), of: found.table)
-            (found.table.view(atColumn: 0, row: found.row, makeIfNecessary: true) as? SettingsListCellView)?.flash()
+            (found.table.view(atColumn: 0, row: found.row, makeIfNecessary: true) as? SettingsListCellView)?.flash(motion: motion, clock: clock)
         }
     }
 

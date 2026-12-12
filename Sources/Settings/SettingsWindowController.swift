@@ -16,6 +16,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     /// The places opened, which Back and Forward go through.
     private(set) var history = SettingsHistory()
     private let preferences: Preferences
+    private let motion: Motion
+    private let clock: any Clock<Duration>
     private let detail = NSViewController()
     private var pageControllers: [SettingsPage.ID: SettingsPageViewController] = [:]
     /// What each place opened is called in the lists of Back and Forward.
@@ -25,6 +27,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
 
     init(services: AppServices, strings: SettingsStrings = .app, apps: AppCatalog = .shared) {
         preferences = services.preferences
+        motion = services.motion
+        clock = services.clock
         catalog = SettingsCatalog(services: services, strings: strings, apps: apps)
         sidebar = SettingsSidebarViewController(
             pages: catalog.pages, strings: strings, index: SettingsSearchIndex(entries: [], locale: strings.locale), currentPage: .general
@@ -90,7 +94,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     /// The view controller of a pane, made when first asked for.
     func pageController(_ id: SettingsPage.ID) -> SettingsPageViewController {
         if let controller = pageControllers[id] { return controller }
-        let controller = SettingsPageViewController(page: catalog.page(id), preferences: preferences)
+        let controller = SettingsPageViewController(page: catalog.page(id), preferences: preferences, motion: motion, clock: clock)
         pageControllers[id] = controller
         return controller
     }

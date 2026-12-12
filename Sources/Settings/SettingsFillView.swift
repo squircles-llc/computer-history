@@ -28,22 +28,15 @@ final class SettingsFillView: NSView {
     }
 
     /// Shows the fill for a moment and takes it away again, for a view that is otherwise
-    /// clear. With Reduce Motion the fill comes and goes without a fade.
-    func flash() {
+    /// clear: faded in and out as `motion` shows changes, a second apart on `clock`.
+    func flash(motion: Motion, clock: any Clock<Duration>) {
         flashCount += 1
         let count = flashCount
-        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        func set(_ alpha: CGFloat, over duration: TimeInterval) {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = fades ? duration : 0
-                animator().alphaValue = alpha
-            }
-        }
-        set(1, over: 0.15)
+        motion.fade(0.15, { animator().alphaValue = 1 })
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await clock.sleep(for: .seconds(1))
             guard let self, flashCount == count else { return }
-            set(0, over: 0.6)
+            motion.fade(0.6, { self.animator().alphaValue = 0 })
         }
     }
 }

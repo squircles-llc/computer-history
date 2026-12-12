@@ -75,6 +75,9 @@ class SettingsListCellView: NSTableCellView {
         set { separator.isHidden = !newValue }
     }
 
+    /// Whether the row is marked now.
+    var isMarked: Bool { mark.alphaValue > 0 }
+
     /// Marks the row as the one that was looked for.
-    func flash() { mark.flash() }
+    func flash(motion: Motion, clock: any Clock<Duration>) { mark.flash(motion: motion, clock: clock) }
 }

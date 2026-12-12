@@ -5,11 +5,11 @@ import Testing
 /// Settings, General: the switch for the suggestion to record audio, and the apps answered
 /// "Don’t Suggest" for, which are selected and removed.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct AudioSuggestionSettingsTests {
-    private func makePane() async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, catalog: SettingsCatalog) {
+    private func makePane(clock: TestClock = TestClock()) async throws -> (pane: SettingsPageViewController, window: NSWindow, preferences: Preferences, catalog: SettingsCatalog) {
         let directory = TemporaryFolder.current.appending(path: "AudioSuggestionSettingsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "AudioSuggestionSettingsTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock))
         let apps = AppCatalog()
         let (pane, window) = settingsPane(.general, services: services, apps: apps)
         await pane.loaded()
@@ -128,7 +128,8 @@ import Testing
     }
 
     @Test func theListIsNamedForAccessibilityAndItsAppsAreFound() async throws {
-        let (pane, window, preferences, catalog) = try await makePane()
+        let clock = TestClock()
+        let (pane, window, preferences, catalog) = try await makePane(clock: clock)
         defer { window.close() }
         preferences.audioNotSuggestedBundleIDs = ["com.example.a", "com.example.b"]
         let list = try #require(pane.groupViews.compactMap(\.removable).first)
@@ -149,5 +150,10 @@ import Testing
         #expect(entry.title == "com.example.b" && entry.place == ["General", "Don’t Suggest For"])
         await pane.reveal("general.audioNotSuggested.com.example.b")
         #expect(list.row(withID: "general.audioNotSuggested.com.example.b") == 1)
+        // The row is marked, for a second.
+        let found = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: false) as? SettingsListCellView)
+        #expect(found.isMarked && !cell.isMarked)
+        await clock.advance(by: .seconds(1))
+        while found.isMarked { await Task.yield() }
     }
 }
