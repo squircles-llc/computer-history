@@ -17,10 +17,22 @@
             "value" : "Historie počítače"
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerhistorik"
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Computerverlauf"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ιστορικό υπολογιστή"
           }
         },
         "en" : {
@@ -47,6 +59,12 @@
             "value" : "Historial de la Computadora"
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tietokoneen historia"
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -65,6 +83,12 @@
             "value" : "Povijest računala"
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Számítógép-előzmények"
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -81,6 +105,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datamaskinlogg"
           }
         },
         "nl" : {
@@ -107,6 +137,12 @@
             "value" : "Histórico do Computador"
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Istoric computer"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -123,6 +159,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Zgodovina računalnika"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datorhistorik"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bilgisayar Geçmişi"
           }
         },
         "uk" : {
@@ -167,10 +215,22 @@
             "value" : "Historie počítače"
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerhistorik"
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Computerverlauf"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ιστορικό υπολογιστή"
           }
         },
         "en" : {
@@ -197,6 +257,12 @@
             "value" : "Historial de la Computadora"
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tietokoneen historia"
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -215,6 +281,12 @@
             "value" : "Povijest računala"
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Számítógép-előzmények"
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -231,6 +303,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datamaskinlogg"
           }
         },
         "nl" : {
@@ -257,6 +335,12 @@
             "value" : "Histórico do Computador"
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Istoric computer"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -273,6 +357,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Zgodovina računalnika"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datorhistorik"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bilgisayar Geçmişi"
           }
         },
         "uk" : {
@@ -317,10 +413,22 @@
             "value" : "Když je zapnutý Zvuk, aplikace Historie počítače nahrává a přepisuje zvuk, který přehrává váš Mac."
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Når Lyd er slået til, optager og transskriberer Computerhistorik den lyd, din Mac afspiller."
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Während „Audio“ eingeschaltet ist, nimmt Computerverlauf den Ton auf, den dein Mac wiedergibt, und transkribiert ihn."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Όσο η επιλογή «Ήχος» είναι ενεργή, το Ιστορικό υπολογιστή καταγράφει και απομαγνητοφωνεί τον ήχο που αναπαράγει το Mac σας."
           }
         },
         "en" : {
@@ -347,6 +455,12 @@
             "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe el sonido que reproduce tu Mac."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kun Ääni on päällä, Tietokoneen historia tallentaa Macin toistaman äänen ja muuntaa sen tekstiksi."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -365,6 +479,12 @@
             "value" : "Dok je Audio uključen, Povijest računala snima i transkribira zvuk koji reproducira vaš Mac."
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Amíg a Hang be van kapcsolva, a Számítógép-előzmények app rögzíti és átírja a Mac által lejátszott hangot."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -381,6 +501,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 Mac에서 재생되는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Når Lyd er på, tar Datamaskinlogg opp og skriver av lyden som Macen spiller av."
           }
         },
         "nl" : {
@@ -407,6 +533,12 @@
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o som reproduzido pelo Mac."
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cât timp Audio este activat, Istoric computer înregistrează și transcrie sunetul redat de Mac."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -423,6 +555,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Ko je Zvok vklopljen, Zgodovina računalnika snema in transkribira zvok, ki ga predvaja vaš Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "När Ljud är på spelar Datorhistorik in och transkriberar ljudet som datorn spelar upp."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ses açıkken Bilgisayar Geçmişi, Mac’inizin çaldığı sesi kaydeder ve metne döker."
           }
         },
         "uk" : {
@@ -466,10 +610,22 @@
             "value" : "Aplikace Historie počítače používá Kontakty k zobrazení jmen a fotek lidí, se kterými jste si psali nebo telefonovali."
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computerhistorik bruger Kontakter til at vise navne og billeder af de personer, du har skrevet med eller ringet til."
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Computerverlauf verwendet „Kontakte“, um die Namen und Bilder der Personen anzuzeigen, mit denen du Nachrichten ausgetauscht oder telefoniert hast."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το Ιστορικό υπολογιστή χρησιμοποιεί τις Επαφές για να εμφανίζει τα ονόματα και τις φωτογραφίες των ατόμων στα οποία στείλατε μήνυμα ή τηλεφωνήσατε."
           }
         },
         "en" : {
@@ -496,6 +652,12 @@
             "value" : "Historial de la Computadora usa Contactos para mostrar los nombres y las fotos de las personas con las que intercambiaste mensajes o llamadas."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tietokoneen historia näyttää Yhteystietojen avulla niiden ihmisten nimet ja kuvat, joille lähetit viestejä tai soitit."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -514,6 +676,12 @@
             "value" : "Povijest računala upotrebljava Kontakte za prikaz imena i slika osoba s kojima ste razmjenjivali poruke ili razgovarali."
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A Számítógép-előzmények app a Kontaktok segítségével jeleníti meg azoknak a nevét és képét, akiknek üzenetet küldött, vagy akiket hívott."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -530,6 +698,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "컴퓨터 기록은 연락처를 사용하여 메시지를 주고받거나 통화한 사람의 이름과 사진을 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datamaskinlogg bruker Kontakter til å vise navnene og bildene til personene du sendte meldinger til eller ringte."
           }
         },
         "nl" : {
@@ -556,6 +730,12 @@
             "value" : "O Histórico do Computador usa os Contactos para mostrar os nomes e as imagens das pessoas a quem enviou mensagens ou ligou."
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Istoric computer utilizează Contacte pentru a afișa numele și pozele persoanelor cărora le‑ați trimis mesaje sau pe care le‑ați apelat."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -572,6 +752,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Zgodovina računalnika uporablja Stike za prikaz imen in slik oseb, ki ste jim pisali ali jih klicali."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datorhistorik använder Kontakter för att visa namn och bilder för personerna som du har skickat meddelanden till eller ringt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bilgisayar Geçmişi, mesajlaştığınız veya aradığınız kişilerin adlarını ve resimlerini göstermek için Kişiler’i kullanır."
           }
         },
         "uk" : {
@@ -617,10 +809,22 @@
             "value" : "Copyright © 2026 Squircles LLC. Všechna práva vyhrazena."
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Alle rettigheder forbeholdes."
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Alle Rechte vorbehalten."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Με επιφύλαξη κάθε δικαιώματος."
           }
         },
         "en" : {
@@ -647,6 +851,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Todos los derechos reservados."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Kaikki oikeudet pidätetään."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -665,6 +875,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Sva prava pridržana."
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Minden jog fenntartva."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -681,6 +897,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. 모든 권리 보유."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Alle rettigheter forbeholdes."
           }
         },
         "nl" : {
@@ -707,6 +929,12 @@
             "value" : "Copyright © 2026 Squircles LLC. Todos os direitos reservados."
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Toate drepturile rezervate."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -723,6 +951,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Copyright © 2026 Squircles LLC. Vse pravice pridržane."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Alla rättigheter förbehålls."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. Tüm hakları saklıdır."
           }
         },
         "uk" : {
@@ -766,10 +1006,22 @@
             "value" : "Když je zapnutý Zvuk, aplikace Historie počítače nahrává a přepisuje, co slyší váš mikrofon."
           }
         },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Når Lyd er slået til, optager og transskriberer Computerhistorik det, mikrofonen hører."
+          }
+        },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Während „Audio“ eingeschaltet ist, nimmt Computerverlauf auf, was dein Mikrofon hört, und transkribiert es."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Όσο η επιλογή «Ήχος» είναι ενεργή, το Ιστορικό υπολογιστή καταγράφει και απομαγνητοφωνεί ό,τι ακούει το μικρόφωνό σας."
           }
         },
         "en" : {
@@ -796,6 +1048,12 @@
             "value" : "Mientras Audio está activado, Historial de la Computadora graba y transcribe lo que capta tu micrófono."
           }
         },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kun Ääni on päällä, Tietokoneen historia tallentaa sen, mitä mikrofoni kuulee, ja muuntaa sen tekstiksi."
+          }
+        },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -814,6 +1072,12 @@
             "value" : "Dok je Audio uključen, Povijest računala snima i transkribira ono što čuje vaš mikrofon."
           }
         },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Amíg a Hang be van kapcsolva, a Számítógép-előzmények app rögzíti és átírja, amit a mikrofon hall."
+          }
+        },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -830,6 +1094,12 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "오디오가 켜져 있는 동안 컴퓨터 기록은 마이크에 들리는 소리를 녹음하고 텍스트로 변환합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Når Lyd er på, tar Datamaskinlogg opp og skriver av det mikrofonen hører."
           }
         },
         "nl" : {
@@ -856,6 +1126,12 @@
             "value" : "Com o Áudio ativado, o Histórico do Computador grava e transcreve o que o microfone capta."
           }
         },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cât timp Audio este activat, Istoric computer înregistrează și transcrie ce aude microfonul."
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -872,6 +1148,18 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Ko je Zvok vklopljen, Zgodovina računalnika snema in transkribira, kar sliši vaš mikrofon."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "När Ljud är på spelar Datorhistorik in och transkriberar det som mikrofonen hör."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ses açıkken Bilgisayar Geçmişi, mikrofonunuzun duyduklarını kaydeder ve metne döker."
           }
         },
         "uk" : {
