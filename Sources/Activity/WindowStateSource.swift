@@ -4,20 +4,11 @@ import Synchronization
 
 /// Reports every window on screen, and which of them is in front. Safe to call from any
 /// thread.
-///
-/// A private browser window is reported as private, with no title, address or document
-/// (`PrivateWindows`): that it was there is the truth of the moment, what it showed is not
-/// recorded.
 nonisolated final class WindowStateSource: StateSource {
     let kinds: Set<String> = [SpanRecord.windowKind]
     let readsScreen = true
 
-    private let privateWindows: PrivateWindows
     private let excludedApps = Mutex(ExcludedApps.none)
-
-    init(privateWindows: PrivateWindows) {
-        self.privateWindows = privateWindows
-    }
 
     /// What the front window was last found to show, reused while the same window keeps
     /// the same title.
@@ -67,12 +58,6 @@ nonisolated final class WindowStateSource: StateSource {
             let app = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
             return !excluded.isExcluded(app.bundleID)
         }
-        // Every window is judged at once, so that a browser is asked about its windows at most
-        // once a reading.
-        let privacy = privateWindows.privacy(of: included.compactMap { window in
-            guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t else { return nil }
-            return PrivateWindows.Window(id: id, processID: pid, bundleID: application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String).bundleID)
-        })
         let readings = included.compactMap { window -> StateReading? in
             guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t,
                   let frame = (window[kCGWindowBounds] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
@@ -85,17 +70,9 @@ nonisolated final class WindowStateSource: StateSource {
                 displayID: Self.display(of: frame), frame: [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) },
                 isFront: isFront
             )
-            if case true?? = privacy[id] {
-                value.title = nil
-                value.isPrivate = true
-            } else if case nil? = privacy[id] {
-                // The window may be private: what it shows is not recorded, and frames leave
-                // it out, so no text of a frame is its own.
-                value.title = nil
-                value.frame = nil
-            } else if isFront, AXIsProcessTrusted() {
+            if isFront, AXIsProcessTrusted() {
                 (value.url, value.document) = content(of: id, title: title, bundleID: application.bundleID) {
-                    content(ofFocusedWindowOf: pid, bundleID: application.bundleID)
+                    content(ofFocusedWindowOf: pid)
                 }
             }
             return StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID)
@@ -138,14 +115,12 @@ nonisolated final class WindowStateSource: StateSource {
     }
 
     /// What the focused window of an app shows: the file it names as its document, and the
-    /// address of the web page in it, if it holds one; neither for a private window, or one
-    /// that may be: the focused window need not be the one listed in front.
-    private func content(ofFocusedWindowOf pid: pid_t, bundleID: String) -> (url: String?, document: String?) {
+    /// address of the web page in it, if it holds one.
+    private func content(ofFocusedWindowOf pid: pid_t) -> (url: String?, document: String?) {
         AccessibilityMessaging.prepare()
         let application = AXUIElementCreateApplication(pid)
         guard let window = attribute(kAXFocusedWindowAttribute, of: application) else { return (nil, nil) }
         let element = window as! AXUIElement
-        guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: AccessibilityWindows.number(of: element)) else { return (nil, nil) }
         let document = attribute(kAXDocumentAttribute, of: element) as? String
         return (pageAddress(in: element), document.flatMap { $0.isEmpty ? nil : $0 })
     }

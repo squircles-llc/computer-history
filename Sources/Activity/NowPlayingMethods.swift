@@ -141,16 +141,13 @@ nonisolated enum NowPlayingScript {
 
 nonisolated extension NowPlayingSource.Methods {
     /// The Mac itself.
-    /// - Parameters:
-    ///   - knownPlayers: The apps that this Mac has played from, as the library holds them.
-    ///   - privateWindows: Which browsers have a private window open.
-    static func real(knownPlayers: @escaping @Sendable () async -> Set<String>, privateWindows: PrivateWindows) -> Self {
+    /// - Parameter knownPlayers: The apps that this Mac has played from, as the library holds them.
+    static func real(knownPlayers: @escaping @Sendable () async -> Set<String>) -> Self {
         Self(
             startHelper: { NowPlayingHelperProcess.start(onAnswer: $0, onExit: $1) },
             askScript: { await NowPlayingScript.ask() },
             soundPlayers: { Set(AudioProcess.inUse().filter(\.usesOutput).compactMap(\.owner.app?.bundleID)) },
-            knownPlayers: knownPlayers,
-            hasPrivateWindow: { privateWindows.hasPrivateWindow(bundleID: $0) }
+            knownPlayers: knownPlayers
         )
     }
 }

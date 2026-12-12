@@ -985,6 +985,10 @@ actor Library {
             \(interactionParticipants(id: "NEW.id", value: "NEW.value", from: ""));
         END;
         """,
+        // Nothing looks for the times what an app played was left out any more.
+        """
+        DROP INDEX span_nowPlayingLeftOutEnd;
+        """,
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -2089,7 +2093,7 @@ actor Library {
         ) { row in
             let window = row.isNull(Self.frameColumnCount) ? nil
                 : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount).utf8))
-            return FrameAwaitingText(frame: Self.frameReference(row), windowFrame: window?.contentFrame)
+            return FrameAwaitingText(frame: Self.frameReference(row), windowFrame: window?.bounds)
         }
     }
 
@@ -4490,11 +4494,6 @@ actor Library {
                     // what the system had said played before it.
                     change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
                     outcome.recordedCount += 1
-                } else if case .begin(let kind, _, let value, let endsOthersExactly) = change, kind == SpanRecord.nowPlayingKind,
-                          try Self.isPlayLeftOut(value, at: date, deviceID: batch.deviceID, in: database) {
-                    // The app left out what this app played then, for a private window.
-                    change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
-                    outcome.leftOutCount += 1
                 }
                 switch change {
                 case .begin(let kind, let identifier, let value, let endsOthersExactly):
@@ -4612,29 +4611,6 @@ actor Library {
             return play.value.isSameItem(as: reported) && play.start.addingTimeInterval(-reach) <= date
                 && (play.end?.addingTimeInterval(reach) ?? .distantFuture) >= date
         }
-    }
-
-    /// Whether the app left out what the app of a reported play played at `date`, for a
-    /// private window of the app (`NowPlayingSource.privateWindowReason`), or because it could
-    /// not tell whether the app had one.
-    private static func isPlayLeftOut(_ value: String, at date: Date, deviceID: Int64, in database: SQLiteDatabase) throws -> Bool {
-        guard let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(value.utf8)) else { return false }
-        let reach = ActivityRecorder.pollingInterval + playDateTolerance
-        let reasons = [NowPlayingSource.privateWindowReason, NowPlayingSource.privateWindowUnknownReason].map { "'\($0)'" }.joined(separator: ", ")
-        return try !database.query(
-            """
-            SELECT 1 FROM (
-                SELECT startDate, value FROM span INDEXED BY span_open
-                WHERE endDate IS NULL AND kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(NowPlayingSource.identifier)' AND deviceID = ?1
-                UNION ALL
-                SELECT startDate, value FROM span INDEXED BY span_nowPlayingLeftOutEnd
-                WHERE kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(NowPlayingSource.identifier)' AND deviceID = ?1 AND endDate >= ?2
-            )
-            WHERE startDate <= ?3 AND json_extract(value, '$.reason') IN (\(reasons)) AND json_extract(value, '$.bundleID') = ?4
-            LIMIT 1
-            """,
-            [deviceID, date.addingTimeInterval(-reach), date.addingTimeInterval(reach), reported.applicationBundleID]
-        ) { _ in true }.isEmpty
     }
 
     /// The plays of a device that the app recorded itself and that held around a moment:

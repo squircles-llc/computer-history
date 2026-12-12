@@ -44,8 +44,6 @@ final class AppServices {
     let agentExclusions = AgentExclusions()
     /// Reads what the system reported of the user's devices, while the system lets it.
     let importer: BiomeImporter
-    /// Which browser windows are private, which nothing records the content of.
-    let privateWindows: PrivateWindows
     /// The people the user messaged or called, joined by the user's contacts.
     let people: PeopleDirectory
     /// What Settings reads and changes of the Mac.
@@ -65,41 +63,6 @@ final class AppServices {
         self.library = library
         screen = system.screen
         announcements = system.announcements
-        let privateWindows = system.privateWindows
-        self.privateWindows = privateWindows
-        // The setting holds for every source at once, from the next reading on.
-        privateWindows.isOn = preferences.leavesOutPrivateWindows
-        // A covered browser the user has not decided about is asked for once a process: the
-        // system's request, then the browser again with the answer.
-        privateWindows.onControlNotDecided { [weak privateWindows] processID in
-            Task { @MainActor in
-                await permissions.askToControl(processID)
-                privateWindows?.controlMayHaveChanged()
-            }
-        }
-        privateWindows.onControlChange { [weak privateWindows] in
-            Task { @MainActor in
-                guard let privateWindows else { return }
-                NotificationCenter.default.post(name: .privateBrowsersDidChange, object: privateWindows)
-            }
-        }
-        // The browsers' bundles are read before the first frame needs them, and an app's
-        // bundle again when it launches, since it may be a browser installed or updated since.
-        Task.detached(priority: .utility) { privateWindows.prepare() }
-        system.announcements.workspace.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: nil) { notification in
-            guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let bundleID = application.bundleIdentifier else { return }
-            Task.detached(priority: .utility) { privateWindows.appDidLaunch(bundleID) }
-        }
-        system.announcements.workspace.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { notification in
-            guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            privateWindows.processDidEnd(application.processIdentifier)
-        }
-        // Whether the user lets the app control a browser is read again whenever the
-        // permissions are: often while System Settings runs, where it is changed.
-        permissions.whenChecked { [weak privateWindows] in
-            Task.detached(priority: .utility) { privateWindows?.controlMayHaveChangedInSettings() }
-        }
         siteIcons = system.siteIcons(library)
         // The permission and the user's switch for it turn the reading on or off: it goes on
         // whatever the state of the recording switch and Audio. A pause in recording changes
@@ -157,12 +120,11 @@ final class AppServices {
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak capture, weak activity, weak audio, playback] _ in
             MainActor.assumeIsolated {
                 // Close the sample gates before the log timestamps the change. Looking
-                // up bundles, checking browsers and stopping devices can all block.
+                // up bundles and stopping devices can block.
                 audio?.retireInputsIfNeeded()
                 let round = capture?.retireRound()
                 activity?.applyPreferences()
                 if let round { capture?.restart(after: .zero, in: round) }
-                if privateWindows.isOn != preferences.leavesOutPrivateWindows { privateWindows.isOn = preferences.leavesOutPrivateWindows }
                 audio?.synchronize()
                 if preferences.retentionPeriod != retention {
                     retention = preferences.retentionPeriod

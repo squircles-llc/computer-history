@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import VisionKit
 /// Every part of the Mac that the app's services read, listen to or ask: the permissions,
-/// the system's announcements, the screen, sound, which browser windows are private, what the activity log reads, the web
+/// the system's announcements, the screen, sound, what the activity log reads, the web
 /// sites asked for their icons, the socket for agents, the system's Biome store, the user's
 /// contacts, the user's languages, the apps on this Mac and the user's other devices and Apple's lookup of them, the disk and network that models are downloaded over, the reading of the text of the frames recorded, the system's reading of the text of a picture shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
 /// `real`. A test gives its own, so that nothing it makes reaches the Mac itself.
@@ -11,8 +11,6 @@ struct SystemSources {
     var announcements: SystemAnnouncements
     var screen: ScreenSource
     var sound: SoundSources
-    /// Which browser windows are private, for everything that records a window's content.
-    var privateWindows: PrivateWindows
     /// What the activity log reads, made for each log.
     var activity: () -> ActivitySources
     /// The icons of web sites, kept in a library.
@@ -42,11 +40,10 @@ struct SystemSources {
     var openSystemSettings: (URL) -> Void
 
     static var real: SystemSources {
-        let privateWindows = PrivateWindows(sources: .real)
         let biomeStore = BiomeStore.real
         return SystemSources(
-            permissions: .real, announcements: .real, screen: .real(privateWindows: privateWindows, biomeStore: biomeStore), sound: .real(privateWindows: privateWindows), privateWindows: privateWindows,
-            activity: { .real(privateWindows: privateWindows) }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
+            permissions: .real, announcements: .real, screen: .real(biomeStore: biomeStore), sound: .real,
+            activity: { .real }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real,

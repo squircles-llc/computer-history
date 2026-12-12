@@ -4,8 +4,7 @@ import Synchronization
 
 /// Reports the text of the window in front, read from its accessibility tree. The state
 /// holds the text as a reading, which the library stores with the span. Needs the
-/// Accessibility permission; without it, it reports nothing. A private browser window, or one
-/// that may be, is not read (`PrivateWindows`).
+/// Accessibility permission; without it, it reports nothing.
 nonisolated final class WindowContentSource: StateSource {
     static let kind = "windowContent"
 
@@ -15,23 +14,19 @@ nonisolated final class WindowContentSource: StateSource {
 
     private struct LastRead {
         var pid: pid_t
-        /// The window read: a reading stands only for its own window.
-        var windowID: CGWindowID?
+        /// The window read, by the hash of its accessibility element, which an equal element
+        /// shares: a reading stands only for its own window.
+        var window: CFHashCode?
         var date: Date
         var duration: TimeInterval
         var reading: StateReading?
     }
 
     private let reader = WindowContentReader()
-    private let privateWindows: PrivateWindows
     private let lastRead = Mutex<LastRead?>(nil)
     private let excludedApps = Mutex(ExcludedApps.none)
     /// The processes that were asked to build their tree.
     private let askedProcesses = Mutex<Set<pid_t>>([])
-
-    init(privateWindows: PrivateWindows) {
-        self.privateWindows = privateWindows
-    }
 
     /// Apps whose windows are never read.
     func setExcludedApps(_ apps: ExcludedApps) {
@@ -44,28 +39,30 @@ nonisolated final class WindowContentSource: StateSource {
         lastRead.withLock { $0 = nil }
     }
 
+    /// The hash of the focused window's accessibility element of a process.
+    private static func focusedWindow(of pid: pid_t) -> CFHashCode? {
+        AccessibilityMessaging.prepare()
+        var window: AnyObject?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window else { return nil }
+        return CFHash(window)
+    }
+
     func read() async -> [StateReading] {
         guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""
         guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return [] }
-        let windowID = AccessibilityWindows.focusedWindowNumber(of: pid)
-        guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: windowID) else {
-            lastRead.withLock { $0 = nil }
-            return []
-        }
         let now = Date()
-        if let last = lastRead.withLock({ $0 }), last.pid == pid, last.windowID == windowID {
+        let window = Self.focusedWindow(of: pid)
+        if let last = lastRead.withLock({ $0 }), last.pid == pid, last.window == window {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             let isDue = Self.isDue(sinceLastRead: now.timeIntervalSince(last.date), lastDuration: last.duration, sinceLastInput: sinceInput)
             if !isDue { return last.reading.map { [$0] } ?? [] }
         }
         let isBuildingTree = askToBuildTree(pid)
-        // The window read is judged itself: the focus may have moved since the look above.
-        let content = reader.read(pid: pid) { [privateWindows] window in
-            !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: AccessibilityWindows.number(of: window))
-        }
+        let content = reader.read(pid: pid)
         let duration = Date().timeIntervalSince(now)
         var reading: StateReading?
         if let content, !content.lines.isEmpty {
@@ -79,7 +76,7 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        lastRead.withLock { $0 = LastRead(pid: pid, windowID: windowID, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading) }
+        lastRead.withLock { $0 = LastRead(pid: pid, window: window, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading) }
         return reading.map { [$0] } ?? []
     }
 

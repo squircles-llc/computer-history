@@ -81,10 +81,6 @@ import Testing
         #expect(plays.map(\.endDate) == [at(105), nil])
         #expect(plays.map(\.resolution) == [0, 0])
         #expect(spans.first { $0.identifier == "second" }?.startDate == at(102))
-        source.readings[0] = StateReading(kind: SpanRecord.unavailableKind, identifier: NowPlayingSource.identifier, began: at(111))
-        _ = await recorder.read(source, at: at(115))
-        let later = try await library.spans(from: at(90), to: at(120))
-        #expect(later.first { $0.identifier == "B" }?.endDate == at(111))
         await recorder.stop(at: at(120))
     }
 

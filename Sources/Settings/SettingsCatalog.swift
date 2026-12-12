@@ -198,26 +198,6 @@ final class SettingsCatalog {
                 content: .apps(excluded),
                 keywords: k(.init("exclude, hide, block, ignore, private, privacy, incognito, apps, windows", comment: "Search words for the list of excluded apps in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
             ),
-            SettingsPage.Group(
-                id: "general.privateBrowsing", title: s(Self.privateBrowsing),
-                content: .rows([
-                    SettingsPage.Row(
-                        "general.privateBrowsing", s(.init("Don’t record private browsing windows", comment: "In Settings, General: a switch that leaves private browsing windows out of what the app records.")),
-                        searchTitle: s(Self.privateBrowsing),
-                        note: s(.init("While a browser has a private window open, none of its sound or media is recorded.", comment: "In Settings, General: the note under the switch that leaves private browsing windows out of recordings. The system gives sound and what plays by app, not by window.")),
-                        keywords: k(.init("private, incognito, privacy, browser, window, guest", comment: "Search words for the switch that leaves private browsing windows out of recordings in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
-                        control: .toggle(isOn: { preferences.leavesOutPrivateWindows }) { isOn, _ in preferences.leavesOutPrivateWindows = isOn }
-                    ),
-                ])
-            ),
-            SettingsPage.Group(
-                id: "general.privateBrowsers",
-                description: s(.init(
-                    "\(LocalizedText.appName) asks these browsers which of their windows are private. A browser has to allow it in \(SystemSettingsNames.automation ?? SystemSettingsNames.systemSettings); until then, its private windows are recorded.",
-                    comment: "In Settings, General: the description over the list of browsers that the app asks which windows are private. The first placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. The second is the name of the Automation list in System Settings, where the user lets the app control another app."
-                )),
-                content: .loaded({ [services, strings] in Self.privateBrowserRows(services: services, strings: strings) }, empty: nil)
-            ),
             SettingsPage.Group(id: "general.agents", title: s(.init("Agents", comment: "In Settings, General: the title of the group of settings about AI agents that read the recordings.")), content: .rows([
                 SettingsPage.Row(
                     "general.agents", AgentServer.allowTitle, searchTitle: s(.init("External Agents", comment: "In Settings, General: the short name of the switch that lets AI agents on this Mac read the recordings, shown as a search result.")),
@@ -230,53 +210,7 @@ final class SettingsCatalog {
                 ),
                 command,
             ])),
-        ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidDeleteRecordings, nil), (.privateBrowsersDidChange, services.privateWindows)], willAppear: { [services] in
-            monitor.check()
-            services.privateWindows.controlMayHaveChanged()
-        })
-    }
-
-    private static let privateBrowsing = LocalizedStringResource("Private Browsing", comment: "In Settings, General: the title of the group about private browsing windows, and the short name of its switch, shown as a search result.")
-
-    /// A row for each browser installed that tells its private windows apart: its name and,
-    /// once it has run since the app started (the system says nothing of a browser that does
-    /// not run), whether the user lets the app ask it, and while not, the button that asks for
-    /// it or opens where it is given.
-    private static func privateBrowserRows(services: AppServices, strings s: SettingsStrings) -> [SettingsPage.Row] {
-        let monitor = services.permissions
-        let privateWindows = services.privateWindows
-        return privateWindows.coveredBrowsers.map { browser, control in
-            var row = SettingsPage.Row("general.privateBrowsers.\(browser.bundleID)", browser.name, control: .state {
-                let allow = SettingsPage.Action(title: s(.init("Allow…", comment: "In Settings: a button beside a permission that is not given, which asks for it or opens where it is given."))) { _ in
-                    Task { @MainActor in
-                        let processes = NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundleID)
-                        // The system asks once; after that the user allows it in System Settings.
-                        if control == .notDecided, let process = processes.first {
-                            await monitor.askToControl(process.processIdentifier)
-                            privateWindows.controlMayHaveChanged()
-                        } else {
-                            monitor.openControlSettings()
-                        }
-                    }
-                }
-                return switch control {
-                case nil:
-                    SettingsPage.State()
-                case .allowed?, .limited?:
-                    SettingsPage.State(value: s(.init("Allowed", comment: "In Settings: beside a permission’s name, when the user has given it.")))
-                case .refused?:
-                    SettingsPage.State(
-                        symbol: ("exclamationmark.triangle.fill", .systemOrange),
-                        value: s(.init("Not Allowed", comment: "In Settings: beside a permission’s name, when the user has not given it.")), actions: [allow]
-                    )
-                case .notDecided?:
-                    SettingsPage.State(value: s(.init("Not Asked", comment: "In Settings: beside a permission’s name, when macOS has not asked the user about it yet.")), actions: [allow])
-                }
-            })
-            // A browser is found by its name, under Private Browsing, where it is allowed.
-            row.keywords = [browser.bundleID]
-            return row
-        }
+        ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidDeleteRecordings, nil)], willAppear: { monitor.check() })
     }
 
     /// What a list of apps says while it is empty.

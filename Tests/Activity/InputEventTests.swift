@@ -1,7 +1,6 @@
 import AppKit
 import Carbon
 import Foundation
-import Synchronization
 import Testing
 @testable import App
 
@@ -20,7 +19,7 @@ import Testing
     }
 
     private func makeLog(
-        frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false, isPrivateWindow: @escaping @Sendable () -> Bool = { false },
+        frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false,
         element: @escaping @Sendable (CGPoint) -> InputElement? = { _ in nil }
     ) async throws -> Log {
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
@@ -30,7 +29,7 @@ import Testing
         recorder.start()
         await recorder.drain()
         let context = InputContext(
-            front: { InputContext.Front(bundleID: frontBundleID, isPrivateWindow: isPrivateWindow()) }, bundleID: { _ in nil },
+            frontBundleID: { frontBundleID }, bundleID: { _ in nil },
             isSecureEntry: { isSecureEntry }, element: element
         )
         let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
@@ -64,7 +63,7 @@ import Testing
         recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
         await recorder.drain()
         let apps: [pid_t: String] = [10: "com.example.editor", 20: "com.example.vault"]
-        let context = InputContext(front: { .init(bundleID: "com.example.editor") }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
+        let context = InputContext(frontBundleID: { "com.example.editor" }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
         let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
         func key(_ character: String, to process: pid_t?, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = [], at offset: TimeInterval) async {
             await input.receive(.keyDown(characters: character, name: character, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false, process: process), at: start.addingTimeInterval(offset))?.value
@@ -212,36 +211,6 @@ import Testing
         await log.input.endTyping().value
         await log.input.receive(.mouseDown(button: .left, location: CGPoint(x: -5000, y: -5000), clickCount: 1, modifiers: []), at: start)?.value
         #expect(try await log.events().isEmpty)
-    }
-
-    /// Nothing done in a private browser window is recorded: no typing, key, copy, click or
-    /// drag. Typing that goes on into another window stops at the private one.
-    @Test(.timeLimit(.minutes(1))) func nothingDoneInAPrivateWindowIsRecorded() async throws {
-        let isPrivate = Mutex(false)
-        let target = Mutex<InputElement?>(nil)
-        let log = try await makeLog(frontBundleID: "com.apple.Safari", isPrivateWindow: { isPrivate.withLock { $0 } }, element: { _ in
-            target.withLock { $0 }
-        })
-        await type("seen", into: log.input)
-        isPrivate.withLock { $0 = true }
-        await type("unseen", into: log.input, from: 10)
-        await log.input.endTyping().value
-        await log.input.receive(key("c", code: kVK_ANSI_C, modifiers: [.command]), at: start.addingTimeInterval(20))?.value
-        await log.input.receive(.clipboard(types: ["public.utf8-plain-text"], text: "unseen", files: []), at: start.addingTimeInterval(21))?.value
-        let origin = CGPoint(x: -5000, y: -5000)
-        await log.input.receive(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: []), at: start.addingTimeInterval(22))?.value
-        await log.input.receive(.mouseUp(button: .left, location: CGPoint(x: -4900, y: -5000)), at: start.addingTimeInterval(23))?.value
-        // A click in a private window behind a normal window in front is left out too.
-        isPrivate.withLock { $0 = false }
-        target.withLock {
-            $0 = InputElement(role: "AXButton", title: "Unseen", bundleID: "com.google.Chrome", window: nil, isInPrivateWindow: true)
-        }
-        await log.input.receive(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: []), at: start.addingTimeInterval(24))?.value
-        await log.input.receive(.mouseUp(button: .left, location: origin), at: start.addingTimeInterval(24.1))?.value
-        let events = try await log.events()
-        #expect(events.count == 1)
-        #expect(try text(of: events[0]) == "seen")
-        #expect(!events.contains { $0.value.contains("unseen") || $0.value.contains("Unseen") })
     }
 
     @Test(.timeLimit(.minutes(1))) func aPressThatMovesIsADrag() async throws {

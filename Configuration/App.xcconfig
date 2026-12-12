@@ -44,7 +44,6 @@ INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.productivity
 INFOPLIST_KEY_LSUIElement = YES
 INFOPLIST_KEY_NSMicrophoneUsageDescription = While Audio is on, Computer History records and transcribes what your microphone hears.
 INFOPLIST_KEY_NSContactsUsageDescription = Computer History uses Contacts to show the names and pictures of the people you messaged or called.
-INFOPLIST_KEY_NSAppleEventsUsageDescription = Computer History asks your browsers which of their windows are private, so that it doesn’t record them.
 // Keys that Xcode does not generate, merged into the generated Info.plist.
 INFOPLIST_FILE = Configuration/Info.plist
 // The form of Apple’s apps; the year is the first of publication, a range once a later year is published.

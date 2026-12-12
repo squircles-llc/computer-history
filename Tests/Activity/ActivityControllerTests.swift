@@ -15,8 +15,9 @@ import Testing
         func restart() {}
         func stop() { handler = nil }
 
+        /// Types into the app in front, which the handler waits to be told.
         func type(_ text: String) {
-            handler?(.keyDown(characters: text, name: text, keyCode: 0, modifiers: [], isRepeat: false, process: 1), Date())
+            handler?(.keyDown(characters: text, name: text, keyCode: 0, modifiers: [], isRepeat: false), Date())
         }
     }
 
@@ -29,10 +30,9 @@ import Testing
             var sources = activity()
             sources.input = input
             sources.counterparts = { $0 == "mobile" ? ["editor"] : [] }
-            sources.inputContext.bundleID = { _ in "editor" }
-            sources.inputContext.front = {
+            sources.inputContext.frontBundleID = {
                 await held.suspendOnce()
-                return .init(bundleID: "editor")
+                return "editor"
             }
             return sources
         }

@@ -27,8 +27,6 @@ import Testing
         let soundPlayers = Mutex<Set<String>>([])
         let knownPlayers: Set<String>
         let announced = Mutex(0)
-        /// Whether each browser has a private window open; absent for any other app.
-        let privateWindows = Mutex<[String: Bool?]>([:])
 
         init(knownPlayers: Set<String> = []) {
             self.knownPlayers = knownPlayers
@@ -46,8 +44,7 @@ import Testing
                     return self.scriptAnswer.withLock { $0 }
                 },
                 soundPlayers: { self.soundPlayers.withLock { $0 } },
-                knownPlayers: { self.knownPlayers },
-                hasPrivateWindow: { bundleID in self.privateWindows.withLock { $0[bundleID] ?? false } }
+                knownPlayers: { self.knownPlayers }
             )
         }
 
@@ -188,50 +185,6 @@ import Testing
         #expect(readings.map(\.kind) == [SpanRecord.unavailableKind])
         #expect(readings.map(\.identifier) == [NowPlayingSource.identifier])
         #expect(readings.first?.value == #"{"reason":"notAnswering"}"#)
-    }
-
-    /// What a browser plays while it has a private window open is left out, the source saying
-    /// so; what it plays without one, and what another app plays, is recorded.
-    @Test func whatABrowserPlaysWhileItHasAPrivateWindowIsLeftOut() async throws {
-        let mac = FakeMac()
-        let source = NowPlayingSource(methods: mac.methods)
-        source.startListening { _ in }
-        let helper = try #require(mac.helper)
-        var video = NowPlayingAnswer(bundleID: "com.apple.WebKit.GPU", isPlaying: true, title: "A Video")
-        video.parentBundleID = "com.apple.Safari"
-        helper.onAnswer(video)
-        #expect(await source.read().map(\.kind) == [SpanRecord.nowPlayingKind])
-
-        mac.privateWindows.withLock { $0["com.apple.Safari"] = true }
-        var readings = await source.read()
-        #expect(readings.map(\.kind) == [SpanRecord.unavailableKind])
-        #expect(readings.map(\.identifier) == [NowPlayingSource.identifier])
-        #expect(readings.first?.value == #"{"bundleID":"com.apple.Safari","reason":"privateWindow"}"#)
-        #expect(!(readings.first?.value.contains("A Video") ?? true))
-
-        // What the browser plays stays left out until nothing plays, even once the private
-        // window has closed and the item changed: it may be what that window played or plays.
-        mac.privateWindows.withLock { $0["com.apple.Safari"] = false }
-        readings = await source.read()
-        #expect(readings.first?.value == #"{"bundleID":"com.apple.Safari","reason":"privateWindow"}"#)
-        var other = NowPlayingAnswer(bundleID: "com.apple.WebKit.GPU", isPlaying: true, title: "Another Video")
-        other.parentBundleID = "com.apple.Safari"
-        helper.onAnswer(other)
-        readings = await source.read()
-        #expect(readings.first?.value == #"{"bundleID":"com.apple.Safari","reason":"privateWindow"}"#)
-        #expect(!(readings.first?.value.contains("Another Video") ?? true))
-
-        // Once nothing plays, a new play is judged again.
-        helper.onAnswer(NowPlayingAnswer(bundleID: "com.apple.WebKit.GPU", isPlaying: false))
-        #expect(await source.read().isEmpty)
-        mac.privateWindows.withLock { $0["com.apple.Safari"] = .some(nil) }
-        helper.onAnswer(other)
-        readings = await source.read()
-        #expect(readings.first?.value == #"{"bundleID":"com.apple.Safari","reason":"privateWindowUnknown"}"#)
-
-        mac.privateWindows.withLock { $0["com.apple.Safari"] = false }
-        helper.onAnswer(song("A Song"))
-        #expect(await source.read().map(\.kind) == [SpanRecord.nowPlayingKind])
     }
 
     @Test func theHelpersLinesAreTheAnswers() throws {

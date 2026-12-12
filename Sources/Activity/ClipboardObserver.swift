@@ -4,30 +4,30 @@ import Foundation
 /// recording interval is evidence of a copy in that interval.
 @MainActor final class ClipboardObserver {
     private let changeCount: @MainActor () -> Int
-    private let read: @MainActor (Date) -> InputEvent?
+    private let read: @MainActor () -> InputEvent?
     private var excludedBundleIDs: Set<String> = []
-    private var lastLook: (count: Int, date: Date)?
+    private var lastCount: Int?
 
-    init(changeCount: @escaping @MainActor () -> Int, read: @escaping @MainActor (Date) -> InputEvent?) {
+    init(changeCount: @escaping @MainActor () -> Int, read: @escaping @MainActor () -> InputEvent?) {
         self.changeCount = changeCount
         self.read = read
     }
 
-    func start(at date: Date, excluding excludedBundleIDs: Set<String> = []) {
+    func start(excluding excludedBundleIDs: Set<String> = []) {
         // A change count spanning two exclusion lists cannot identify who copied.
-        guard lastLook == nil || self.excludedBundleIDs != excludedBundleIDs else { return }
+        guard lastCount == nil || self.excludedBundleIDs != excludedBundleIDs else { return }
         self.excludedBundleIDs = excludedBundleIDs
-        lastLook = (changeCount(), date)
+        lastCount = changeCount()
     }
 
     func stop() {
-        lastLook = nil
+        lastCount = nil
     }
 
-    func poll(at date: Date) -> InputEvent? {
-        guard let previous = lastLook else { return nil }
+    func poll() -> InputEvent? {
+        guard let previous = lastCount else { return nil }
         let count = changeCount()
-        lastLook = (count, date)
-        return count == previous.count ? nil : read(previous.date)
+        lastCount = count
+        return count == previous ? nil : read()
     }
 }

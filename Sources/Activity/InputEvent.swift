@@ -15,11 +15,8 @@ nonisolated enum InputEvent: Sendable {
     ///   - process: The process the window server sent the key to, when the event says: the
     ///     app with the keyboard, also a panel that takes keys without coming to the front.
     case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool, process: pid_t? = nil)
-    /// What was copied, found when the clipboard was looked at.
-    /// - Parameters:
-    ///   - files: The files copied, when what was copied is files.
-    ///   - since: The look before, after which it was copied.
-    case clipboard(types: [String], text: String?, files: [URL], since: Date? = nil)
+    /// - Parameter files: The files copied, when what was copied is files.
+    case clipboard(types: [String], text: String?, files: [URL])
 
     /// Shortcuts and clicks remain events when the user turns off typed text.
     var recordingSwitch: RecordingSwitch? {

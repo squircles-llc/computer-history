@@ -18,25 +18,11 @@ import Synchronization
 /// plays sound, as Core Audio says. When neither way answers then for `silenceLimit` reads
 /// in a row, the source is not available until the app runs again, and says so as a span
 /// of kind `unavailable` with the identifier `nowPlaying`.
-///
-/// The system names the app that plays, not its window. So what a browser plays while it
-/// has a private window open is not recorded, from whichever of its windows it plays: the
-/// source says instead, as a span of kind `unavailable` with the identifier `nowPlaying`,
-/// that the browser played and was left out (`privateWindowReason`), or that whether it had
-/// a private window could not be told (`privateWindowUnknownReason`). Once a play is left
-/// out, what that browser plays stays left out until the system says nothing plays or another
-/// app plays, even after the private window closes: it may be what that window played or
-/// plays next, and a play's span would begin where the play began.
 nonisolated final class NowPlayingSource: StateSource {
     /// The identifier of the `unavailable` span while what plays cannot be read.
     static let identifier = "nowPlaying"
     /// Its reason: the system gave neither way an answer while an app played.
     static let notAnsweringReason = "notAnswering"
-    /// Its reason: a browser played while it had a private window open.
-    static let privateWindowReason = "privateWindow"
-    /// Its reason: a browser played and whether it had a private window open could not be
-    /// told: the browser did not answer.
-    static let privateWindowUnknownReason = "privateWindowUnknown"
     /// How many unexpected exits in one run of the app make the source use the script.
     static let helperExitLimit = 3
     /// How many reads in a row without an answer, while an app that plays sound has played
@@ -55,9 +41,6 @@ nonisolated final class NowPlayingSource: StateSource {
         var soundPlayers: @Sendable () -> Set<String>
         /// The apps that this Mac has played from before, by bundle identifier.
         var knownPlayers: @Sendable () async -> Set<String>
-        /// Whether an app is a browser with a private window open (`PrivateWindows`); `nil`
-        /// when it cannot be told.
-        var hasPrivateWindow: @Sendable (String) -> Bool?
     }
 
     /// A way of reading what plays.
@@ -68,8 +51,6 @@ nonisolated final class NowPlayingSource: StateSource {
 
     private struct Unavailable: Encodable {
         let reason: String
-        /// The app left out, for a reason that names one.
-        var bundleID: String?
     }
 
     private struct State {
@@ -87,9 +68,6 @@ nonisolated final class NowPlayingSource: StateSource {
         var knownPlayers: Set<String>?
         /// The answer the play that goes on began with.
         var playing: NowPlayingAnswer?
-        /// The play left out last, and why: it stays left out until it ends or another
-        /// begins, also across a moment when the system gives no answer.
-        var leftOut: (play: NowPlayingAnswer, reason: String)?
     }
 
     let kinds: Set<String> = [SpanRecord.nowPlayingKind, SpanRecord.unavailableKind]
@@ -141,48 +119,18 @@ nonisolated final class NowPlayingSource: StateSource {
         await checkHealth(of: method, answer: answer, soundPlayers: soundPlayers, generation: generation)
         // An app refines what it said of an item as it loads it, such as its length to the
         // millisecond: the play goes on as it began.
-        // While a play is left out, the app that played it stays left out until the system
-        // says that nothing plays, or another app plays: also when the item changes, when an
-        // answer lacks the app, and when no answer comes.
-        let (play, leftOutReason) = state.withLock { state -> (NowPlayingAnswer?, String?) in
-            guard state.generation == generation else { return (nil, nil) }
-            if let leftOut = state.leftOut {
-                let isLeftOutApp = answer.map { answer in
-                    let application = answer.parentBundleID ?? answer.bundleID
-                    return application == nil || application == leftOut.play.parentBundleID ?? leftOut.play.bundleID
-                } ?? true
-                if isLeftOutApp, answer?.isPlaying != false {
-                    state.playing = leftOut.play
-                    return (leftOut.play, leftOut.reason)
-                }
-                state.leftOut = nil
-            }
+        let play = state.withLock { state -> NowPlayingAnswer? in
+            guard state.generation == generation else { return nil }
             guard let answer, answer.isPlaying else {
                 state.playing = nil
-                return (nil, nil)
+                return nil
             }
-            if let playing = state.playing, playing.isSamePlay(as: answer) { return (playing, nil) }
+            if let playing = state.playing, playing.isSamePlay(as: answer) { return playing }
             state.playing = answer
-            return (answer, nil)
+            return answer
         }
-        guard let reading = play?.reading(method: method, since: listeningSince), let application = reading.bundleID else { return [] }
-        let reason: String
-        if let leftOutReason {
-            reason = leftOutReason
-        } else {
-            switch methods.hasPrivateWindow(application) {
-            case false?: return [reading]
-            case true?: reason = Self.privateWindowReason
-            case nil: reason = Self.privateWindowUnknownReason
-            }
-            if let play { state.withLock { if $0.generation == generation { $0.leftOut = (play, reason) } } }
-        }
-        // The span begins where the play began, so that the system's own record of the play,
-        // dated by its start, falls in it.
-        return [StateReading(
-            kind: SpanRecord.unavailableKind, identifier: Self.identifier, value: Unavailable(reason: reason, bundleID: application),
-            began: reading.began, bundleID: application
-        )]
+        guard let reading = play?.reading(method: method, since: listeningSince) else { return [] }
+        return [reading]
     }
 
     /// Counts the reads in which a way did not answer while it should have, and moves on to

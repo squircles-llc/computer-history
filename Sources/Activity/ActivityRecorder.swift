@@ -79,8 +79,6 @@ actor ActivityRecorder {
 
         static func of(_ reading: StateReading) -> Self {
             guard reading.kind == SpanRecord.unavailableKind else { return .kind(reading.kind) }
-            // A private play replaces the previous play at its known onset.
-            if reading.identifier == NowPlayingSource.identifier { return .kind(SpanRecord.nowPlayingKind) }
             return .unavailable(reading.identifier)
         }
     }
@@ -213,7 +211,7 @@ actor ActivityRecorder {
 
     private static func frontWindow(value: String, id: Int64) -> FrontWindow? {
         guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), window.isFront else { return nil }
-        return FrontWindow(spanID: id, frame: window.contentFrame)
+        return FrontWindow(spanID: id, frame: window.bounds)
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with

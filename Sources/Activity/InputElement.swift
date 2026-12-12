@@ -9,11 +9,4 @@ nonisolated struct InputElement: Encodable, Sendable {
     var applicationName: String?
     /// The title of the window the element is in.
     var window: String?
-    /// Whether the window is a private browser window, or may be one; a click there is not
-    /// recorded, so this is never stored.
-    var isInPrivateWindow = false
-
-    private enum CodingKeys: String, CodingKey {
-        case role, subrole, title, identifier, bundleID, applicationName, window
-    }
 }

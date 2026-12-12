@@ -73,6 +73,8 @@ final class Preferences {
             defaults.set(value, forKey: present)
             defaults.removeObject(forKey: former)
         }
+        // A setting of a feature the app no longer has is forgotten.
+        Key.retired.forEach(defaults.removeObject(forKey:))
         GlobalShortcut.migrate(from: defaults)
         var registered: [String: Any] = [
             Key.isRecordingEnabled: true,
@@ -81,7 +83,6 @@ final class Preferences {
             Key.opensWithScrollGesture: true,
             Key.remindsWhenPaused: true,
             Key.suggestsAudioRecording: true,
-            Key.leavesOutPrivateWindows: true,
         ]
         // Every source is recorded until the user turns it off.
         for source in RecordingSwitch.allCases { registered[Key.records(source)] = true }
@@ -103,7 +104,6 @@ final class Preferences {
             "records" + source.rawValue.prefix(1).uppercased() + source.rawValue.dropFirst()
         }
         static let remindsWhenPaused = "remindsWhenPaused"
-        static let leavesOutPrivateWindows = "leavesOutPrivateWindows"
         static let openMomentInfoGroups = "openMomentInfoGroups"
         static let allowsAgents = "allowsAgents"
         static let stoppedModels = "stoppedModels"
@@ -115,6 +115,8 @@ final class Preferences {
         ]
         /// The names Audio was stored under as a yes or no.
         static let formerAudioNames = ["isAudioCaptureEnabled", "isAudioRecordingEnabled"]
+        /// Settings of features the app no longer has.
+        static let retired = ["leavesOutPrivateWindows"]
     }
 
     /// Whether the app records what happens on this Mac: the screen, sound, and the
@@ -203,13 +205,6 @@ final class Preferences {
     var allowsAgents: Bool {
         get { defaults.bool(forKey: Key.allowsAgents) }
         set { set(newValue, for: Key.allowsAgents) }
-    }
-
-    /// Whether private browser windows are left out of recording (`PrivateWindows`). On until
-    /// the user turns it off.
-    var leavesOutPrivateWindows: Bool {
-        get { defaults.bool(forKey: Key.leavesOutPrivateWindows) }
-        set { set(newValue, for: Key.leavesOutPrivateWindows) }
     }
 
     /// Whether a notification says that recording has stayed paused for a while.

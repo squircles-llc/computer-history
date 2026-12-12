@@ -17,19 +17,19 @@ struct ActivitySources {
     /// Installed variants that share the same exclusion on another platform.
     var counterparts: @Sendable (String) -> [String] = { _ in [] }
 
-    /// The Mac itself, with the private browser windows that `privateWindows` finds left out.
-    static func real(privateWindows: PrivateWindows) -> ActivitySources {
+    /// The Mac itself.
+    static var real: ActivitySources {
         ActivitySources(
             session: SessionStateSource(
                 isScreenLocked: { SessionStateSource.isScreenLocked }, areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
             ),
-            windows: WindowStateSource(privateWindows: privateWindows),
+            windows: WindowStateSource(),
             others: [
-                WindowContentSource(privateWindows: privateWindows), SelectionStateSource(privateWindows: privateWindows), InputIdleSource(),
+                WindowContentSource(), SelectionStateSource(), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
-            nowPlaying: { .real(knownPlayers: $0, privateWindows: privateWindows) },
-            input: InputEventMonitor(), inputContext: .real(privateWindows: privateWindows), counterparts: ExcludedApps.counterparts(of:)
+            nowPlaying: { .real(knownPlayers: $0) },
+            input: InputEventMonitor(), inputContext: .real, counterparts: ExcludedApps.counterparts(of:)
         )
     }
 }

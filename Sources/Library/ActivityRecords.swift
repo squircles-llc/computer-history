@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A state that held from one time to another: what kind of state, what it was about, and
@@ -86,19 +87,15 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     /// Whether this is the window the user works in: the frontmost window of the
     /// frontmost app.
     var isFront: Bool
-    /// `true` for a private browser window (`PrivateWindows`), whose title, address and
-    /// document are not recorded; `nil` for any other window, and where it cannot be told.
-    var isPrivate: Bool?
+
+    /// `frame` as a rectangle.
+    var bounds: CGRect? {
+        guard let frame, frame.count == 4 else { return nil }
+        return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+    }
     /// The row of the reading that holds the window's description (`descriptionReading`). The
     /// library sets it when it stores the span.
     var reading: Int64?
-
-    /// Where in the frame's picture the window's own content is, for the text read there: its
-    /// frame, but none for a private window, which the picture shows what is behind of.
-    var contentFrame: CGRect? {
-        guard isPrivate != true, let frame, frame.count == 4 else { return nil }
-        return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
-    }
 }
 
 /// A stretch of time during which one window was in front, read from its window span.

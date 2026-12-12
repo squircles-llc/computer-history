@@ -119,8 +119,7 @@ final class ActivityController {
             isStarted = true
             NotificationCenter.default.post(name: .activityLogDidChange, object: self)
         }
-        // Events are handled one after another in the order they came, so that what one finds
-        // (a private window in front at a copy) holds for those after it.
+        // Events are handled one after another in the order they came.
         inputSource.start { [input] event, date in
             input.receive(event, at: date)
         }

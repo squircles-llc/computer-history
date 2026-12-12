@@ -12,12 +12,6 @@ extension Notification.Name {
 /// and the devices: the Mac's sound through `SystemSoundTap`, and the microphones that
 /// `MicrophoneChoice` chooses, each through a `MicrophoneInput`. While Audio is
 /// off or recording is paused, nothing is open and nothing runs.
-///
-/// A browser with a private window open is left out as an excluded app is, since the
-/// system gives sound by process, not by window (`SoundSources.privateWindowBrowsers`).
-/// It is looked for at each look for the microphones, and the Mac's sound is left out
-/// back to the last look that found no browser to add, since the window may have opened
-/// at any time after it.
 final class AudioCaptureController {
     /// How often the microphones in use are looked up while sound is recorded. Of a
     /// process's running state Core Audio announces only whether it runs at all, not in
@@ -65,17 +59,7 @@ final class AudioCaptureController {
     private let counterparts: @Sendable (String) -> [String]
     private var excludedBundleIDs: Set<String> = []
     private var excludedApps = ExcludedApps.none
-    /// The browsers left out for a private window at the last look.
-    private var privateWindowBrowsers: Set<String> = []
-    /// The last look after which the tap left out every browser with a private window, in
-    /// host time; set when recording starts.
-    private var lastPrivateWindowLook: UInt64 = 0
-    /// The apps whose sound is not recorded: the excluded apps and the browsers with a
-    /// private window.
-    private var leftOutBundleIDs: Set<String> { excludedApps.identifiers.union(privateWindowBrowsers) }
     private var checkTask: Task<Void, Never>?
-    /// Looks at the browsers with a private window, every `microphoneCheckInterval`.
-    private var privacyTask: Task<Void, Never>?
     /// The ways to stop listening to the devices and processes.
     private var listeners: [() -> Void] = []
     private var observers: [any NSObjectProtocol] = []
@@ -138,19 +122,8 @@ final class AudioCaptureController {
             run = Run()
             recorder.start()
             lastClearLook = (sources.hostTime(), Date())
-            // Keep known private browsers excluded until the new run's first look.
-            lastPrivateWindowLook = sources.hostTime()
             startTap()
             observeDevicesAndProcesses()
-            // The browsers are looked at from the start, apart from the request for the
-            // microphone, which waits for the user: the recorder holds back only its latency
-            // of sound not yet looked at.
-            privacyTask = Task { [weak self, clock] in
-                while !Task.isCancelled {
-                    await self?.updatePrivateWindowBrowsers()
-                    try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
-                }
-            }
             checkTask = Task { [weak self, permissions, clock] in
                 // Asking for the microphone shows the system's request once.
                 guard !Task.isCancelled else { return }
@@ -174,14 +147,9 @@ final class AudioCaptureController {
     private func stopInputs() {
         guard let run else { return }
         run.stop()
-        // What the recorder still holds is written at the stop: it is looked at first, here,
-        // so that nothing starts or stops between the look and the stop.
-        leaveOutBrowsersWithAPrivateWindow(sources.privateWindowBrowsers(), lookedAt: sources.hostTime())
         self.run = nil
         checkTask?.cancel()
         checkTask = nil
-        privacyTask?.cancel()
-        privacyTask = nil
         stopObservingDevicesAndProcesses()
         tap.stop()
         for microphone in microphones.values { microphone.stop() }
@@ -195,7 +163,7 @@ final class AudioCaptureController {
         guard let run else { return }
         do {
             try tap.start(
-                excluding: leftOutBundleIDs,
+                excluding: excludedApps.identifiers,
                 sink: run.sink(for: .system, recorder: recorder),
                 onChange: { [weak self] in
                     guard let self, self.run === run else { return }
@@ -211,36 +179,11 @@ final class AudioCaptureController {
     /// that cannot be changed is made again.
     private func excludeFromTap() {
         do {
-            try tap.exclude(leftOutBundleIDs)
+            try tap.exclude(excludedApps.identifiers)
         } catch {
             logger.error("Could not change what the recording of the Mac's sound leaves out: \(String(describing: error))")
             startTap()
         }
-    }
-
-    /// Leaves out of the tap the browsers that have a private window now. When one is
-    /// added, the Mac's sound is left out from the last look before, through the moment the
-    /// tap leaves it out.
-    private func updatePrivateWindowBrowsers() async {
-        guard let run else { return }
-        let look = sources.hostTime()
-        // Reading every window of the browsers takes a few milliseconds, and waits on them
-        // without the Screen Recording permission: not on the main thread.
-        let read = sources.privateWindowBrowsers
-        let browsers = await Task.detached(priority: .utility) { read() }.value
-        guard self.run === run else { return }
-        leaveOutBrowsersWithAPrivateWindow(browsers, lookedAt: look)
-    }
-
-    private func leaveOutBrowsersWithAPrivateWindow(_ browsers: Set<String>, lookedAt look: UInt64) {
-        if browsers != privateWindowBrowsers {
-            let isAdding = !browsers.isSubset(of: privateWindowBrowsers)
-            if isAdding { recorder.leaveOut(.system, from: lastPrivateWindowLook) }
-            privateWindowBrowsers = browsers
-            excludeFromTap()
-            if isAdding { recorder.keep(.system, from: sources.hostTime()) }
-        }
-        lastPrivateWindowLook = look
     }
 
     /// Opens the microphones that are chosen now, and closes the others. While an excluded
@@ -249,7 +192,7 @@ final class AudioCaptureController {
     private func updateMicrophones() {
         guard let run else { return }
         let look = (hostTime: sources.hostTime(), date: Date())
-        let choice = permissions.isGranted(.microphone) ? sources.microphoneChoice(leftOutBundleIDs) : .record([])
+        let choice = permissions.isGranted(.microphone) ? sources.microphoneChoice(excludedApps.identifiers) : .record([])
         let chosen: [MicrophoneDevice]
         switch choice {
         case .leftOut:

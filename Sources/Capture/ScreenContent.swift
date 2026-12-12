@@ -6,13 +6,13 @@ nonisolated enum ScreenContent {
     struct NoImage: Error {}
 
     /// Every display, each with the way to take an image of it that leaves out this app's
-    /// own windows, the windows and notifications of the apps the configuration excludes and
-    /// private browser windows (`WindowImages`).
+    /// own windows and the windows and notifications of the apps the configuration excludes
+    /// (`WindowImages`).
     static func displays(
-        for configuration: CaptureConfiguration, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders
+        for configuration: CaptureConfiguration, notifications: NotificationBanners, senders: NotificationSenders
     ) async throws -> [CaptureDisplay] {
         let windowImages = try WindowImages(
-            excludedApps: configuration.excludedApps, privateWindows: privateWindows, notifications: notifications, senders: senders
+            excludedApps: configuration.excludedApps, notifications: notifications, senders: senders
         )
         return await screens().map { screen in
             CaptureDisplay(id: screen.id, scale: screen.scale, menuBarHeight: screen.menuBarHeight) {

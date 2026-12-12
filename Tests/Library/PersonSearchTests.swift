@@ -441,8 +441,8 @@ import Testing
         let insert = "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES ('interaction', 9, ?, ?, ?, 'test')"
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            // The version before the one that gives each interaction its row.
-            try Library.migrate(database, at: location, from: 0, to: Library.schemaVersion - 1, device: .current)
+            // The version before the one that gives each interaction its row (43).
+            try Library.migrate(database, at: location, from: 0, to: 42, device: .current)
             try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'OTHER', 'Test1,1')")
             try database.run(insert, date(10), "a", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", contact: "A1:ABPerson")))
             try database.run(insert, date(20), "b", StateReading.encoded(Self.received(from: Self.ana, name: "Ana", others: [Self.ben], group: "Club")))
@@ -451,7 +451,7 @@ import Testing
                 "INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source) VALUES ('interaction', 9, ?, ?, 0, 'e', ?, 'test')",
                 date(50), date(80), StateReading.encoded(Self.call(with: Self.anaMail, name: "Ana"))
             )
-            try Library.migrate(database, at: location, from: Library.schemaVersion - 1, to: Library.schemaVersion, device: .current)
+            try Library.migrate(database, at: location, from: 42, to: Library.schemaVersion, device: .current)
 
             let rows = { try database.query(
                 """

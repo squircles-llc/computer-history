@@ -19,7 +19,7 @@ final class InputEventMonitor: InputEventSource {
     )
     /// How often the clipboard is looked at: it announces nothing, so a change is found
     /// within this time of being made.
-    nonisolated static let clipboardCheckInterval: TimeInterval = 1
+    private static let clipboardCheckInterval: TimeInterval = 1
 
     /// Marks that apps put on what they copy when it should not be kept: passwords from
     /// a password manager, and what an app copies for a moment on its own behalf.
@@ -78,12 +78,12 @@ final class InputEventMonitor: InputEventSource {
             clipboard.stop()
             return
         }
-        clipboard.start(at: Date(), excluding: choices.excludedBundleIDs)
+        clipboard.start(excluding: choices.excludedBundleIDs)
         guard clipboardTimer == nil else { return }
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: Self.clipboardCheckInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 let now = Date()
-                guard let self, let copy = self.clipboard.poll(at: now) else { return }
+                guard let self, let copy = self.clipboard.poll() else { return }
                 self.handler?(copy, now)
             }
         }
@@ -103,12 +103,12 @@ final class InputEventMonitor: InputEventSource {
         updateClipboard()
     }
 
-    private static func readClipboard(since previousLook: Date) -> InputEvent? {
+    private static func readClipboard() -> InputEvent? {
         let pasteboard = NSPasteboard.general
         let types = (pasteboard.types ?? []).map(\.rawValue)
         guard privateClipboardTypes.isDisjoint(with: types) else { return nil }
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return .clipboard(types: types, text: pasteboard.string(forType: .string), files: files, since: previousLook)
+        return .clipboard(types: types, text: pasteboard.string(forType: .string), files: files)
     }
 
     /// What an event says the user did. A press is located where the event says it

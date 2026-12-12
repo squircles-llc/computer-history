@@ -3,16 +3,15 @@ import Synchronization
 import Testing
 @testable import App
 
-/// The Mac's sound leaves out a browser while it has a private window open, as it leaves out
-/// an excluded app.
-@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct PrivateWindowSoundTests {
+/// What the screen and the Mac's sound take in around a change of what is recorded: a run
+/// that ended passes nothing on.
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct SampleGateTests {
     /// A tap that keeps what it was asked to leave out.
     final class RecordingTap: SystemSoundInput {
         var leftOut: [Set<String>] = []
         var changes: [@MainActor () -> Void] = []
         var sinks: [AudioDeviceInput.Sink] = []
         var stops = 0
-        let exclusions = AsyncStream.makeStream(of: Set<String>.self)
 
         func start(excluding excludedBundleIDs: Set<String>, sink: @escaping AudioDeviceInput.Sink, onChange: @escaping @MainActor () -> Void) throws {
             changes.append(onChange)
@@ -24,7 +23,6 @@ import Testing
 
         func exclude(_ excludedBundleIDs: Set<String>) throws {
             leftOut.append(excludedBundleIDs)
-            exclusions.continuation.yield(excludedBundleIDs)
         }
     }
 
@@ -89,7 +87,7 @@ import Testing
     }
 
     @Test func turningAudioOffAndOnWithoutYieldingStartsNewInputs() async throws {
-        let suite = "PrivateWindowSoundTests-\(UUID().uuidString)"
+        let suite = "SampleGateTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = Preferences(defaults: defaults)
@@ -129,42 +127,5 @@ import Testing
         await controller.stop()
         #expect(try await library.soundsAwaitingText(limit: 1).count == 1)
         await services.capture.shutDown()
-    }
-
-    @Test func aBrowserWithAPrivateWindowIsLeftOutOfTheMacsSound() async throws {
-        let suite = "PrivateWindowSoundTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = Preferences(defaults: defaults)
-        preferences.isRecordingEnabled = true
-        preferences.audioRecording = .on
-        preferences.excludedBundleIDs = ["com.example.secret"]
-        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
-        let tap = RecordingTap()
-        let browsers = Mutex<Set<String>>([])
-        var sources = SystemSources.test().sound
-        sources.makeSystemSoundInput = { tap }
-        sources.privateWindowBrowsers = { browsers.withLock { $0 } }
-        let clock = TestClock()
-        let controller = AudioCaptureController(
-            library: library, preferences: preferences, permissions: PermissionMonitor(system: .test { _ in true }, workspace: NotificationCenter()),
-            sources: sources, clock: clock, status: SoundCaptureStatusBox(), onSoundWritten: { _ in }, onStatusChange: {}
-        )
-        controller.synchronize()
-        let excluded = ExcludedApps(["com.example.secret"], counterparts: { _ in [] })
-        #expect(tap.leftOut == [excluded.identifiers])
-
-        // A private window opens: the browser is left out at the next look.
-        browsers.withLock { $0 = ["com.google.Chrome"] }
-        await clock.advance(by: AudioCaptureController.microphoneCheckInterval)
-        var changes = tap.exclusions.stream.makeAsyncIterator()
-        try #require(await changes.next() != nil)
-        #expect(tap.leftOut.last == excluded.identifiers.union(["com.google.Chrome"]))
-
-        // The excluded apps changed: the browser stays left out beside them.
-        preferences.excludedBundleIDs = []
-        controller.synchronize()
-        #expect(tap.leftOut.last == ["com.google.Chrome"])
-        await controller.stop()
     }
 }

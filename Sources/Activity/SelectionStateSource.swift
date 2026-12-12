@@ -4,8 +4,7 @@ import Carbon
 import Synchronization
 
 /// Reports the text selected in the element that has keyboard focus. Needs the
-/// Accessibility permission; without it, it reports nothing. A selection in a private
-/// browser window, or one that may be, is not reported (`PrivateWindows`).
+/// Accessibility permission; without it, it reports nothing.
 nonisolated final class SelectionStateSource: StateSource {
     static let kind = "selection"
 
@@ -14,14 +13,9 @@ nonisolated final class SelectionStateSource: StateSource {
 
     let kinds: Set<String> = [kind]
     let readsScreen = true
-    let privateWindows: PrivateWindows
     let recordingSwitch: RecordingSwitch? = .windowText
 
     private let excluded = Mutex(ExcludedApps.none)
-
-    init(privateWindows: PrivateWindows) {
-        self.privateWindows = privateWindows
-    }
 
     func setExcludedApps(_ apps: ExcludedApps) {
         excluded.withLock { $0 = apps }
@@ -48,7 +42,6 @@ nonisolated final class SelectionStateSource: StateSource {
         guard pid != ProcessInfo.processInfo.processIdentifier else { return [] }
         let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         guard !excluded.withLock({ $0.isExcluded(bundleID) }) else { return [] }
-        guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID ?? "", windowID: AccessibilityWindows.number(ofWindowOf: element)) else { return [] }
         let reading = Self.reading(
             text: Self.attribute(kAXSelectedTextAttribute, of: element) as? String,
             role: Self.attribute(kAXRoleAttribute, of: element) as? String,

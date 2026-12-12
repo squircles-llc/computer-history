@@ -508,56 +508,6 @@ import Testing
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).filter { $0.deviceID != thisMac }.map(\.startDate) == [at(1)])
     }
 
-    /// Where the app left out what a browser played on this Mac, for a private window of the
-    /// browser, the system's record of the play makes no row either; another app's play then,
-    /// and the browser's play after, are kept.
-    @Test func whatTheAppLeftOutForAPrivateWindowIsLeftOutOfTheReport() async throws {
-        let setup = try makeSetup()
-        let deviceID = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
-        let safari = "com.apple.Safari"
-        try await setup.library.insert(SpanRecord(
-            kind: SpanRecord.unavailableKind, deviceID: deviceID, startDate: at(0), endDate: at(100), resolution: 0,
-            identifier: NowPlayingSource.identifier,
-            value: #"{"bundleID":"\#(safari)","reason":"\#(NowPlayingSource.privateWindowReason)"}"#, source: "test"
-        ))
-        try setup.fixture.write([
-            Fixture.nowPlaying("Private", state: 1, bundleID: safari, storeIdentifier: nil, at: at(10)),
-            Fixture.nowPlaying("A Song", state: 1, storeIdentifier: "2", at: at(50)),
-            Fixture.nowPlaying("Later", state: 1, bundleID: safari, storeIdentifier: nil, at: at(200)),
-        ], to: .nowPlaying)
-
-        let report = await setup.importer.read()[.nowPlaying]
-        #expect(report?.leftOutCount == 1)
-        let titles = try await spans(setup.library, SpanRecord.nowPlayingKind).compactMap {
-            try JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)).title
-        }
-        #expect(titles == ["A Song", "Later"])
-    }
-
-    /// A library stored before the version that finds the times a play was left out gets the
-    /// index that finds them, and a span stored before is found by it.
-    @Test func theTimesAPlayWasLeftOutAreFoundInALibraryStoredBefore() async throws {
-        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LeftOutPlays-\(UUID().uuidString)"))
-        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
-        do {
-            let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, from: 0, to: 39, device: .current)
-            try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'MAC', 'Test1,1')")
-            try database.run(
-                "INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source) VALUES ('unavailable', 9, ?, ?, 0, 'nowPlaying', ?, 'test')",
-                at(0), at(100), #"{"bundleID":"com.apple.Safari","reason":"privateWindow"}"#
-            )
-            try Library.migrate(database, at: location, from: 39, to: 40, device: .current)
-            let plan = try database.query(
-                "EXPLAIN QUERY PLAN SELECT id FROM span WHERE kind = 'unavailable' AND identifier = 'nowPlaying' AND deviceID = 9 AND endDate >= ?", [at(50)]
-            ) { $0.text(3) }
-            #expect(plan.contains { $0.contains("span_nowPlayingLeftOutEnd") })
-            #expect(try database.query(
-                "SELECT COUNT(*) FROM span INDEXED BY span_nowPlayingLeftOutEnd WHERE kind = 'unavailable' AND identifier = 'nowPlaying' AND deviceID = 9 AND endDate >= ?", [at(50)]
-            ) { $0.integer(0) } == [1])
-        }
-    }
-
     /// A play that the system reported from before the app read it ends where the app's own
     /// record of it begins.
     @Test func aReportedPlayEndsWhereTheAppsRecordOfItBegins() async throws {

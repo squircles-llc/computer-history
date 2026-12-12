@@ -3,8 +3,7 @@ import OSLog
 import Synchronization
 
 /// Images of the screen that the window server composes from a list of windows: every
-/// window on screen but this app's own, those of excluded apps, private browser windows
-/// (`PrivateWindows`), and the pointer's layer.
+/// window on screen but this app's own, those of excluded apps, and the pointer's layer.
 ///
 /// Notification Center shows every app's notifications in its own window, several at once,
 /// so while any app is excluded its window is not composed with the others. The
@@ -45,21 +44,26 @@ nonisolated final class WindowImages: Sendable {
     /// One queue for the calls, which wait for the window server.
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
+    /// A window on screen, by the window server's number, with its process and app.
+    struct Window {
+        var id: CGWindowID
+        var processID: pid_t
+        var bundleID: String
+    }
+
     private let excludedApps: ExcludedApps
-    private let privateWindows: PrivateWindows
     private let notifications: NotificationBanners
     private let senders: NotificationSenders
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
     /// The bundle identifier of each process with a window on screen at the last image.
     private let bundleIDs = Mutex<[pid_t: String]>([:])
 
-    init(excludedApps: ExcludedApps, privateWindows: PrivateWindows, notifications: NotificationBanners, senders: NotificationSenders) throws {
+    init(excludedApps: ExcludedApps, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
             Logger(subsystem: "Capture", category: "WindowImages").fault("\(Unavailable().localizedDescription, privacy: .public)")
             throw Unavailable()
         }
         self.excludedApps = excludedApps
-        self.privateWindows = privateWindows
         self.notifications = notifications
         self.senders = senders
     }
@@ -86,20 +90,19 @@ nonisolated final class WindowImages: Sendable {
             // A process that ended may have its number taken by another app's.
             let processes = Set(windows.compactMap { $0[kCGWindowOwnerPID] as? pid_t })
             known = known.filter { processes.contains($0.key) }
-            return windows.compactMap { window -> PrivateWindows.Window? in
+            return windows.compactMap { window -> Window? in
                 guard let processID = window[kCGWindowOwnerPID] as? pid_t, let number = window[kCGWindowNumber] as? CGWindowID,
                       processID != ownProcessID, (window[kCGWindowLayer] as? Int ?? 0) < pointerLayer
                 else { return nil }
                 // Only a found identifier is kept: one not found yet is looked up again.
                 if known[processID] == nil { known[processID] = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier }
-                return PrivateWindows.Window(id: number, processID: processID, bundleID: known[processID] ?? "")
+                return Window(id: number, processID: processID, bundleID: known[processID] ?? "")
             }
         }
-        let leftOut = privateWindows.leftOut(of: shown)
         let isExcluding = !excludedApps.identifiers.isEmpty
         // While any app is excluded, a window whose app cannot be told may be an excluded app's.
-        let included = shown.filter { !excludedApps.isExcluded($0.bundleID) && !leftOut.contains($0.id) }
-        func compose(_ windows: [PrivateWindows.Window]) throws -> CGImage {
+        let included = shown.filter { !excludedApps.isExcluded($0.bundleID) }
+        func compose(_ windows: [Window]) throws -> CGImage {
             guard isCurrent() else { throw CancellationError() }
             var list = windows.map { UnsafeRawPointer(bitPattern: UInt($0.id)) }
             let array = list.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }

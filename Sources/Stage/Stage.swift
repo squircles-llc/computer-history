@@ -280,12 +280,6 @@ final class Stage {
         system.openSettings = { [logger] permission in
             logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
         }
-        system.askToControl = { [logger] _ in
-            logger.error("The stage does not show the system's request to control another app")
-        }
-        system.openControlSettings = { [logger] in
-            logger.error("The stage does not open System Settings for automation")
-        }
         return system
     }
 

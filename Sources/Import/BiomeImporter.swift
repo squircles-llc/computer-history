@@ -50,8 +50,6 @@ actor BiomeImporter {
         var joinedCount = 0
         /// Of this Mac, plays that the app recorded itself, of which no row is made.
         var recordedCount = 0
-        /// Of this Mac, plays that the app left out, for a private window, of which no row is made.
-        var leftOutCount = 0
         /// Records dated while their source was turned off.
         var turnedOffCount = 0
         /// What of the format differed, when the stream was read no further.
@@ -243,8 +241,7 @@ actor BiomeImporter {
                     \(stream.source, privacy: .public): segments \(report.segmentCount), records \(report.recordCount), \
                     pruned \(report.prunedCount), silent \(report.silentCount), excluded \(report.excludedCount), \
                     too old \(report.tooOldCount), deleted \(report.deletedCount), paused \(report.pausedCount), \
-                    turned off \(report.turnedOffCount), rows written \(report.rowCount), joined \(report.joinedCount), recorded by the app \(report.recordedCount), \
-                    left out for a private window \(report.leftOutCount)
+                    turned off \(report.turnedOffCount), rows written \(report.rowCount), joined \(report.joinedCount), recorded by the app \(report.recordedCount)
                     """
                 )
             }
@@ -283,7 +280,6 @@ actor BiomeImporter {
         report.rowCount += outcome.rowCount
         report.joinedCount += outcome.joinedCount
         report.recordedCount += outcome.recordedCount
-        report.leftOutCount += outcome.leftOutCount
         // What else waits for the library goes first.
         await Task.yield()
     }

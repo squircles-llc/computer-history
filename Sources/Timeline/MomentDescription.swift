@@ -254,12 +254,7 @@ struct MomentDescription: Equatable {
         let windows = moment.windows
         let front = windows.first { $0.value.isFront }
         let host = front?.value.url.flatMap { URL(string: $0)?.host() }.map(SiteRecord.name(of:))
-        if let front = front?.value, front.isPrivate == true {
-            header = Header(
-                bundleID: front.bundleID, title: Self.privateWindowTitle, subtitle: front.applicationName,
-                host: nil, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
-            )
-        } else if let front = front?.value {
+        if let front = front?.value {
             let title = front.title.flatMap { $0.isEmpty ? nil : $0 }
             header = Header(
                 bundleID: front.bundleID,
@@ -298,7 +293,7 @@ struct MomentDescription: Equatable {
         if let front {
             details.append(Detail(label: String(localized: "App", comment: "A label in a moment's details: the app in front."), value: front.value.applicationName, detail: front.value.bundleID))
             details.append(Detail(
-                label: String(localized: "Window", comment: "A label in a moment's details: the window in front, by its title."), value: Self.windowTitle(of: front.value),
+                label: String(localized: "Window", comment: "A label in a moment's details: the window in front, by its title."), value: front.value.title ?? Self.noTitle,
                 detail: since(front.span)
             ))
             if let url = front.value.url {
@@ -434,7 +429,7 @@ struct MomentDescription: Equatable {
         self.textNote = texts.contains { $0.name != nil } ? nil : textNote
 
         otherWindows = windows.filter { !$0.value.isFront }.map {
-            Window(spanID: $0.span.id, bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: Self.windowTitle(of: $0.value))
+            Window(spanID: $0.span.id, bundleID: $0.value.bundleID, applicationName: $0.value.applicationName, title: $0.value.title ?? Self.noTitle)
         }
 
         self.details = details
@@ -931,16 +926,6 @@ struct MomentDescription: Equatable {
         }
     }
 
-    /// What a private browser window is called where its title would be: what it showed is
-    /// not recorded.
-    static var privateWindowTitle: String {
-        String(localized: "Private Window", comment: "Where a window's title would be in a moment's info: a private browsing window, whose title and content were not recorded.")
-    }
-
-    private static func windowTitle(of window: WindowValue) -> String {
-        window.isPrivate == true ? privateWindowTitle : window.title ?? noTitle
-    }
-
     /// Why a source was not recorded, as a few words; `identifier` names the source.
     private static func reasonText(_ reason: String?, of identifier: String?) -> String {
         switch reason {
@@ -956,10 +941,6 @@ struct MomentDescription: Equatable {
         case "captureFailed": String(localized: "Could not be captured", comment: "Why something was not recorded at a moment: recording it failed.")
         case "formatChanged", NowPlayingSource.notAnsweringReason:
             String(localized: "Can’t be read on this version of macOS", comment: "Why something macOS reports was not recorded at a moment: this version of macOS keeps it in a way the app cannot read.")
-        case NowPlayingSource.privateWindowReason:
-            String(localized: "A private window was open in the app that played", comment: "Why what played on the Mac was not recorded at a moment: the browser that played had a private browsing window open.")
-        case NowPlayingSource.privateWindowUnknownReason:
-            String(localized: "Can’t tell whether a private window was open in the app that played", comment: "Why what played on the Mac was not recorded at a moment: the browser that played did not say whether it had a private browsing window open.")
         case let reason?: reason
         case nil: String(localized: "Reason unknown", comment: "Why something was not recorded at a moment, when it is not known.")
         }

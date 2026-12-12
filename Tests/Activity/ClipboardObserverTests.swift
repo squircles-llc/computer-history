@@ -7,56 +7,52 @@ import Testing
     final class Pasteboard {
         var count = 0
         var looks = 0
-        var copies: [Date] = []
+        var reads = 0
     }
 
     @Test func aCopyDuringAnExclusionIsNotReadAfterItEnds() {
         let pasteboard = Pasteboard()
-        let observer = ClipboardObserver(changeCount: { pasteboard.count }, read: { since in
-            pasteboard.copies.append(since)
-            return .clipboard(types: [], text: "Copy", files: [], since: since)
+        let observer = ClipboardObserver(changeCount: { pasteboard.count }, read: {
+            pasteboard.reads += 1
+            return .clipboard(types: [], text: "Copy", files: [])
         })
-        let start = Date(timeIntervalSince1970: 100)
-        observer.start(at: start)
-        observer.start(at: start.addingTimeInterval(1), excluding: ["editor"])
+        observer.start()
+        observer.start(excluding: ["editor"])
         pasteboard.count += 1
-        let included = start.addingTimeInterval(2)
-        observer.start(at: included)
-        #expect(observer.poll(at: included) == nil)
-        #expect(pasteboard.copies.isEmpty)
+        observer.start()
+        #expect(observer.poll() == nil)
+        #expect(pasteboard.reads == 0)
         pasteboard.count += 1
-        observer.start(at: included.addingTimeInterval(1))
-        #expect(observer.poll(at: included.addingTimeInterval(2)) != nil)
-        #expect(pasteboard.copies == [included])
+        observer.start()
+        #expect(observer.poll() != nil)
+        #expect(pasteboard.reads == 1)
     }
 
     @Test func aCopyWhileOffIsNotReadEvenWhenTheNextPollIsAfterRestart() {
         let pasteboard = Pasteboard()
         let observer = ClipboardObserver(
             changeCount: { pasteboard.looks += 1; return pasteboard.count },
-            read: { since in
-                pasteboard.copies.append(since)
-                return .clipboard(types: [], text: "Copy", files: [], since: since)
+            read: {
+                pasteboard.reads += 1
+                return .clipboard(types: [], text: "Copy", files: [])
             }
         )
-        let start = Date(timeIntervalSince1970: 100)
-        #expect(observer.poll(at: start) == nil)
+        #expect(observer.poll() == nil)
         #expect(pasteboard.looks == 0)
-        observer.start(at: start)
+        observer.start()
         observer.stop()
         pasteboard.count += 1
-        #expect(observer.poll(at: start.addingTimeInterval(1)) == nil)
+        #expect(observer.poll() == nil)
         #expect(pasteboard.looks == 1)
         pasteboard.count += 1
-        observer.start(at: start.addingTimeInterval(2))
-        #expect(observer.poll(at: start.addingTimeInterval(3)) == nil)
-        #expect(pasteboard.copies.isEmpty)
+        observer.start()
+        #expect(observer.poll() == nil)
+        #expect(pasteboard.reads == 0)
 
         observer.stop()
-        let resumed = start.addingTimeInterval(10)
-        observer.start(at: resumed)
+        observer.start()
         pasteboard.count += 1
-        #expect(observer.poll(at: resumed.addingTimeInterval(1)) != nil)
-        #expect(pasteboard.copies == [resumed])
+        #expect(observer.poll() != nil)
+        #expect(pasteboard.reads == 1)
     }
 }
