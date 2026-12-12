@@ -169,7 +169,7 @@ import Testing
         #expect(details.quotes.map(\.text) == ["“Let's ship the timeline fix today.”"])
         #expect(details.quotes.first?.source == "Heard by the microphone")
         #expect(details.speechNote == nil)
-        #expect(details.actions.map(\.text) == ["Clicked “Download”", "Typed “timeline”", "Pressed ⌘C", "Copied “Fixed the timeline”"])
+        #expect(details.actions.map(\.text) == ["Clicked “Download”", "Typed “timeline”", "Pressed \(LocalizedText.keys("⌘C"))", "Copied “Fixed the timeline”"])
         #expect(details.actions.map(\.isAfter) == [false, false, true, true])
         // The text there was.
         #expect(details.texts.map(\.title) == ["From Safari", "In the Picture", "Selected"])
@@ -231,13 +231,13 @@ import Testing
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 97, value: #"{"keys":"⌘L"}"#))
         try await quiet.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
         let description = MomentDescription(try await quiet.moment(at: date(100)))
-        #expect(description.headline == .init(symbolName: "command", text: "Pressed ⌘C", note: "1 second after", group: .done))
+        #expect(description.headline == .init(symbolName: "command", text: "Pressed \(LocalizedText.keys("⌘C"))", note: "1 second after", group: .done))
         // The group the headline is taken from counts only the rest; with nothing more, it is left out.
         #expect(description.groups.first { $0.kind == .done }?.summary == "1 more action within 30 seconds")
         let single = try makeLibrary()
         try await single.insert(event(InputEventRecorder.keyPressKind, at: 101, value: #"{"keys":"⌘C"}"#))
         let one = MomentDescription(try await single.moment(at: date(100)))
-        #expect(one.headline?.text == "Pressed ⌘C" && !one.groups.contains { $0.kind == .done })
+        #expect(one.headline?.text == "Pressed \(LocalizedText.keys("⌘C"))" && !one.groups.contains { $0.kind == .done })
         #expect(MomentDescription.distance(-12) == "12 seconds before")
     }
 
@@ -363,9 +363,9 @@ import Testing
             }
         }
         #expect(rows == [
-            "Pressed ⌘W 9 times and ⌘⇥ 2 times · 11 actions · \(details.actions[0].time)",
+            "Pressed \(LocalizedText.keys("⌘W")) 9 times and \(LocalizedText.keys("⌘⇥")) 2 times · 11 actions · \(details.actions[0].time)",
             "Clicked 2 times · 2 actions · \(details.actions[11].time)",
-            "Pressed ⌘W",
+            "Pressed \(LocalizedText.keys("⌘W"))",
             "Clicked in Safari",
         ])
         #expect(details.actions.last?.detail == "Release Notes")
@@ -410,7 +410,7 @@ import Testing
             (view.accessibilityRole() == .disclosureTriangle && !(view is NSButton) ? [view] : []) + view.subviews.flatMap(disclosures)
         }
         let run = try #require(disclosures(in: controller.view).first)
-        #expect(run.accessibilityLabel() == "Pressed ⌘W 9 times and ⌘⇥ 2 times, 11 actions")
+        #expect(run.accessibilityLabel() == "Pressed \(LocalizedText.keys("⌘W")) 9 times and \(LocalizedText.keys("⌘⇥")) 2 times, 11 actions")
         #expect(run.isAccessibilityExpanded() == false)
         #expect(run.accessibilityPerformPress())
         #expect(run.isAccessibilityExpanded() == true)
@@ -452,7 +452,7 @@ import Testing
         // "This Moment" ends at the trailing edge of the rows' text.
         func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
         let label = try #require(labels(in: controller.view).first { $0.stringValue == "This Moment" })
-        let typed = try #require(labels(in: controller.view).first { $0.stringValue == "Pressed ⌘W 9 times and ⌘⇥ 2 times" })
+        let typed = try #require(labels(in: controller.view).first { $0.stringValue == "Pressed \(LocalizedText.keys("⌘W")) 9 times and \(LocalizedText.keys("⌘⇥")) 2 times" })
         let labelEnd = label.convert(NSPoint(x: label.bounds.maxX, y: 0), to: nil).x
         let textStart = typed.convert(NSPoint(x: 0, y: 0), to: nil).x
         #expect(labelEnd > textStart + 200)
@@ -573,7 +573,7 @@ import Testing
         controller.show(later, siteIcon: nil)
         window.layoutIfNeeded()
         let rowsLater = rows()
-        #expect(rowsLater.suffix(3).map(text) == ["Pressed ⌘W", "Clicked in Safari", "This Moment"])
+        #expect(rowsLater.suffix(3).map(text) == ["Pressed \(LocalizedText.keys("⌘W"))", "Clicked in Safari", "This Moment"])
         #expect(rowsLater.filter { $0.level == 1 }.elementsEqual(rowsAtFirst.filter { $0.level == 1 }, by: ===))
         #expect(clip.bounds.minY == 40)
 

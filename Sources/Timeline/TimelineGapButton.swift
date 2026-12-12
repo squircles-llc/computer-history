@@ -32,6 +32,8 @@ final class TimelineGapButton: NSButton {
         isBordered = false
         contentTintColor = .secondaryLabelColor
         toolTip = label
+        // On the timeline, which runs left to right in every language, back is always left.
+        userInterfaceLayoutDirection = .leftToRight
         // VoiceOver names the button itself, not its symbol.
         setAccessibilityLabel(label)
         target = self

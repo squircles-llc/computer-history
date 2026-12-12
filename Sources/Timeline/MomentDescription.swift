@@ -539,7 +539,7 @@ struct MomentDescription: Equatable {
         }
         let text: String = if actions[0].kind == InputEventRecorder.keyPressKind {
             String(
-                localized: "Pressed \(items.map { times($0.item, $0.count) }.formatted(.list(type: .and)))",
+                localized: "Pressed \(items.map { times(LocalizedText.keys($0.item), $0.count) }.formatted(.list(type: .and)))",
                 comment: "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”."
             )
         } else if items.count == 1 {
@@ -574,7 +574,7 @@ struct MomentDescription: Equatable {
         case InputEventRecorder.dragKind:
             return ("hand.draw", String(localized: "Dragged", comment: "A row of a moment's What Was Done: the user dragged with the pointer."), nil, nil)
         case InputEventRecorder.keyPressKind:
-            let text = (value["keys"] as? String).map { String(localized: "Pressed \($0)", comment: "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”.") }
+            let text = (value["keys"] as? String).map { String(localized: "Pressed \(LocalizedText.keys($0))", comment: "A row of a moment's What Was Done: the keys the user pressed, as key symbols such as ⌘W, each with how many times when more than once, as in “Pressed ⌘W 9 times and ⌘⇥ 2 times”.") }
                 ?? String(localized: "Pressed a key", comment: "A row of a moment's What Was Done: the user pressed a key that was not recorded.")
             return ("command", text, nil, nil)
         case InputEventRecorder.typedTextKind:

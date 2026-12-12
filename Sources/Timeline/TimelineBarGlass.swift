@@ -41,6 +41,9 @@ struct TimelineBarGlassView: View {
                 }
             }
         }
+        // The bars are placed in the track's coordinates, which run left to right in every
+        // language.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private nonisolated struct Bars: SwiftUI.Shape {

@@ -34,6 +34,12 @@ nonisolated enum LocalizedText {
         return text
     }
 
+    /// Key symbols kept in their order, left to right, inside text of any direction: in a
+    /// sentence written from right to left, "⌘↩" would otherwise be shown as "↩⌘".
+    static func keys(_ symbols: String) -> String {
+        "\u{2066}\(symbols)\u{2069}"
+    }
+
     /// Names one after the other, without a conjunction, for names that may themselves hold
     /// one: "Input and Window Text, Sound".
     static func names(_ items: [String]) -> String {

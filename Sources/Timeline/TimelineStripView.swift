@@ -127,6 +127,10 @@ final class TimelineStripView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // Time runs left to right in every language, as in the system's media controls: the
+        // strip, its scrolling and the bars on it are not mirrored for a language written
+        // from right to left. The controls around it are.
+        for view in [self, scrollView, clipView, extent, track] as [NSView] { view.userInterfaceLayoutDirection = .leftToRight }
         scrollView.contentView = clipView
         scrollView.documentView = extent
         scrollView.drawsBackground = false

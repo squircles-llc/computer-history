@@ -361,7 +361,7 @@ final class MomentInfoViewController: NSViewController {
         let label = NSTextField(labelWithString: String(localized: "This Moment", comment: "In a moment's What Was Done, at the end of a line between the actions before and after the moment."))
         label.font = Metrics.small
         label.textColor = .secondaryLabelColor
-        label.alignment = .right
+        label.alignment = .trailing
         let content = NSView()
         label.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(label)
@@ -505,7 +505,7 @@ final class MomentInfoViewController: NSViewController {
         let label = NSTextField(labelWithString: detail.label)
         label.font = Metrics.small
         label.textColor = .secondaryLabelColor
-        label.alignment = .right
+        label.alignment = .trailing
         let value = NSTextField(wrappingLabelWithString: detail.value)
         value.font = Metrics.small
         value.isSelectable = true
@@ -589,7 +589,7 @@ final class MomentInfoViewController: NSViewController {
         label.preferredMaxLayoutWidth = Metrics.timeWidth
         label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         label.textColor = .tertiaryLabelColor
-        label.alignment = .right
+        label.alignment = .trailing
         return label
     }
 
@@ -1256,7 +1256,7 @@ private final class GroupView: NSStackView {
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
         summary.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         summary.textColor = .tertiaryLabelColor
-        summary.alignment = .right
+        summary.alignment = .trailing
         summary.lineBreakMode = .byTruncatingTail
         summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
