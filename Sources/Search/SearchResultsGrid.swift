@@ -66,6 +66,7 @@ final class SearchResultsGrid: NSCollectionView {
         pressed?.isPressed = true
         pressedItem = pressed
         pressedPath = clicked
+        pressedResultID = pressed?.result?.id
         super.mouseDown(with: event)
         // Where the collection view tracks the click itself, the release it read is the
         // application's current event; an older one belongs to an earlier click.
@@ -75,6 +76,8 @@ final class SearchResultsGrid: NSCollectionView {
     /// The result the button went down on, until it is up.
     private var pressedPath: IndexPath?
     private weak var pressedItem: SearchResultItem?
+    /// The result the button went down on: new results may stand at its place by the release.
+    private var pressedResultID: SearchResult.ID?
     /// The release that ended the last click.
     private var lastRelease: NSEvent?
 
@@ -91,7 +94,9 @@ final class SearchResultsGrid: NSCollectionView {
         pressedItem = nil
         guard let clicked = pressedPath else { return }
         pressedPath = nil
-        if indexPathForItem(at: convert(event.locationInWindow, from: nil)) == clicked { onOpen?(clicked) }
+        guard indexPathForItem(at: convert(event.locationInWindow, from: nil)) == clicked,
+              (item(at: clicked) as? SearchResultItem)?.result?.id == pressedResultID else { return }
+        onOpen?(clicked)
     }
 
     /// Whether no result stands above the one at `indexPath`: the first section's first row,

@@ -120,7 +120,7 @@ final class SearchResultItem: NSCollectionViewItem {
     }
 
     /// The result shown, whose name line `namesWindow` chooses.
-    private var result: SearchResult?
+    private(set) var result: SearchResult?
     /// Whether the name line gives the window's title, when the result has one, rather than
     /// the app's name, which the icon still shows.
     var namesWindow = false {

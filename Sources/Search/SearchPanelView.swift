@@ -20,6 +20,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// field, where there is no text for the key to move through.
     var onArrowKey: ((_ isRight: Bool) -> Void)?
     var onAnchorChange: ((CGPoint) -> Void)?
+    /// Called with `queryTitle` whenever the search changes, as typed or not: a person token
+    /// goes when the contacts are refused, whether the panel is shown or put away.
+    var onTitleChange: ((String) -> Void)?
 
     private(set) var query = SearchQuery()
     /// The tokens in the field, in their order: the apps, sites and period the search is kept
@@ -661,6 +664,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func updateQuery() {
         query = SearchToken.query(text: TextFieldTokens.text(in: field), tokens: tokens, isLimitedToMarked: markedButton.state == .on)
         clearButton.isHidden = query.isEmpty && TextFieldTokens.text(in: field).isEmpty
+        onTitleChange?(queryTitle)
     }
 
     /// The search in one line, as the search button says it while the panel is put away: the
@@ -1291,6 +1295,8 @@ extension SearchPanelView: NSTextSuggestionsDelegate {
     /// A suggestion chosen becomes a token in place of the words that began it.
     func textField(_ textField: NSTextField, didSelect item: Item) {
         let suggestion = item.representedValue
+        // A person offered before the contacts were refused is not taken, and the words stay.
+        guard suggestion.token.kind != .person || people.mayReadContacts() else { return }
         let text = String(TextFieldTokens.text(in: field).dropLast(suggestion.replacedCount))
         setTokens(SearchToken.adding(suggestion.token, to: tokens), text: String(text.reversed().drop(while: \.isWhitespace).reversed()))
     }

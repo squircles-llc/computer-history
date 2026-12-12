@@ -385,6 +385,11 @@ final class TimelineViewController: NSViewController {
             self?.onOpenSettings?(destination)
         }
         searchPanel.onArrowKey = { [weak self] in self?.nudgeTimeline(forward: $0) }
+        searchPanel.onTitleChange = { [weak self] title in
+            // While the panel is shown the button is hidden; it takes the title as it is put away.
+            guard let self, !isSearchExpanded else { return }
+            updateSearchPillTitle(title.isEmpty ? Self.searchTitle : title)
+        }
         searchPanel.onAnchorChange = { [weak self] in self?.services.preferences.searchPanelOrigin = $0 }
         searchPanel.bottomInset = Self.controlsHeight
         root.addSubview(searchPanel)

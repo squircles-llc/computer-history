@@ -144,7 +144,7 @@ import Testing
             return people
         }
         panel.showAtRest()
-        panel.focus()
+        panel.focusQuery()
         TextFieldTokens.setText("Sam", in: field)
         await panel.settled()
         #expect(offered().isEmpty)
@@ -157,15 +157,20 @@ import Testing
         panel.textField(field, didSelect: person)
         #expect(panel.tokens.contains { $0.kind == .person })
 
+        var title: String?
+        panel.onTitleChange = { title = $0 }
         allowed.withLock { $0 = false }
         NotificationCenter.default.post(name: .permissionsDidChange, object: nil)
         #expect(!panel.tokens.contains { $0.kind == .person })
+        // The search button, which says the search while the panel is put away, is told.
+        #expect(title == "")
         // At once, before the catalog is read again: nothing offered, and a suggestion offered
-        // before makes no token.
+        // before makes no token and leaves the words typed.
         TextFieldTokens.setText("Sam", in: field)
         #expect(offered().isEmpty)
         panel.textField(field, didSelect: person)
         #expect(!panel.tokens.contains { $0.kind == .person })
+        #expect(TextFieldTokens.text(in: field) == "Sam")
         await panel.settled()
         #expect(offered().isEmpty)
     }
@@ -263,7 +268,6 @@ import Testing
         let (panel, window, library) = try await makePanelWithBudgets()
         defer { close(window) }
         let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
-        _ = library
         let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
         panel.showAtRest()
         // The panel grows with a query, and the grid makes the items it shows.
@@ -288,6 +292,19 @@ import Testing
         try click(upAt: inside)
         #expect(opened == [IndexPath(item: 0, section: 0)])
         try click(upAt: outside)
+        #expect(opened.count == 1)
+
+        // Results that come between the press and the release put another result at the
+        // place pressed: the release opens nothing.
+        let other = SearchQuery(text: "budget 3")
+        let fewer = try await library.search(other)
+        window.postEvent(try mouseEvent(.leftMouseUp, x: inside.x, y: inside.y, in: window), atStart: false)
+        grid.mouseDown(with: try mouseEvent(.leftMouseDown, x: inside.x, y: inside.y, in: window))
+        let release = try #require(window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true))
+        panel.show(fewer, of: other, closeCount: nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        grid.layoutSubtreeIfNeeded()
+        grid.mouseUp(with: release)
         #expect(opened.count == 1)
     }
 

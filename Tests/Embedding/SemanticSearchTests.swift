@@ -56,6 +56,20 @@ struct SemanticSearchTests {
         #expect(filtered.map(\.frame?.id) == [1])
     }
 
+    /// A text the semantic index gives that holds only some of the words is found by its
+    /// meaning alone while another text holds every word, as the word order counts it; it
+    /// is found by its words when no text holds every word.
+    @Test(.timeLimit(.minutes(1))) func aTextHoldingSomeWordsIsFoundByMeaningWhileAnotherHoldsEvery() async throws {
+        let (library, _) = try await makeLibrary()
+        // Entry 2 is "budget for the quarter", entry 4 "the budget meeting moved".
+        let related = [RelatedEntry(entryID: 2, score: 0.8)]
+        let both = try await library.search(SearchQuery(text: "budget meeting")) { _, _ in related }
+        #expect(both.first { $0.frame?.id == 1 }?.reasons.contains(.similarWording) == true)
+        #expect(both.first { $0.frame?.id == 2 }?.reasons.contains(.similarWording) == false)
+        let any = try await library.search(SearchQuery(text: "budget lunch")) { _, _ in related }
+        #expect(any.first { $0.frame?.id == 1 }?.reasons.contains(.similarWording) == false)
+    }
+
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
     /// an installed one; the model is too large to keep with the tests. Passages and queries
     /// are embedded on the units the app uses for each: passages on the Neural Engine, queries

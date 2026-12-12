@@ -2674,10 +2674,21 @@ actor Library {
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
             let readingSources = try sources(ofReadings: readings.map(\.readingID))
             // Whether an entry holds the words is asked of the word index for every entry shown,
-            // not read from the word order's first entries alone, which a cut-off leaves out.
+            // not read from the word order's first entries alone, which a cut-off leaves out, and
+            // by the rule the word order took: every word when an entry in the scope holds every
+            // word (then its first entry does), else any of them.
             let meaningOnly = Set(readings.map(\.entryID)).subtracting(byWords)
-            let alsoByWords = meaningOnly.isEmpty ? []
-                : try await wordIndex.entries(rankedBy: terms, limit: meaningOnly.count, among: IdentifierSet(meaningOnly), in: self)
+            var alsoByWords: Set<Int64> = []
+            if !meaningOnly.isEmpty {
+                let holdingEvery = try await wordIndex.entries(
+                    holding: terms.joined(separator: " "), asPrefix: true, among: Array(meaningOnly) + byWords.prefix(1), in: self
+                )
+                if let first = byWords.first, holdingEvery.contains(first) {
+                    alsoByWords = holdingEvery.intersection(meaningOnly)
+                } else {
+                    alsoByWords = Set(try await wordIndex.entries(rankedBy: terms, limit: meaningOnly.count, among: IdentifierSet(meaningOnly), in: self))
+                }
+            }
             let foundByWords = Set(byWords).union(alsoByWords)
             let found = readings.compactMap { reading in
                 shownMoments[reading.readingID].map {
@@ -2840,9 +2851,12 @@ actor Library {
         let readings = try readings(showing: order, among: scope?.readings, limit: limit)
         let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
         let passages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
+        let readingSources = try sources(ofReadings: readings.map(\.readingID))
         return readings.compactMap { reading in
             guard let moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
-            return (SearchMoment(frame: moment.frame, date: moment.date, entryID: reading.entryID, passageID: passages[reading.entryID]), name)
+            return (SearchMoment(
+                frame: moment.frame, date: moment.date, entryID: reading.entryID, passageID: passages[reading.entryID], source: readingSources[reading.readingID]
+            ), name)
         }
     }
 

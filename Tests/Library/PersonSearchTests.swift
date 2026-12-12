@@ -295,6 +295,20 @@ import Testing
         #expect(shared.map(\.nameMatch?.name.isShared) == [true, true])
         // The name of the person's card counts as theirs.
         #expect(try await library.names(of: Self.person(Self.ana, name: "Ana Lima"), own: []).map(\.name) == ["Ana Lima", "Ana"])
+
+        // What the name stands in is said, as for any text found: here text the window held
+        // and did not show.
+        try await library.insert(SpanRecord(
+            id: 6, kind: SpanRecord.windowKind, deviceID: device, startDate: date(2700), endDate: date(2800), resolution: 0, identifier: nil,
+            value: StateReading.encoded(value), source: "test"
+        ))
+        try await library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 10, height: 10, startDate: date(2700)))
+        try await library.insert(FrameRecord(id: 6, date: date(2710), chunkID: 3, chunkIndex: 0, windowSpanID: 6))
+        try await library.setReading(TextReading(source: .accessibility, passages: [.init(part: .frontWindow, text: "Ana wrote back about the pier")]), forFrame: 6)
+        try await library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
+        let held = try await library.search(SearchQuery(people: [ana]))
+        #expect(held.first { $0.frame?.id == 6 }?.reasons == [.hiddenWindowText])
+        #expect(held.first { $0.frame?.id == 4 }?.reasons == [])
     }
 
     /// Times a search about one person on a copy of a real library, when

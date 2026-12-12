@@ -233,7 +233,8 @@ final class AppFilterTable: NSTableView {
     var onSpace: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock and the function key change neither key.
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if event.charactersIgnoringModifiers == " ", modifiers.isEmpty {
             onSpace?()
         } else if event.keyCode == 53, modifiers.isEmpty {
