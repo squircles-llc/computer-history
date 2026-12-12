@@ -38,13 +38,14 @@ final class TimelineZoomControl: NSView {
     private(set) var isExpanded = false
 
     private static var zoomTitle: String { String(localized: "Zoom", comment: "A button of the timeline that shows how far the timeline is zoomed in, and changes it.") }
-    private static let symbolName = "minus.plus.lines.measurement.horizontal.aligned.bottom"
+    /// A scale with a minus and a plus, the scale's ticks lighter than the signs.
+    private static var symbol: NSImage { LayeredSymbol.system("minus.plus.lines.measurement.horizontal.aligned.bottom") }
     private static let sliderWidth: CGFloat = 140
     private static let sliderLeadingInset: CGFloat = 14
 
     /// The collapsed state: a standard glass button.
     private lazy var button = NSButton.glass(
-        symbolName: Self.symbolName, label: Self.zoomTitle, shape: .circle, target: self, action: #selector(toggle)
+        symbol: Self.symbol, label: Self.zoomTitle, shape: .circle, target: self, action: #selector(toggle)
     )
     /// The expanded state: one piece of glass holding the slider and the symbol.
     private let platter = NSGlassEffectView()

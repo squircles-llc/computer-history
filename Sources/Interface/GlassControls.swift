@@ -2,9 +2,12 @@ import AppKit
 
 extension NSButton {
     /// A system glass button, the style of the controls that float over the timeline.
-    /// - Parameter label: The accessibility label, required for buttons that show only a symbol.
+    /// - Parameters:
+    ///   - symbol: A system symbol by its name, or `LayeredSymbol`'s image for one drawn with
+    ///     its layers.
+    ///   - label: The accessibility label, required for buttons that show only a symbol.
     static func glass(
-        title: String = "", symbolName: String? = nil, label: String? = nil, shape: NSControl.BorderShape = .capsule,
+        title: String = "", symbol: NSImage? = nil, label: String? = nil, shape: NSControl.BorderShape = .capsule,
         target: AnyObject?, action: Selector?
     ) -> Self {
         let button = Self(title: title, target: target, action: action)
@@ -12,8 +15,8 @@ extension NSButton {
         button.borderShape = shape
         button.controlSize = .large
         button.translatesAutoresizingMaskIntoConstraints = false
-        if let symbolName {
-            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        if let symbol {
+            button.image = symbol
             button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         }
         if let label {

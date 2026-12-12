@@ -78,7 +78,7 @@ import Testing
         view.cacheDisplay(in: view.bounds, to: bitmap)
         var minX = Int.max, maxX = -1, minRow = Int.max, maxRow = -1
         for row in 0..<bitmap.pixelsHigh {
-            for column in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: column, y: row)?.alphaComponent ?? 0) > 0.5 {
+            for column in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: column, y: row)?.alphaComponent ?? 0) > 0.25 {
                 minX = min(minX, column); maxX = max(maxX, column)
                 minRow = min(minRow, row); maxRow = max(maxRow, row)
             }

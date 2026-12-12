@@ -10,7 +10,7 @@ import Testing
         var shown: [NSWindow] = []
         let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
         presenter.show(symbol: MarkerSymbol.delete, title: "Deleted")
-        presenter.show(symbol: MarkerSymbol.add, title: "Added")
+        presenter.show(symbol: MarkerSymbol.marker, title: "Added")
         try #require(shown.count == 2)
         #expect(shown[0] !== shown[1])
         #expect(!shown[0].isVisible)
@@ -26,7 +26,7 @@ import Testing
         var shown: [NSWindow] = []
         let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
         let titles = ["Copied", "Markierung hinzugefügt", "Добавлена метка на временной шкале для этого момента записи"]
-        for title in titles { presenter.show(symbol: MarkerSymbol.add, title: title) }
+        for title in titles { presenter.show(symbol: MarkerSymbol.marker, title: title) }
         try #require(shown.count == titles.count)
         for (window, title) in zip(shown, titles) {
             let content = try #require(window.contentView)
@@ -52,7 +52,7 @@ import Testing
         let screen = try #require(NSScreen.screens.first)
         let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        presenter.show(symbol: MarkerSymbol.add, title: "Added", over: window)
+        presenter.show(symbol: MarkerSymbol.marker, title: "Added", over: window)
         let toast = try #require(shown.first)
         #expect(abs(toast.frame.midX - screen.frame.midX) <= 1 && abs(toast.frame.midY - screen.frame.midY) <= 1)
     }

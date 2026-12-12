@@ -8,7 +8,7 @@ extension NSImage {
     /// is colour, and one drawing in two colourings stands in one place.
     var opticalCentre: NSPoint {
         // An image that is not a symbol takes no configuration.
-        let shape = withSymbolConfiguration(symbolConfiguration.applying(.preferringMonochrome())) ?? self
+        let shape = adding(.preferringMonochrome())
         let scale = 8
         let width = Int(size.width.rounded(.up)) * scale, height = Int(size.height.rounded(.up)) * scale
         guard width > 0, height > 0, let rep = NSBitmapImageRep(

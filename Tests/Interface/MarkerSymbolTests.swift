@@ -7,8 +7,8 @@ import Testing
     /// place found from the drawing is the same for both.
     @Test func addingAndDeletingHaveOneOpticalCentre() throws {
         let configuration = NSImage.SymbolConfiguration(pointSize: 46, weight: .medium)
-        let add = try #require(MarkerSymbol.add.withSymbolConfiguration(MarkerSymbol.add.symbolConfiguration.applying(configuration)))
-        let delete = try #require(MarkerSymbol.delete.withSymbolConfiguration(MarkerSymbol.delete.symbolConfiguration.applying(configuration)))
+        let add = MarkerSymbol.marker.adding(configuration)
+        let delete = MarkerSymbol.delete.adding(configuration)
         #expect(add.size == delete.size)
         #expect(abs(add.opticalCentre.x - delete.opticalCentre.x) < 0.01)
         #expect(abs(add.opticalCentre.y - delete.opticalCentre.y) < 0.01)

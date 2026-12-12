@@ -76,11 +76,11 @@ final class TimelineViewController: NSViewController {
     /// Observers of what decides whether the screen is being recorded.
     private var recordingObservers: [any NSObjectProtocol] = []
     private let controlsContainer = NSGlassEffectContainerView()
-    private lazy var searchPill = NSButton.glass(title: Self.searchTitle, symbolName: "magnifyingglass", target: self, action: #selector(expandSearch))
+    private lazy var searchPill = NSButton.glass(title: Self.searchTitle, symbol: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil), target: self, action: #selector(expandSearch))
     private lazy var timePill = TitledButton.glass(title: Self.nowTitle, target: self, action: #selector(showDatePicker))
-    private lazy var textButton = ProgressButton.glass(symbolName: "text.viewfinder", label: String(localized: "Highlight Text", comment: "A button of the timeline: marks the text in the picture of the screen that can be selected."), shape: .circle, target: self, action: #selector(toggleTextHighlight))
+    private lazy var textButton = ProgressButton.glass(symbol: NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil), label: String(localized: "Highlight Text", comment: "A button of the timeline: marks the text in the picture of the screen that can be selected."), shape: .circle, target: self, action: #selector(toggleTextHighlight))
     /// Plays the recording from the moment shown on, or pauses it.
-    private lazy var playButton = NSButton.glass(symbolName: "play.fill", label: Self.playTitle, shape: .circle, target: self, action: #selector(togglePlayback))
+    private lazy var playButton = NSButton.glass(symbol: NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil), label: Self.playTitle, shape: .circle, target: self, action: #selector(togglePlayback))
     /// Whether the recording plays: its sound is heard and the timeline moves with it,
     /// except while the user moves or zooms the timeline.
     private var isPlaying = false
@@ -109,9 +109,9 @@ final class TimelineViewController: NSViewController {
     /// slider) the timeline is taken to rest.
     private static let unannouncedRestDelay: Duration = .milliseconds(150)
     /// Opens what was recorded about the moment shown.
-    private lazy var infoButton = NSButton.glass(symbolName: "info.circle", label: Self.getInfoTitle, shape: .circle, target: self, action: #selector(showMomentInfo))
-    private lazy var moreButton = NSButton.glass(symbolName: "ellipsis", label: String(localized: "More", comment: "A button of the timeline that opens a menu of more commands."), shape: .circle, target: self, action: #selector(showMoreMenu))
-    private lazy var nowButton = NSButton.glass(symbolName: "arrow.right", label: String(localized: "Return to Now", comment: "A button of the timeline: goes to the present moment."), shape: .circle, target: self, action: #selector(returnToNow))
+    private lazy var infoButton = NSButton.glass(symbol: NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil), label: Self.getInfoTitle, shape: .circle, target: self, action: #selector(showMomentInfo))
+    private lazy var moreButton = NSButton.glass(symbol: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil), label: String(localized: "More", comment: "A button of the timeline that opens a menu of more commands."), shape: .circle, target: self, action: #selector(showMoreMenu))
+    private lazy var nowButton = NSButton.glass(symbol: NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil), label: String(localized: "Return to Now", comment: "A button of the timeline: goes to the present moment."), shape: .circle, target: self, action: #selector(returnToNow))
     /// Holds the zoom as the base-2 logarithm of points per second.
     private lazy var zoomControl = TimelineZoomControl(range: -4...5, value: 3, motion: services.motion)
     private lazy var searchPanel = SearchPanelView(
@@ -1370,7 +1370,7 @@ final class TimelineViewController: NSViewController {
         // As Final Cut Pro names its items.
         add(hasMarker ? Self.deleteMarkerTitle : Self.addMarkerTitle, #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
-            key: GlobalShortcut.marker.shortcut.map(KeyCommand.init), image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
+            key: GlobalShortcut.marker.shortcut.map(KeyCommand.init), image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.marker)
         add(String(localized: "Save Image…", comment: "A command that saves the picture of the screen shown as a file."), #selector(saveImage), isEnabled: hasFrame)
         add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), key: .copyImage, isEnabled: hasFrame)
         add(Self.getInfoTitle, #selector(showMomentInfo), key: .getInfo, isEnabled: !isAtNow)
@@ -1435,7 +1435,7 @@ final class TimelineViewController: NSViewController {
     private func show(_ change: Library.MarkerChange) async {
         switch change {
         case .added:
-            toasts.show(symbol: MarkerSymbol.add, title: Self.markerAdded, over: view.window)
+            toasts.show(symbol: MarkerSymbol.marker, title: Self.markerAdded, over: view.window)
         case .deleted:
             toasts.show(symbol: MarkerSymbol.delete, title: Self.markerDeleted, over: view.window)
         }

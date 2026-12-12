@@ -5,7 +5,7 @@ import Testing
 /// The button made as the overlay makes its Highlight Text toggle.
 @MainActor struct ProgressButtonTests {
     private func makeButton(isOn: Bool) -> ProgressButton {
-        let button = ProgressButton.glass(symbolName: "text.viewfinder", label: "Highlight Text", shape: .circle, target: nil, action: nil)
+        let button = ProgressButton.glass(symbol: NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil), label: "Highlight Text", shape: .circle, target: nil, action: nil)
         button.setButtonType(.pushOnPushOff)
         button.state = isOn ? .on : .off
         button.tintProminence = isOn ? .primary : .automatic

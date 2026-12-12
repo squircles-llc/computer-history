@@ -74,18 +74,23 @@ final class ToastPresenter {
         current = (panel, dismissal)
     }
 
+    /// The toast's symbol: its own configuration, such as its rendering, kept, at the toast's
+    /// size, in the label colour.
+    static func symbolView(_ symbol: NSImage) -> NSImageView {
+        let imageView = NSImageView()
+        imageView.image = symbol.adding(.init(pointSize: Metrics.symbolPointSize, weight: .medium)).opticallyCentred()
+        imageView.contentTintColor = .labelColor
+        imageView.imageScaling = .scaleNone
+        imageView.imageAlignment = .alignCenter
+        return imageView
+    }
+
     private static func makePanel(symbol: NSImage, title: String) -> NSPanel {
         // The symbol and the title are placed by their visible shapes: the symbol sits in a
         // fixed box by its optical centre so every symbol lands in the same place, badge or
         // not, and the pair is centered as a group with equal space above the symbol and
         // below the title's last baseline. A longer title makes the toast wider, then wraps.
-        let imageView = NSImageView()
-        // The symbol's own configuration, such as its rendering, is kept, at the toast's size.
-        let configuration = symbol.symbolConfiguration.applying(.init(pointSize: Metrics.symbolPointSize, weight: .medium))
-        imageView.image = symbol.withSymbolConfiguration(configuration)?.opticallyCentred()
-        imageView.contentTintColor = .labelColor
-        imageView.imageScaling = .scaleNone
-        imageView.imageAlignment = .alignCenter
+        let imageView = symbolView(symbol)
         let label = NSTextField(wrappingLabelWithString: title)
         label.font = Metrics.font
         label.textColor = .labelColor
