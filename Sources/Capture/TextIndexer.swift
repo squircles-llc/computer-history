@@ -201,7 +201,7 @@ actor TextIndexer {
                 }
                 // Where the window lay on the display is known only if the display is
                 // still there; without it no line counts as the front window's.
-                let display = CGDisplayBounds(item.displayID)
+                let display = item.frame.displayID.map(CGDisplayBounds) ?? .null
                 let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
                 try await library.setReading(
                     recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id

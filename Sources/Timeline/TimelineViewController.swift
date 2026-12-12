@@ -414,6 +414,7 @@ final class TimelineViewController: NSViewController {
     ///   - opening: Where the overlay opens.
     func prepare(on displayID: CGDirectDisplayID?, opening: Opening) async {
         self.displayID = displayID
+        searchPanel.shownDisplayID = displayID
         let isResuming = opening == .resumed
         // The controls' tone is measured where they and the search panel stand.
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)

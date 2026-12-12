@@ -1024,6 +1024,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         for indexPath in collectionView.indexPathsForVisibleItems() {
             guard let item = collectionView.item(at: indexPath) as? SearchResultItem else { continue }
             item.namesWindow = namesWindow(results[place(of: indexPath)])
+            item.displayName = displayName(of: results[place(of: indexPath)])
         }
         // A heading already shown keeps its view too; whether any result is close may have changed.
         for view in collectionView.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader) {
@@ -1038,6 +1039,28 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             if let bundleID = result.frame?.bundleID, !bundleID.isEmpty { counts[bundleID, default: 0] += 1 }
         }
         return Set(counts.filter { $0.value > 1 }.keys)
+    }
+
+    /// The display the overlay is on, which the results recorded on another one name.
+    var shownDisplayID: UInt32? {
+        didSet {
+            guard shownDisplayID != oldValue else { return }
+            for indexPath in collectionView.indexPathsForVisibleItems() {
+                (collectionView.item(at: indexPath) as? SearchResultItem)?.displayName = displayName(of: results[place(of: indexPath)])
+            }
+        }
+    }
+
+    /// The name of the display a result's moment was recorded on, when it is not the overlay's:
+    /// the name the system gives it while it is connected, or its number.
+    private func displayName(of result: SearchResult) -> String? {
+        guard let displayID = result.frame?.displayID, let shownDisplayID, displayID != shownDisplayID else { return nil }
+        return Self.name(ofDisplay: displayID)
+    }
+
+    static func name(ofDisplay displayID: UInt32) -> String {
+        NSScreen.screens.first { $0.displayID == displayID }?.localizedName
+            ?? String(localized: "Display \(String(displayID))", comment: "A display the system no longer names, by the number the system gave it.")
     }
 
     /// Whether a result's name line gives its window's title rather than its app's name.
@@ -1160,7 +1183,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
         item.isEmphasized = self.collectionView.isEmphasized
         let result = results[place(of: indexPath)]
-        item.configure(with: result, person: result.interaction.flatMap(person(in:)), namesWindow: namesWindow(result), imageProvider: imageProvider)
+        item.configure(
+            with: result, person: result.interaction.flatMap(person(in:)), namesWindow: namesWindow(result), displayName: displayName(of: result),
+            imageProvider: imageProvider
+        )
         return item
     }
 

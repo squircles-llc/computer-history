@@ -173,4 +173,19 @@ import Testing
         #expect(sublayers.contains { $0.borderWidth == 1 })
         await item.thumbnailSettled()
     }
+
+    /// A result recorded on another display than the overlay's says which, beside its reasons.
+    @Test func aResultOnAnotherDisplaySaysSo() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        var found = result(bundleID: "com.example", appName: "Example")
+        found.reasons = [.speech]
+        item.configure(with: found, person: nil, displayName: "Studio Display", imageProvider: services.imageProvider)
+        let labels = item.view.descendants(ofType: NSTextField.self)
+        #expect(labels.contains { $0.stringValue == "Speech · On Studio Display" })
+        item.displayName = nil
+        #expect(labels.contains { $0.stringValue == "Speech" })
+        #expect(SearchPanelView.name(ofDisplay: 4_000_000_001) == "Display 4000000001")
+        await item.thumbnailSettled()
+    }
 }

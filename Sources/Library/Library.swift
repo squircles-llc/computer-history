@@ -1906,16 +1906,16 @@ actor Library {
                 SELECT frame.chunkID, frame.textState, frame.textTries FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
                 WHERE frame.textState IN (0, 3) \(bound.condition) ORDER BY frame.textState, frame.textTries, frame.id DESC LIMIT 1
             )
-            SELECT \(Self.frameColumns), chunk.displayID, window.value FROM frame \(Self.frameJoins)
+            SELECT \(Self.frameColumns), window.value FROM frame \(Self.frameJoins)
             WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest)
                 AND frame.textTries = (SELECT textTries FROM newest) \(bound.condition)
             ORDER BY frame.chunkIndex LIMIT ?
             """,
             bound.values + bound.values + [limit as (any SQLiteBindable)?]
         ) { row in
-            let window = row.isNull(Self.frameColumnCount + 1) ? nil
-                : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount + 1).utf8))
-            return FrameAwaitingText(frame: Self.frameReference(row), displayID: UInt32(row.integer(Self.frameColumnCount)), windowFrame: window?.contentFrame)
+            let window = row.isNull(Self.frameColumnCount) ? nil
+                : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount).utf8))
+            return FrameAwaitingText(frame: Self.frameReference(row), windowFrame: window?.contentFrame)
         }
     }
 
@@ -1999,11 +1999,12 @@ actor Library {
     // MARK: Reading
 
     /// How many columns `frameColumns` has. Columns a query adds come after them.
-    private static let frameColumnCount: Int32 = 9
+    private static let frameColumnCount: Int32 = 10
     private static let frameColumns = """
         frame.id, frame.date, chunk.relativePath, frame.chunkIndex,
         COALESCE(json_extract(window.value, '$.bundleID'), ''), COALESCE(json_extract(window.value, '$.applicationName'), ''),
-        json_extract(window.value, '$.title'), json_extract(window.value, '$.url'), chunk.scale
+        json_extract(window.value, '$.title'), json_extract(window.value, '$.url'), chunk.scale,
+        chunk.displayID
         """
     /// The display that was active at a moment: the one holding the window that was in
     /// front then, or last before then. `NULL` when no window is on record up to then.
@@ -2027,7 +2028,7 @@ actor Library {
         FrameReference(
             id: row.integer(0), date: row.date(1), chunkRelativePath: row.text(2), chunkIndex: Int(row.integer(3)),
             bundleID: row.text(4), appName: row.text(5), windowTitle: row.optionalText(6), url: row.optionalText(7),
-            scale: row.isNull(8) ? nil : row.double(8)
+            scale: row.isNull(8) ? nil : row.double(8), displayID: UInt32(row.integer(9))
         )
     }
 

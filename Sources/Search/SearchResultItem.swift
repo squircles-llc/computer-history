@@ -97,6 +97,23 @@ final class SearchResultItem: NSCollectionViewItem {
 
     /// - Parameter person: The person a message or call was with, when it was with one the
     ///   user's interactions know.
+    /// The display the result's moment was recorded on, named, when it is not the display the
+    /// overlay is on; `nil` otherwise.
+    var displayName: String? {
+        didSet { updateReason() }
+    }
+
+    /// The line under the time: why the result was found, and the display it is on when that
+    /// is another one, as facts side by side.
+    private func updateReason() {
+        guard let result else { return }
+        var facts = result.reasons.map(SearchResultReason.text(of:))
+        if let displayName {
+            facts.append(String(localized: "result.onDisplay", defaultValue: "On \(displayName)", comment: "Under a search result: the display its moment was recorded on, by the name the system gives it, when that is not the display the timeline is shown on."))
+        }
+        reasonLabel.stringValue = facts.isEmpty ? "" : LocalizedText.facts(facts)
+    }
+
     /// The result shown, whose name line `namesWindow` chooses.
     private var result: SearchResult?
     /// Whether the name line gives the window's title, when the result has one, rather than
@@ -114,9 +131,12 @@ final class SearchResultItem: NSCollectionViewItem {
 
     /// - Parameter namesWindow: Whether the name line gives the window's title, where other
     ///   results are of the same app and its name would not tell them apart.
-    func configure(with result: SearchResult, person: Person?, namesWindow: Bool = false, imageProvider: FrameImageProvider) {
+    /// - Parameter displayName: The display the moment was recorded on, when it is not the
+    ///   overlay's.
+    func configure(with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil, imageProvider: FrameImageProvider) {
         self.result = result
         self.namesWindow = namesWindow
+        self.displayName = displayName
         if let interaction = result.interaction?.value {
             // A message or call stands for the person it was with, badged with its app; with
             // several people, for none in particular.
@@ -132,7 +152,7 @@ final class SearchResultItem: NSCollectionViewItem {
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         // Why it was found, where the picture does not mark the words.
-        reasonLabel.stringValue = SearchResultReason.text(of: result.reasons) ?? ""
+        updateReason()
         thumbnailTask?.cancel()
         tileNote.isHidden = result.frame != nil
         guard let frame = result.frame else {

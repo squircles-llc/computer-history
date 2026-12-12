@@ -43,7 +43,6 @@ nonisolated enum TextState: Int64, Sendable {
 /// A frame whose text has not been read, with what reading it needs.
 nonisolated struct FrameAwaitingText: Sendable {
     let frame: FrameReference
-    let displayID: UInt32
     /// The front window's frame in global display coordinates, when it is on record.
     let windowFrame: CGRect?
 }
@@ -132,6 +131,8 @@ nonisolated struct FrameReference: Sendable, Identifiable, Equatable {
     let url: String?
     /// Pixels per point of the display the frame was recorded on, where that is known.
     var scale: Double? = nil
+    /// The display the frame was recorded on, where that is known.
+    var displayID: UInt32? = nil
 }
 
 nonisolated struct SearchQuery: Sendable, Equatable {
