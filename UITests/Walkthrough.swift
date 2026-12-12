@@ -13,17 +13,24 @@ class Walkthrough: XCTestCase {
         continueAfterFailure = true
         let directory = FileManager.default.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
         libraryDirectory = directory
+        launchedApplication().launch()
+    }
+
+    /// The app as a test launches it: into this test's library, and without adding to Metal's
+    /// record of shader archives, which nothing empties while it is in use (`Documentation/Lessons.md`,
+    /// "Metal's record of shader archives").
+    @MainActor private func launchedApplication() -> XCUIApplication {
         let application = XCUIApplication()
-        application.launchEnvironment["LIBRARY_DIRECTORY"] = directory.path(percentEncoded: false)
-        application.launch()
+        application.launchEnvironment["LIBRARY_DIRECTORY"] = libraryDirectory?.path(percentEncoded: false)
+        application.launchEnvironment["MTL_DISABLE_UPGRADER_DAEMON"] = "1"
+        return application
     }
 
     /// Launches the app again into the same library, in the given appearance: the argument
     /// domain's `AppleInterfaceStyle` stands in for the system's, so the Mac's own setting is
     /// left as it is.
     @MainActor func relaunch(dark: Bool) {
-        let application = XCUIApplication()
-        application.launchEnvironment["LIBRARY_DIRECTORY"] = libraryDirectory?.path(percentEncoded: false)
+        let application = launchedApplication()
         application.launchArguments = ["-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         application.launch()
     }

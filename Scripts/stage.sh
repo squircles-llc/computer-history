@@ -92,7 +92,10 @@ send() { print -r -- "$*" | nc -U "$socket" }
 arguments=(-stage "$socket" -stageOwner $$ -isRecordingEnabled NO -audioRecording off -recordsTypedText NO -recordsClipboard NO -allowsAgents NO)
 [[ -n ${STAGE_APPEARANCE:-} ]] && arguments+=(-stageAppearance "$STAGE_APPEARANCE")
 [[ -n ${STAGE_ARGUMENTS:-} ]] && arguments+=(${(Q)${(z)STAGE_ARGUMENTS}})
-open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --args $arguments
+# Metal adds a record of Core Image's shader archives to a database of the Debug build's that
+# nothing empties while it is in use; the stage is not a use of the app, so it adds none
+# (`Documentation/Lessons.md`, "Metal's record of shader archives").
+open -n -g -a "$app" --env LIBRARY_DIRECTORY="$work/Library" --env MTL_DISABLE_UPGRADER_DAEMON=1 --args $arguments
 for attempt in {1..100}; do [[ -S $socket ]] && break; sleep 0.1; done
 [[ -S $socket ]] || { print -u2 "The app did not open the stage's socket."; exit 1 }
 # AppKit hears of the new display a moment after it is made.
