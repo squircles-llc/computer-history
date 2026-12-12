@@ -19,12 +19,12 @@ final class PreviewTimeline: NSView {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         formatter = MomentFormatter(now: now)
         track = TimelineTrackView(motion: motion, apps: apps)
-        let play = NSButton.glass(symbolName: "play.fill", shape: .circle, target: nil, action: nil)
+        let play = NSButton.glass(symbol: NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil), shape: .circle, target: nil, action: nil)
         time = TitledButton.glass(title: formatter.string(for: now.addingTimeInterval(-32)), target: nil, action: nil)
         time.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(.init(scale: .small))
         time.imagePosition = .imageTrailing
         time.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        let forward = NSButton.glass(symbolName: "arrow.right", shape: .circle, target: nil, action: nil)
+        let forward = NSButton.glass(symbol: NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil), shape: .circle, target: nil, action: nil)
         forward.bezelColor = .controlAccentColor
         for button in [play, time, forward] {
             button.controlSize = .regular
