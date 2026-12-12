@@ -162,17 +162,17 @@ import Testing
             let writer = try SoundFileWriter(url: url)
             let noise = (0..<rate).map { _ in Float.random(in: -0.3...0.3) }
             for _ in 0..<25 { try await writer.append([.system: noise]) }
+            // The file writer's own threads write each fragment some time after its sound
+            // was appended; what they have not written when the writer goes is lost. So the
+            // writer goes once two fragments, ten seconds each, are on disk.
+            while (try? await SoundFileReader.samples(of: .system, in: url).count) ?? 0 < 2 * SoundFileWriter.fragmentLength {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             // The writer goes away unfinished, as when the app stops without quitting.
         }
-        // What was in the complete fragments, ten seconds each, is there once the file
-        // writer's own threads have written it, which the test's time limit bounds. The file
-        // is read only once nothing writes to it: a reading to its end of a file that is
-        // still written waits for more.
-        var samples: [Float] = []
-        while samples.count < 2 * SoundFileWriter.fragmentLength {
-            try await Task.sleep(for: .milliseconds(10))
-            samples = (try? await SoundFileReader.samples(of: .system, in: url)) ?? []
-        }
+        // What was in the complete fragments is still there.
+        let samples = try await SoundFileReader.samples(of: .system, in: url)
+        #expect(samples.count >= 2 * SoundFileWriter.fragmentLength)
     }
 
     /// A level that rises and falls like speech: loud for a quarter of a second, then quiet

@@ -7,7 +7,9 @@ import VisionKit
 /// within a point, for a picture read in parts and for one read whole, at different sizes of
 /// the view. The text is read by the system's analyzer, as in the app: where the overlay puts
 /// what it read is what is tested. The view is drawn off screen and measured in its pixels.
-@MainActor struct SelectableTextPlaceTests {
+/// The analyzer is the system's own service, which refuses work while the screen is locked,
+/// so the test runs with the live-system tests, while the screen is open.
+@MainActor @Suite(.liveSystemWithTheScreenOpen) struct SelectableTextPlaceTests {
     struct Layout: CustomTestStringConvertible, Sendable {
         let view: CGSize
         let pixels: CGSize
@@ -40,12 +42,8 @@ import VisionKit
         let zones = RecognitionTiles(pixelWidth: width, pixelHeight: height).tiles.map(\.zone)
         let (page, placed) = Self.page(width: width, height: height, zones: zones)
         view.resumeAnalysis()
-        // The system's analysis service fails at times while other work keeps the Neural
-        // Engine busy; the picture is shown again, as a new picture, until every part was read.
-        for _ in 0..<5 where view.analyses.count < zones.count {
-            view.show(page.copy(), scale: layout.scale)
-            await view.settled()
-        }
+        view.show(page, scale: layout.scale)
+        await view.settled()
         try #require(view.analyses.count == zones.count, "Read \(view.analyses.count) of \(zones.count) parts")
         view.layoutSubtreeIfNeeded()
         let picture = Self.pictureRect(pixels: layout.pixels, scale: layout.scale, in: view.bounds)
