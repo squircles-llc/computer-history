@@ -203,7 +203,7 @@ nonisolated struct ModelDownloaderTests {
     @Test func aSourceThatDoesNotAnswerIsTriedAgainWithLongerWaits() async throws {
         let scene = try await Scene()
         let package = scene.package()
-        scene.server.stop()
+        scene.server.stopAnswering()
         let pauses = Mutex<[Duration]>([])
         var conditions = ModelDownloader.Conditions.test()
         // The test ends the download once it has seen the waits grow to their longest.

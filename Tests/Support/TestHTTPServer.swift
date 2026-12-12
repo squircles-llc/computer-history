@@ -30,6 +30,7 @@ nonisolated final class TestHTTPServer: Sendable {
         var faults: [String: [Fault]] = [:]
         var requests: [Request] = []
         var connections: [NWConnection] = []
+        var answersNothing = false
     }
 
     private let state = Mutex(State())
@@ -81,13 +82,25 @@ nonisolated final class TestHTTPServer: Sendable {
         cutConnections()
     }
 
+    /// From now on closes every connection without an answer, as a source that is down does,
+    /// and keeps its port. A stopped server's port is free for any other server to take, and
+    /// then answers for it.
+    func stopAnswering() {
+        state.withLock { $0.answersNothing = true }
+        cutConnections()
+    }
+
     /// Closes every connection the server has open.
     func cutConnections() {
         for connection in state.withLock({ $0.connections }) { connection.cancel() }
     }
 
     private func serve(_ connection: NWConnection) {
-        state.withLock { $0.connections.append(connection) }
+        let answers = state.withLock { state in
+            if !state.answersNothing { state.connections.append(connection) }
+            return !state.answersNothing
+        }
+        guard answers else { return connection.cancel() }
         connection.start(queue: queue)
         receive(on: connection, buffer: Data())
     }
