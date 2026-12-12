@@ -25,12 +25,8 @@ import Testing
         let scriptAnswer = Mutex<NowPlayingAnswer?>(nil)
         let scriptAsks = Mutex(0)
         let soundPlayers = Mutex<Set<String>>([])
-        let knownPlayers: Set<String>
+        let now = Mutex(SuspendingClock().now)
         let announced = Mutex(0)
-
-        init(knownPlayers: Set<String> = []) {
-            self.knownPlayers = knownPlayers
-        }
 
         var methods: NowPlayingSource.Methods {
             NowPlayingSource.Methods(
@@ -44,8 +40,18 @@ import Testing
                     return self.scriptAnswer.withLock { $0 }
                 },
                 soundPlayers: { self.soundPlayers.withLock { $0 } },
-                knownPlayers: { self.knownPlayers }
+                uptime: { self.now.withLock { $0 } }
             )
+        }
+
+        /// Reads the source once a log's interval apart, for `seconds`.
+        func read(_ source: NowPlayingSource, for seconds: TimeInterval) async -> [StateReading] {
+            var readings: [StateReading] = []
+            for _ in 0...Int(seconds / ActivityRecorder.pollingInterval) {
+                readings = await source.read()
+                now.withLock { $0 = $0.advanced(by: .seconds(ActivityRecorder.pollingInterval)) }
+            }
+            return readings
         }
 
         var helper: Helper? { helpers.withLock(\.last) }
@@ -164,27 +170,63 @@ import Testing
         #expect(source.method == .script)
     }
 
-    @Test func whenNoWayAnswersWhileAnAppThatPlayedSoundsTheSourceSaysSo() async throws {
-        let mac = FakeMac(knownPlayers: ["com.apple.Music"])
+    @Test func whenNoWayNamesAnAppWhileTheSystemsPlayerPlaysTheSourceSaysSo() async throws {
+        let mac = FakeMac()
         let source = NowPlayingSource(methods: mac.methods)
         source.startListening { _ in }
         // The helper says nothing plays.
         try #require(mac.helper).onAnswer(NowPlayingAnswer())
-        // Sound from an app that never played anything says nothing about the helper.
-        mac.soundPlayers.withLock { $0 = ["com.example.game"] }
-        for _ in 0..<NowPlayingSource.silenceLimit * 2 { _ = await source.read() }
+        // Sound from any other app, also one that played items before, as a browser or a call
+        // does, says nothing about the helper: it may be no item.
+        mac.soundPlayers.withLock { $0 = ["com.google.Chrome", "com.example.game"] }
+        _ = await mac.read(source, for: NowPlayingSource.silenceLimit * 4)
+        #expect(source.method == .helper)
+        // Many reads close together, as the log's announcements make them, are not a silence.
+        mac.soundPlayers.withLock { $0 = ["com.apple.Music"] }
+        for _ in 0..<20 { _ = await source.read() }
         #expect(source.method == .helper)
 
-        mac.soundPlayers.withLock { $0 = ["com.apple.Music"] }
-        for _ in 0..<NowPlayingSource.silenceLimit { _ = await source.read() }
+        _ = await mac.read(source, for: NowPlayingSource.silenceLimit)
         #expect(source.method == .script)
         #expect(try #require(mac.helper).isStopped.withLock { $0 })
-        for _ in 0..<NowPlayingSource.silenceLimit { _ = await source.read() }
+        mac.scriptAnswer.withLock { $0 = NowPlayingAnswer() }
+        _ = await mac.read(source, for: NowPlayingSource.silenceLimit)
         #expect(source.method == nil)
         let readings = await source.read()
         #expect(readings.map(\.kind) == [SpanRecord.unavailableKind])
         #expect(readings.map(\.identifier) == [NowPlayingSource.identifier])
         #expect(readings.first?.value == #"{"reason":"notAnswering"}"#)
+    }
+
+    @Test func aWayThatNamesThePlayerGoesOnAlsoWhileItPlaysNothing() async throws {
+        let mac = FakeMac()
+        let source = NowPlayingSource(methods: mac.methods)
+        source.startListening { _ in }
+        // Music keeps its sound open a while after a pause, and the service names it still.
+        try #require(mac.helper).onAnswer(song("Paused", isPlaying: false))
+        mac.soundPlayers.withLock { $0 = ["com.apple.Music"] }
+        #expect(await mac.read(source, for: NowPlayingSource.silenceLimit * 3).isEmpty)
+        #expect(source.method == .helper)
+    }
+
+    @Test func aScriptThatGivesNoAnswerIsGivenUp() async throws {
+        let mac = FakeMac()
+        let source = NowPlayingSource(methods: mac.methods)
+        source.startListening { _ in }
+        try #require(mac.helper).onExit(NowPlayingHelperProcess.faultStatus)
+        #expect(source.method == .script)
+        // A browser's sound: the script is run, and does not answer.
+        mac.soundPlayers.withLock { $0 = ["com.google.Chrome"] }
+        for _ in 1..<NowPlayingSource.scriptFailureLimit { _ = await source.read() }
+        #expect(source.method == .script)
+        // An answer starts the count again.
+        mac.scriptAnswer.withLock { $0 = NowPlayingAnswer() }
+        _ = await source.read()
+        mac.scriptAnswer.withLock { $0 = nil }
+        for _ in 1..<NowPlayingSource.scriptFailureLimit { _ = await source.read() }
+        #expect(source.method == .script)
+        _ = await source.read()
+        #expect(source.method == nil)
     }
 
     @Test func theHelpersLinesAreTheAnswers() throws {
@@ -203,6 +245,8 @@ import Testing
 /// What the library keeps of what played: its picture once, and its title, artist and album
 /// as text that search finds.
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct NowPlayingLibraryTests {
+    private static let mac = DeviceIdentity(identifier: "TEST-MAC", model: "Mac1,1")
+
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
 
     @Test func aPlayIsFoundByWhatPlayedAndItsPictureIsKeptOnce() async throws {
@@ -232,20 +276,39 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "moorings")).compactMap(\.frame?.id) == [1])
     }
 
-    @Test func theAppsThisMacPlayedFromAreKnown() async throws {
-        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "NowPlaying-\(UUID().uuidString)")))
-        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
-        let other = try await library.deviceID(identifier: "OTHER-DEVICE", model: "Test1,1")
-        for (deviceID, value) in [
-            (device, NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari")),
-            (device, NowPlayingValue(bundleID: "com.apple.Music")),
-            (other, NowPlayingValue(bundleID: "com.example.player")),
-        ] {
-            try await library.insert(SpanRecord(
-                kind: SpanRecord.nowPlayingKind, deviceID: deviceID, startDate: date(0), endDate: date(10), resolution: 0,
-                identifier: nil, value: StateReading.encoded(value), source: "test"
-            ))
+    /// The stretches the log guessed Now Playing could not be read are dropped, and so are
+    /// the plays macOS reported with no app, whose text is then left for the next launch to
+    /// delete; every other record stays.
+    @Test func theGuessedStretchesAndThePlaysOfNoAppAreDropped() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "NowPlaying-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "logRunEnds", device: Self.mac)
+            try database.run("INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1')")
+            let log = ActivityRecorder.logIdentifier, imported = BiomeStream.nowPlaying.source, helper = NowPlayingSource.Method.helper.rawValue
+            let rows: [(kind: String, identifier: String?, value: String, source: String)] = [
+                ("unavailable", "nowPlaying", #"{"reason":"notAnswering"}"#, log),
+                ("unavailable", "nowPlaying", #"{"reason":"turnedOff"}"#, log),
+                ("unavailable", "screen", #"{"reason":"notAnswering"}"#, log),
+                ("nowPlaying", nil, #"{"bundleID":""}"#, imported),
+                ("nowPlaying", "1", #"{"bundleID":"com.apple.Music","title":"Harbour Lights"}"#, imported),
+                ("nowPlaying", "2", #"{"bundleID":"com.apple.Music","title":"Tides"}"#, helper),
+            ]
+            for (index, row) in rows.enumerated() {
+                try database.run(
+                    "INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid) VALUES (?, 9, ?, ?, 0, ?, ?, ?, ?)",
+                    row.kind, Double(index), Double(index + 1), row.identifier, row.value, row.source, UUID().uuidString
+                )
+            }
+            try Library.migrate(database, at: location, through: "nowPlayingGuessesDropped", device: Self.mac)
         }
-        #expect(try await library.playingApplications(onDevice: "TEST-DEVICE") == ["com.apple.WebKit.GPU", "com.apple.Safari", "com.apple.Music"])
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT kind, value FROM span ORDER BY id") { "\($0.text(0)) \($0.text(1))" } == [
+            #"unavailable {"reason":"turnedOff"}"#, #"unavailable {"reason":"notAnswering"}"#,
+            #"nowPlaying {"bundleID":"com.apple.Music","title":"Harbour Lights"}"#, #"nowPlaying {"bundleID":"com.apple.Music","title":"Tides"}"#,
+        ])
+        #expect(try database.query("SELECT COUNT(*) FROM spanTime") { $0.integer(0) } == [4])
+        #expect(try database.query("SELECT value FROM property WHERE name = 'orphanedRowsLeft'") { $0.text(0) } == ["1"])
     }
 }

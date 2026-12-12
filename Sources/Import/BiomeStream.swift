@@ -87,7 +87,8 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         let bundleID = try message.required(15, message.string)
         let date = Date(timeIntervalSinceReferenceDate: try message.required(2, message.double))
         let states = ["Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking"]
-        guard try name(try message.required(3, message.integer), in: states, of: "playbackState") == "Playing" else {
+        // A record that names no app says of nothing that it plays.
+        guard try name(try message.required(3, message.integer), in: states, of: "playbackState") == "Playing", !bundleID.isEmpty else {
             // The system reports what plays for the device as a whole, one item at a time.
             return ImportedFact(change: .end(kind: SpanRecord.nowPlayingKind, identifier: nil, exactly: true), date: date, app: .named(bundleID))
         }

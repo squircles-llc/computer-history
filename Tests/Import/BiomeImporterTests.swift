@@ -112,6 +112,8 @@ import Testing
             Fixture.nowPlaying("Second", state: 1, storeIdentifier: "2", at: at(200)),
             Fixture.nowPlaying("Second", state: 2, storeIdentifier: "2", at: at(260)),
             Fixture.nowPlaying("Second", state: 3, storeIdentifier: "2", at: at(270)),
+            // A record that names no app is of nothing that plays.
+            Fixture.nowPlaying(nil, state: 1, bundleID: "", storeIdentifier: nil, at: at(300)),
         ], to: .nowPlaying, device: phone)
         try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, storeIdentifier: nil, at: at(10))], to: .nowPlaying)
         _ = await setup.importer.read()
@@ -1195,9 +1197,9 @@ import Testing
                 (SpanRecord.unavailableKind, thisMac, 400, 450, ActivityRecorder.logIdentifier, #"{"reason":"notRunning"}"#, "ActivityRecorder"),
                 (SpanRecord.unavailableKind, thisMac, 450, 480, ActivityRecorder.logIdentifier, #"{"reason":"paused"}"#, "ActivityRecorder"),
                 (SpanRecord.focusKind, thisMac, 0, 500, "FOCUS", "{}", BiomeStream.focusMode.source),
-                (SpanRecord.nowPlayingKind, thisMac, 120, 180, "IN-PAUSE", "{}", BiomeStream.nowPlaying.source),
-                (SpanRecord.nowPlayingKind, thisMac, 650, 680, "NOT-RUNNING", "{}", BiomeStream.nowPlaying.source),
-                (SpanRecord.nowPlayingKind, thisMac + 1, 120, 180, "PHONE", "{}", BiomeStream.nowPlaying.source),
+                (SpanRecord.nowPlayingKind, thisMac, 120, 180, "IN-PAUSE", #"{"bundleID":"com.apple.Music"}"#, BiomeStream.nowPlaying.source),
+                (SpanRecord.nowPlayingKind, thisMac, 650, 680, "NOT-RUNNING", #"{"bundleID":"com.apple.Music"}"#, BiomeStream.nowPlaying.source),
+                (SpanRecord.nowPlayingKind, thisMac + 1, 120, 180, "PHONE", #"{"bundleID":"com.apple.Music"}"#, BiomeStream.nowPlaying.source),
                 (SpanRecord.windowKind, thisMac, 50, 150, "WINDOW", "{}", "ActivityRecorder"),
             ]
             for span in spans {

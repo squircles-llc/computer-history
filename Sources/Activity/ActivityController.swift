@@ -67,8 +67,7 @@ final class ActivityController {
         self.announcements = announcements
         session = sources.session
         windows = sources.windows
-        let device = DeviceIdentity.current
-        nowPlaying = NowPlayingSource(methods: sources.nowPlaying { (try? await library.playingApplications(onDevice: device.identifier)) ?? [] })
+        nowPlaying = NowPlayingSource(methods: sources.nowPlaying)
         let readings = ReadingsRelay()
         recorder = ActivityRecorder(
             library: library,

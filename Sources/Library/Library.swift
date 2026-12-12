@@ -1093,6 +1093,19 @@ actor Library {
             try nameTheAppNotRunning(database, application: .current)
             try cutImportedWhilePaused(database)
         }),
+        // What the log said of the stretches in which Now Playing could not be read was a
+        // guess: it took sound from any app that had once played an item for a sign that an
+        // item played. The source now judges by the system's own players alone, and nothing
+        // tells a stretch it judged rightly from one it did not. A play that macOS reported
+        // with no app is no play: it names nothing that played. The text and pictures such a
+        // play named are deleted with the rows nothing uses, at the next launch.
+        Migration("nowPlayingGuessesDropped", sql: """
+        DELETE FROM span WHERE kind = 'unavailable' AND identifier = '\(NowPlayingSource.identifier)'
+            AND json_extract(value, '$.reason') = '\(NowPlayingSource.notAnsweringReason)';
+        DELETE FROM span WHERE kind = '\(SpanRecord.nowPlayingKind)' AND source = '\(BiomeStream.nowPlaying.source)'
+            AND COALESCE(json_extract(value, '$.bundleID'), '') = '';
+        INSERT OR REPLACE INTO property (name, value) SELECT '\(orphanedRowsProperty)', '1' WHERE changes() > 0;
+        """),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -1942,18 +1955,6 @@ actor Library {
             playing.reading = id
         }
         return StateReading.encoded(playing)
-    }
-
-    /// The apps that a device played from, as the spans of what played name them.
-    func playingApplications(onDevice identifier: String) throws -> Set<String> {
-        let rows = try database.query(
-            """
-            SELECT DISTINCT json_extract(value, '$.bundleID'), json_extract(value, '$.parentBundleID') FROM span INDEXED BY span_nowPlaying
-            WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = (SELECT id FROM device WHERE identifier = ?)
-            """,
-            [identifier]
-        ) { [$0.optionalText(0), $0.optionalText(1)] }
-        return Set(rows.joined().compactMap(\.self))
     }
 
     /// The picture of what played that a span's value names; `nil` when it is not kept.

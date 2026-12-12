@@ -31,7 +31,7 @@ extension SystemSources {
             activity: {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
-                    windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: { _ in .none }, input: NoInput(),
+                    windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: .none, input: NoInput(),
                     inputContext: InputContext(frontBundleID: { nil }, bundleID: { _ in nil }, isSecureEntry: { false }, element: { _ in nil })
                 )
             },

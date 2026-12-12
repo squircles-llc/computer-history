@@ -7,8 +7,8 @@ struct ActivitySources {
     var windows: any StateSource
     /// Every other state the log keeps from the system.
     var others: [any StateSource]
-    /// The ways of reading what plays; given the apps the library says this Mac played from.
-    var nowPlaying: (@escaping @Sendable () async -> Set<String>) -> NowPlayingSource.Methods
+    /// The ways of reading what plays.
+    var nowPlaying: NowPlayingSource.Methods
     /// The user's input in other apps, and what they copy.
     var input: any InputEventSource
     /// What is asked about the Mac when the user does something.
@@ -28,7 +28,7 @@ struct ActivitySources {
                 WindowContentSource(), SelectionStateSource(), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
-            nowPlaying: { .real(knownPlayers: $0) },
+            nowPlaying: .real,
             input: InputEventMonitor(), inputContext: .real, counterparts: ExcludedApps.counterparts(of:)
         )
     }

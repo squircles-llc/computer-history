@@ -141,13 +141,12 @@ nonisolated enum NowPlayingScript {
 
 nonisolated extension NowPlayingSource.Methods {
     /// The Mac itself.
-    /// - Parameter knownPlayers: The apps that this Mac has played from, as the library holds them.
-    static func real(knownPlayers: @escaping @Sendable () async -> Set<String>) -> Self {
+    static var real: Self {
         Self(
             startHelper: { NowPlayingHelperProcess.start(onAnswer: $0, onExit: $1) },
             askScript: { await NowPlayingScript.ask() },
             soundPlayers: { Set(AudioProcess.inUse().filter(\.usesOutput).compactMap(\.owner.app?.bundleID)) },
-            knownPlayers: knownPlayers
+            uptime: { SuspendingClock().now }
         )
     }
 }

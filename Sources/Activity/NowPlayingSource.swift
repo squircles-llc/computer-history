@@ -12,12 +12,15 @@ import Synchronization
 ///   change at once and gives the item's picture.
 /// - The script (`NowPlayingScript`): `osascript` asks the same service once, read every few
 ///   seconds while some app plays sound. It is used when the helper reached
-///   `helperExitLimit` or gave no answer while it should have.
+///   `helperExitLimit`, found the service lacking, or gave no answer while it should have.
 ///
-/// A way should have answered when an app that this Mac has played from (`knownPlayers`)
-/// plays sound, as Core Audio says. When neither way answers then for `silenceLimit` reads
-/// in a row, the source is not available until the app runs again, and says so as a span
-/// of kind `unavailable` with the identifier `nowPlaying`.
+/// A way should have answered when one of the system's own players (`faithfulPlayers`) plays
+/// sound, as Core Audio says: those apps tell the service what they play whenever they play.
+/// Any other app may play sound that is no item, as a browser, a game or a call does, so its
+/// sound says nothing of the ways. When neither way answers then for `silenceLimit`, or the
+/// script cannot be run `scriptFailureLimit` times in a row, the source is not available
+/// until the app runs again, and says so as a span of kind `unavailable` with the identifier
+/// `nowPlaying`.
 nonisolated final class NowPlayingSource: StateSource {
     /// The identifier of the `unavailable` span while what plays cannot be read.
     static let identifier = "nowPlaying"
@@ -25,9 +28,16 @@ nonisolated final class NowPlayingSource: StateSource {
     static let notAnsweringReason = "notAnswering"
     /// How many unexpected exits in one run of the app make the source use the script.
     static let helperExitLimit = 3
-    /// How many reads in a row without an answer, while an app that plays sound has played
-    /// before, make a way count as not answering: half a minute at the log's interval.
-    static let silenceLimit = 6
+    /// How long a way may name no app while one of `faithfulPlayers` plays sound before it
+    /// counts as not answering: six reads of the log.
+    static let silenceLimit: TimeInterval = 6 * ActivityRecorder.pollingInterval
+    /// How many runs of the script in a row that end without an answer make it count as not
+    /// answering: half a minute of reads while sound plays.
+    static let scriptFailureLimit = 6
+    /// The apps that tell the system's media service what they play whenever they play
+    /// sound: the system's own players. While one of them plays, a way that names no app does
+    /// not answer.
+    static let faithfulPlayers: Set<String> = ["com.apple.Music", "com.apple.podcasts", "com.apple.TV"]
 
     /// What the source can call on.
     struct Methods: Sendable {
@@ -35,12 +45,13 @@ nonisolated final class NowPlayingSource: StateSource {
         var startHelper: @Sendable (_ onAnswer: @escaping @Sendable (NowPlayingAnswer) -> Void, _ onExit: @escaping @Sendable (Int32) -> Void) -> (
             any NowPlayingHelper
         )?
-        /// Asks the system once through the script.
+        /// Asks the system once through the script; `nil` when the script gave no answer.
         var askScript: @Sendable () async -> NowPlayingAnswer?
         /// The apps that play sound now, by bundle identifier: the app each playing process works for (`AudioProcess.inUse`).
         var soundPlayers: @Sendable () -> Set<String>
-        /// The apps that this Mac has played from before, by bundle identifier.
-        var knownPlayers: @Sendable () async -> Set<String>
+        /// The time now, by which a silence is measured: a clock that stands still while the
+        /// Mac sleeps and that a change of the date does not move.
+        var uptime: @Sendable () -> SuspendingClock.Instant
     }
 
     /// A way of reading what plays.
@@ -64,8 +75,10 @@ nonisolated final class NowPlayingSource: StateSource {
         var announce: (@Sendable (Set<String>) -> Void)?
         /// When the source began to listen: no play began before it, as far as the app knows.
         var listeningSince = Date.distantPast
-        var silentReads = 0
-        var knownPlayers: Set<String>?
+        /// Since when the way in use has named no app while a faithful player played.
+        var silentSince: SuspendingClock.Instant?
+        /// How many runs of the script in a row ended without an answer.
+        var scriptFailures = 0
         /// The answer the play that goes on began with.
         var playing: NowPlayingAnswer?
     }
@@ -97,7 +110,8 @@ nonisolated final class NowPlayingSource: StateSource {
             $0.announce = nil
             $0.answer = nil
             $0.playing = nil
-            $0.silentReads = 0
+            $0.silentSince = nil
+            $0.scriptFailures = 0
             defer { $0.helper = nil }
             return $0.helper
         }
@@ -114,9 +128,16 @@ nonisolated final class NowPlayingSource: StateSource {
         switch method {
         case .helper: answer = helperAnswer
         // Without sound nothing plays, and the script is not run.
-        case .script: answer = soundPlayers.isEmpty ? nil : await methods.askScript()
+        case .script where soundPlayers.isEmpty: answer = NowPlayingAnswer()
+        case .script:
+            answer = await methods.askScript()
+            if answer == nil {
+                countScriptFailure(generation: generation)
+            } else {
+                state.withLock { if $0.generation == generation { $0.scriptFailures = 0 } }
+            }
         }
-        await checkHealth(of: method, answer: answer, soundPlayers: soundPlayers, generation: generation)
+        checkHealth(of: method, answer: answer, soundPlayers: soundPlayers, generation: generation)
         // An app refines what it said of an item as it loads it, such as its length to the
         // millisecond: the play goes on as it began.
         let play = state.withLock { state -> NowPlayingAnswer? in
@@ -133,36 +154,38 @@ nonisolated final class NowPlayingSource: StateSource {
         return [reading]
     }
 
-    /// Counts the reads in which a way did not answer while it should have, and moves on to
-    /// the next way after `silenceLimit` of them.
-    private func checkHealth(of method: Method, answer: NowPlayingAnswer?, soundPlayers: Set<String>, generation: Int) async {
-        let known = await knownPlayers()
-        let shouldAnswer = !soundPlayers.isDisjoint(with: known)
+    /// Measures how long a way has named no app while one of the faithful players played
+    /// sound, and moves on to the next way once that is `silenceLimit`.
+    private func checkHealth(of method: Method, answer: NowPlayingAnswer?, soundPlayers: Set<String>, generation: Int) {
+        let now = methods.uptime()
+        let shouldAnswer = !soundPlayers.isDisjoint(with: Self.faithfulPlayers)
         let next: Method?? = state.withLock { state in
             guard state.generation == generation else { return nil }
-            if let answer, let bundleID = answer.bundleID {
-                state.knownPlayers?.insert(bundleID)
-                if let parent = answer.parentBundleID { state.knownPlayers?.insert(parent) }
-            }
-            guard shouldAnswer, answer?.bundleID == nil else {
-                state.silentReads = 0
+            // The helper's answer as it is now: one that came while the sound was asked for
+            // counts.
+            let named = method == .helper ? state.answer?.bundleID : answer?.bundleID
+            guard shouldAnswer, named == nil else {
+                state.silentSince = nil
                 return nil
             }
-            state.silentReads += 1
-            guard state.silentReads >= Self.silenceLimit else { return nil }
-            state.silentReads = 0
+            let since = state.silentSince ?? now
+            state.silentSince = since
+            guard since.duration(to: now) >= .seconds(Self.silenceLimit) else { return nil }
+            state.silentSince = nil
             return .some(method == .helper ? .script : nil)
         }
-        if case .some(let next) = next { give(up: method, for: next, reason: "no answer while an app played sound", generation: generation) }
+        if case .some(let next) = next { give(up: method, for: next, reason: "no app named while a player of the system's played sound", generation: generation) }
     }
 
-    private func knownPlayers() async -> Set<String> {
-        if let known = state.withLock(\.knownPlayers) { return known }
-        let known = await methods.knownPlayers()
-        return state.withLock {
-            $0.knownPlayers = $0.knownPlayers ?? known
-            return $0.knownPlayers ?? known
+    /// Counts the runs of the script in a row that gave no answer, and gives the script up
+    /// after `scriptFailureLimit` of them.
+    private func countScriptFailure(generation: Int) {
+        let failed = state.withLock { state in
+            guard state.generation == generation, state.method == .script else { return false }
+            state.scriptFailures += 1
+            return state.scriptFailures >= Self.scriptFailureLimit
         }
+        if failed { give(up: .script, for: nil, reason: "the script gave no answer \(Self.scriptFailureLimit) times", generation: generation) }
     }
 
     /// Stops using a way, for the rest of the app's run.
@@ -172,6 +195,8 @@ nonisolated final class NowPlayingSource: StateSource {
             state.generation += 1
             state.method = next
             state.answer = nil
+            state.silentSince = nil
+            state.scriptFailures = 0
             defer { state.helper = nil }
             return (state.helper, state.announce)
         }) else { return }
@@ -221,7 +246,7 @@ nonisolated final class NowPlayingSource: StateSource {
             // The fault status means a missing service that a new start cannot fix.
             if status == NowPlayingHelperProcess.faultStatus || state.helperExits >= Self.helperExitLimit {
                 state.method = .script
-                state.silentReads = 0
+                state.silentSince = nil
                 return false
             }
             return true
