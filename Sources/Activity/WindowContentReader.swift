@@ -29,8 +29,10 @@ nonisolated struct WindowContentReader: Sendable {
 
     private let tree = AccessibilityTree()
 
-    func read(pid: pid_t) -> Content? {
-        guard let window = tree.focusedWindow(ofProcess: pid) else { return nil }
+    /// Reads the app's focused window, if `isRead` allows that window: the window is found
+    /// once, so the one allowed is the one read.
+    func read(pid: pid_t, if isRead: (AXUIElement) -> Bool) -> Content? {
+        guard let window = tree.focusedWindow(ofProcess: pid), isRead(window.element) else { return nil }
         return Self.read(from: window, in: tree)
     }
 

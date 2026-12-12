@@ -120,8 +120,11 @@ final class ActivityController {
             isStarted = true
             NotificationCenter.default.post(name: .activityLogDidChange, object: self)
         }
+        // Events are handled one after another in the order they came, so that what one finds
+        // (a private window in front at a copy) holds for those after it.
+        let inputOrder = OrderedTasks(priority: .userInitiated)
         inputSource.start { [input] event, date in
-            Task { await input.handle(event, at: date) }
+            inputOrder.add { await input.handle(event, at: date) }
         }
         guard observers.isEmpty else { return }
         let workspace = announcements.workspace
@@ -174,13 +177,13 @@ final class ActivityController {
     }
 
     /// The window in front at `date`, read now, for the frame captured then. `nil` when no
-    /// window is in front, when its app is excluded, and while the log is not written.
+    /// window is in front, when its app is excluded, and while the log is not written. A
+    /// private window has no frame: the frame shows what is behind it.
     nonisolated func frontWindow(at date: Date) async -> FrontWindow? {
         for recorded in await recorder.read(windows, at: date) {
             guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(recorded.reading.value.utf8)),
                   window.isFront else { continue }
-            let frame = window.frame.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
-            return FrontWindow(spanID: recorded.spanID, frame: frame)
+            return FrontWindow(spanID: recorded.spanID, frame: window.contentFrame)
         }
         return nil
     }

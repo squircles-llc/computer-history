@@ -38,6 +38,13 @@ nonisolated enum SystemSettingsNames {
     /// The name of the Storage pane, in the language the app runs in.
     static var storage: String? { names.storage }
 
+    /// The name of the list of apps in Privacy & Security that says which other apps each may
+    /// control; `nil` when the system has none.
+    static var automation: String? { names.automation }
+
+    /// Where the name of the Automation list is read.
+    static let automationSource = Source(location: .path(privacyPath), table: "Localizable", key: "AUTOMATION")
+
     /// Where the name of the Files & Folders list is read.
     static let filesAndFoldersSource = Source(location: .path(privacyPath), table: "Localizable", key: "FILE_ACCESS_COMBINED")
 
@@ -64,6 +71,7 @@ nonisolated enum SystemSettingsNames {
         let privacyAndSecurity: String?
         let filesAndFolders: String?
         let storage: String?
+        let automation: String?
         let lists: [Permission: String?]
     }
 
@@ -95,6 +103,7 @@ nonisolated enum SystemSettingsNames {
             privacyAndSecurity: pane,
             filesAndFolders: string(filesAndFoldersSource),
             storage: string(Source(location: .path(storagePath), table: "InfoPlist", key: "CFBundleDisplayName")),
+            automation: string(automationSource),
             lists: Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, string(source(of: $0))) })
         )
     }()

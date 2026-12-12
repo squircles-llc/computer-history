@@ -6,7 +6,8 @@ extension PermissionSystem {
     /// Permissions that `isGranted` decides. Nothing asks the system or the user.
     @MainActor static func test(isGranted: @escaping (Permission) -> Bool) -> PermissionSystem {
         PermissionSystem(
-            state: { isGranted($0) ? .allowed : .refused }, ask: { _ in }, openSettings: { _ in }, isSettingsOpen: { false }
+            state: { isGranted($0) ? .allowed : .refused }, ask: { _ in }, openSettings: { _ in }, isSettingsOpen: { false },
+            askToControl: { _ in }, openControlSettings: {}
         )
     }
 }
@@ -26,13 +27,15 @@ extension SystemSources {
                 makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
                 makeSoundOutput: { NoSoundOutput() },
                 // The host's clock is the test's: its time passes only when the test moves it.
-                hostTime: { UInt64(clock.hostTime / AVAudioTime.seconds(forHostTime: 1)) }
+                hostTime: { UInt64(clock.hostTime / AVAudioTime.seconds(forHostTime: 1)) },
+                privateWindowBrowsers: { [] }
             ),
+            privateWindows: .none,
             activity: {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
                     windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: { _ in .none }, input: NoInput(),
-                    inputContext: InputContext(frontBundleID: { nil }, isSecureEntry: { false }, element: { _ in nil })
+                    inputContext: InputContext(front: { .init() }, isSecureEntry: { false }, element: { _ in nil })
                 )
             },
             siteIcons: { SiteIcons(library: $0, networkStates: { AsyncStream { $0.yield(.none) } }) { _ in nil } },

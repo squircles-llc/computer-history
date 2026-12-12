@@ -13,11 +13,18 @@ struct PermissionSystem {
     var openSettings: (Permission?) -> Void
     /// Whether System Settings runs, where the user gives and takes away permissions.
     var isSettingsOpen: () -> Bool
+    /// Shows the system's request to let the app control another app, by its process
+    /// (`BrowserScripting.askToControl`), and waits for the answer.
+    var askToControl: (pid_t) async -> Void
+    /// Opens the list in System Settings where the user lets the app control other apps.
+    var openControlSettings: () -> Void
 
     static let real = PermissionSystem(
         state: \.state,
         ask: { await $0.ask() },
         openSettings: { NSWorkspace.shared.open($0?.settingsURL ?? Permission.privacySettingsURL) },
-        isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
+        isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty },
+        askToControl: { processID in await Task.detached(priority: .userInitiated) { _ = BrowserScripting.askToControl(processID) }.value },
+        openControlSettings: { NSWorkspace.shared.open(Permission.controlSettingsURL) }
     )
 }

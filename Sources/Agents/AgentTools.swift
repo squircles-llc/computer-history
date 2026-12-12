@@ -649,6 +649,7 @@ nonisolated struct AgentTools: Sendable {
             item["url"] = JSONValue(window.url)
             item["document"] = JSONValue(window.document)
             item["front"] = .bool(window.isFront)
+            if window.isPrivate == true { item["private"] = .bool(true) }
         } else {
             item["identifier"] = JSONValue(span.identifier)
             if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(span.value.utf8)), value != [:] { item["value"] = value }

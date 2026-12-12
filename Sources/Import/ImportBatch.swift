@@ -18,6 +18,8 @@ nonisolated struct ImportBatch: Sendable {
         var joinedCount = 0
         /// The records of a play that the app recorded itself, of which no row is made.
         var recordedCount = 0
+        /// The records of a play that the app left out, for a private window, of which no row is made.
+        var leftOutCount = 0
     }
 
     /// A fact names a kind that the library does not keep as it asks.

@@ -53,6 +53,7 @@ final class PermissionMonitor {
     private let system: PermissionSystem
     private var timer: Timer?
     private var areSettingsOpen = false
+    private var checkActions: [@MainActor () -> Void] = []
     /// How often the timer asks now.
     private(set) var checkInterval: TimeInterval = PermissionMonitor.interval
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
@@ -121,12 +122,28 @@ final class PermissionMonitor {
         }
     }
 
+    /// Shows the system's request to let the app control another app, by its process, and
+    /// waits for the answer.
+    func askToControl(_ processID: pid_t) async {
+        await system.askToControl(processID)
+    }
+
+    /// Opens the list in System Settings where the user lets the app control other apps.
+    func openControlSettings() { system.openControlSettings() }
+
     /// Opens the pane of System Settings that holds the lists of permissions, where one
     /// that is given is taken away.
     func openPrivacySettings() { system.openSettings(nil) }
 
+    /// What is done each time the permissions are asked about: for a permission the system
+    /// gives no state of while the app runs, such as Automation's for each app.
+    func whenChecked(_ action: @escaping @MainActor () -> Void) {
+        checkActions.append(action)
+    }
+
     /// Asks about every permission again, and says so when any changed.
     func check() {
+        checkActions.forEach { $0() }
         let asked = Self.ask(system)
         guard states.set(asked) else { return }
         missing = Set(asked.filter { !$0.value.isGranted }.keys)

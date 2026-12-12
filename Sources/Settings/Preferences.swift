@@ -83,6 +83,7 @@ final class Preferences {
             Key.recordsClipboard: true,
             Key.remindsWhenPaused: true,
             Key.suggestsAudioRecording: true,
+            Key.leavesOutPrivateWindows: true,
         ])
     }
 
@@ -99,6 +100,7 @@ final class Preferences {
         static let recordsTypedText = "recordsTypedText"
         static let recordsClipboard = "recordsClipboard"
         static let remindsWhenPaused = "remindsWhenPaused"
+        static let leavesOutPrivateWindows = "leavesOutPrivateWindows"
         static let openMomentInfoGroups = "openMomentInfoGroups"
         static let allowsAgents = "allowsAgents"
         static let stoppedModels = "stoppedModels"
@@ -195,6 +197,13 @@ final class Preferences {
     var allowsAgents: Bool {
         get { defaults.bool(forKey: Key.allowsAgents) }
         set { set(newValue, for: Key.allowsAgents) }
+    }
+
+    /// Whether private browser windows are left out of recording (`PrivateWindows`). On until
+    /// the user turns it off.
+    var leavesOutPrivateWindows: Bool {
+        get { defaults.bool(forKey: Key.leavesOutPrivateWindows) }
+        set { set(newValue, for: Key.leavesOutPrivateWindows) }
     }
 
     /// Whether a notification says that recording has stayed paused for a while.

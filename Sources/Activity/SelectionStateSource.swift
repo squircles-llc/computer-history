@@ -3,7 +3,8 @@ import ApplicationServices
 import Carbon
 
 /// Reports the text selected in the element that has keyboard focus. Needs the
-/// Accessibility permission; without it, it reports nothing.
+/// Accessibility permission; without it, it reports nothing. A selection in a private
+/// browser window, or one that may be, is not reported (`PrivateWindows`).
 nonisolated struct SelectionStateSource: StateSource {
     static let kind = "selection"
 
@@ -12,6 +13,7 @@ nonisolated struct SelectionStateSource: StateSource {
 
     let kinds: Set<String> = [kind]
     let readsScreen = true
+    let privateWindows: PrivateWindows
 
     struct Value: Codable, Equatable {
         var text: String
@@ -30,11 +32,13 @@ nonisolated struct SelectionStateSource: StateSource {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
         guard pid != ProcessInfo.processInfo.processIdentifier else { return [] }
+        let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID ?? "", windowID: AccessibilityWindows.number(ofWindowOf: element)) else { return [] }
         let reading = Self.reading(
             text: Self.attribute(kAXSelectedTextAttribute, of: element) as? String,
             role: Self.attribute(kAXRoleAttribute, of: element) as? String,
             subrole: Self.attribute(kAXSubroleAttribute, of: element) as? String,
-            bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            bundleID: bundleID
         )
         return reading.map { [$0] } ?? []
     }

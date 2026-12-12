@@ -4,7 +4,8 @@ import Synchronization
 
 /// Reports the text of the window in front, read from its accessibility tree. The state
 /// holds the text as a reading, which the library stores with the span. Needs the
-/// Accessibility permission; without it, it reports nothing.
+/// Accessibility permission; without it, it reports nothing. A private browser window, or one
+/// that may be, is not read (`PrivateWindows`).
 nonisolated final class WindowContentSource: StateSource {
     static let kind = "windowContent"
 
@@ -13,16 +14,23 @@ nonisolated final class WindowContentSource: StateSource {
 
     private struct LastRead {
         var pid: pid_t
+        /// The window read: a reading stands only for its own window.
+        var windowID: CGWindowID?
         var date: Date
         var duration: TimeInterval
         var reading: StateReading?
     }
 
     private let reader = WindowContentReader()
+    private let privateWindows: PrivateWindows
     private let lastRead = Mutex<LastRead?>(nil)
     private let excludedBundleIDs = Mutex<Set<String>>([])
     /// The processes that were asked to build their tree.
     private let askedProcesses = Mutex<Set<pid_t>>([])
+
+    init(privateWindows: PrivateWindows) {
+        self.privateWindows = privateWindows
+    }
 
     /// Apps whose windows are never read.
     func setExcludedBundleIDs(_ bundleIDs: Set<String>) {
@@ -35,14 +43,22 @@ nonisolated final class WindowContentSource: StateSource {
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""
         guard !excludedBundleIDs.withLock({ $0.contains(bundleID) }) else { return [] }
+        let windowID = AccessibilityWindows.focusedWindowNumber(of: pid)
+        guard !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: windowID) else {
+            lastRead.withLock { $0 = nil }
+            return []
+        }
         let now = Date()
-        if let last = lastRead.withLock({ $0 }), last.pid == pid {
+        if let last = lastRead.withLock({ $0 }), last.pid == pid, last.windowID == windowID {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             let isDue = Self.isDue(sinceLastRead: now.timeIntervalSince(last.date), lastDuration: last.duration, sinceLastInput: sinceInput)
             if !isDue { return last.reading.map { [$0] } ?? [] }
         }
         let isBuildingTree = askToBuildTree(pid)
-        let content = reader.read(pid: pid)
+        // The window read is judged itself: the focus may have moved since the look above.
+        let content = reader.read(pid: pid) { [privateWindows] window in
+            !privateWindows.leavesOut(processID: pid, bundleID: bundleID, windowID: AccessibilityWindows.number(of: window))
+        }
         let duration = Date().timeIntervalSince(now)
         var reading: StateReading?
         if let content, !content.lines.isEmpty {
@@ -56,7 +72,7 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        lastRead.withLock { $0 = LastRead(pid: pid, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading) }
+        lastRead.withLock { $0 = LastRead(pid: pid, windowID: windowID, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading) }
         return reading.map { [$0] } ?? []
     }
 

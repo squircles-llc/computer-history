@@ -1,8 +1,10 @@
 import AppKit
 import OSLog
+import Synchronization
 
 /// Images of the screen that the window server composes from a list of windows: every
-/// window on screen but this app's own, those of excluded apps, and the pointer's layer.
+/// window on screen but this app's own, those of excluded apps, private browser windows
+/// (`PrivateWindows`), and the pointer's layer.
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
@@ -16,7 +18,7 @@ import OSLog
 /// The function that composes the image is no longer declared by the SDK, so it is looked
 /// up by name. Without it nothing is recorded, and starting capture fails with
 /// `Unavailable`; no other way of taking images stands in for it.
-nonisolated struct WindowImages: Sendable {
+nonisolated final class WindowImages: Sendable {
     struct Unavailable: LocalizedError {
         var errorDescription: String? { "The window server does not compose images of windows (CGWindowListCreateImageFromArray is missing)" }
     }
@@ -31,21 +33,25 @@ nonisolated struct WindowImages: Sendable {
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
     private let excludedBundleIDs: Set<String>
+    private let privateWindows: PrivateWindows
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
+    /// The bundle identifier of each process with a window on screen at the last image.
+    private let bundleIDs = Mutex<[pid_t: String]>([:])
 
-    init(excludedBundleIDs: Set<String>) throws {
+    init(excludedBundleIDs: Set<String>, privateWindows: PrivateWindows) throws {
         guard Self.createImage != nil else {
             Logger(subsystem: "Capture", category: "WindowImages").fault("\(Unavailable().localizedDescription, privacy: .public)")
             throw Unavailable()
         }
         self.excludedBundleIDs = excludedBundleIDs
+        self.privateWindows = privateWindows
     }
 
     /// An image of `bounds`, in global display coordinates, at the pixels of the display.
     func image(of bounds: CGRect) async throws -> ScreenImage {
         try await withCheckedThrowingContinuation { continuation in
             Self.queue.async {
-                continuation.resume(with: Result { try composedImage(of: bounds) })
+                continuation.resume(with: Result { try self.composedImage(of: bounds) })
             }
         }
     }
@@ -56,17 +62,23 @@ nonisolated struct WindowImages: Sendable {
         else { throw ScreenContent.NoImage() }
         // The pointer's layer holds the window server's own indicators; a screen image has no pointer.
         let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
-        var bundleIDs: [pid_t: String] = [:]
-        var included: [UnsafeRawPointer?] = []
-        for window in windows {
-            guard let processID = window[kCGWindowOwnerPID] as? pid_t, let number = window[kCGWindowNumber] as? CGWindowID,
-                  processID != ownProcessID, (window[kCGWindowLayer] as? Int ?? 0) < pointerLayer
-            else { continue }
-            if !excludedBundleIDs.isEmpty {
-                if bundleIDs[processID] == nil { bundleIDs[processID] = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier ?? "" }
-                if let bundleID = bundleIDs[processID], excludedBundleIDs.contains(bundleID) { continue }
+        let shown = bundleIDs.withLock { known in
+            // A process that ended may have its number taken by another app's.
+            let processes = Set(windows.compactMap { $0[kCGWindowOwnerPID] as? pid_t })
+            known = known.filter { processes.contains($0.key) }
+            return windows.compactMap { window -> PrivateWindows.Window? in
+                guard let processID = window[kCGWindowOwnerPID] as? pid_t, let number = window[kCGWindowNumber] as? CGWindowID,
+                      processID != ownProcessID, (window[kCGWindowLayer] as? Int ?? 0) < pointerLayer
+                else { return nil }
+                // Only a found identifier is kept: one not found yet is looked up again.
+                if known[processID] == nil { known[processID] = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier }
+                return PrivateWindows.Window(id: number, processID: processID, bundleID: known[processID] ?? "")
             }
-            included.append(UnsafeRawPointer(bitPattern: UInt(number)))
+        }
+        let leftOut = privateWindows.leftOut(of: shown)
+        var included: [UnsafeRawPointer?] = []
+        for window in shown where !excludedBundleIDs.contains(window.bundleID) && !leftOut.contains(window.id) {
+            included.append(UnsafeRawPointer(bitPattern: UInt(window.id)))
         }
         let list = included.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
         guard let list, let image = createImage(bounds, list, CGWindowImageOption.bestResolution.rawValue)?.takeRetainedValue() else {

@@ -12,6 +12,11 @@ final class InputEventMonitor: InputEventSource {
     private var monitors: [Any] = []
     private var clipboardTimer: Timer?
     private var clipboardChangeCount = NSPasteboard.general.changeCount
+    /// When the clipboard was last looked at.
+    private var clipboardLook = Date()
+    /// How often the clipboard is looked at: it announces nothing, so a change is found
+    /// within this time of being made.
+    nonisolated static let clipboardCheckInterval: TimeInterval = 1
 
     /// Marks that apps put on what they copy when it should not be kept: passwords from
     /// a password manager, and what an app copies for a moment on its own behalf.
@@ -36,10 +41,10 @@ final class InputEventMonitor: InputEventSource {
             monitors.append(monitor)
         }
         // The clipboard announces nothing; its change count is all there is to watch.
-        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: Self.clipboardCheckInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkClipboard() }
         }
-        clipboardTimer?.tolerance = 0.5
+        clipboardTimer?.tolerance = Self.clipboardCheckInterval / 2
     }
 
     /// Sets the listener up again, if it is listening.
@@ -59,12 +64,14 @@ final class InputEventMonitor: InputEventSource {
 
     private func checkClipboard() {
         let pasteboard = NSPasteboard.general
+        let previousLook = clipboardLook
+        clipboardLook = Date()
         guard pasteboard.changeCount != clipboardChangeCount else { return }
         clipboardChangeCount = pasteboard.changeCount
         let types = (pasteboard.types ?? []).map(\.rawValue)
         guard Self.privateClipboardTypes.isDisjoint(with: types) else { return }
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        handler?(.clipboard(types: types, text: pasteboard.string(forType: .string), files: files), Date())
+        handler?(.clipboard(types: types, text: pasteboard.string(forType: .string), files: files, since: previousLook), clipboardLook)
     }
 
     /// What an event says the user did. A press is located where the event says it

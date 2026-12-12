@@ -15,8 +15,12 @@ struct SoundSources {
     var makeSoundOutput: () -> any SoundOutput
     /// The host's clock now, in the ticks that devices stamp their samples with.
     var hostTime: @Sendable () -> UInt64
+    /// The browsers whose sound is left out for a private window: those with a private
+    /// window open, and those of which it cannot be told (`PrivateWindows`).
+    var privateWindowBrowsers: @Sendable () -> Set<String>
 
-    static let real = SoundSources(
+    static func real(privateWindows: PrivateWindows) -> SoundSources {
+        SoundSources(
         makeSystemSoundInput: { SystemSoundTap() },
         microphoneChoice: MicrophoneChoice.current(excluding:),
         makeMicrophoneInput: { MicrophoneInput(device: $0) },
@@ -31,6 +35,8 @@ struct SoundSources {
             }
         },
         makeSoundOutput: { EngineSoundOutput(destination: .device) },
-        hostTime: { mach_absolute_time() }
-    )
+        hostTime: { mach_absolute_time() },
+        privateWindowBrowsers: { privateWindows.browsersLeftOut() }
+        )
+    }
 }

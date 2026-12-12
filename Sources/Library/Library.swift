@@ -841,6 +841,12 @@ actor Library {
         INSERT INTO interactionParticipant (eventID, handle, app, role, direction, contact, name)
         \(interactionParticipants(id: "row.id", value: "row.value", from: "event AS row,", where: "row.kind = 'interaction' AND"));
         """,
+        // The times what an app played was left out, for a private window of the app: what
+        // the system reported of this Mac's plays then is left out too, found by where each
+        // such time ends.
+        """
+        CREATE INDEX span_nowPlayingLeftOutEnd ON span(deviceID, endDate) WHERE kind = 'unavailable' AND identifier = 'nowPlaying';
+        """,
     ]
 
     /// The statements of schema version 39 that keep the conversation of one message, or of
@@ -1841,8 +1847,7 @@ actor Library {
         ) { row in
             let window = row.isNull(Self.frameColumnCount + 1) ? nil
                 : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount + 1).utf8))
-            let frame = window?.frame.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
-            return FrameAwaitingText(frame: Self.frameReference(row), displayID: UInt32(row.integer(Self.frameColumnCount)), windowFrame: frame)
+            return FrameAwaitingText(frame: Self.frameReference(row), displayID: UInt32(row.integer(Self.frameColumnCount)), windowFrame: window?.contentFrame)
         }
     }
 
@@ -4031,6 +4036,11 @@ actor Library {
                     // what the system had said played before it.
                     change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
                     outcome.recordedCount += 1
+                } else if case .begin(let kind, _, let value, let endsOthersExactly) = change, kind == SpanRecord.nowPlayingKind,
+                          try Self.isPlayLeftOut(value, at: date, deviceID: batch.deviceID, in: database) {
+                    // The app left out what this app played then, for a private window.
+                    change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
+                    outcome.leftOutCount += 1
                 }
                 switch change {
                 case .begin(let kind, let identifier, let value, let endsOthersExactly):
@@ -4139,6 +4149,29 @@ actor Library {
             return play.value.isSameItem(as: reported) && play.start.addingTimeInterval(-reach) <= date
                 && (play.end?.addingTimeInterval(reach) ?? .distantFuture) >= date
         }
+    }
+
+    /// Whether the app left out what the app of a reported play played at `date`, for a
+    /// private window of the app (`NowPlayingSource.privateWindowReason`), or because it could
+    /// not tell whether the app had one.
+    private static func isPlayLeftOut(_ value: String, at date: Date, deviceID: Int64, in database: SQLiteDatabase) throws -> Bool {
+        guard let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(value.utf8)) else { return false }
+        let reach = ActivityRecorder.pollingInterval + playDateTolerance
+        let reasons = [NowPlayingSource.privateWindowReason, NowPlayingSource.privateWindowUnknownReason].map { "'\($0)'" }.joined(separator: ", ")
+        return try !database.query(
+            """
+            SELECT 1 FROM (
+                SELECT startDate, value FROM span INDEXED BY span_open
+                WHERE endDate IS NULL AND kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(NowPlayingSource.identifier)' AND deviceID = ?1
+                UNION ALL
+                SELECT startDate, value FROM span INDEXED BY span_nowPlayingLeftOutEnd
+                WHERE kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(NowPlayingSource.identifier)' AND deviceID = ?1 AND endDate >= ?2
+            )
+            WHERE startDate <= ?3 AND json_extract(value, '$.reason') IN (\(reasons)) AND json_extract(value, '$.bundleID') = ?4
+            LIMIT 1
+            """,
+            [deviceID, date.addingTimeInterval(-reach), date.addingTimeInterval(reach), reported.applicationBundleID]
+        ) { _ in true }.isEmpty
     }
 
     /// The plays of a device that the app recorded itself and that held around a moment:

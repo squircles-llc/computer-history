@@ -208,6 +208,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         return URL(string: "x-apple.systempreferences:\(page)")!
     }
 
+    /// The list in System Settings where the user lets the app control other apps, by the
+    /// anchor of System Settings' own shortcut.
+    static let controlSettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation")!
+
     /// The pane of System Settings that holds the lists of permissions.
     static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!
 

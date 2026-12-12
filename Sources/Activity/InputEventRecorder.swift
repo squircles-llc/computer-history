@@ -8,7 +8,8 @@ import Foundation
 /// Typed characters are gathered and written as one event when typing stops for a few
 /// seconds or the user does something else. Nothing is gathered while the system's
 /// secure input is on or a password field has the keyboard, and text that looks like a
-/// secret is replaced before it is stored.
+/// secret is replaced before it is stored. Nothing done in a private browser window, or in
+/// one that may be, is recorded (`PrivateWindows`).
 actor InputEventRecorder {
     static let clickKind = "click"
     static let dragKind = "drag"
@@ -91,6 +92,13 @@ actor InputEventRecorder {
         self.typingPause = typingPause
     }
 
+    /// When an event last found a private window in front or under the pointer.
+    private var privateWindowSeen: Date?
+
+    private func sawPrivateWindow(at date: Date) {
+        privateWindowSeen = max(privateWindowSeen ?? date, date)
+    }
+
     func configure(recordsTypedText: Bool, recordsClipboard: Bool) {
         self.recordsTypedText = recordsTypedText
         self.recordsClipboard = recordsClipboard
@@ -101,11 +109,21 @@ actor InputEventRecorder {
         switch event {
         case .mouseDown(let button, let location, let clickCount, let modifiers):
             await finishTyping()
-            press = (button, location)
+            // A press in a private window starts no drag either.
+            press = nil
             let target = context.element(location)
             // A click belongs to the app it lands in, which is not yet in front when the
             // click brings it forward.
-            let bundleID = if let bundleID = target?.bundleID { bundleID } else { await context.frontBundleID() }
+            let bundleID: String?
+            if let target, let targetBundleID = target.bundleID {
+                guard !target.isInPrivateWindow else { return sawPrivateWindow(at: date) }
+                bundleID = targetBundleID
+            } else {
+                let front = await context.front()
+                guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
+                bundleID = front.bundleID
+            }
+            press = (button, location)
             log.record(
                 event: Self.clickKind, identifier: nil,
                 value: ClickValue(
@@ -118,15 +136,25 @@ actor InputEventRecorder {
             guard let press, press.button == button else { return }
             self.press = nil
             guard hypot(location.x - press.location.x, location.y - press.location.y) >= Self.dragDistance else { return }
+            let front = await context.front()
+            guard !front.isPrivateWindow else { return }
             log.record(
                 event: Self.dragKind, identifier: nil,
                 value: DragValue(button: button, fromX: press.location.x, fromY: press.location.y, toX: location.x, toY: location.y),
-                bundleID: await context.frontBundleID(), at: date
+                bundleID: front.bundleID, at: date
             )
         case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
             await keyDown(characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, at: date)
-        case .clipboard(let types, let text, let files):
+        case .clipboard(let types, let text, let files, let since):
             guard recordsClipboard else { return }
+            // What is copied in a private window is not kept. The clipboard is only looked
+            // at from time to time: a private window found in front at any time since the
+            // look before may be where it was copied. Events are handled in order, so one
+            // made before the look has been handled.
+            let front = await context.front()
+            guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
+            let copiedAfter = since ?? date.addingTimeInterval(-InputEventMonitor.clipboardCheckInterval)
+            if let privateWindowSeen, privateWindowSeen >= copiedAfter { return }
             let redacted = text.map(SecretRedactor.redact)
             let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength
             log.record(
@@ -135,7 +163,7 @@ actor InputEventRecorder {
                     types: types, text: redacted.map { String($0.prefix(Self.maximumClipboardLength)) }, isTruncated: isTruncated ? true : nil,
                     files: files.isEmpty ? nil : files.map { ClipboardValue.File(path: $0.path(percentEncoded: false), name: $0.lastPathComponent) }
                 ),
-                bundleID: await context.frontBundleID(), at: date
+                bundleID: front.bundleID, at: date
             )
         }
     }
@@ -168,13 +196,15 @@ actor InputEventRecorder {
         if isCommand || [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape].contains(Int(keyCode)) {
             await finishTyping()
             guard !isRepeat else { return }
+            let front = await context.front()
+            guard !front.isPrivateWindow else { return sawPrivateWindow(at: date) }
             log.record(
                 event: Self.keyPressKind, identifier: nil,
                 value: KeyPressValue(
                     keys: InputEvent.Modifier.symbols(modifiers) + InputEvent.keyName(keyCode: keyCode, character: name),
                     keyCode: keyCode, modifiers: modifiers.isEmpty ? nil : modifiers
                 ),
-                bundleID: await context.frontBundleID(), at: date
+                bundleID: front.bundleID, at: date
             )
             return
         }
@@ -185,9 +215,17 @@ actor InputEventRecorder {
             return
         }
         guard recordsTypedText, isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
+        // The window in front can change within the app, to a private one, without the app
+        // changing: each key is asked about.
+        let front = await context.front()
+        guard !front.isPrivateWindow else {
+            sawPrivateWindow(at: date)
+            await finishTyping()
+            return
+        }
         if typing == nil {
             guard !context.isSecureEntry() else { return }
-            typing = Typing(start: date, last: date, bundleID: await context.frontBundleID())
+            typing = Typing(start: date, last: date, bundleID: front.bundleID)
         }
         if isDelete {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }

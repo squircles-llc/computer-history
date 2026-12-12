@@ -13,8 +13,11 @@ nonisolated enum InputEvent: Sendable {
     ///   - name: The key without modifiers in the keyboard layout, for naming a shortcut.
     ///   - keyCode: The key's place on the keyboard, whatever the layout.
     case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool)
-    /// - Parameter files: The files copied, when what was copied is files.
-    case clipboard(types: [String], text: String?, files: [URL])
+    /// What was copied, found when the clipboard was looked at.
+    /// - Parameters:
+    ///   - files: The files copied, when what was copied is files.
+    ///   - since: The look before, after which it was copied.
+    case clipboard(types: [String], text: String?, files: [URL], since: Date? = nil)
 
     enum MouseButton: String, Sendable, Encodable {
         case left, right, other

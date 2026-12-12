@@ -12,6 +12,10 @@ wait 1.2
 shot general-notifications-off
 permission notifications allowed
 wait 0.5
+# Private browsing: the switch, and each covered browser installed with its Automation state.
+settings general general.privateBrowsing
+wait 1.5
+shot private-browsing
 settings general general.excludedApps
 wait 2
 shot excluded-empty

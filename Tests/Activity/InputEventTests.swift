@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -18,7 +19,10 @@ import Testing
         }
     }
 
-    private func makeLog(frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false) async throws -> Log {
+    private func makeLog(
+        frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false, isPrivateWindow: @escaping @Sendable () -> Bool = { false },
+        element: @escaping @Sendable (CGPoint) -> InputElement? = { _ in nil }
+    ) async throws -> Log {
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let library = try Library(location: location)
@@ -27,7 +31,9 @@ import Testing
         await recorder.drain()
         // The pause that ends typing is measured in real time; a test that is slow to run
         // must not have its typing cut in two by it.
-        let context = InputContext(frontBundleID: { frontBundleID }, isSecureEntry: { isSecureEntry }, element: { _ in nil })
+        let context = InputContext(
+            front: { InputContext.Front(bundleID: frontBundleID, isPrivateWindow: isPrivateWindow()) }, isSecureEntry: { isSecureEntry }, element: element
+        )
         let input = InputEventRecorder(log: recorder, context: context, typingPause: .seconds(3600))
         return Log(library: library, location: location, recorder: recorder, input: input)
     }
@@ -176,6 +182,36 @@ import Testing
         await log.input.finishTyping()
         await log.input.handle(.mouseDown(button: .left, location: CGPoint(x: -5000, y: -5000), clickCount: 1, modifiers: []), at: start)
         #expect(try await log.events().isEmpty)
+    }
+
+    /// Nothing done in a private browser window is recorded: no typing, key, copy, click or
+    /// drag. Typing that goes on into another window stops at the private one.
+    @Test(.timeLimit(.minutes(1))) func nothingDoneInAPrivateWindowIsRecorded() async throws {
+        let isPrivate = Mutex(false)
+        let target = Mutex<InputElement?>(nil)
+        let log = try await makeLog(frontBundleID: "com.apple.Safari", isPrivateWindow: { isPrivate.withLock { $0 } }, element: { _ in
+            target.withLock { $0 }
+        })
+        await type("seen", into: log.input)
+        isPrivate.withLock { $0 = true }
+        await type("unseen", into: log.input, from: 10)
+        await log.input.finishTyping()
+        await log.input.handle(key("c", code: kVK_ANSI_C, modifiers: [.command]), at: start.addingTimeInterval(20))
+        await log.input.handle(.clipboard(types: ["public.utf8-plain-text"], text: "unseen", files: []), at: start.addingTimeInterval(21))
+        let origin = CGPoint(x: -5000, y: -5000)
+        await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: []), at: start.addingTimeInterval(22))
+        await log.input.handle(.mouseUp(button: .left, location: CGPoint(x: -4900, y: -5000)), at: start.addingTimeInterval(23))
+        // A click in a private window behind a normal window in front is left out too.
+        isPrivate.withLock { $0 = false }
+        target.withLock {
+            $0 = InputElement(role: "AXButton", title: "Unseen", bundleID: "com.google.Chrome", window: nil, isInPrivateWindow: true)
+        }
+        await log.input.handle(.mouseDown(button: .left, location: origin, clickCount: 1, modifiers: []), at: start.addingTimeInterval(24))
+        await log.input.handle(.mouseUp(button: .left, location: origin), at: start.addingTimeInterval(24.1))
+        let events = try await log.events()
+        #expect(events.count == 1)
+        #expect(try text(of: events[0]) == "seen")
+        #expect(!events.contains { $0.value.contains("unseen") || $0.value.contains("Unseen") })
     }
 
     @Test(.timeLimit(.minutes(1))) func aPressThatMovesIsADrag() async throws {

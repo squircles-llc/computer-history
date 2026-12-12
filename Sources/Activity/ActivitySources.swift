@@ -14,19 +14,19 @@ struct ActivitySources {
     /// What is asked about the Mac when the user does something.
     var inputContext: InputContext
 
-    /// The Mac itself.
-    static var real: ActivitySources {
+    /// The Mac itself, with the private browser windows that `privateWindows` finds left out.
+    static func real(privateWindows: PrivateWindows) -> ActivitySources {
         ActivitySources(
             session: SessionStateSource(
                 isScreenLocked: { SessionStateSource.isScreenLocked }, areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
             ),
-            windows: WindowStateSource(),
+            windows: WindowStateSource(privateWindows: privateWindows),
             others: [
-                WindowContentSource(), SelectionStateSource(), InputIdleSource(),
+                WindowContentSource(privateWindows: privateWindows), SelectionStateSource(privateWindows: privateWindows), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
-            nowPlaying: { .real(knownPlayers: $0) },
-            input: InputEventMonitor(), inputContext: .real
+            nowPlaying: { .real(knownPlayers: $0, privateWindows: privateWindows) },
+            input: InputEventMonitor(), inputContext: .real(privateWindows: privateWindows)
         )
     }
 }

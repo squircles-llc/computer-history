@@ -153,6 +153,29 @@ import Testing
         #expect(plain(MomentDescription.pictureNote(date(midnight - 5), beside: date(midnight + 10), formatter: nextDay)) == "Picture from yesterday at 11:59:55 PM")
     }
 
+    /// A private window is named as one, with its app, and nothing of what it showed; what its
+    /// browser played then is said to be left out.
+    @Test(.timeLimit(.minutes(1))) func aPrivateWindowIsShownAsOne() async throws {
+        let library = try makeLibrary()
+        var front = WindowValue(bundleID: "com.apple.Safari", applicationName: "Safari", title: nil, displayID: 1, isFront: true)
+        front.isPrivate = true
+        var other = WindowValue(bundleID: "com.google.Chrome", applicationName: "Google Chrome", title: nil, displayID: 1, isFront: false)
+        other.isPrivate = true
+        try await library.insert(span(SpanRecord.windowKind, from: 60, to: nil, identifier: "11", value: json(front)))
+        try await library.insert(span(SpanRecord.windowKind, from: 60, to: nil, identifier: "12", value: json(other)))
+        try await library.insert(span(
+            SpanRecord.unavailableKind, from: 70, to: nil, identifier: NowPlayingSource.identifier,
+            value: #"{"bundleID":"com.apple.Safari","reason":"privateWindow"}"#
+        ))
+        let details = MomentDescription(try await library.moment(at: date(100)))
+        #expect(details.header.title == "Private Window")
+        #expect(details.header.subtitle == "Safari")
+        #expect(details.header.host == nil)
+        #expect(details.details.first { $0.label == "Window" }?.value == "Private Window")
+        #expect(details.otherWindows.map(\.title) == ["Private Window"])
+        #expect(details.missing.map(\.reason) == ["A private window was open in the app that played"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {
         let library = try makeLibrary()
         try await fillRichMoment(library)
