@@ -21,6 +21,12 @@
 # Xcode's right-to-left pseudolanguage sets them). The app quits at the end.
 set -eu
 [[ $# -ge 2 ]] || { sed -n '2,15p' "$0"; exit 64 }
+# One stage at a time on the Mac, whoever starts it: with others alongside, most runs lost
+# the overlay or the keyboard part way through. A run waits for the one before to end.
+# The lock is the script's own (its process is the stage's owner) and goes with it.
+zmodload zsh/system
+: >> /tmp/stage.lock
+zsystem flock /tmp/stage.lock
 scenes=$1 pictures=$2 library=${3:-}
 repository=${0:A:h:h}
 mkdir -p "$pictures"
