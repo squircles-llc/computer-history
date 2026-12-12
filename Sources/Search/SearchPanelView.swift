@@ -7,9 +7,6 @@ import QuartzCore
 /// The panel is compact while the query is empty and grows when there are results. It can
 /// be dragged; `anchor` is the point at the middle of its top edge, in the superview.
 final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
-    nonisolated private static var searchModelTitle: String {
-        String(localized: "Search Model", comment: "The name of the search model, which finds text by meaning: a button of the search panel that offers it, and its row in Settings.")
-    }
     nonisolated private static var appsTitle: String {
         String(localized: "Apps", comment: "A button of the search panel that keeps the search to chosen apps, and a heading of the suggestions under the search field.")
     }
@@ -69,7 +66,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private let recentIndexing: RecentIndexing
     /// Shown among the filters until the search model is installed: search is limited to
     /// matching words, and this is where to change that.
-    private let modelButton = TitledButton(title: SearchPanelView.searchModelTitle, target: nil, action: nil)
+    private let modelButton = TitledButton(title: "", target: nil, action: nil)
     private let modelPopover = PopoverPlace()
     /// Made by AppKit's text field initializer, which sets the natural alignment: a field made
     /// by `init(frame:)` keeps the cell's left alignment and stays left in a language written
@@ -231,7 +228,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         for (button, symbol, action) in [
             (appsButton, NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil), #selector(showAppFilter)),
             (markedButton, MarkerSymbol.marker, #selector(toggleMarked)),
-            (modelButton, NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil), #selector(showSearchModel)),
         ] {
             button.bezelStyle = .push
             button.borderShape = .capsule
@@ -242,6 +238,17 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             button.action = action
         }
         markedButton.setButtonType(.pushOnPushOff)
+        // The model's state is information, not a filter: plain secondary text with a symbol
+        // at the row's end, as a status in a window's bottom bar, which shows the download's
+        // details when clicked.
+        modelButton.isBordered = false
+        modelButton.controlSize = .small
+        modelButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        modelButton.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
+        modelButton.imagePosition = .imageLeading
+        modelButton.contentTintColor = .secondaryLabelColor
+        modelButton.target = self
+        modelButton.action = #selector(showSearchModel)
         appsButton.isHidden = !offersTokens
 
         // The system search field's clear button: a filled circle with a cross, in the
@@ -269,7 +276,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // The collapse button ends the row whether the indicator shows or not.
         fieldRow.setViews([clearButton, searchIndicator, collapseButton], in: .trailing)
         fieldRow.spacing = 8
-        filterRow.setViews([appsButton, markedButton, modelButton], in: .leading)
+        filterRow.setViews([appsButton, markedButton], in: .leading)
+        filterRow.setViews([modelButton], in: .trailing)
         filterRow.spacing = 8
         compactHeight = Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
         measureCompactWidth()
@@ -821,12 +829,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         modelPopover.show(controller, relativeTo: modelButton.bounds, of: modelButton, preferredEdge: .minY)
     }
 
-    /// The button stands among the filters while there is something to say: the model is
+    /// The note stands at the end of the filters' row while there is something to say: the model is
     /// missing or on its way. Once installed, search simply finds more and the button goes.
     private func searchModelDidChange() {
         switch searchModel.state {
         case .notDownloaded:
-            modelButton.title = Self.searchModelTitle
+            modelButton.title = String(localized: "Search Model Not Downloaded", comment: "The search panel's note, apart from the filters, while the search model, which finds text by meaning, is not downloaded. A click shows how to download it.")
             modelButton.isHidden = false
         case .waiting(_, .constrainedNetwork), .waiting(_, .expensiveNetwork):
             modelButton.title = String(localized: "Download Paused", comment: "The search panel's model button while the download of the search model is paused.")

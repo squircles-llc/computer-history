@@ -218,6 +218,20 @@ import Testing
         await panel.settled()
     }
 
+    /// The search model's state is a note at the end of the filters' row, drawn as text and not
+    /// as a filter's capsule, after Apps and Marked.
+    @Test func theModelsStateStandsApartFromTheFilters() async throws {
+        let (panel, window) = try await makePanel()
+        defer { close(window) }
+        let buttons = panel.descendants(ofType: NSButton.self)
+        let note = try #require(buttons.first { $0.title == "Search Model Not Downloaded" })
+        let marked = try #require(buttons.first { $0.title == "Marked" })
+        #expect(!note.isHidden && !note.isBordered && marked.isBordered)
+        let row = try #require(note.superview as? NSStackView)
+        #expect(row.views(in: .trailing).contains(note) && !row.views(in: .leading).contains(note))
+        #expect(row.views(in: .leading).contains(marked))
+    }
+
     /// A new order of the results shown waits while the pointer is over them, so that no
     /// result moves under it, and is shown when the pointer leaves; a new query is shown at once.
     @Test func aNewOrderWaitsWhileThePointerIsOverTheResults() async throws {
@@ -318,8 +332,10 @@ import Testing
         #expect(guides() == nil)
         panel.mouseDragged(with: try event(.leftMouseDragged, x: 500, y: 500))
         #expect(panel.anchor == CGPoint(x: 500, y: 510))
-        // The lines continue the home frame's sides (340 wide, centered) and its top edge.
-        #expect(guides()?.homeFrame.minX == 430 && guides()?.homeFrame.maxX == 770 && guides()?.homeFrame.maxY == 624)
+        // The lines continue the home frame's sides (the compact width, centered) and its top edge.
+        let width = panel.frame.width
+        #expect(width >= 340)
+        #expect(guides()?.homeFrame.minX == 600 - width / 2 && guides()?.homeFrame.maxX == 600 + width / 2 && guides()?.homeFrame.maxY == 624)
         #expect(guides()?.snappedAxes == [])
         // Within 10 points of the center line: centered. The height is still free.
         panel.mouseDragged(with: try event(.leftMouseDragged, x: 593, y: 500))
@@ -340,7 +356,7 @@ import Testing
         let (panel, window) = try await makePanel()
         defer { close(window) }
         let restingSize = panel.frame.size
-        #expect(restingSize.width == 340 && restingSize.height > 80)
+        #expect(restingSize.width >= 340 && restingSize.height > 80)
 
         panel.collapse(to: NSRect(x: 16, y: 80, width: 90, height: 24)) {}
         panel.showAtRest()

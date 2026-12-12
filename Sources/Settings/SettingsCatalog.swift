@@ -501,7 +501,7 @@ final class SettingsCatalog {
         let s = strings, k = strings.words
         let models: [(id: String, title: String, store: ModelStore, wording: ModelStatusView.Wording, keywords: [String])] = [
             (
-                "search.searchModel", s(.init("Search Model", comment: "The name of the search model, which finds text by meaning: a button of the search panel that offers it, and its row in Settings.")), services.searchModel, .search,
+                "search.searchModel", s(.init("Search Model", comment: "The name of the search model, which finds text by meaning: its row in Settings.")), services.searchModel, .search,
                 k(.init("model, download, meaning, semantic, similar, AI", comment: "Search words for the search model in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these."))
             ),
             (
