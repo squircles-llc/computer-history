@@ -13,16 +13,35 @@ final class SearchResultItem: NSCollectionViewItem {
     private let dateLabel = NSTextField(labelWithString: "")
     private var thumbnailTask: Task<Void, Never>?
 
+    /// What the thumbnail of a recorded moment shows.
+    enum ThumbnailState: Equatable {
+        /// The picture is being read: the tile is empty.
+        case loading
+        /// The picture could not be read: the tile says so with a symbol.
+        case missing
+        case shown
+    }
+    /// What the thumbnail shows; `nil` for an interaction this Mac did not record, which has a
+    /// symbol of what it is in place of a picture.
+    private(set) var thumbnailState: ThumbnailState?
+
+    /// Whether the selection is drawn as that of the view with the keyboard focus: the
+    /// results' grid sets it while it is the first responder.
+    var isEmphasized = false { didSet { updateSelection() } }
+    override var isSelected: Bool { didSet { updateSelection() } }
+    private static let selectionWidth: CGFloat = 3
+
     override func loadView() {
-        view = NSView(frame: NSRect(origin: .zero, size: Self.size))
+        let itemView = ItemView(frame: NSRect(origin: .zero, size: Self.size))
+        itemView.onAppearanceChange = { [weak self] in self?.updateSelection() }
+        view = itemView
         thumbnailView.imageScaling = .scaleAxesIndependently
         thumbnailView.wantsLayer = true
         thumbnailView.layer?.cornerRadius = 8
         thumbnailView.layer?.cornerCurve = .continuous
         thumbnailView.layer?.masksToBounds = true
-        thumbnailView.layer?.borderWidth = 1
-        thumbnailView.layer?.borderColor = NSColor.separatorColor.cgColor
         thumbnailView.layer?.backgroundColor = NSColor(white: 0.5, alpha: 0.25).cgColor
+        updateSelection()
         nameLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
         dateLabel.font = .systemFont(ofSize: 9)
@@ -66,9 +85,9 @@ final class SearchResultItem: NSCollectionViewItem {
                 badge: interaction.bundleID.map { AppCatalog.shared.icon(for: $0) }, side: Self.iconSide
             )
         } else {
-            iconView.image = result.frame.map { AppCatalog.shared.icon(for: $0.bundleID) }
+            iconView.image = result.frame.flatMap { Self.appIcon(of: $0) }
         }
-        nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame?.appName ?? ""
+        nameLabel.stringValue = result.interaction?.value.title ?? result.nameMatch.map(Self.text(of:)) ?? result.frame.map(Self.appName(of:)) ?? ""
         view.toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = MomentFormatter().string(for: result.date)
         thumbnailTask?.cancel()
@@ -79,19 +98,90 @@ final class SearchResultItem: NSCollectionViewItem {
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
             thumbnailView.imageScaling = .scaleNone
             thumbnailView.contentTintColor = .secondaryLabelColor
+            thumbnailState = nil
             return
         }
-        thumbnailView.image = nil
-        thumbnailView.imageScaling = .scaleAxesIndependently
-        thumbnailView.contentTintColor = nil
+        showThumbnail(.loading)
         let scale = view.window?.backingScaleFactor ?? 2
         thumbnailTask = Task { [weak self] in
-            guard let image = try? await imageProvider.image(for: frame), !Task.isCancelled,
-                  let thumbnail = await SearchThumbnail.render(
-                      frame: image, matches: result.matches, pictureBox: result.pictureBox, scale: scale
-                  ),
-                  !Task.isCancelled else { return }
-            self?.thumbnailView.image = NSImage(cgImage: thumbnail, size: SearchThumbnail.pointSize)
+            let image = try? await imageProvider.image(for: frame)
+            guard !Task.isCancelled else { return }
+            let thumbnail = if let image {
+                await SearchThumbnail.render(frame: image, matches: result.matches, pictureBox: result.pictureBox, scale: scale)
+            } else {
+                nil as CGImage?
+            }
+            guard !Task.isCancelled else { return }
+            self?.showThumbnail(thumbnail.map { .shown(NSImage(cgImage: $0, size: SearchThumbnail.pointSize)) } ?? .missing)
+        }
+    }
+
+    /// What the thumbnail of a recorded moment is given to show.
+    private enum Thumbnail {
+        case loading, missing
+        case shown(NSImage)
+    }
+
+    private func showThumbnail(_ thumbnail: Thumbnail) {
+        switch thumbnail {
+        case .loading:
+            thumbnailView.image = nil
+            thumbnailState = .loading
+        case .missing:
+            thumbnailView.image = NSImage(
+                systemSymbolName: "photo.badge.exclamationmark",
+                accessibilityDescription: String(localized: "Picture Not Available", comment: "What VoiceOver says of a search result's thumbnail when the recorded picture could not be read.")
+            )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+            thumbnailView.imageScaling = .scaleNone
+            thumbnailView.contentTintColor = .secondaryLabelColor
+            thumbnailState = .missing
+        case .shown(let image):
+            thumbnailView.image = image
+            thumbnailView.imageScaling = .scaleAxesIndependently
+            thumbnailView.contentTintColor = nil
+            thumbnailState = .shown
+        }
+    }
+
+    /// Returns once the thumbnail being read is shown, or has been given up.
+    func thumbnailSettled() async { await thumbnailTask?.value }
+
+    /// The name of the app a moment was recorded in: as `AppCatalog` names it, else the name its
+    /// windows were recorded under, else that it is not known.
+    static func appName(of frame: FrameReference) -> String {
+        if !frame.bundleID.isEmpty { return AppCatalog.shared.name(for: frame.bundleID) }
+        if !frame.appName.isEmpty { return frame.appName }
+        return String(localized: "Unknown App", comment: "The name under a search result whose moment has no app recorded in front.")
+    }
+
+    private static func appIcon(of frame: FrameReference) -> NSImage? {
+        guard frame.bundleID.isEmpty else { return AppCatalog.shared.icon(for: frame.bundleID) }
+        return NSImage(systemSymbolName: "questionmark.app.dashed", accessibilityDescription: nil)
+    }
+
+    /// The selection is drawn around the thumbnail, as Photos draws a selected photo: in the
+    /// accent colour while the grid has the keyboard, in the unemphasized selection colour
+    /// otherwise. An unselected thumbnail has a hairline.
+    private func updateSelection() {
+        guard isViewLoaded, let layer = thumbnailView.layer else { return }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            if isSelected {
+                layer.borderWidth = Self.selectionWidth
+                layer.borderColor = (isEmphasized ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).cgColor
+            } else {
+                layer.borderWidth = 1
+                layer.borderColor = NSColor.separatorColor.cgColor
+            }
+        }
+    }
+
+    /// The cell's view, which tells it when the appearance changes: a layer's colours are fixed
+    /// when they are set, so the selection's are set again.
+    private final class ItemView: NSView {
+        var onAppearanceChange: (() -> Void)?
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            onAppearanceChange?()
         }
     }
 
@@ -108,5 +198,6 @@ final class SearchResultItem: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         thumbnailTask?.cancel()
+        isEmphasized = false
     }
 }

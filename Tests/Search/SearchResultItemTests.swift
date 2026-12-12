@@ -1,0 +1,54 @@
+import AppKit
+import Testing
+@testable import App
+
+/// A result of the search panel: the name of its app, and its thumbnail's states.
+@Suite(.temporaryFolder) @MainActor struct SearchResultItemTests {
+    private func makeServices() async throws -> AppServices {
+        let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        return AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchResultItemTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
+    }
+
+    private func result(bundleID: String, appName: String) -> SearchResult {
+        let frame = FrameReference(
+            id: 1, date: Date(timeIntervalSinceReferenceDate: 800_000_000), chunkRelativePath: "missing.mov", chunkIndex: 0,
+            bundleID: bundleID, appName: appName, windowTitle: nil, url: nil
+        )
+        return SearchResult(frame: frame, date: frame.date, matches: [])
+    }
+
+    private func name(of item: SearchResultItem) throws -> String {
+        let labels = item.view.descendants(ofType: NSTextField.self)
+        return try #require(labels.first { $0.font?.pointSize == 11 }).stringValue
+    }
+
+    /// A result is named as the interface names an app everywhere, never left blank.
+    @Test func aResultIsNamedByItsAppsName() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        item.configure(with: result(bundleID: "com.example.unknown", appName: ""), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == AppCatalog.shared.name(for: "com.example.unknown"))
+        #expect(try !name(of: item).isEmpty)
+        item.configure(with: result(bundleID: "", appName: "Recorded Name"), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Recorded Name")
+        item.configure(with: result(bundleID: "", appName: ""), person: nil, imageProvider: services.imageProvider)
+        #expect(try name(of: item) == "Unknown App")
+        await item.thumbnailSettled()
+    }
+
+    /// A thumbnail whose picture cannot be read says so in its tile; it does not stay a tile
+    /// that waits.
+    @Test(.timeLimit(.minutes(1))) func aThumbnailThatCannotBeReadSaysSo() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        item.configure(with: result(bundleID: "com.example.unknown", appName: "Example"), person: nil, imageProvider: services.imageProvider)
+        #expect(item.thumbnailState == .loading)
+        await item.thumbnailSettled()
+        #expect(item.thumbnailState == .missing)
+        #expect(item.view.descendants(ofType: NSImageView.self).contains { $0.image?.accessibilityDescription == "Picture Not Available" })
+    }
+}

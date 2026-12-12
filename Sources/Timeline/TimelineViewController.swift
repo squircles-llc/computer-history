@@ -108,7 +108,7 @@ final class TimelineViewController: NSViewController {
     private lazy var searchPanel = SearchPanelView(
         library: services.library, people: services.people, imageProvider: services.imageProvider,
         semanticIndex: services.semanticIndex, pictureSearch: services.pictureSearch, reranker: services.reranker,
-        searchModel: services.searchModel, recentIndexing: services.recentIndexing, motion: services.motion, clock: services.clock
+        searchModel: services.searchModel, recentIndexing: services.recentIndexing, offersTokens: TextFieldTokens.isAvailable, motion: services.motion, clock: services.clock
     )
 
     private var layout = TimelineLayout()

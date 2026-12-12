@@ -80,7 +80,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Where the panel shows popovers, for the overlay to close them with itself.
     var popoverPlaces: [PopoverPlace] { [modelPopover, appFilterPopover] }
     private let markedButton = NSButton(title: String(localized: "Marked", comment: "A button of the search panel that keeps the results to moments the user added markers at."), target: nil, action: nil)
-    private let collectionView = NSCollectionView()
+    private let collectionView = SearchResultsGrid()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: SearchPanelView.noResults)
     /// Spins from the moment the query changes until the results shown are final.
@@ -126,6 +126,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     static func defaultAnchor(in bounds: NSRect) -> CGPoint {
         CGPoint(x: bounds.midX, y: bounds.maxY * 0.78)
     }
+    /// Whether the field takes tokens (`TextFieldTokens.isAvailable`). Without them nothing
+    /// that makes a token is offered: no suggestions and no Apps filter, whose apps are tokens.
+    private let offersTokens: Bool
     /// How the panel shows its changes.
     private let motion: Motion
     /// The clock of the pause for typing and of the indexing line's turns.
@@ -136,8 +139,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     init(
         library: Library, people: PeopleDirectory, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
-        reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing, motion: Motion, clock: any Clock<Duration>
+        reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing, offersTokens: Bool, motion: Motion, clock: any Clock<Duration>
     ) {
+        self.offersTokens = offersTokens
         self.motion = motion
         self.clock = clock
         self.library = library
@@ -186,7 +190,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.delegate = self
-        if TextFieldTokens.isAvailable { field.suggestionsDelegate = self }
+        if offersTokens { field.suggestionsDelegate = self }
 
         let collapseTitle = String(localized: "Collapse", comment: "What VoiceOver says of the button that makes the search panel small again.")
         let collapseButton = NSButton(
@@ -214,6 +218,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             button.action = action
         }
         markedButton.setButtonType(.pushOnPushOff)
+        appsButton.isHidden = !offersTokens
 
         searchIndicator.style = .spinning
         searchIndicator.controlSize = .small
@@ -229,6 +234,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         filterRow.setViews([appsButton, markedButton, modelButton], in: .leading)
         filterRow.spacing = 8
         compactHeight = Self.padding + fieldRow.fittingSize.height + Self.rowSpacing + filterRow.fittingSize.height + Self.padding
+        measureCompactWidth()
 
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = SearchResultItem.size
@@ -242,6 +248,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.isSelectable = true
+        collectionView.onOpen = { [weak self] indexPath in self?.openResult(at: indexPath) }
+        collectionView.onLeaveUpward = { [weak self] in self?.returnToField() }
         collectionView.backgroundColors = [.clear]
         scrollView.documentView = collectionView
         scrollView.hasVerticalScroller = true
@@ -260,17 +268,20 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
-        let indexingLabel = NSTextField(labelWithString: String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."))
+        let indexingLabel = NSTextField(wrappingLabelWithString: String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."))
         indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         indexingLabel.textColor = .secondaryLabelColor
-        indexingLabel.lineBreakMode = .byTruncatingTail
+        // The sentence takes the room beside the bar and goes on in more lines where a
+        // language needs them; it is never cut short.
         indexingLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        indexingLabel.preferredMaxLayoutWidth = 0
         indexingProgress.style = .bar
         indexingProgress.controlSize = .small
         indexingProgress.isIndeterminate = false
         indexingProgress.minValue = 0
         indexingProgress.maxValue = 1
         indexingRow.orientation = .horizontal
+        indexingRow.alignment = .centerY
         indexingRow.spacing = Self.rowSpacing
         // The words start at the panel's left padding like the rows above, and the bar ends
         // at its right padding: a status row with both ends on the panel's own margins.
@@ -304,6 +315,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             fieldRow.topAnchor.constraint(equalTo: content.topAnchor, constant: Self.padding),
             filterRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.padding),
             filterRow.topAnchor.constraint(equalTo: fieldRow.bottomAnchor, constant: Self.rowSpacing),
+            yielding(filterRow.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Self.padding)),
             // Results begin one padding below the filters: the same space the filters keep
             // from the panel's left edge, and from its bottom edge when the panel is compact.
             scrollView.topAnchor.constraint(equalTo: filterRow.bottomAnchor, constant: Self.padding),
@@ -336,6 +348,16 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// allow another one to start.
     private var compactHeight: CGFloat = 0
 
+    /// The compact panel's width: its own, or wider where the filters need more in a language
+    /// with longer words or while the model button says more. Measured, as the height is,
+    /// when the rows are built and when the model button's title changes, never during a
+    /// layout pass.
+    private var compactWidth = SearchPanelView.compactSize.width
+
+    private func measureCompactWidth() {
+        compactWidth = max(Self.compactSize.width, (Self.padding + filterRow.fittingSize.width + Self.padding).rounded(.up))
+    }
+
     /// The frame the panel should have at rest, given its anchor, its contents and the room available.
     var restingFrame: NSRect {
         // Before the first layout the superview has no size, and insetting an empty
@@ -344,7 +366,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         var available = superview.bounds.insetBy(dx: 20, dy: 20)
         available.origin.y += bottomInset
         available.size.height -= bottomInset
-        var size = isExpanded ? Self.expandedSize : NSSize(width: Self.compactSize.width, height: compactHeight)
+        var size = isExpanded ? Self.expandedSize : NSSize(width: compactWidth, height: compactHeight)
         size.width = min(size.width, available.width)
         size.height = min(size.height, available.height)
         // Keep the top edge where the user put it, as far as the panel still fits on screen.
@@ -502,6 +524,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         guideView.homeFrame = NSRect(x: guidePoint.x - frame.width / 2, y: guidePoint.y - frame.height, width: frame.width, height: frame.height)
         guideView.snappedAxes = snappedAxes
         anchor = point
+        // The anchor is kept where the panel can stand, so that a drag past the edge of the
+        // room is not saved, and the next drag moves the panel from where it is seen.
+        anchor = CGPoint(x: restingFrame.midX, y: restingFrame.maxY)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -596,8 +621,22 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func showTokens() {
         let formatter = MomentFormatter()
         TextFieldTokens.set(
-            tokens.map { TextFieldTokens.Token(key: $0.key, title: $0.title(formatter: formatter, appName: appName), image: image(for: $0)) }, in: field
+            tokens.map { token in
+                let title = token.title(formatter: formatter, appName: appName)
+                return TextFieldTokens.Token(key: token.key, title: title, image: image(for: token), accessibilityLabel: Self.accessibilityLabel(of: token.kind, title: title))
+            },
+            in: field
         )
+    }
+
+    /// What VoiceOver says of a token: its words and what kind of thing it keeps the search to.
+    nonisolated static func accessibilityLabel(of kind: SearchToken.Kind, title: String) -> String {
+        switch kind {
+        case .app: String(localized: "App: \(title)", comment: "What VoiceOver says of a token in the search field that keeps the search to an app. The placeholder is the app's name.")
+        case .site: String(localized: "Website: \(title)", comment: "What VoiceOver says of a token in the search field that keeps the search to a website. The placeholder is the site's address.")
+        case .period: String(localized: "Date: \(title)", comment: "What VoiceOver says of a token in the search field that keeps the search to a day or days. The placeholder is the day or the range of days.")
+        case .person: String(localized: "Person: \(title)", comment: "What VoiceOver says of a token in the search field that keeps the search to a person. The placeholder is the person's name.")
+        }
     }
 
     /// Shows the tokens again when an app they show changed its name or icon, with the text
@@ -650,7 +689,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     private static let tokenImageSize = NSSize(width: 16, height: 16)
 
-    /// A contact's picture in a circle, as Contacts and Messages show a person.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onCancel?()
@@ -664,6 +702,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             queryDidChange(debounced: false)
             return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            return enterResults()
         }
         return false
     }
@@ -720,6 +761,8 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             modelButton.isHidden = true
             if !query.isEmpty { queryDidChange(debounced: false) }
         }
+        measureCompactWidth()
+        updateFrame()
     }
 
     @objc private func showAppFilter() {
@@ -942,6 +985,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: SearchResultItem.identifier, for: indexPath) as! SearchResultItem
+        item.isEmphasized = self.collectionView.isEmphasized
         let result = results[place(of: indexPath)]
         item.configure(with: result, person: result.interaction.flatMap(person(in:)), imageProvider: imageProvider)
         return item
@@ -966,15 +1010,31 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     }
 
     /// A result opens the timeline at its moment, which an interaction this Mac did not
-    /// record does not have.
-    func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt indexPaths: Set<IndexPath>) -> Set<IndexPath> {
-        indexPaths.filter { results[place(of: $0)].frame != nil }
+    /// record does not have: it can be selected, so that the keyboard moves past it, but
+    /// not opened.
+    private func openResult(at indexPath: IndexPath) {
+        let result = results[place(of: indexPath)]
+        guard result.frame != nil else { return }
+        onSelectResult?(result)
     }
 
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        guard let indexPath = indexPaths.first else { return }
-        collectionView.deselectItems(at: indexPaths)
-        onSelectResult?(results[place(of: indexPath)])
+    /// Down Arrow in the field: the keyboard goes to the results, with the first selected.
+    /// Returns whether there was one.
+    private func enterResults() -> Bool {
+        guard !results.isEmpty, !scrollView.isHidden else { return false }
+        let first = Self.indexPath(ofPlace: 0, split: split)
+        guard window?.makeFirstResponder(collectionView) == true else { return false }
+        collectionView.selectionIndexPaths = [first]
+        collectionView.scrollToItems(at: [first], scrollPosition: .nearestHorizontalEdge)
+        return true
+    }
+
+    /// Up Arrow from the first row of results: the keyboard goes back to the field, with the
+    /// insertion point at the end of its text.
+    private func returnToField() {
+        collectionView.selectionIndexPaths = []
+        guard window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else { return }
+        editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0)
     }
 }
 

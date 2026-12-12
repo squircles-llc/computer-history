@@ -11,9 +11,14 @@ import Testing
 
     /// A search panel inside a window that is never shown. Auto Layout only resolves
     /// fully for views that are in a window.
-    private func makePanel() async throws -> (SearchPanelView, NSWindow) {
+    private func makePanel(offersTokens: Bool = true) async throws -> (SearchPanelView, NSWindow) {
+        let (panel, window, _) = try await makePanelAndServices(offersTokens: offersTokens)
+        return (panel, window)
+    }
+
+    private func makePanelAndServices(offersTokens: Bool = true) async throws -> (SearchPanelView, NSWindow, AppServices) {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
-        return try await makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil)
+        return try await makePanel(library: Library(location: LibraryLocation(directory: directory)), pictureEncoder: nil, offersTokens: offersTokens)
     }
 
     /// Takes the window's views out, then closes it. AppKit keeps a closed window that held
@@ -24,6 +29,11 @@ import Testing
     }
 
     private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?) async throws -> (SearchPanelView, NSWindow) {
+        let (panel, window, _) = try await makePanel(library: library, pictureEncoder: pictureEncoder, offersTokens: true)
+        return (panel, window)
+    }
+
+    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool) async throws -> (SearchPanelView, NSWindow, AppServices) {
         let services = AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
@@ -32,7 +42,7 @@ import Testing
             library: library, people: services.people, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
             reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
-            motion: services.motion, clock: services.clock
+            offersTokens: offersTokens, motion: services.motion, clock: services.clock
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
@@ -41,7 +51,113 @@ import Testing
         window.contentView?.addSubview(panel)
         panel.anchor = CGPoint(x: 600, y: 600)
         window.contentView?.layoutSubtreeIfNeeded()
-        return (panel, window)
+        return (panel, window, services)
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat, in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    private func keyEvent(_ key: Int, keyCode: UInt16, in window: NSWindow) throws -> NSEvent {
+        let characters = String(Character(try #require(UnicodeScalar(key))))
+        return try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+    }
+
+    /// A drag past the edge of the room moves the panel only as far as it can stand, and that
+    /// is where it is saved: the next drag moves it from where it is seen, at once.
+    @Test func aDragPastTheEdgeSavesWhereThePanelStands() async throws {
+        let (panel, window) = try await makePanel()
+        defer { close(window) }
+        var saved: CGPoint?
+        panel.onAnchorChange = { saved = $0 }
+        panel.mouseDown(with: try mouseEvent(.leftMouseDown, x: 600, y: 590, in: window))
+        panel.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 1600, y: 590, in: window))
+        let stood = panel.frame
+        // The room is the window less 20 points on each side.
+        #expect(stood.maxX == 1180)
+        panel.mouseUp(with: try mouseEvent(.leftMouseUp, x: 1600, y: 590, in: window))
+        #expect(saved == CGPoint(x: stood.midX, y: stood.maxY))
+
+        panel.mouseDown(with: try mouseEvent(.leftMouseDown, x: 1000, y: 590, in: window))
+        panel.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 950, y: 590, in: window))
+        #expect(panel.frame.midX == stood.midX - 50)
+        panel.mouseUp(with: try mouseEvent(.leftMouseUp, x: 950, y: 590, in: window))
+    }
+
+    /// The filters stand inside the compact panel's padding whatever the model button says:
+    /// the panel is wider where they need it.
+    @Test func theFiltersFitInTheCompactPanel() async throws {
+        let (panel, window, services) = try await makePanelAndServices()
+        defer { close(window) }
+        let apps = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Apps" })
+        let filters = try #require(apps.superview)
+        for state: ModelStore.State in [.notDownloaded, .downloading(0.45), .waiting(0.45, .constrainedNetwork), .installing, .installed] {
+            services.searchModel.show(state)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let row = filters.convert(filters.bounds, to: panel)
+            let needed = filters.fittingSize.width
+            #expect(row.width >= needed - 0.5, "\(state): the filters are \(row.width) wide and need \(needed)")
+            #expect(row.minX == SearchPanelView.padding && row.maxX <= panel.bounds.width - SearchPanelView.padding + 0.5, "\(state): \(row) in \(panel.bounds)")
+        }
+    }
+
+    /// Without the field's tokens nothing that makes a token is offered: the Apps filter,
+    /// whose apps are tokens, and the suggestions.
+    @Test func withoutTokensNothingThatMakesATokenIsOffered() async throws {
+        let (panel, window) = try await makePanel(offersTokens: false)
+        defer { close(window) }
+        let apps = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Apps" })
+        #expect(apps.isHidden)
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        #expect(field.suggestionsDelegate == nil)
+    }
+
+    /// Selecting a result only selects it. Down Arrow in the field gives the keyboard to the
+    /// results with the first selected, the arrow keys move the selection, Return opens the
+    /// result selected, and Up Arrow from the first row gives the keyboard back to the field.
+    @Test func theKeyboardMovesThroughTheResultsAndReturnOpensOne() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: NSCollectionView.self).first)
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        var opened: [SearchResult.ID] = []
+        panel.onSelectResult = { opened.append($0.id) }
+        panel.showAtRest()
+        let found = try await library.search(SearchQuery(text: "budget"))
+        panel.show(found, of: SearchQuery(text: "budget"), closeCount: nil)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        grid.layoutSubtreeIfNeeded()
+
+        // A selection the grid makes, as an arrow key or a click makes it, opens nothing.
+        grid.selectionIndexPaths = [IndexPath(item: 2, section: 0)]
+        grid.delegate?.collectionView?(grid, didSelectItemsAt: [IndexPath(item: 2, section: 0)])
+        #expect(opened.isEmpty)
+        grid.selectionIndexPaths = []
+
+        #expect(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(panel.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        #expect(window.firstResponder === grid)
+        #expect(grid.selectionIndexPaths == [IndexPath(item: 0, section: 0)])
+        // The next result is beside the first or under it, by how many fit in a row.
+        grid.keyDown(with: try keyEvent(NSDownArrowFunctionKey, keyCode: 125, in: window))
+        let moved = try #require(grid.selectionIndexPaths.first)
+        #expect(grid.selectionIndexPaths.count == 1 && moved.section == 0 && moved.item > 0)
+        #expect(opened.isEmpty)
+        grid.keyDown(with: try keyEvent(0x0D, keyCode: 36, in: window))
+        #expect(opened == [found[moved.item].id])
+        // Back in the first row, Up Arrow gives the keyboard back to the field.
+        grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)]
+        grid.keyDown(with: try keyEvent(NSUpArrowFunctionKey, keyCode: 126, in: window))
+        #expect(field.currentEditor() != nil && window.firstResponder === field.currentEditor())
+        #expect(grid.selectionIndexPaths.isEmpty)
     }
 
     /// Types `text` in the field as the user would, then lets the pause for typing pass.
@@ -646,6 +762,20 @@ import Testing
         let byText = SearchThumbnail.layout(imageSize: imageSize, matches: [line], pictureBox: nil, scale: 2)
         #expect(abs(byText.crop.width - imageSize.width * 0.15) < 0.5)
         #expect(byText.outlines.count == 1 && thumbnail.contains(byText.outlines[0]))
+    }
+
+    /// A long matched line is shown whole, with a margin of a line's height on each side,
+    /// wherever it stands: the words searched for may be anywhere in it.
+    @Test func aLongMatchedLineIsShownWhole() {
+        let imageSize = CGSize(width: 2880, height: 1800)
+        for line in [CGRect(x: 0.02, y: 0.3, width: 0.6, height: 0.012), CGRect(x: 0.5, y: 0.9, width: 0.45, height: 0.015), CGRect(x: 0, y: 0, width: 1, height: 0.01)] {
+            let layout = SearchThumbnail.layout(imageSize: imageSize, matches: [line], pictureBox: nil, scale: 2)
+            let margin = line.height * imageSize.height
+            let pixels = CGRect(x: line.minX * imageSize.width, y: line.minY * imageSize.height, width: line.width * imageSize.width, height: line.height * imageSize.height)
+            let withMargin = pixels.insetBy(dx: -margin, dy: 0).intersection(CGRect(origin: .zero, size: imageSize))
+            #expect(layout.crop.insetBy(dx: -0.5, dy: -0.5).contains(withMargin), "\(line): \(layout.crop) holds \(withMargin)")
+            #expect(CGRect(origin: .zero, size: imageSize).contains(layout.crop))
+        }
     }
 
     /// The panel with results found by words, a picture the model is sure of among them,

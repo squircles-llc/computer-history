@@ -3,8 +3,11 @@ import CoreGraphics
 /// Renders the small picture of a search result: the part of the frame around the match.
 nonisolated enum SearchThumbnail {
     static let pointSize = CGSize(width: 196, height: 136)
-    /// Fraction of the frame's width shown in a thumbnail, chosen so text stays readable.
+    /// Fraction of the frame's width shown in a thumbnail around a short line, chosen so text
+    /// stays readable. A longer line widens the part shown until the whole line fits.
     private static let visibleWidthFraction: CGFloat = 0.15
+    /// The space kept on each side of a matched line, in heights of the line.
+    private static let lineMargin: CGFloat = 1
     /// How much wider and taller than a matched picture the part shown is.
     private static let pictureMargin: CGFloat = 1.25
 
@@ -12,14 +15,15 @@ nonisolated enum SearchThumbnail {
     struct Layout: Equatable {
         /// The part of the frame shown, in pixels of the frame with a top-left origin.
         let crop: CGRect
-        /// Where that part is drawn; it covers the thumbnail and may overflow it.
+        /// Where that part is drawn; it covers the thumbnail and may overflow it, or, around a
+        /// line wider than the thumbnail's shape allows, is the whole frame fitted inside it.
         let drawRect: CGRect
         /// The outlines around what was found.
         let outlines: [CGRect]
     }
 
-    /// The thumbnail of a frame of `imageSize` pixels: around the first line that matched,
-    /// or around the picture that matched, or the whole frame.
+    /// The thumbnail of a frame of `imageSize` pixels: around the first line that matched, the
+    /// whole line with a margin, or around the picture that matched, or the whole frame.
     static func layout(imageSize: CGSize, matches: [CGRect], pictureBox: CGRect?, scale: CGFloat) -> Layout {
         let size = CGSize(width: (pointSize.width * scale).rounded(.down), height: (pointSize.height * scale).rounded(.down))
         let aspect = pointSize.width / pointSize.height
@@ -28,6 +32,9 @@ nonisolated enum SearchThumbnail {
         var cropWidth = imageSize.width * visibleWidthFraction
         if let match = matches.first {
             center = CGPoint(x: match.midX, y: match.midY)
+            // Every word of the line, which is where the words searched for may stand.
+            let margin = match.height * imageSize.height * lineMargin
+            cropWidth = max(cropWidth, match.width * imageSize.width + 2 * margin)
         } else if let pictureBox, pictureBox != Self.wholeFrame {
             // The whole picture with some of what is around it, and never closer than text is shown.
             center = CGPoint(x: pictureBox.midX, y: pictureBox.midY)
@@ -35,7 +42,10 @@ nonisolated enum SearchThumbnail {
                 cropWidth, pictureBox.width * imageSize.width * pictureMargin, pictureBox.height * imageSize.height * pictureMargin * aspect
             )
         }
-        if let center {
+        // A line wider than the thumbnail's shape allows at the frame's full height: the whole
+        // frame is shown, fitted rather than filled, so that no end of the line is cut off.
+        let fitsWhole = !matches.isEmpty && cropWidth > min(imageSize.width, imageSize.height * aspect)
+        if let center, !fitsWhole {
             cropWidth = min(cropWidth, imageSize.width, imageSize.height * aspect)
             let cropHeight = cropWidth / aspect
             crop = CGRect(
@@ -44,8 +54,9 @@ nonisolated enum SearchThumbnail {
                 width: cropWidth, height: cropHeight
             )
         }
-        // Fill the thumbnail, cropping the overflow when the whole frame is shown.
-        let fill = max(size.width / crop.width, size.height / crop.height)
+        // Fill the thumbnail, cropping the overflow when the whole frame is shown, except
+        // around a line too wide to be cropped.
+        let fill = fitsWhole ? min(size.width / crop.width, size.height / crop.height) : max(size.width / crop.width, size.height / crop.height)
         let drawSize = CGSize(width: crop.width * fill, height: crop.height * fill)
         let drawRect = CGRect(
             origin: CGPoint(x: (size.width - drawSize.width) / 2, y: (size.height - drawSize.height) / 2), size: drawSize
