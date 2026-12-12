@@ -110,6 +110,23 @@ struct SearchSuggestionsTests {
         #expect(SearchToken.query(text: "", tokens: [.person(person)], isLimitedToMarked: false).handles == Set(person.personHandles))
     }
 
+    /// At most eight are offered in all, so that the list leaves the filters in view, shared
+    /// among the kinds one at a time: each kind found keeps a place.
+    @Test func atMostEightAreOfferedSharedAmongTheKinds() {
+        let catalog = SearchSuggestions(
+            apps: (1...6).map { (bundleID: "com.example.a\($0)", name: "Alpha \($0)") },
+            sites: (1...6).map { "alpha\($0).example.com" },
+            people: (1...6).map { Self.person(PersonHandle(identifier: "alpha\($0)@example.com", app: nil), name: "Alpha Person \($0)") }
+        )
+        let found = Dictionary(uniqueKeysWithValues: catalog.suggestions(for: "alpha", formatter: Self.formatter()).map { ($0.kind, $0.suggestions) })
+        #expect(found.values.map(\.count).reduce(0, +) == 8)
+        #expect(found[.app]?.count == 3 && found[.site]?.count == 3 && found[.person]?.count == 2)
+        // A kind with fewer leaves its places to the others.
+        let few = SearchSuggestions(apps: catalog.apps, sites: [], people: Array(catalog.people.prefix(1)))
+        let counts = few.suggestions(for: "alpha", formatter: Self.formatter()).map(\.suggestions.count)
+        #expect(counts == [5, 1])
+    }
+
     @Test func tokensMakeTheQueryAndThereIsOnePeriod() {
         let tokens = [
             SearchToken.app(bundleID: "com.apple.Safari", name: "Safari"), .site(host: "www.github.com"), .period(Self.day(-1)),

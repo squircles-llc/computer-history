@@ -23,8 +23,12 @@ nonisolated struct SearchSuggestions: Sendable {
     var sites: [String] = []
     /// The people the user had interactions with, the most recent first.
     var people: [Person] = []
-    /// How many of each kind are offered at most.
+    /// How many of each kind are found at most.
     static let limit = 5
+    /// How many are offered in all, so that the list stays short enough to leave the filters
+    /// and the first results in view: shared among the kinds one at a time, in their order,
+    /// so that each kind found has a place.
+    static let total = 8
     /// How many words at the end of a query are read as the start of a name.
     private static let longestName = 4
 
@@ -69,7 +73,21 @@ nonisolated struct SearchSuggestions: Sendable {
                 offer(Suggestion(token: .person(person), replacedCount: fragment.count))
             }
         }
-        return SearchToken.Kind.allCases.compactMap { kind in found[kind].map { (kind, $0) } }
+        // Each kind found takes one place in turn until the total is offered.
+        var kept: [SearchToken.Kind: Int] = [:]
+        var left = Self.total
+        while left > 0 {
+            let before = left
+            for kind in SearchToken.Kind.allCases where left > 0 && kept[kind, default: 0] < found[kind]?.count ?? 0 {
+                kept[kind, default: 0] += 1
+                left -= 1
+            }
+            if left == before { break }
+        }
+        return SearchToken.Kind.allCases.compactMap { kind in
+            guard let suggestions = found[kind], let count = kept[kind], count > 0 else { return nil }
+            return (kind, Array(suggestions.prefix(count)))
+        }
     }
 
     /// The ends of the query that can begin a name, the longest first: the last word, the
