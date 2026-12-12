@@ -2,12 +2,18 @@ import AppKit
 
 /// The contents of the "Jump to Date & Time" popover: a month calendar beside a list of
 /// hours. Only days and hours that have recordings can be chosen.
+///
+/// The hours are the selected day's own: each starts where the calendar says one of that
+/// day's hours starts, so a day on which the clocks change has 23 or 25 of them. Every
+/// day, hour and chevron is in the key view loop; the arrow keys move between days and
+/// between hours, and Return or Space chooses the one in focus.
 final class DateJumpViewController: NSViewController {
     /// Called with the moment to show whenever the user picks a day or an hour.
     var onJump: ((Date) -> Void)?
 
     private let library: Library
-    private let calendar = Calendar.current
+    /// The calendar, time zone and locale the days and hours are counted and written in.
+    private let calendar: Calendar
     /// The end of the timeline; nothing later can be chosen.
     private let now: Date
     private var selectedDate: Date
@@ -15,6 +21,8 @@ final class DateJumpViewController: NSViewController {
     private var visibleMonth: Date
     /// Starts of the hours with recordings, for the days on display and the selected day.
     private var activeHours: Set<Date> = []
+    /// Starts of the hours of the selected day, in order: one for each hour button.
+    private var hourStarts: [Date] = []
     private var loadTask: Task<Void, Never>?
 
     private let monthLabel = NSTextField(labelWithString: "")
@@ -22,26 +30,51 @@ final class DateJumpViewController: NSViewController {
     private lazy var nextButton = Self.makeChevron("chevron.forward", label: SystemString.nextMonth.text, target: self, action: #selector(showNextMonth))
     private var dayButtons: [SelectableButton] = []
     private var hourButtons: [SelectableButton] = []
+    private let hourList = FlippedView()
     private let hourScrollView = NSScrollView()
+    private var metrics = Metrics(dayWidth: 0, hourWidth: 0, monthWidth: 0)
 
-    private enum Metrics {
+    /// The sizes of the popover's parts. Those across are measured from the widest text they
+    /// hold in the user's language, so a longer day, hour or month still fits.
+    private struct Metrics {
         static let padding: CGFloat = 16
-        static let cell: CGFloat = 34
-        static let daySize: CGFloat = 28
         static let headerHeight: CGFloat = 28
         static let weekdayHeight: CGFloat = 22
-        static let hourWidth: CGFloat = 76
         static let hourHeight: CGFloat = 28
         static let columnSpacing: CGFloat = 12
-        static let gridWidth = cell * 7
-        static let gridHeight = cell * 6
+        /// The width of a chevron's button, and of the space it keeps from the grid's edge.
+        static let chevronWidth: CGFloat = 28
+        static let chevronInset: CGFloat = 3
+        /// The space around a day's number inside its circle, and between two circles.
+        static let dayPadding: CGFloat = 11
+        static let daySpacing: CGFloat = 6
+        /// The space around an hour inside the list's column.
+        static let hourPadding: CGFloat = 36
+
+        /// The diameter of a day's circle.
+        let daySize: CGFloat
+        /// The width and height of a day's place in the grid.
+        let cell: CGFloat
+        let hourWidth: CGFloat
+
+        init(dayWidth: CGFloat, hourWidth: CGFloat, monthWidth: CGFloat) {
+            daySize = (dayWidth + Self.dayPadding).rounded(.up)
+            // The month's title stands between the chevrons, over the seven columns.
+            let header = monthWidth + 2 * (Self.chevronWidth + Self.chevronInset + 1)
+            cell = max(daySize + Self.daySpacing, (header / 7).rounded(.up))
+            self.hourWidth = (hourWidth + Self.hourPadding).rounded(.up)
+        }
+
+        var gridWidth: CGFloat { cell * 7 }
+        var gridHeight: CGFloat { cell * 6 }
     }
 
-    init(library: Library, date: Date, now: Date) {
+    init(library: Library, date: Date, now: Date, calendar: Calendar) {
         self.library = library
+        self.calendar = calendar
         self.now = now
         selectedDate = min(date, now)
-        visibleMonth = Calendar.current.dateInterval(of: .month, for: min(date, now))?.start ?? date
+        visibleMonth = calendar.dateInterval(of: .month, for: min(date, now))?.start ?? date
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -51,19 +84,24 @@ final class DateJumpViewController: NSViewController {
     // MARK: View
 
     override func loadView() {
-        let calendarHeight = Metrics.headerHeight + Metrics.weekdayHeight + Metrics.gridHeight
+        metrics = measure()
+        let calendarHeight = Metrics.headerHeight + Metrics.weekdayHeight + metrics.gridHeight
         let size = NSSize(
-            width: Metrics.padding * 2 + Metrics.gridWidth + Metrics.columnSpacing + Metrics.hourWidth,
+            width: Metrics.padding * 2 + metrics.gridWidth + Metrics.columnSpacing + metrics.hourWidth,
             height: Metrics.padding * 2 + calendarHeight
         )
         let root = FlippedView(frame: NSRect(origin: .zero, size: size))
 
         // Header: the month, with chevrons to move between months.
-        monthLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        monthLabel.font = Self.monthFont
         monthLabel.alignment = .center
-        monthLabel.frame = NSRect(x: Metrics.padding + 32, y: Metrics.padding + 5, width: Metrics.gridWidth - 64, height: 18)
-        previousButton.frame = NSRect(x: Metrics.padding + 3, y: Metrics.padding, width: 28, height: Metrics.headerHeight)
-        nextButton.frame = NSRect(x: Metrics.padding + Metrics.gridWidth - 31, y: Metrics.padding, width: 28, height: Metrics.headerHeight)
+        let chevronSpace = Metrics.chevronInset + Metrics.chevronWidth + 1
+        monthLabel.frame = NSRect(x: Metrics.padding + chevronSpace, y: Metrics.padding + 5, width: metrics.gridWidth - 2 * chevronSpace, height: 18)
+        previousButton.frame = NSRect(x: Metrics.padding + Metrics.chevronInset, y: Metrics.padding, width: Metrics.chevronWidth, height: Metrics.headerHeight)
+        nextButton.frame = NSRect(
+            x: Metrics.padding + metrics.gridWidth - Metrics.chevronInset - Metrics.chevronWidth, y: Metrics.padding,
+            width: Metrics.chevronWidth, height: Metrics.headerHeight
+        )
         root.subviews = [monthLabel, previousButton, nextButton]
 
         // Weekday initials, starting on the calendar's first weekday.
@@ -74,40 +112,29 @@ final class DateJumpViewController: NSViewController {
             label.textColor = .tertiaryLabelColor
             label.alignment = .center
             label.frame = NSRect(
-                x: Metrics.padding + CGFloat(column) * Metrics.cell, y: Metrics.padding + Metrics.headerHeight + 3,
-                width: Metrics.cell, height: 16
+                x: Metrics.padding + CGFloat(column) * metrics.cell, y: Metrics.padding + Metrics.headerHeight + 3,
+                width: metrics.cell, height: 16
             )
             root.addSubview(label)
         }
 
         // Six weeks of days.
         let gridTop = Metrics.padding + Metrics.headerHeight + Metrics.weekdayHeight
-        let inset = (Metrics.cell - Metrics.daySize) / 2
+        let inset = (metrics.cell - metrics.daySize) / 2
         for index in 0..<42 {
             let button = SelectableButton(target: self, action: #selector(dayPressed(_:)))
             button.tag = index
+            button.onArrowKey = { [weak self] in self?.moveFocus(from: $0, by: $1) }
             button.frame = NSRect(
-                x: Metrics.padding + CGFloat(index % 7) * Metrics.cell + inset,
-                y: gridTop + CGFloat(index / 7) * Metrics.cell + inset, width: Metrics.daySize, height: Metrics.daySize
+                x: Metrics.padding + CGFloat(index % 7) * metrics.cell + inset,
+                y: gridTop + CGFloat(index / 7) * metrics.cell + inset, width: metrics.daySize, height: metrics.daySize
             )
-            button.layer?.cornerRadius = Metrics.daySize / 2
+            button.layer?.cornerRadius = metrics.daySize / 2
             dayButtons.append(button)
             root.addSubview(button)
         }
 
         // The hours of the selected day, in a list that scrolls.
-        let hourList = FlippedView(frame: NSRect(x: 0, y: 0, width: Metrics.hourWidth, height: Metrics.hourHeight * 24))
-        let midnight = calendar.startOfDay(for: now)
-        for hour in 0..<24 {
-            let button = SelectableButton(target: self, action: #selector(hourPressed(_:)))
-            button.tag = hour
-            let date = calendar.date(byAdding: .hour, value: hour, to: midnight) ?? midnight
-            button.title = date.formatted(.dateTime.hour())
-            button.frame = NSRect(x: 4, y: CGFloat(hour) * Metrics.hourHeight + 2, width: Metrics.hourWidth - 8, height: Metrics.hourHeight - 4)
-            button.layer?.cornerRadius = (Metrics.hourHeight - 4) / 2
-            hourButtons.append(button)
-            hourList.addSubview(button)
-        }
         hourScrollView.documentView = hourList
         hourScrollView.drawsBackground = false
         hourScrollView.hasVerticalScroller = true
@@ -118,8 +145,8 @@ final class DateJumpViewController: NSViewController {
         hourScrollView.automaticallyAdjustsContentInsets = false
         hourScrollView.contentInsets = NSEdgeInsets(top: Metrics.padding, left: 0, bottom: Metrics.padding, right: 0)
         hourScrollView.frame = NSRect(
-            x: Metrics.padding + Metrics.gridWidth + Metrics.columnSpacing, y: 0,
-            width: Metrics.hourWidth + Metrics.padding, height: size.height
+            x: Metrics.padding + metrics.gridWidth + Metrics.columnSpacing, y: 0,
+            width: metrics.hourWidth + Metrics.padding, height: size.height
         )
         root.addSubview(hourScrollView)
 
@@ -138,6 +165,7 @@ final class DateJumpViewController: NSViewController {
 
         view = root
         preferredContentSize = size
+        showHours(ofDayOf: selectedDate)
     }
 
     override func viewWillAppear() {
@@ -154,12 +182,45 @@ final class DateJumpViewController: NSViewController {
         button.isBordered = false
         button.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
         button.contentTintColor = .secondaryLabelColor
-        // Pointer-driven; keeping focus off it avoids a focus highlight when the popover opens.
-        button.refusesFirstResponder = true
         return button
     }
 
+    private static let monthFont = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+
+    /// The widths of the widest day, hour and month this calendar writes.
+    private func measure() -> Metrics {
+        func width(_ text: String, _ font: NSFont) -> CGFloat {
+            NSAttributedString(string: text, attributes: [.font: font]).size().width
+        }
+        let year = calendar.dateInterval(of: .year, for: visibleMonth) ?? DateInterval(start: visibleMonth, duration: 0)
+        var days: [Date] = []
+        calendar.enumerateDates(startingAfter: year.start.addingTimeInterval(-1), matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime) { date, _, stop in
+            guard let date, date < year.end else { return stop = true }
+            days.append(date)
+        }
+        var months: [Date] = []
+        calendar.enumerateDates(startingAfter: year.start.addingTimeInterval(-1), matching: DateComponents(day: 1, hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime) { date, _, stop in
+            guard let date, date < year.end else { return stop = true }
+            months.append(date)
+        }
+        // A selected or emphasized title is semibold, its widest weight.
+        let titleFont = SelectableButton.font(weight: .semibold)
+        return Metrics(
+            dayWidth: days.map { width(dayTitle($0), titleFont) }.max() ?? 0,
+            hourWidth: hours(ofDayOf: now).map { width(hourTitle($0), titleFont) }.max() ?? 0,
+            monthWidth: months.map { width(monthTitle($0), Self.monthFont) }.max() ?? 0
+        )
+    }
+
     // MARK: Dates
+
+    private var format: Date.FormatStyle {
+        Date.FormatStyle(locale: calendar.locale ?? .autoupdatingCurrent, calendar: calendar, timeZone: calendar.timeZone)
+    }
+
+    private func dayTitle(_ day: Date) -> String { day.formatted(format.day()) }
+    private func hourTitle(_ hour: Date) -> String { hour.formatted(format.hour()) }
+    private func monthTitle(_ month: Date) -> String { month.formatted(format.month(.wide).year()) }
 
     /// The first day shown in the grid: the start of the week containing the first of the month.
     private var gridStart: Date {
@@ -176,8 +237,23 @@ final class DateJumpViewController: NSViewController {
         activeHours.contains { calendar.isDate($0, inSameDayAs: day) }
     }
 
-    private func hourStart(_ hour: Int, onDayOf date: Date) -> Date {
-        calendar.date(byAdding: .hour, value: hour, to: calendar.startOfDay(for: date)) ?? date
+    /// The starts of the hours of the day that holds `date`: each hour's start is an hour of
+    /// time after the one before, from the day's start to its end.
+    private func hours(ofDayOf date: Date) -> [Date] {
+        guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
+        var starts: [Date] = []
+        var start = day.start
+        while start < day.end {
+            starts.append(start)
+            guard let next = calendar.date(byAdding: .hour, value: 1, to: start), next > start else { break }
+            start = next
+        }
+        return starts
+    }
+
+    /// The index of the hour that holds `selectedDate`.
+    private var selectedHourIndex: Int? {
+        hourStarts.lastIndex { $0 <= selectedDate }
     }
 
     /// Loads which hours have recordings, for the days on display and the selected day.
@@ -186,51 +262,122 @@ final class DateJumpViewController: NSViewController {
         let gridRange = (gridStart, day(at: 42))
         let selectedDay = calendar.startOfDay(for: selectedDate)
         let selectedRange = (selectedDay, calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay)
+        let timeZone = calendar.timeZone
         loadTask = Task {
             var hours: Set<Date> = []
             for range in [gridRange, selectedRange] {
-                hours.formUnion((try? await library.activeHours(from: range.0, to: range.1)) ?? [])
+                hours.formUnion((try? await library.activeHours(from: range.0, to: range.1, timeZone: timeZone)) ?? [])
             }
             guard !Task.isCancelled else { return }
+            let isFirstLoad = activeHours.isEmpty
             activeHours = hours
             update()
+            // With keyboard navigation on, the focus starts at the day chosen, as in the system's
+            // calendar, once that day can be chosen; not at the chevron that comes first.
+            if isFirstLoad, let day = dayButtons.first(where: \.isSelected), let window = view.window,
+               !(window.firstResponder is SelectableButton) {
+                window.makeFirstResponder(day)
+            }
         }
     }
 
     // MARK: Appearance
 
+    /// Puts a button in the list for each hour of the day that holds `date`, when the list
+    /// holds another day's.
+    private func showHours(ofDayOf date: Date) {
+        let starts = hours(ofDayOf: date)
+        guard starts != hourStarts else { return }
+        hourStarts = starts
+        hourButtons.forEach { $0.removeFromSuperview() }
+        hourButtons = starts.enumerated().map { index, start in
+            let button = SelectableButton(target: self, action: #selector(hourPressed(_:)))
+            button.tag = index
+            button.title = hourTitle(start)
+            button.onArrowKey = { [weak self] in self?.moveFocus(from: $0, by: $1) }
+            button.frame = NSRect(
+                x: 4, y: CGFloat(index) * Metrics.hourHeight + 2, width: metrics.hourWidth - 8, height: Metrics.hourHeight - 4
+            )
+            button.layer?.cornerRadius = (Metrics.hourHeight - 4) / 2
+            hourList.addSubview(button)
+            return button
+        }
+        hourList.frame = NSRect(x: 0, y: 0, width: metrics.hourWidth, height: Metrics.hourHeight * CGFloat(starts.count))
+    }
+
     private func update() {
-        monthLabel.stringValue = visibleMonth.formatted(.dateTime.month(.wide).year())
+        monthLabel.stringValue = monthTitle(visibleMonth)
         let currentMonth = calendar.dateInterval(of: .month, for: now)?.start ?? now
         nextButton.isEnabled = visibleMonth < currentMonth
 
+        let dateFormat = format.weekday(.wide).day().month(.wide).year()
         for (index, button) in dayButtons.enumerated() {
             let day = day(at: index)
             let isInMonth = calendar.isDate(day, equalTo: visibleMonth, toGranularity: .month)
-            button.title = day.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).day())
+            button.title = dayTitle(day)
+            // VoiceOver says the whole date: the number alone does not say which day it is.
+            button.setAccessibilityLabel(day.formatted(dateFormat))
             // Days of neighboring months are left out, so each month reads as its own page.
             button.isHidden = !isInMonth
             button.isEnabled = hasRecordings(onDay: day)
             button.isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
             button.isEmphasized = calendar.isDate(day, inSameDayAs: now)
         }
-        let selectedHour = calendar.component(.hour, from: selectedDate)
-        for (hour, button) in hourButtons.enumerated() {
-            button.isEnabled = activeHours.contains(hourStart(hour, onDayOf: selectedDate))
-            button.isSelected = hour == selectedHour
+        showHours(ofDayOf: selectedDate)
+        let selectedHour = selectedHourIndex
+        for (index, button) in hourButtons.enumerated() {
+            button.isEnabled = activeHours.contains(hourStarts[index])
+            button.isSelected = index == selectedHour
         }
     }
 
     private func scrollToSelectedHour() {
-        let hour = calendar.component(.hour, from: selectedDate)
+        let index = selectedHourIndex ?? 0
         // Scroll positions run from minus the top inset to the content height plus the
         // bottom inset, less what is visible.
         let visibleHeight = hourScrollView.contentSize.height
-        let y = CGFloat(hour) * Metrics.hourHeight - (visibleHeight - Metrics.hourHeight) / 2
+        let y = CGFloat(index) * Metrics.hourHeight - (visibleHeight - Metrics.hourHeight) / 2
         let minimum = -Metrics.padding
-        let maximum = max(Metrics.hourHeight * 24 + Metrics.padding - visibleHeight, minimum)
+        let maximum = max(Metrics.hourHeight * CGFloat(hourStarts.count) + Metrics.padding - visibleHeight, minimum)
         hourScrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(y, minimum), maximum)))
         hourScrollView.reflectScrolledClipView(hourScrollView.contentView)
+    }
+
+    // MARK: Keyboard
+
+    /// Moves the focus from a day to the nearest day that can be chosen in the arrow's
+    /// direction (a week for up and down), or from an hour to the nearest hour that can be
+    /// chosen above or below it.
+    private func moveFocus(from button: SelectableButton, by key: NSEvent.SpecialKey) {
+        let buttons: [SelectableButton]
+        let step: Int
+        if dayButtons.contains(button) {
+            // The week runs the way the language is written.
+            let forward = view.userInterfaceLayoutDirection == .rightToLeft ? NSEvent.SpecialKey.leftArrow : .rightArrow
+            buttons = dayButtons
+            step = switch key {
+            case .upArrow: -7
+            case .downArrow: 7
+            case forward: 1
+            default: -1
+            }
+        } else {
+            guard key == .upArrow || key == .downArrow else { return }
+            buttons = hourButtons
+            step = key == .upArrow ? -1 : 1
+        }
+        var index = button.tag + step
+        while buttons.indices.contains(index) {
+            let candidate = buttons[index]
+            if !candidate.isHidden, candidate.isEnabled {
+                if view.window?.makeFirstResponder(candidate) == true, !dayButtons.contains(candidate) {
+                    hourList.scrollToVisible(candidate.frame)
+                }
+                return
+            }
+            index += step
+        }
+        NSSound.beep()
     }
 
     // MARK: Actions
@@ -251,16 +398,16 @@ final class DateJumpViewController: NSViewController {
 
     @objc private func dayPressed(_ sender: NSButton) {
         let day = day(at: sender.tag)
-        // Keep the time of day when that hour was recorded; otherwise start at the day's first recording.
-        let sameHour = hourStart(calendar.component(.hour, from: selectedDate), onDayOf: day)
-        let firstHour = activeHours.filter { calendar.isDate($0, inSameDayAs: day) }.min()
-        select(activeHours.contains(sameHour) ? sameHour : firstHour ?? day)
+        // Keep the hour of the day when that hour was recorded; otherwise start at the day's first recording.
+        let hour = calendar.component(.hour, from: selectedDate)
+        let starts = hours(ofDayOf: day).filter { activeHours.contains($0) }
+        select(starts.first { calendar.component(.hour, from: $0) == hour } ?? starts.first ?? day)
         reloadActiveHours()
         scrollToSelectedHour()
     }
 
     @objc private func hourPressed(_ sender: NSButton) {
-        select(hourStart(sender.tag, onDayOf: selectedDate))
+        select(hourStarts[sender.tag])
     }
 
     private func select(_ date: Date) {
@@ -271,10 +418,13 @@ final class DateJumpViewController: NSViewController {
 }
 
 /// A borderless text button that can be shown as selected (filled with the accent color)
-/// or emphasized (accent-colored text, used for today).
+/// or emphasized (accent-colored text, used for today). In focus, it hands the arrow keys to
+/// `onArrowKey`, and Return presses it, as Space does.
 private final class SelectableButton: NSButton {
     var isSelected = false { didSet { updateAppearance() } }
     var isEmphasized = false { didSet { updateAppearance() } }
+    /// Moves the focus on from this button by an arrow key.
+    var onArrowKey: ((SelectableButton, NSEvent.SpecialKey) -> Void)?
     override var isEnabled: Bool { didSet { updateAppearance() } }
     override var title: String { didSet { updateAppearance() } }
 
@@ -283,7 +433,21 @@ private final class SelectableButton: NSButton {
         isBordered = false
         wantsLayer = true
         setButtonType(.momentaryChange)
-        refusesFirstResponder = true
+    }
+
+    static func font(weight: NSFont.Weight) -> NSFont {
+        .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: weight)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .carriageReturn?, .enter?:
+            performClick(nil)
+        case let key? where [.leftArrow, .rightArrow, .upArrow, .downArrow].contains(key):
+            onArrowKey?(self, key)
+        default:
+            super.keyDown(with: event)
+        }
     }
 
     private func updateAppearance() {
@@ -297,14 +461,20 @@ private final class SelectableButton: NSButton {
             .labelColor
         }
         let weight: NSFont.Weight = isSelected || isEmphasized ? .semibold : .regular
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: color, .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: weight),
-        ])
+        attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: Self.font(weight: weight)])
         layer?.backgroundColor = isSelected ? NSColor.controlAccentColor.cgColor : nil
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateAppearance()
+    }
+
+    // The focus ring follows the button's own shape, a circle or a capsule, as the selection does.
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        let radius = layer?.cornerRadius ?? 0
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }

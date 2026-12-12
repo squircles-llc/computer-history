@@ -1361,7 +1361,7 @@ final class TimelineViewController: NSViewController {
 
     @objc private func showDatePicker() {
         let controller = DateJumpViewController(
-            library: services.library, date: layout.date(at: playheadOffset), now: now
+            library: services.library, date: layout.date(at: playheadOffset), now: now, calendar: .current
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
         datePopover.show(controller, relativeTo: timePill.bounds, of: timePill, preferredEdge: .maxY)
