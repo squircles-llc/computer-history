@@ -1077,7 +1077,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// in progress has shown its results, the line about the index of words has caught up with
     /// it, and every animation has ended; or once the task that waits is cancelled.
     func settled() async {
-        await catalogTask?.value
+        // A newer reading of the catalog cancels the one awaited, which then sets nothing, so
+        // the wait goes on to the newest.
+        while let task = catalogTask {
+            await task.value
+            if catalogTask == task { break }
+        }
         await searchTask?.value
         await indexingTask?.value
         guard runningAnimationCount > 0 else { return }
