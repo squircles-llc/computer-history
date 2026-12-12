@@ -24,13 +24,14 @@ final class AudioCaptureController {
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let sources: SoundSources
+    private let clock: any Clock<Duration>
     private let recorder: SoundRecorder
     private let onStatusChange: () -> Void
     private let tap: any SystemSoundInput
     private var microphones: [String: any MicrophoneRecording] = [:]
     /// The last look that found no excluded app listening. What the microphones heard
     /// after it may already be the excluded app's.
-    private var lastClearLook = (hostTime: mach_absolute_time(), date: Date())
+    private var lastClearLook: (hostTime: UInt64, date: Date)
     /// Since when the microphones are left out because an excluded app is listening.
     private var microphonesLeftOutSince: Date?
     private var isRunning = false
@@ -44,11 +45,12 @@ final class AudioCaptureController {
     /// - Parameters:
     ///   - permissions: Asked whether sound may be recorded, and to ask the user for the microphone.
     ///   - sources: The Mac's sound and its microphones.
+    ///   - clock: What the recording's periodic work waits on.
     ///   - onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
     ///   - onStatusChange: Called when what is recorded, or what cannot be, changed.
     init(
-        library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, status: SoundCaptureStatusBox,
-        onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
+        library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, clock: any Clock<Duration>,
+        status: SoundCaptureStatusBox, onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.permissions = permissions
@@ -56,7 +58,9 @@ final class AudioCaptureController {
         self.status = status
         self.onStatusChange = onStatusChange
         tap = sources.makeSystemSoundInput()
-        recorder = SoundRecorder(library: library, onSoundWritten: onSoundWritten)
+        self.clock = clock
+        lastClearLook = (sources.hostTime(), Date())
+        recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, onSoundWritten: onSoundWritten)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.synchronize() }
@@ -85,16 +89,16 @@ final class AudioCaptureController {
         if !isRunning {
             isRunning = true
             recorder.start()
-            lastClearLook = (mach_absolute_time(), Date())
+            lastClearLook = (sources.hostTime(), Date())
             excludedBundleIDs = preferences.excludedBundleIDs
             startTap()
             observeDevicesAndProcesses()
-            checkTask = Task { [weak self, permissions] in
+            checkTask = Task { [weak self, permissions, clock] in
                 // Asking for the microphone shows the system's request once.
                 await permissions.ask(.microphone)
                 while !Task.isCancelled {
                     self?.updateMicrophones()
-                    try? await Task.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
+                    try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
                 }
             }
         } else if excludedBundleIDs != preferences.excludedBundleIDs {
@@ -153,7 +157,7 @@ final class AudioCaptureController {
     /// look that found none listening, since the app may have begun at any time after it.
     private func updateMicrophones() {
         guard isRunning else { return }
-        let look = (hostTime: mach_absolute_time(), date: Date())
+        let look = (hostTime: sources.hostTime(), date: Date())
         let choice = permissions.isGranted(.microphone) ? sources.microphoneChoice(excludedBundleIDs) : .record([])
         let chosen: [MicrophoneDevice]
         switch choice {

@@ -123,13 +123,15 @@ final class AppCatalog {
     private var storeLookup: AppStoreLookup?
     /// Apps looked up from the system since their look was last handed to the library.
     private var unsaved: [String] = []
-    private var isSaving = false
+    /// The saving of the looks in `unsaved`, while it goes on.
+    private var saving: Task<Void, Never>?
     /// Apps to ask Apple's lookup about, in lower case.
     private var toAsk: Set<String> = []
-    private var isAsking = false
-    /// Whether every recorded app is being looked up after a restore; the apps that Apple's
-    /// lookup is to be asked about are asked about together once that ends.
-    private var isRestoring = false
+    /// The asking of Apple's lookup, while it goes on.
+    private var asking: Task<Void, Never>?
+    /// The look up of every recorded app after a restore, while it goes on; the apps that
+    /// Apple's lookup is to be asked about are asked about together once it ends.
+    private var restoring: Task<Void, Never>?
 
     /// Loads what the library holds of apps and takes the sources to look apps up in from now on.
     func restore(from library: Library, sources: Sources) async {
@@ -146,15 +148,20 @@ final class AppCatalog {
         // Every recorded app is looked up once now, so each has a saved look even if it is
         // deleted before the interface ever shows it, and Apple's lookup is asked about the
         // rest at once. One app at a time, between other work.
-        isRestoring = true
-        Task {
+        restoring = Task {
             for bundleID in identifiers {
                 _ = look(for: bundleID)
                 await Task.yield()
             }
-            isRestoring = false
+            restoring = nil
             askStore()
         }
+    }
+
+    /// Returns once the work begun apart from the lookups has ended, and the work it began:
+    /// the look up after a restore, asking Apple's lookup and saving looks.
+    func settled() async {
+        while let task = restoring ?? asking ?? saving { await task.value }
     }
 
     /// The app's name: never empty, the bundle identifier when nothing else is known.
@@ -222,9 +229,8 @@ final class AppCatalog {
     /// Asks Apple's lookup about the apps in `toAsk`, all together, apart from the lookup
     /// that wanted them, and has every app it answered about looked up again.
     private func askStore() {
-        guard let storeLookup, !isAsking, !isRestoring else { return }
-        isAsking = true
-        Task {
+        guard let storeLookup, asking == nil, restoring == nil else { return }
+        asking = Task {
             // The apps looked up in the same pass go in the same requests.
             await Task.yield()
             while !toAsk.isEmpty {
@@ -245,7 +251,7 @@ final class AppCatalog {
                     NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: shown])
                 }
             }
-            isAsking = false
+            asking = nil
         }
     }
 
@@ -253,9 +259,8 @@ final class AppCatalog {
     /// from the lookup that found them: lookups happen while drawing, and encoding an icon
     /// has no place there.
     private func saveUnsavedLooks() {
-        guard let library, !isSaving else { return }
-        isSaving = true
-        Task {
+        guard let library, saving == nil else { return }
+        saving = Task {
             while let key = unsaved.popLast() {
                 guard let bundleID = recordedIdentifiers[key], let look = looks[key], let image = look.defaultIcon,
                       let icon = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
@@ -264,7 +269,7 @@ final class AppCatalog {
                 )
                 try? await library.save(appearance, forApplication: bundleID)
             }
-            isSaving = false
+            saving = nil
         }
     }
 

@@ -44,7 +44,7 @@ actor TextIndexer {
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
     init(
         library: Library, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
-        clock: any Clock<Duration> = ContinuousClock(), reader: any TextReader
+        clock: any Clock<Duration>, reader: any TextReader
     ) {
         self.library = library
         self.reader = reader

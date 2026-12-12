@@ -32,7 +32,7 @@ import VisionKit
         Layout(view: CGSize(width: 1600, height: 900), pixels: CGSize(width: 2000, height: 1200), scale: 2),
     ])
     func theHighlightsAndTheSelectionLieOnTheText(layout: Layout) async throws {
-        let view = FrameView(frame: NSRect(origin: .zero, size: layout.view), readText: FrameView.systemReader())
+        let view = FrameView(frame: NSRect(origin: .zero, size: layout.view), clock: ContinuousClock(), readText: FrameView.systemReader())
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.contentView = view
         defer { window.contentView = NSView() }
@@ -61,8 +61,10 @@ import VisionKit
 
         // Highlighted, the picture is veiled but for an opening around each word.
         view.isSelectableTextHighlighted = true
+        // The system draws the highlight when it has laid it out; the test's time limit ends a
+        // wait for one it never draws.
         var openings: [CGRect] = []
-        for _ in 0..<40 {
+        while true {
             openings = Self.regions(of: Self.render(view), in: picture) { $0.r >= 245 && $0.g >= 245 && $0.b >= 245 }
             if Self.covers(openings, words) { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -79,7 +81,7 @@ import VisionKit
             selection.selectAll(nil)
             #expect(overlay.hasActiveTextSelection)
             var bands: [CGRect] = []
-            for _ in 0..<40 {
+            while true {
                 bands = Self.regions(of: Self.render(view), in: picture) { Int($0.b) > Int($0.r) + 25 }
                 if Self.covers(bands, words.filter { overlay.selectedText.contains($0.text) }) { break }
                 try await Task.sleep(for: .milliseconds(50))

@@ -58,7 +58,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aRenamedThingKeepsItsIdentifierAcrossSpans() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()
-        let recorder = ActivityRecorder(library: library, sources: [source], device: device) { false }
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
 
         source.readings = [StateReading(kind: "test", identifier: "ID-1", value: Value(name: "Laptop"))]
         recorder.start()
@@ -73,7 +73,7 @@ import Testing
         #expect(spans.allSatisfy { $0.endDate != nil })
         // The first span began by asking and ended on an announcement: it is as exact as
         // its coarser end. The second began on the announcement.
-        #expect(spans.map(\.resolution) == [ActivityRecorder.defaultPollingInterval, 0])
+        #expect(spans.map(\.resolution) == [ActivityRecorder.pollingInterval, 0])
     }
 
     @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
@@ -103,11 +103,11 @@ import Testing
     @Test(.timeLimit(.minutes(1)), arguments: [(true, true), (true, false), (false, true), (false, false)])
     func theTimeTheAppDidNotRunIsAPauseWhenPausedAtBothEnds(pausedAtQuit: Bool, pausedAtLaunch: Bool) async throws {
         let (library, _) = try makeLibrary()
-        let first = ActivityRecorder(library: library, sources: [Source()], device: device) { false }
+        let first = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
         first.configure(isPaused: pausedAtQuit, excludedBundleIDs: [])
         first.start()
         await first.stop()
-        let second = ActivityRecorder(library: library, sources: [Source()], device: device) { false }
+        let second = ActivityRecorder(library: library, sources: [Source()], device: device, clock: TestClock()) { false }
         second.configure(isPaused: pausedAtLaunch, excludedBundleIDs: [])
         second.start()
         await second.stop()
@@ -127,7 +127,7 @@ import Testing
         let (library, _) = try makeLibrary()
         let source = Source()
         source.readings = [StateReading(kind: "test", identifier: "com.example.app", value: Value(name: "App"), bundleID: "com.example.app")]
-        let recorder = ActivityRecorder(library: library, sources: [source], device: device) { false }
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
 
         recorder.start()
         recorder.configure(isPaused: true, excludedBundleIDs: [])
@@ -156,7 +156,7 @@ import Testing
         // No read comes between the displays waking and the announcement of it but the
         // test's own: a poll there would find the wake by asking.
         let recorder = ActivityRecorder(
-            library: library, sources: [screen, other], device: device, pollingInterval: 3600
+            library: library, sources: [screen, other], device: device, clock: TestClock()
         ) { displays.areAsleep }
 
         recorder.start()

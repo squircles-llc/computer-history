@@ -31,7 +31,7 @@ import VisionKit
 
     @Test(.timeLimit(.minutes(1))) func textIsReadOnlyWhileTheOverlayIsOpen() async throws {
         let reader = Reader()
-        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200)) { reader.read($0) }
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: ContinuousClock()) { reader.read($0) }
         // Shown while closed: not read.
         view.show(picture("Closed"))
         await view.settled()
@@ -64,7 +64,7 @@ import VisionKit
     /// picture shown in that time keeps it so without a word.
     @Test(.timeLimit(.minutes(1))) func textIsPendingUntilTheReadingOfThePictureShownEnds() async throws {
         let reader = Reader()
-        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200)) { reader.read($0) }
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: ContinuousClock()) { reader.read($0) }
         var changes: [Bool] = []
         view.onTextPendingChange = { [unowned view] in changes.append(view.isTextPending) }
         // Nothing shown, and shown while closed: nothing is on its way.
@@ -112,7 +112,7 @@ import VisionKit
     /// middle, on black. What floats near the screen's bottom edge is over the black; what
     /// floats over the picture is over white.
     @Test func theBrightnessBehindARectangleIsOfWhatIsDrawnThere() throws {
-        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000)) { _ in nil }
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000), clock: ContinuousClock()) { _ in nil }
         view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
         // The picture lies from 250 to 750 points up.
         let underThePicture = CGRect(x: 700, y: 40, width: 200, height: 30)
@@ -136,7 +136,7 @@ import VisionKit
     /// While matches are called out the rest of the picture is dimmed, behind what floats
     /// over it too, and the view says when that starts and stops.
     @Test func thePictureIsDarkerBehindARectangleWhileHighlightsDimIt() throws {
-        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500)) { _ in nil }
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500), clock: ContinuousClock()) { _ in nil }
         view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
         var changes = 0
         view.onDimmingChange = { changes += 1 }
@@ -162,7 +162,7 @@ import VisionKit
     /// the frames' text is read in, each once: a frame of a 5K display in six parts.
     @Test(.timeLimit(.minutes(1))) func aLargePictureIsReadInParts() async throws {
         let reader = Reader()
-        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900)) { reader.read($0) }
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900), clock: ContinuousClock()) { reader.read($0) }
         view.resumeAnalysis()
         view.show(TestImages.screenImage(width: 5120, height: 2880), scale: 2)
         await view.settled()

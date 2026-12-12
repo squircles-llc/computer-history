@@ -344,7 +344,7 @@ import os
     }
 
     /// A transcriber that notes the length of each window it is given, and at its first window
-    /// does `atFirst` and gives the indexer time to hear of it.
+    /// does `atFirst`.
     private final class NotingTranscriber: Transcriber, Sendable {
         let counts = OSAllocatedUnfairLock<[Int]>(initialState: [])
         let atFirst = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
@@ -353,10 +353,7 @@ import os
                 counts.append(samples.count)
                 return counts.count == 1
             }
-            if isFirst {
-                atFirst.withLock { $0 }?()
-                try await Task.sleep(for: .milliseconds(200))
-            }
+            if isFirst { atFirst.withLock { $0 }?() }
             return Transcript(text: "A window.", words: [.init(text: "A", start: 0.5, end: 0.6)])
         }
     }

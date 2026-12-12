@@ -118,7 +118,7 @@ actor SpeechIndexer {
     private nonisolated static let logger = Logger(subsystem: "Transcription", category: "SpeechIndexer")
 
     init(
-        library: Library, clock: any Clock<Duration> = ContinuousClock(),
+        library: Library, clock: any Clock<Duration>,
         loadEngines: @escaping EnginesLoader = SpeechIndexer.loadStandardEngines
     ) {
         self.library = library

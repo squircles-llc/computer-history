@@ -69,11 +69,23 @@ actor SoundRecorder {
     private var leftOut: [SoundTrack: [Range<Int>]] = [:]
     private var file: OpenFile?
     private var ticker: Task<Void, Never>?
+    /// What the ticker waits on between its ticks.
+    private let clock: any Clock<Duration>
+    /// The host's clock now, in the ticks of the samples' host times.
+    private let hostTime: @Sendable () -> UInt64
     private let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
 
-    /// - Parameter onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
-    init(library: Library, onSoundWritten: @escaping @Sendable (Int64) -> Void) {
+    /// - Parameters:
+    ///   - clock: What the recorder waits on between the times it closes seconds.
+    ///   - hostTime: The host's clock now, which the samples' host times are on.
+    ///   - onSoundWritten: Called with a sound's identifier each time more of its file is on disk: a fragment of it, or its end.
+    init(
+        library: Library, clock: any Clock<Duration>, hostTime: @escaping @Sendable () -> UInt64,
+        onSoundWritten: @escaping @Sendable (Int64) -> Void
+    ) {
         self.library = library
+        self.clock = clock
+        self.hostTime = hostTime
         self.onSoundWritten = onSoundWritten
     }
 
@@ -85,7 +97,7 @@ actor SoundRecorder {
 
     /// Begins listening. Sources may send samples from now on.
     nonisolated func start() {
-        send(.start(hostTime: mach_absolute_time(), date: Date()))
+        send(.start(hostTime: hostTime(), date: Date()))
     }
 
     /// Takes mono samples of a source.
@@ -124,9 +136,9 @@ actor SoundRecorder {
             origin = (AVAudioTime.seconds(forHostTime: hostTime), date)
             nextSecond = 0
             gate.reset()
-            ticker = Task { [weak self] in
+            ticker = Task { [weak self, clock] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
+                    try? await clock.sleep(for: .seconds(1), tolerance: .milliseconds(200))
                     self?.send(.tick)
                 }
             }
@@ -209,7 +221,7 @@ actor SoundRecorder {
     /// Closes every second that ended at least `latency` ago.
     private func closeSeconds() async {
         guard let origin else { return }
-        let elapsed = AVAudioTime.seconds(forHostTime: mach_absolute_time()) - origin.hostSeconds - Self.latency
+        let elapsed = AVAudioTime.seconds(forHostTime: hostTime()) - origin.hostSeconds - Self.latency
         await closeSeconds(before: Int(elapsed.rounded(.down)))
     }
 

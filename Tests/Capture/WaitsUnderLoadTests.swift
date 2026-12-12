@@ -87,7 +87,9 @@ struct WaitsUnderLoadTests {
             pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
                 try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
             }
-            activity = ActivityRecorder(library: library, sources: [WorkingSource()], device: DeviceIdentity(identifier: "TEST", model: "Test1,1")) { false }
+            activity = ActivityRecorder(
+                library: library, sources: [WorkingSource()], device: DeviceIdentity(identifier: "TEST", model: "Test1,1"), clock: ContinuousClock()
+            ) { false }
             activity.start()
         }
 

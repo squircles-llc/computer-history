@@ -1,4 +1,5 @@
 import AppKit
+import AVFAudio
 @testable import App
 
 extension PermissionSystem {
@@ -22,7 +23,9 @@ extension SystemSources {
             sound: SoundSources(
                 makeSystemSoundInput: { NoSystemSound() }, microphoneChoice: { _ in .record([]) },
                 makeMicrophoneInput: { NoMicrophone(device: $0) }, listen: { _, _ in nil },
-                makeSoundOutput: { NoSoundOutput() }
+                makeSoundOutput: { NoSoundOutput() },
+                // The host's clock is the test's: its time passes only when the test moves it.
+                hostTime: { UInt64(clock.hostTime / AVAudioTime.seconds(forHostTime: 1)) }
             ),
             activity: {
                 ActivitySources(
@@ -38,7 +41,8 @@ extension SystemSources {
             contacts: .empty,
             applications: .none,
             modelDownloads: .test(network: .none),
-            clock: clock
+            clock: clock,
+            readPictureText: { _ in nil }
         )
     }
 }

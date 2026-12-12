@@ -57,12 +57,13 @@ struct LibraryCommitTests {
         let library = try Library(location: location, commitInterval: .milliseconds(200))
         try await insertChunk(in: library)
         try await insertFrames(1...3, in: library)
-        let deadline = ContinuousClock.now + .seconds(20)
-        while try committedFrameCount(at: location) < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        // The commit comes when the library's timer fires; the test's time limit ends a wait
+        // for one that never does.
+        while try committedFrameCount(at: location) < 3 { try await Task.sleep(for: .milliseconds(50)) }
         #expect(try committedFrameCount(at: location) == 3)
         // The next change begins the next gathering.
         try await insertFrames(4...4, in: library)
-        while try committedFrameCount(at: location) < 4, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        while try committedFrameCount(at: location) < 4 { try await Task.sleep(for: .milliseconds(50)) }
         #expect(try committedFrameCount(at: location) == 4)
     }
 

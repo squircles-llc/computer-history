@@ -69,7 +69,7 @@ struct TimeLimitTests {
     @Test(.timeLimit(.minutes(1))) func theWorkFollowsThePriorityOfTheTaskThatWaits() async throws {
         let (starts, start) = AsyncStream.makeStream(of: Void.self)
         let waiting = Task(priority: .background) {
-            try await TimeLimit.run(.seconds(3600)) {
+            try await TimeLimit.run(.seconds(3600), on: TestClock()) {
                 let before = Task.currentPriority
                 start.yield()
                 while Task.currentPriority == before { try await Task.sleep(for: .milliseconds(1)) }

@@ -57,7 +57,7 @@ actor BiomeImporter {
     /// How long this Mac's records of what played wait before they are read: by then the
     /// app's own record of the same play is written, which the library keeps in their place
     /// (`NowPlayingSource`). Its slowest way finds a change within one reading of the log.
-    static let playSettlingTime: TimeInterval = 6 * ActivityRecorder.defaultPollingInterval
+    static let playSettlingTime: TimeInterval = 6 * ActivityRecorder.pollingInterval
     /// How many records are stored in one change of the library, so that what else writes
     /// to the library never waits long.
     static let batchSize = 500
@@ -69,6 +69,7 @@ actor BiomeImporter {
     private let isOn: @Sendable () -> Bool
     private let excludedBundleIDs: @Sendable () async -> Set<String>
     private let cutoff: @Sendable () async -> Date?
+    private let now: @Sendable () -> Date
     private let onRowsWritten: @Sendable () -> Void
     private let logger = Logger(subsystem: "Import", category: "BiomeImporter")
     private let signals: AsyncStream<Void>.Continuation
@@ -93,12 +94,14 @@ actor BiomeImporter {
     ///     whenever the system lets it (Full Disk Access).
     ///   - excludedBundleIDs: The apps the user has excluded, of which nothing is stored.
     ///   - cutoff: The moment before which the library keeps nothing, when there is one.
+    ///   - now: The date now, which the newest records are held back from.
     ///   - onRowsWritten: Called after a pass that stored something.
     init(
         library: Library, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
         excludedBundleIDs: @escaping @Sendable () async -> Set<String>, cutoff: @escaping @Sendable () async -> Date?,
-        onRowsWritten: @escaping @Sendable () -> Void = {}
+        now: @escaping @Sendable () -> Date, onRowsWritten: @escaping @Sendable () -> Void = {}
     ) {
+        self.now = now
         self.library = library
         self.store = store
         self.device = device
@@ -164,7 +167,7 @@ actor BiomeImporter {
                 )
                 reports[stream] = report
                 if try await library.setImportFault(
-                    report.fault, ofSource: stream.source, deviceID: thisDeviceID, recordedBy: Self.sourceName, at: Date()
+                    report.fault, ofSource: stream.source, deviceID: thisDeviceID, recordedBy: Self.sourceName, at: now()
                 ) || faults[stream] != report.fault {
                     if let fault = report.fault {
                         logger.error("\(stream.source, privacy: .public): stopped, \(fault, privacy: .public)")
@@ -247,7 +250,7 @@ actor BiomeImporter {
             // This Mac's records of what played wait until the app's own record of the same
             // play is written.
             let waitsFrom = folder.owner == .thisDevice && stream == .nowPlaying
-                ? [pauses.ongoingSince, Date().addingTimeInterval(-Self.playSettlingTime)].compactMap(\.self).min()
+                ? [pauses.ongoingSince, now().addingTimeInterval(-Self.playSettlingTime)].compactMap(\.self).min()
                 : folderPauses.ongoingSince
             for name in names {
                 // The system adds records to the end of a file only, so a file holds

@@ -6,8 +6,10 @@ import Testing
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct BiomeImporterTests {
     private typealias Fixture = BiomeFixture
 
-    /// A whole second an hour ago, so that every date is stored and read back exactly.
-    private let base = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 3600).rounded(.down))
+    /// The date now as the importer sees it: it stands still while a test runs.
+    private let now = Date()
+    /// A whole second an hour before `now`, so that every date is stored and read back exactly.
+    private var base: Date { Date(timeIntervalSince1970: (now.timeIntervalSince1970 - 3600).rounded(.down)) }
     private let phone = "11111111-AAAA-BBBB-CCCC-000000000001"
     private let tablet = "22222222-AAAA-BBBB-CCCC-000000000002"
     private let mac = DeviceIdentity(identifier: "TEST-MAC", model: "Mac1,1")
@@ -23,12 +25,13 @@ import Testing
         let fixture: BiomeFixture
         var importer: BiomeImporter
         let settings: Settings
+        let now: Date
 
         /// The app started again, as after an update: an importer with nothing in memory.
         mutating func relaunch(as device: DeviceIdentity) {
             importer = BiomeImporter(
                 library: library, store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
-                excludedBundleIDs: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }
+                excludedBundleIDs: { [settings] in settings.excluded }, cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
             )
         }
     }
@@ -40,9 +43,9 @@ import Testing
         let settings = Settings()
         let importer = BiomeImporter(
             library: library, store: fixture.store, device: mac, isOn: { settings.isOn },
-            excludedBundleIDs: { settings.excluded }, cutoff: { settings.cutoff }
+            excludedBundleIDs: { settings.excluded }, cutoff: { settings.cutoff }, now: { [now] in now }
         )
-        return Setup(library: library, fixture: fixture, importer: importer, settings: settings)
+        return Setup(library: library, fixture: fixture, importer: importer, settings: settings, now: now)
     }
 
     private func at(_ seconds: TimeInterval) -> Date { base.addingTimeInterval(seconds) }
@@ -182,8 +185,8 @@ import Testing
     /// play is surely written.
     @Test func thisMacsNewestPlaysWait() async throws {
         let setup = try makeSetup()
-        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: Date().addingTimeInterval(-1))], to: .nowPlaying)
-        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: Date().addingTimeInterval(-1))], to: .nowPlaying, device: phone)
+        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: now.addingTimeInterval(-1))], to: .nowPlaying)
+        try setup.fixture.write([Fixture.nowPlaying("Now", state: 1, at: now.addingTimeInterval(-1))], to: .nowPlaying, device: phone)
         _ = await setup.importer.read()
         let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
         let thisMac = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
@@ -605,7 +608,7 @@ import Testing
         _ = await setup.importer.read()
         let tools = AgentTools(
             library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
-            imageProvider: FrameImageProvider(location: setup.library.location), exclusions: AgentExclusions()
+            imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: AgentExclusions()
         )
         let timeline = try await tools.timeline(["from": .string(AgentTools.format(at(-10))), "to": .string(AgentTools.format(at(10))), "include": ["states", "events"]])
         let items = timeline["items"]?.array ?? []
@@ -655,7 +658,7 @@ import Testing
             let fixture = Fixture(directory: folder.appending(path: "Biome-\(index)"))
             // A folder that no row of the table names comes first: the old phone's.
             try fixture.write([Fixture.appInFocus("com.example.old", starting: true, at: at(-86_400))], to: .appInFocus, device: "PHONE-OLD")
-            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil })
+            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil }, now: { [now] in now })
             _ = await importer.read()
             try fixture.writePeers(peers)
             try fixture.write([Fixture.appInFocus("com.example.new", starting: true, at: at(0))], to: .appInFocus, device: "PHONE-NEW")

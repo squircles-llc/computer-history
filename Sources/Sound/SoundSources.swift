@@ -13,6 +13,8 @@ struct SoundSources {
     var listen: (_ selector: AudioObjectPropertySelector, _ action: @escaping @MainActor @Sendable () -> Void) -> (() -> Void)?
     /// Where recorded sound is played back.
     var makeSoundOutput: () -> any SoundOutput
+    /// The host's clock now, in the ticks that devices stamp their samples with.
+    var hostTime: @Sendable () -> UInt64
 
     static let real = SoundSources(
         makeSystemSoundInput: { SystemSoundTap() },
@@ -28,6 +30,7 @@ struct SoundSources {
                 AudioObjectRemovePropertyListenerBlock(system, &address, .main, listener)
             }
         },
-        makeSoundOutput: { EngineSoundOutput(destination: .device) }
+        makeSoundOutput: { EngineSoundOutput(destination: .device) },
+        hostTime: { mach_absolute_time() }
     )
 }

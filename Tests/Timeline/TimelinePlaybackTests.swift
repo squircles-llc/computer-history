@@ -11,8 +11,9 @@ import Testing
 /// The overlay's window is not shown, so its display link never fires: a test does what
 /// the link does at each refresh, `followPlayback(at:)`, for a time on the same clock. A
 /// test moves the clock itself, so every position it checks is exact, however busy the Mac
-/// is; what it waits for in real time is only work getting done, under the time limit.
-@MainActor @Suite(.temporaryFolder, .serialized) struct TimelinePlaybackTests {
+/// is; what it waits for in real time is only work getting done, under the time limit. So
+/// the tests run beside each other and beside other tests, each overlay on its own clock.
+@MainActor @Suite(.temporaryFolder) struct TimelinePlaybackTests {
     /// An output that hears 16,000 samples a second of the test's clock from its start on
     /// and makes no sound.
     private final class ClockOutput: SoundOutput {

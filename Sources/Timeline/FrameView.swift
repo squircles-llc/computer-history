@@ -48,7 +48,17 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         didSet { for overlay in textOverlays { overlay.selectableItemsHighlighted = isSelectableTextHighlighted } }
     }
 
-    init(frame frameRect: NSRect = .zero, readText: @escaping @MainActor (CGImage) async -> ImageAnalysis?) {
+    /// How long a picture is shown before its text is read: a picture passed over while the
+    /// timeline moves is not read.
+    static let readingDelay: Duration = .milliseconds(350)
+    /// What `readingDelay` is measured on.
+    private let clock: any Clock<Duration>
+
+    /// - Parameters:
+    ///   - clock: What `readingDelay` is measured on.
+    ///   - readText: Reads the text of a picture: the system's image analysis in the app.
+    init(frame frameRect: NSRect = .zero, clock: any Clock<Duration>, readText: @escaping @MainActor (CGImage) async -> ImageAnalysis?) {
+        self.clock = clock
         self.readText = readText
         super.init(frame: frameRect)
         wantsLayer = true
@@ -167,8 +177,8 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private func analyzeShownImage() {
         analysisTask?.cancel()
         guard let image, analyzedImage !== image else { return }
-        analysisTask = Task { [readText, weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
+        analysisTask = Task { [readText, clock, weak self] in
+            try? await clock.sleep(for: Self.readingDelay)
             guard !Task.isCancelled else { return }
             guard let parts = self?.textParts else { return }
             // The parts are read one after another: the system's analysis service reads one

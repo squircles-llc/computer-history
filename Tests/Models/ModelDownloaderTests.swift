@@ -103,14 +103,20 @@ nonisolated struct ModelDownloaderTests {
 
     @Test func aConnectionThatDropsMidFileIsPickedUpWhereItStopped() async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.dropAfter(120_000)], at: Scene.archiveName)
-        try await scene.downloader().fetch(scene.package(), into: scene.staging)
+        scene.server.addFaults([.stallAfter(120_000)], at: Scene.archiveName)
+        let downloader = scene.downloader()
+        let package = scene.package()
+        let task = Task { try await downloader.fetch(package, into: scene.staging) }
+        // The connection is cut once what was sent has arrived.
+        while downloader.receivedByteCount < 120_000 { try await Task.sleep(for: .milliseconds(10)) }
+        scene.server.cutConnections()
+        try await task.value
         #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
         let requests = scene.archiveRequests()
         #expect(requests.count == 2)
         #expect(requests.first?.rangeStart == nil)
         let resumed = try #require(requests.last?.rangeStart)
-        #expect(resumed > 0 && resumed <= 120_000)
+        #expect(resumed == 120_000)
         #expect(scene.pauses.withLock { $0 } == [.seconds(1)])
     }
 
@@ -217,7 +223,8 @@ nonisolated struct ModelDownloaderTests {
         let task = Task { try await downloader.fetch(package, into: scene.staging) }
         while downloader.wait != .network { try await Task.sleep(for: .milliseconds(10)) }
         // Nothing is asked and nothing counts as a failure, and it can still be cancelled.
-        try await Task.sleep(for: .milliseconds(300))
+        // The downloader's time passes only in the pauses it asks for, which the test
+        // records, so it waits for the network and for nothing else.
         #expect(downloader.wait == .network)
         #expect(scene.server.requests.isEmpty)
         #expect(scene.pauses.withLock { $0 }.isEmpty)
@@ -245,8 +252,8 @@ nonisolated struct ModelDownloaderTests {
         let downloader = scene.downloader(network: network)
         let task = Task { try await downloader.fetch(package, into: scene.staging) }
         while downloader.wait != wait { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(200))
         #expect(scene.server.requests.isEmpty)
+        #expect(scene.pauses.withLock { $0 }.isEmpty)
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
 

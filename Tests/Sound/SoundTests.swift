@@ -54,8 +54,8 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aRecordingKeepsTheSecondBeforeItsSound() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
         recorder.start()
         // Three seconds of a quiet room, then sound.
         _ = try await Self.feed(recorder, seconds: 6, from: start) { _, time in time < 3 ? 0.002 : Self.syllables(at: time) }
@@ -162,18 +162,29 @@ import Testing
             let writer = try SoundFileWriter(url: url)
             let noise = (0..<rate).map { _ in Float.random(in: -0.3...0.3) }
             for _ in 0..<25 { try await writer.append([.system: noise]) }
+            // The file writer works in the background: the complete fragments reach the disk
+            // when it has written them, which the test's time limit bounds.
+            while (try? await SoundFileReader.samples(of: .system, in: url).count) ?? 0 < 2 * SoundFileWriter.fragmentLength {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             // The writer goes away unfinished, as when the app stops without quitting.
-            try await Task.sleep(for: .milliseconds(500))
         }
         let samples = try await SoundFileReader.samples(of: .system, in: url)
-        // What was in the complete fragments, ten seconds each, is there.
-        #expect(samples.count >= rate * 10)
+        // What was in the complete fragments, ten seconds each, is still there.
+        #expect(samples.count >= 2 * SoundFileWriter.fragmentLength)
     }
 
     /// A level that rises and falls like speech: loud for a quarter of a second, then quiet
     /// for a quarter. A steady level is the background, which the gate leaves out.
     private static func syllables(at time: Double) -> Float {
         time.truncatingRemainder(dividingBy: 0.5) < 0.25 ? 0.3 : 0.01
+    }
+
+    /// A recorder on a host's clock that stands at `start` and a clock that never moves: no
+    /// second is closed before the recorder stops, however long feeding it takes, and at the
+    /// stop every second that holds samples is.
+    private static func recorder(_ library: Library, at start: UInt64, onSoundWritten: @escaping @Sendable (Int64) -> Void) -> SoundRecorder {
+        SoundRecorder(library: library, clock: TestClock(), hostTime: { start }, onSoundWritten: onSoundWritten)
     }
 
     /// Feeds the recorder as two devices would, at the devices' own rates, with host times
@@ -215,8 +226,8 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let ended = EndCount()
-        let recorder = SoundRecorder(library: library) { _ in ended.count.withLock { $0 += 1 } }
         let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in ended.count.withLock { $0 += 1 } }
         recorder.start()
         // Sound on both tracks for three seconds, and the recorder stops as soon as it ends:
         // the last of it is kept, though it is younger than the recorder's latency.
@@ -242,8 +253,8 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aDeviceThatChangesItsRateKeepsWhatItSent() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
         recorder.start()
         let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
         // A microphone at 48 kHz for a second, then at 44.1 kHz for a second, in 100 ms buffers,
@@ -270,8 +281,8 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aTrackLeftOutIsSilenceWhateverItsSourcesSend() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = SoundRecorder(library: library) { _ in }
         let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
         recorder.start()
         let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
         // The microphone is left out from 1 s to 2 s of the feed, while it keeps sending.
@@ -333,7 +344,7 @@ import Testing
         }
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = mode == "feed" ? nil : SoundRecorder(library: library) { _ in }
+        let recorder = mode == "feed" ? nil : SoundRecorder(library: library, clock: ContinuousClock(), hostTime: { mach_absolute_time() }) { _ in }
         recorder?.start()
         _ = try await Self.feed(recorder, seconds: seconds, from: mach_absolute_time(), inRealTime: true) { _, time in
             mode == "quiet" ? 0 : Self.syllables(at: time)

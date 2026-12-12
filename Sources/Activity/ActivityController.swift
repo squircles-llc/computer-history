@@ -48,7 +48,7 @@ final class ActivityController {
     ///   - onPauseRecorded: Called once the log holds that recording was paused or resumed.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
-        displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements,
+        displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements, clock: any Clock<Duration>,
         soundStatus: SoundCaptureStatusBox, captureState: CaptureStateBox, onPauseRecorded: @escaping @Sendable () -> Void
     ) {
         self.onPauseRecorded = onPauseRecorded
@@ -64,7 +64,7 @@ final class ActivityController {
             sources: [session, windows, nowPlaying] + sources.others + [
                 PermissionStateSource(isGranted: permissions.states.isGranted), SoundStateSource(status: soundStatus), CaptureStateSource(state: captureState),
             ],
-            displaysAreAsleep: displaysAreAsleep
+            clock: clock, displaysAreAsleep: displaysAreAsleep
         )
         input = InputEventRecorder(log: recorder, context: sources.inputContext)
         inputSource = sources.input

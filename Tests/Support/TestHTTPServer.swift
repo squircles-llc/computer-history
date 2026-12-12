@@ -11,9 +11,8 @@ nonisolated final class TestHTTPServer: Sendable {
     enum Fault: Sendable {
         /// Answers with a status and headers, and no file.
         case status(Int, headers: [String: String] = [:])
-        /// Promises the whole answer, sends this many bytes of it and closes the connection.
-        case dropAfter(Int)
-        /// Promises the whole answer, sends this many bytes of it and then nothing.
+        /// Promises the whole answer, sends this many bytes of it and then nothing, until
+        /// `cutConnections` closes the connection.
         case stallAfter(Int)
         /// Sends the whole file whatever part was asked for.
         case ignoreRange
@@ -79,6 +78,11 @@ nonisolated final class TestHTTPServer: Sendable {
 
     func stop() {
         listener.cancel()
+        cutConnections()
+    }
+
+    /// Closes every connection the server has open.
+    func cutConnections() {
         for connection in state.withLock({ $0.connections }) { connection.cancel() }
     }
 
@@ -119,20 +123,13 @@ nonisolated final class TestHTTPServer: Sendable {
             return (state.files[served], state.headers[served] ?? [:], fault)
         }
 
-        func send(status: String, headers: [String: String], body: Data, sentByteCount: Int? = nil, closes: Bool = true) {
+        func send(status: String, headers: [String: String], body: Data, sentByteCount: Int? = nil) {
             var head = "HTTP/1.1 \(status)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
             for (name, value) in headers { head += "\(name): \(value)\r\n" }
             head += "\r\n"
             let data = Data(head.utf8) + body.prefix(sentByteCount ?? body.count)
-            connection.send(content: data, completion: .contentProcessed { [queue] _ in
-                guard closes else { return }
-                if sentByteCount == nil {
-                    connection.cancel()
-                } else {
-                    // A cut made at once can take bytes with it that were sent but not yet
-                    // delivered; the other side is given time to read them first.
-                    queue.asyncAfter(deadline: .now() + .milliseconds(300)) { connection.cancel() }
-                }
+            connection.send(content: data, completion: .contentProcessed { _ in
+                if sentByteCount == nil { connection.cancel() }
             })
         }
 
@@ -152,8 +149,7 @@ nonisolated final class TestHTTPServer: Sendable {
             headers["Content-Range"] = "bytes \(rangeStart)-\(file.count - 1)/\(file.count)"
         }
         switch fault {
-        case .dropAfter(let count): send(status: status, headers: headers, body: body, sentByteCount: count)
-        case .stallAfter(let count): send(status: status, headers: headers, body: body, sentByteCount: count, closes: false)
+        case .stallAfter(let count): send(status: status, headers: headers, body: body, sentByteCount: count)
         default: send(status: status, headers: headers, body: body)
         }
     }

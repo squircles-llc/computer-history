@@ -1,5 +1,7 @@
+import CoreGraphics
 import Foundation
 import OSLog
+import VisionKit
 
 /// The long-lived parts of the app, created once at launch and shared by the interface.
 final class AppServices {
@@ -22,8 +24,10 @@ final class AppServices {
     let transcriptionModel: ModelStore
     /// Plays the recorded sound under the timeline's playhead.
     let playback: SoundPlayer
-    /// The clock that playback waits on; the timeline waits on it too while sound plays.
+    /// The clock that the services wait on, and the interface with them.
     let clock: any Clock<Duration>
+    /// Reads the text of a picture shown, so that it can be selected.
+    let readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
     let permissions: PermissionMonitor
     /// Whether the displays sleep, and where the system says that they sleep and wake,
     /// for what runs only while someone can look.
@@ -55,7 +59,7 @@ final class AppServices {
         let permissionStates = permissions.states
         let importer = BiomeImporter(
             library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() },
+            excludedBundleIDs: { await preferences.excludedBundleIDs }, cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
             onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
         )
         self.importer = importer
@@ -64,14 +68,14 @@ final class AppServices {
         let captureState = CaptureStateBox()
         let activity = ActivityController(
             library: library, preferences: preferences, permissions: permissions, sources: system.activity(),
-            displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements,
+            displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements, clock: system.clock,
             soundStatus: soundStatus, captureState: captureState, onPauseRecorded: { importer.readSoon() }
         )
         self.activity = activity
-        let speechIndexer = SpeechIndexer(library: library)
+        let speechIndexer = SpeechIndexer(library: library, clock: system.clock)
         self.speechIndexer = speechIndexer
         audio = AudioCaptureController(
-            library: library, preferences: preferences, permissions: permissions, sources: system.sound, status: soundStatus,
+            library: library, preferences: preferences, permissions: permissions, sources: system.sound, clock: system.clock, status: soundStatus,
             onSoundWritten: { speechIndexer.readRecordedSound($0) }, onStatusChange: { activity.soundStatusDidChange() }
         )
         playback = SoundPlayer(
@@ -79,6 +83,7 @@ final class AppServices {
             output: system.sound.makeSoundOutput(), clock: system.clock
         )
         clock = system.clock
+        readPictureText = system.readPictureText
         // Sound read for playback before an app was excluded is read again without it.
         var excludedBundleIDs = preferences.excludedBundleIDs
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
@@ -91,12 +96,12 @@ final class AppServices {
         NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { _ in
             importer.readSoon()
         }
-        imageProvider = FrameImageProvider(location: library.location)
+        imageProvider = FrameImageProvider(location: library.location, clock: system.clock)
         let pictureSearch = PictureSearch(library: library)
         self.pictureSearch = pictureSearch
         let capture = CaptureController(
             library: library, seeds: seeds, preferences: preferences, permissions: permissions, screen: system.screen,
-            announcements: system.announcements, textReader: TextRecognizer(),
+            announcements: system.announcements, clock: system.clock, textReader: TextRecognizer(),
             stateBox: captureState, onStateChange: { activity.captureStateDidChange() }
         ) {
             await activity.frontWindow(at: $0)

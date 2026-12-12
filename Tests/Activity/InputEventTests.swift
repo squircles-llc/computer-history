@@ -22,7 +22,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let library = try Library(location: location)
-        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1")) { false }
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
         recorder.start()
         await recorder.drain()
         // The pause that ends typing is measured in real time; a test that is slow to run

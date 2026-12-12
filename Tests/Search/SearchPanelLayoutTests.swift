@@ -568,7 +568,9 @@ import Testing
             func shownHeading() -> SearchResultsHeading? {
                 collectionView.descendants(ofType: SearchResultsHeading.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.frame == expected }
             }
-            for _ in 0..<50 where shownHeading() == nil {
+            // The grid shows the heading when it has laid out its views; the test's time limit
+            // ends a wait for one it never shows.
+            while shownHeading() == nil {
                 try await Task.sleep(for: .milliseconds(20))
                 window.contentView?.layoutSubtreeIfNeeded()
             }

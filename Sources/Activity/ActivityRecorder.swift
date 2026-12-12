@@ -10,7 +10,7 @@ import OSLog
 /// raises it and the commands before it to its own priority.
 actor ActivityRecorder {
     /// How often the app reads the sources when nothing announces a change.
-    static let defaultPollingInterval: TimeInterval = 5
+    static let pollingInterval: TimeInterval = 5
     /// How often a checkpoint is stored. If the app ends without closing its spans, they
     /// are ended at the last checkpoint, so this is how exact that end can be.
     static let checkpointInterval: TimeInterval = 60
@@ -48,8 +48,8 @@ actor ActivityRecorder {
     private let sources: [any StateSource]
     private let device: DeviceIdentity
     private let displaysAreAsleep: @Sendable () -> Bool
-    /// How often the sources are read when nothing announces a change.
-    private let pollingInterval: TimeInterval
+    /// What the reads of the sources every `pollingInterval` wait on.
+    private let clock: any Clock<Duration>
     private let work = OrderedTasks(priority: .utility)
     private let logger = Logger(subsystem: "Activity", category: "ActivityRecorder")
 
@@ -65,18 +65,18 @@ actor ActivityRecorder {
     private var pollingTask: Task<Void, Never>?
 
     /// - Parameters:
-    ///   - pollingInterval: How often the sources are read when nothing announces a change.
+    ///   - clock: What the reads of the sources every `pollingInterval` wait on.
     ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture
     ///     also waits on.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
-        pollingInterval: TimeInterval = defaultPollingInterval,
+        clock: any Clock<Duration>,
         displaysAreAsleep: @escaping @Sendable () -> Bool
     ) {
         self.library = library
         self.sources = sources
         self.device = device
-        self.pollingInterval = pollingInterval
+        self.clock = clock
         self.displaysAreAsleep = displaysAreAsleep
     }
 
@@ -154,9 +154,9 @@ actor ActivityRecorder {
                 isRunning = true
                 if !isPaused { beginListening() }
                 try await refresh(announcedKinds: [], at: now)
-                pollingTask = Task(priority: .utility) { [weak self, pollingInterval] in
+                pollingTask = Task(priority: .utility) { [weak self, clock] in
                     while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(pollingInterval), tolerance: .seconds(1))
+                        try? await clock.sleep(for: .seconds(Self.pollingInterval), tolerance: .seconds(1))
                         self?.send(.refresh(announcedKinds: []))
                     }
                 }
@@ -258,6 +258,6 @@ actor ActivityRecorder {
     }
 
     private func resolution(of kind: String, _ announcedKinds: Set<String>) -> TimeInterval {
-        announcedKinds.contains(kind) ? 0 : pollingInterval
+        announcedKinds.contains(kind) ? 0 : Self.pollingInterval
     }
 }

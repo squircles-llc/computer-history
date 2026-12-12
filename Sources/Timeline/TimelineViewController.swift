@@ -142,7 +142,7 @@ final class TimelineViewController: NSViewController {
 
     init(services: AppServices) {
         self.services = services
-        frameView = FrameView(readText: FrameView.systemReader())
+        frameView = FrameView(clock: services.clock, readText: services.readPictureText)
         super.init(nibName: nil, bundle: nil)
     }
 

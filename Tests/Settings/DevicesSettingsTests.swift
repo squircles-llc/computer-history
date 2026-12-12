@@ -19,7 +19,7 @@ import Testing
         ], to: .appInFocus, device: "PHONE")
         try fixture.write([BiomeFixture.appInFocus("com.example.films", starting: true, at: base.addingTimeInterval(30))], to: .appInFocus, device: "TV")
         let importer = BiomeImporter(
-            library: library, store: fixture.store, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil }
+            library: library, store: fixture.store, isOn: { true }, excludedBundleIDs: { [] }, cutoff: { nil }, now: { Date() }
         )
         _ = await importer.read()
 

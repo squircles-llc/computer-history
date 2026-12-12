@@ -61,7 +61,7 @@ final class CaptureController {
     ///   - frontWindow: Reports the window in front at the time a frame was taken.
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
-        announcements: SystemAnnouncements, textReader: any TextReader, stateBox: CaptureStateBox, onStateChange: @escaping () -> Void,
+        announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox, onStateChange: @escaping () -> Void,
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         self.stateBox = stateBox
@@ -70,13 +70,13 @@ final class CaptureController {
         self.screen = screen
         self.onStateChange = onStateChange
         self.library = library
-        indexer = TextIndexer(library: library, reader: textReader)
+        indexer = TextIndexer(library: library, clock: clock, reader: textReader)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] isStoring in
             Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
         }
         recorder = ScreenRecorder(
-            displays: screen.displays,
+            clock: clock, displays: screen.displays,
             sink: { [pipeline] in pipeline.submit($0) },
             onInterruption: { [weak self] in Task { @MainActor in self?.restart(after: .seconds(2)) } }
         )

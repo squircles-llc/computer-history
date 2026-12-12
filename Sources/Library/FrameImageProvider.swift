@@ -12,19 +12,21 @@ actor FrameImageProvider {
     private var assets: [(path: String, asset: AVURLAsset)] = []
     private static let maximumAssetCount = 6
     /// How long after the last frame asked for the assets are let go.
-    private let idleInterval: Duration
+    static let idleInterval: Duration = .seconds(10)
+    /// What `idleInterval` is measured on.
+    private let clock: any Clock<Duration>
     private var release: Task<Void, Never>?
 
-    init(location: LibraryLocation, idleInterval: Duration = .seconds(10)) {
+    init(location: LibraryLocation, clock: any Clock<Duration>) {
         self.location = location
-        self.idleInterval = idleInterval
+        self.clock = clock
     }
 
     func image(for frame: FrameReference) async throws -> CGImage {
         release?.cancel()
         defer {
-            release = Task { [idleInterval] in
-                guard (try? await Task.sleep(for: idleInterval)) != nil else { return }
+            release = Task { [clock] in
+                guard (try? await clock.sleep(for: Self.idleInterval)) != nil else { return }
                 self.releaseAssets()
             }
         }

@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Testing
 @testable import App
 
@@ -9,23 +9,29 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "FrameImageProviderTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
         let path = "chunk.mov"
-        let writer = try ChunkWriter(url: location.chunkURL(relativePath: path), width: 1920, height: 1080)
-        let provider = FrameImageProvider(location: location)
+        let url = location.chunkURL(relativePath: path)
+        let writer = try ChunkWriter(url: url, width: 1920, height: 1080)
+        let provider = FrameImageProvider(location: location, clock: TestClock())
         func frame(_ index: Int) -> FrameReference {
             FrameReference(
                 id: Int64(index), date: Date(), chunkRelativePath: path, chunkIndex: index,
                 bundleID: "", appName: "", windowTitle: nil, url: nil
             )
         }
-        func append(_ range: Range<Int>) async throws {
+        /// Appends frames, and waits until the file on disk holds at least `count` of them:
+        /// the encoder and the file writer work in the background, a fragment at a time.
+        func append(_ range: Range<Int>, untilOnDisk count: Int) async throws {
             for index in range { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"])) }
-            // The encoder and the file writer work in the background.
-            try await Task.sleep(for: .seconds(2))
+            while true {
+                let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
+                if duration.isNumeric, Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()) >= count { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
 
-        try await append(0..<12)
+        try await append(0..<12, untilOnDisk: 1)
         _ = try await provider.image(for: frame(0))
-        try await append(12..<40)
+        try await append(12..<40, untilOnDisk: 31)
         // Frame 30 has reached the disk since the chunk was first read.
         _ = try await provider.image(for: frame(30))
         // Frame 39 may not have: the frame before it stands in until it does.
@@ -55,19 +61,19 @@ import Testing
                 return URL(fileURLWithPath: open).resolvingSymlinksInPath().path == path
             }
         }
-        let provider = FrameImageProvider(location: location, idleInterval: .milliseconds(200))
+        let clock = TestClock()
+        let provider = FrameImageProvider(location: location, clock: clock)
         let frame = FrameReference(
             id: 1, date: Date(), chunkRelativePath: "chunk.mov", chunkIndex: 2, bundleID: "", appName: "", windowTitle: nil, url: nil
         )
-        // The writer's own hold on the file ends some time after it finishes.
-        var deadline = ContinuousClock.now + .seconds(20)
-        while isOpen(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(!isOpen())
+        // The writer's own hold on the file ends some time after it finishes; the test's time
+        // limit ends a wait for a hold that never ends.
+        while isOpen() { try await Task.sleep(for: .milliseconds(10)) }
         _ = try await provider.image(for: frame)
+        // Held while frames are asked for, however long reading took.
         #expect(isOpen())
         // The file is closed some time after the provider lets its asset go.
-        deadline = ContinuousClock.now + .seconds(20)
-        while isOpen(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(!isOpen())
+        await clock.advance(by: FrameImageProvider.idleInterval)
+        while isOpen() { try await Task.sleep(for: .milliseconds(10)) }
     }
 }

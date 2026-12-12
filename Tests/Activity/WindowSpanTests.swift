@@ -32,7 +32,7 @@ import Testing
         let (library, _) = try makeLibrary()
         let source = Source()
         let recorder = ActivityRecorder(
-            library: library, sources: [source], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1")
+            library: library, sources: [source], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()
         ) { false }
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
@@ -287,18 +287,22 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func framesNotReadInTimeAreReadAgain() async throws {
         let (library, _) = try makeLibrary()
         let slow = TestReader(duration: .seconds(3600))
-        let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), reader: slow)
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), clock: clock, reader: slow)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Slow reading"]), displayID: 1, date: date(0)))
+        // The reading's time limit passes.
+        await clock.advance(by: .milliseconds(10))
         await pipeline.seal()
         await indexer.drain()
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
         #expect(try await library.textProgress() == (read: 0, total: 1))
 
-        let busy = TextIndexer(
-            library: library, recognitionTimeLimit: .milliseconds(10), reader: slow
-        )
+        let busyClock = TestClock()
+        let busy = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), clock: busyClock, reader: slow)
+        async let limitPasses: Void = busyClock.advance(by: .milliseconds(10))
         #expect(await busy.readWaitingFrames() == false)
+        await limitPasses
         #expect(try await library.framesAwaitingText(limit: 10).count == 1)
 
         let quiet = TextIndexer(

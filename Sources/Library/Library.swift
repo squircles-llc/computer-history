@@ -4122,7 +4122,7 @@ actor Library {
     private static func recordedPlays(
         deviceID: Int64, around date: Date, in database: SQLiteDatabase
     ) throws -> [(start: Date, end: Date?, resolution: TimeInterval, value: NowPlayingValue)] {
-        let reach = ActivityRecorder.defaultPollingInterval + playDateTolerance
+        let reach = ActivityRecorder.pollingInterval + playDateTolerance
         return try database.query(
             """
             SELECT startDate, endDate, resolution, value FROM span INDEXED BY span_open

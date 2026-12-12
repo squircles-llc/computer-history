@@ -38,7 +38,7 @@ actor ScreenRecorder {
     ///   - displays: Lists the displays to take images of.
     ///   - clock: Measures the capture interval and the time limit; a test gives one it moves itself.
     init(
-        imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration> = ContinuousClock(),
+        imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration>,
         displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay],
         sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable () -> Void
     ) {

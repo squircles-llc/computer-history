@@ -181,7 +181,8 @@ import Testing
     @Test(.timeLimit(.minutes(3))) func chineseReadFromAFrameIsFoundBySearch() async throws {
         let directory = TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
-        let indexer = TextIndexer(library: library, reader: recognizer)
+        // The reading has as long as Vision takes: the clock that would end it never moves.
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: recognizer)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.chat", appName: "Chat", title: "Notes", at: date)
         }

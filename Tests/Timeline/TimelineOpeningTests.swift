@@ -14,6 +14,8 @@ import Testing
         let window: NSWindow
         /// The time the frames are counted back from.
         let recordedAt: Date
+        /// The clock the overlay waits on, which moves only when the test moves it.
+        let clock: TestClock
         var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
         var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
         /// The appearance of each glass button that floats over the picture near the screen's
@@ -70,7 +72,10 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
-        let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test())
+        let clock = TestClock()
+        let services = AppServices(
+            preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
+        )
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
@@ -98,7 +103,7 @@ import Testing
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1920, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
-        return Overlay(controller: controller, window: window, recordedAt: now)
+        return Overlay(controller: controller, window: window, recordedAt: now, clock: clock)
     }
 
     /// Opens the overlay and moves it to the white screen 400 seconds ago, as the user would
@@ -106,12 +111,9 @@ import Testing
     private func openAtAnOldMoment(_ overlay: Overlay) async throws {
         await overlay.controller.prepare(on: nil, opening: .present)
         overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while overlay.controller.currentFrame == nil || !overlay.edge.isLight, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        try #require(overlay.controller.currentFrame != nil)
-        #expect(overlay.edge.isLight)
+        // The picture comes when it has been read from its chunk; the test's time limit ends a
+        // wait for one that never comes.
+        while overlay.controller.currentFrame == nil || !overlay.edge.isLight { try await Task.sleep(for: .milliseconds(10)) }
         overlay.draw()
     }
 
@@ -133,24 +135,25 @@ import Testing
         #expect(button.isShowingProgress == frameView.isTextPending)
 
         // Another moment's picture: its text is on its way, whatever became of the first's.
+        // Its reading waits on the overlay's clock, so it stays on its way until the test
+        // moves the clock, however long the picture took to come.
         let first = frameView.image
         overlay.controller.scrub(byPoints: -200 * Self.pointsPerSecond)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while frameView.image === first, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(frameView.image !== first)
+        while frameView.image === first { try await Task.sleep(for: .milliseconds(10)) }
         #expect(frameView.isTextPending)
         #expect(button.isShowingProgress)
 
-        while frameView.isTextPending { await frameView.settled() }
+        while frameView.isTextPending {
+            await overlay.clock.advance(by: FrameView.readingDelay)
+            await frameView.settled()
+        }
         #expect(!button.isShowingProgress)
         #expect(button.accessibilityValueDescription() == nil)
 
         // Off while a picture's text is on its way: the symbol.
         let second = frameView.image
         overlay.controller.scrub(byPoints: 200 * Self.pointsPerSecond)
-        let nextDeadline = ContinuousClock.now + .seconds(10)
-        while frameView.image === second, ContinuousClock.now < nextDeadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(frameView.image !== second)
+        while frameView.image === second { try await Task.sleep(for: .milliseconds(10)) }
         #expect(frameView.isTextPending)
         #expect(button.isShowingProgress)
         button.performClick(nil)
@@ -265,9 +268,7 @@ import Testing
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, opening: .present)
         overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while overlay.controller.currentFrame == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(overlay.controller.currentFrame != nil)
+        while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         overlay.draw()
 
         func buttons(in view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }

@@ -43,7 +43,7 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "confirm")).count == 1)
         #expect(try await library.search(SearchQuery(text: "nonexistentword")).isEmpty)
 
-        let image = try await FrameImageProvider(location: location).image(for: try #require(result.frame))
+        let image = try await FrameImageProvider(location: location, clock: TestClock()).image(for: try #require(result.frame))
         #expect(image.width == 1920 && image.height == 1080)
 
         // The decoded frame is the one that was recorded: recognizing it again finds the same text.

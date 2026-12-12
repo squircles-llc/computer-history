@@ -53,13 +53,6 @@ import Testing
         )
     }
 
-    /// Waits until `condition` holds, a few seconds at most.
-    private func eventually(_ condition: () async throws -> Bool) async throws {
-        for _ in 0..<300 where try await !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     /// An installed app and an app of another device are shown as the system shows them,
     /// and their look ends up in the library with their names, but only for apps that have
     /// records, in the letter case of the records.
@@ -74,8 +67,7 @@ import Testing
         #expect(catalog.name(for: "com.example.phone") == "Phone")
         #expect(catalog.name(for: "com.example.unrecorded") == "Unrecorded")
 
-        try await eventually { try await library.applicationAppearances().count == 2 }
-        try await Task.sleep(for: .milliseconds(100))
+        await catalog.settled()
         let saved = try await library.applicationAppearances()
         #expect(Set(saved.keys) == ["com.example.installed", "com.example.Phone"])
         #expect(saved["com.example.Phone"]?.name == "Phone")
@@ -90,7 +82,7 @@ import Testing
         await again.restore(from: library, sources: .none)
         #expect(again.name(for: "com.example.phone") == "Phone")
         #expect(again.icon(for: "com.example.installed").representations.first?.pixelsWide == 128)
-        try await Task.sleep(for: .milliseconds(100))
+        await again.settled()
         #expect(try await library.applicationAppearances() == saved)
     }
 
