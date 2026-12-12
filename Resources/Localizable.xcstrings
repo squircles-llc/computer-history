@@ -1,0 +1,230 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ (since %@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ (since %2$@)"
+          }
+        }
+      }
+    },
+    "%@ > %@": {
+      "comment": "Where a setting is, under its name in a search result: the pane, then the group in the pane.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ > %2$@"
+          }
+        }
+      }
+    },
+    "%@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ – %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ – %2$@"
+          }
+        }
+      }
+    },
+    "%lld records": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld record"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld records"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Add Marker": {},
+    "Agents": {},
+    "Agents on this Mac can search and read what Computer History recorded, except apps you excluded. They can’t change anything.": {},
+    "Allowed": {},
+    "Allow…": {},
+    "Are you sure you want to permanently delete all Computer History recordings?": {},
+    "Back": {},
+    "Back/Forward": {},
+    "Build %@ · %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Build %1$@ · %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "Cancel": {},
+    "Check the spelling or try a new search.": {},
+    "Computer History keeps working without a permission and records what it can. Each permission is given in %@.": {},
+    "Copy": {},
+    "Delete": {},
+    "Delete All Data": {},
+    "Delete…": {},
+    "Devices": {},
+    "Disk Space Used": {},
+    "Exclude Apps": {},
+    "External Agents": {},
+    "Forward": {},
+    "General": {},
+    "If you reduce the retention period, you will save more space. This will also limit how far back you can search.": {},
+    "MCP Server Command": {},
+    "MCP, Model Context Protocol, AI, assistant, server, tools": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "MCP, Model Context Protocol, server, connect, copy, command": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "Most used: %@": {},
+    "Most used: none reported": {},
+    "No Results": {},
+    "No Results for “%@”": {
+      "comment": "What the list says when a search finds nothing; the words searched for go in your language's quotation marks."
+    },
+    "No other device’s activity has been reported. It is read with %@ once you allow it.": {},
+    "Not Allowed": {},
+    "Notifications are turned off for Computer History.": {},
+    "Now Playing": {},
+    "Now Playing can’t be read on this version of macOS.": {},
+    "Open %@": {},
+    "Open %@ Settings…": {},
+    "Open %@…": {},
+    "Open at Login": {},
+    "Open with Scroll": {},
+    "Pause Reminder": {},
+    "Permissions": {},
+    "Picture Model": {},
+    "Ranking Model": {},
+    "Remind me after recording has been paused for an hour": {},
+    "Retention Period": {},
+    "Screen": {},
+    "Screen recordings are stored locally and never leave this Mac.": {},
+    "Search": {},
+    "Search Apps": {},
+    "Search Computer History": {},
+    "Search Model": {},
+    "Settings": {},
+    "Shortcuts": {},
+    "Show in Dock": {},
+    "Status": {},
+    "Storage": {},
+    "This cannot be undone.": {},
+    "This will delete all data older than %@. Are you sure you want to proceed?": {},
+    "To connect an agent, add this command to it as an MCP server.": {},
+    "Transcription Model": {},
+    "Turn on the apps you do not want recorded. Their windows are left out of every frame.": {},
+    "Use Control + Option + Scroll to open Computer History": {},
+    "disk, space, library, data": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "display, recording, capture, privacy, local, cloud, upload": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "erase, reset, remove, clear, wipe, trash, recordings": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "hotkey, keyboard, bookmark, flag, mark": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "hotkey, keyboard, open, timeline, overlay": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "iPhone, iPad, Mac, Apple Watch, name, rename": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "icon, app switcher, menu bar": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "indexing, progress, preparing, ready": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "keep, delete old, history, duration, how long, age, expire": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "keyboard, hotkey, key": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "macOS reports the activity of the devices signed in to your Apple Account, but not their names. Give each a name to tell them apart in a moment’s info.": {},
+    "model, download, image, photo, visual, AI": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, meaning, semantic, similar, AI": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, order, relevance, best, AI": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "model, download, speech, audio, voice, transcript, said, AI": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "models, indexing, find": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "music, media": {},
+    "notification, pause, resume, alert, reminder": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, alerts, banner, reminder": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, capture, screenshot, screen": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, files, folders, devices": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, keyboard, typing, clicks, accessibility": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, mic, audio, sound, voice": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, people, names, address book": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "privacy, security, access, allow, permission, sound, audio, speaker": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "startup, start, launch, boot, login items, autostart": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "storage, size, usage, library, GB": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    },
+    "trackpad, mouse, gesture, wheel": {
+      "comment": "Search words: other words and phrases that people type to find this setting, separated by commas. Never shown. Do not translate word for word: give the words that people who use your language would type, as many or as few as that takes. Keep an English term where they also type it."
+    }
+  },
+  "version": "1.0"
+}

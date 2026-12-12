@@ -34,14 +34,15 @@ final class SettingsGroupView: NSView {
             last = view
         }
         if let title = group.title {
-            let header = NSTextField(labelWithString: title)
-            header.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+            let header = NSTextField(wrappingLabelWithString: title)
+            header.font = .preferredFont(forTextStyle: .headline)
+            header.isSelectable = false
             add(header, inset: SettingsRowView.inset, gap: 0)
         }
         add(plate, inset: 0, gap: 8)
         if let footer = group.footer {
             let label = NSTextField(wrappingLabelWithString: footer)
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+            label.font = .preferredFont(forTextStyle: .callout)
             label.textColor = .secondaryLabelColor
             label.isSelectable = false
             add(label, inset: SettingsRowView.inset, gap: 8)

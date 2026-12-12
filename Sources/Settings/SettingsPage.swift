@@ -50,6 +50,11 @@ struct SettingsPage {
         /// Unique among all rows of Settings: the pane's identifier, a period, and a name.
         let id: String
         let title: String
+        /// What a search result calls the row, when its title is a sentence or a value: a
+        /// few words in title case, as a pane's name.
+        var searchTitle: String?
+        /// Whether search finds the row. A row that only informs is not a result.
+        var isSearchable = true
         /// What is said under the title, read again whenever the row is.
         var note: () -> String?
         /// Other words the row is found by.
@@ -70,9 +75,13 @@ struct SettingsPage {
         var isEnabled: () -> Bool = { true }
         var control: Control
 
-        init(_ id: String, _ title: String, note: @autoclosure @escaping () -> String? = nil, keywords: [String] = [], control: Control = .none) {
+        init(
+            _ id: String, _ title: String, searchTitle: String? = nil, note: @autoclosure @escaping () -> String? = nil, keywords: [String] = [],
+            control: Control = .none
+        ) {
             self.id = id
             self.title = title
+            self.searchTitle = searchTitle
             self.note = note
             self.keywords = keywords
             self.control = control
@@ -90,6 +99,8 @@ struct SettingsPage {
         var load: () async -> [Application]
         var isExcluded: (String) -> Bool
         var setExcluded: (String, Bool) -> Void
+        /// The words of the list's own controls, and the language its search works in.
+        var strings: SettingsStrings
     }
 
     enum Content {

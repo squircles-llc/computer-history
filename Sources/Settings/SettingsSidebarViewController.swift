@@ -16,19 +16,22 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     }
 
     private let pages: [SettingsPage]
+    private let strings: SettingsStrings
     /// What the words in the field found; `nil` while the field is empty.
     private(set) var results: [SettingsSearchIndex.Result]?
-    private let tableView = NSTableView()
-    /// Says that the words found nothing; made when they first do.
-    private var noResults: (view: NSStackView, title: NSTextField)?
+    let tableView = NSTableView()
+    /// The words that found nothing, which the list then says in its one row.
+    private var unmatched: String?
     /// Whether the selection is being set by the app, not chosen by the user.
     private var isSelecting = false
 
     private static let pageCell = NSUserInterfaceItemIdentifier("page")
     private static let resultCell = NSUserInterfaceItemIdentifier("result")
+    private static let noResultsCell = NSUserInterfaceItemIdentifier("noResults")
 
-    init(pages: [SettingsPage], index: SettingsSearchIndex, currentPage: SettingsPage.ID) {
+    init(pages: [SettingsPage], strings: SettingsStrings, index: SettingsSearchIndex, currentPage: SettingsPage.ID) {
         self.pages = pages
+        self.strings = strings
         self.index = index
         self.currentPage = currentPage
         super.init(nibName: nil, bundle: nil)
@@ -37,10 +40,11 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The search field as the bar at the top of the sidebar, over which the list scrolls.
+    /// The search field as the bar at the top of the sidebar. The list scrolls under it and
+    /// fades there, by the system's soft edge effect.
     func makeSearchAccessory() -> NSSplitViewItemAccessoryViewController {
         searchField.controlSize = .large
-        searchField.placeholderString = "Search"
+        searchField.placeholderString = strings("Search")
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         searchField.translatesAutoresizingMaskIntoConstraints = false
@@ -52,6 +56,7 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         ])
         let accessory = NSSplitViewItemAccessoryViewController()
         accessory.view = bar
+        accessory.preferredScrollEdgeEffectStyle = .soft
         return accessory
     }
 
@@ -59,24 +64,17 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         tableView.addTableColumn(NSTableColumn(identifier: Self.pageCell))
         tableView.headerView = nil
         tableView.style = .sourceList
+        tableView.usesAutomaticRowHeights = true
         tableView.dataSource = self
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
-        tableView.setAccessibilityLabel("Settings")
+        tableView.setAccessibilityLabel(strings("Settings"))
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
-
-        let container = NSView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor), scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor), scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
-        view = container
+        view = scrollView
         tableView.reloadData()
         select(pages.firstIndex { $0.id == currentPage })
     }
@@ -95,38 +93,9 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
     private func search() {
         let query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
         results = query.isEmpty ? nil : index.results(for: query)
+        unmatched = results?.isEmpty == true ? query : nil
         tableView.reloadData()
-        if results?.isEmpty == true {
-            let noResults = noResults ?? makeNoResults()
-            noResults.title.stringValue = "No Results for “\(query)”"
-            noResults.view.isHidden = false
-        } else {
-            noResults?.view.isHidden = true
-        }
         select(results == nil ? pages.firstIndex { $0.id == currentPage } : results?.isEmpty == false ? 0 : nil)
-    }
-
-    private func makeNoResults() -> (view: NSStackView, title: NSTextField) {
-        let title = NSTextField(wrappingLabelWithString: "")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let hint = NSTextField(wrappingLabelWithString: "Check the spelling or try a new search.")
-        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hint.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [title, hint])
-        for label in [title, hint] {
-            label.alignment = .center
-            label.isSelectable = false
-        }
-        stack.orientation = .vertical
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 28),
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-        ])
-        noResults = (stack, title)
-        return (stack, title)
     }
 
     /// The arrow keys and Return work the list from the field.
@@ -175,27 +144,52 @@ final class SettingsSidebarViewController: NSViewController, NSTableViewDataSour
         openSelection()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { results?.count ?? pages.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { unmatched == nil ? results?.count ?? pages.count : 1 }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard let results, results[row].context != nil else { return 32 }
-        return 44
-    }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { unmatched == nil }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if let unmatched { return noResultsCell(for: unmatched) }
         guard let results else {
-            let cell = tableView.makeView(withIdentifier: Self.pageCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.pageCell, isResult: false)
-            cell.show(title: NSAttributedString(string: pages[row].title), context: nil, symbolName: pages[row].symbolName)
+            let cell = tableView.makeView(withIdentifier: Self.pageCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.pageCell)
+            cell.show(title: NSAttributedString(string: pages[row].title), place: nil, symbolName: pages[row].symbolName)
             return cell
         }
         let result = results[row]
-        let cell = tableView.makeView(withIdentifier: Self.resultCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.resultCell, isResult: true)
-        // The words that matched are set heavier, as the system does where it completes what is typed.
-        let title = NSMutableAttributedString(string: result.title, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])
+        let cell = tableView.makeView(withIdentifier: Self.resultCell, owner: self) as? SettingsSidebarCellView ?? SettingsSidebarCellView(identifier: Self.resultCell)
+        // The characters that matched are set heavier, as the system does where it completes what is typed.
+        let title = NSMutableAttributedString(string: result.title)
+        let font = cell.textField?.font ?? .systemFont(ofSize: NSFont.systemFontSize)
         for range in result.matches {
-            title.addAttribute(.font, value: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .bold), range: NSRange(range, in: result.title))
+            title.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: NSRange(range, in: result.title))
         }
-        cell.show(title: title, context: result.context, symbolName: pages.first { $0.id == result.destination.page }?.symbolName ?? "gearshape")
+        cell.show(title: title, place: result.context, symbolName: pages.first { $0.id == result.destination.page }?.symbolName ?? "gearshape")
+        return cell
+    }
+
+    /// The row that says the words found nothing, in the system's words for it.
+    private func noResultsCell(for query: String) -> NSView {
+        let title = NSTextField(wrappingLabelWithString: strings("No Results for “\(query)”"))
+        title.font = .preferredFont(forTextStyle: .headline)
+        let hint = NSTextField(wrappingLabelWithString: strings("Check the spelling or try a new search."))
+        hint.font = .preferredFont(forTextStyle: .subheadline)
+        hint.textColor = .secondaryLabelColor
+        for label in [title, hint] {
+            label.alignment = .center
+            label.isSelectable = false
+        }
+        let stack = NSStackView(views: [title, hint])
+        stack.orientation = .vertical
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 28, left: 6, bottom: 8, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let cell = NSTableCellView()
+        cell.identifier = Self.noResultsCell
+        cell.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: cell.topAnchor), stack.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor), stack.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+        ])
         return cell
     }
 }

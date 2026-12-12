@@ -9,6 +9,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     static let detailWidth: CGFloat = 508
     private static let minimumHeight: CGFloat = 440
     private static let navigationItem = NSToolbarItem.Identifier("navigation")
+    private static let frameName = "Settings"
 
     let catalog: SettingsCatalog
     let sidebar: SettingsSidebarViewController
@@ -22,10 +23,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     private let navigation: NSSegmentedControl
     private var indexing: Task<Void, Never>?
 
-    init(services: AppServices) {
+    init(services: AppServices, strings: SettingsStrings = .app) {
         preferences = services.preferences
-        catalog = SettingsCatalog(services: services)
-        sidebar = SettingsSidebarViewController(pages: catalog.pages, index: SettingsSearchIndex(entries: []), currentPage: .general)
+        catalog = SettingsCatalog(services: services, strings: strings)
+        sidebar = SettingsSidebarViewController(
+            pages: catalog.pages, strings: strings, index: SettingsSearchIndex(entries: [], locale: strings.locale), currentPage: .general
+        )
         let images = ["chevron.backward", "chevron.forward"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil) ?? NSImage() }
         // The initializer that takes the images sizes the control to them at once, which takes
         // some 11 ms of the window's first opening; the toolbar sizes it anyway.
@@ -35,7 +38,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         navigation.action = #selector(navigate(_:))
         for (segment, image) in images.enumerated() { navigation.setImage(image, forSegment: segment) }
         navigation.segmentStyle = .separated
-        for (segment, label) in ["Back", "Forward"].enumerated() {
+        for (segment, label) in [strings("Back"), strings("Forward")].enumerated() {
             navigation.setToolTip(label, forSegment: segment)
             navigation.setShowsMenuIndicator(false, forSegment: segment)
             (navigation.cell as? NSSegmentedCell)?.setTag(segment, forSegment: segment)
@@ -58,7 +61,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         let size = NSSize(width: Self.sidebarWidth + Self.detailWidth, height: 640)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        window.toolbarStyle = .unified
         window.contentMinSize = NSSize(width: size.width, height: Self.minimumHeight)
         window.contentMaxSize = NSSize(width: size.width, height: .greatestFiniteMagnitude)
         split.view.frame = NSRect(origin: .zero, size: size)
@@ -98,10 +100,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     func show(through foreground: Foreground, at destination: SettingsDestination? = nil) {
         guard let window else { return }
         if let destination { open(destination) }
-        if !window.isVisible {
-            window.center()
-            catalog.forgetApplications()
+        if window.frameAutosaveName.isEmpty {
+            // The window opens where the user left it, by the system's record of its frame.
+            if !window.setFrameUsingName(Self.frameName) { window.center() }
+            window.setFrameAutosaveName(Self.frameName)
         }
+        if !window.isVisible { catalog.forgetApplications() }
         readIndex()
         foreground.show(window)
     }
@@ -111,11 +115,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
     private func readIndex() {
         indexing?.cancel()
         indexing = Task { [weak self, catalog] in
-            let declared = catalog.entries
-            if self?.sidebar.index.count == 0 { self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared) }.value }
+            let declared = catalog.entries, locale = catalog.strings.locale
+            if self?.sidebar.index.count == 0 { self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared, locale: locale) }.value }
             let loaded = await catalog.loadedEntries()
             guard !Task.isCancelled else { return }
-            self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared + loaded) }.value
+            self?.sidebar.index = await Task.detached { SettingsSearchIndex(entries: declared + loaded, locale: locale) }.value
         }
     }
 
@@ -211,7 +215,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         guard itemIdentifier == Self.navigationItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.view = navigation
-        item.label = "Back/Forward"
+        item.label = catalog.strings("Back/Forward")
         item.isNavigational = true
         return item
     }

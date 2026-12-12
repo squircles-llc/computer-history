@@ -4,12 +4,19 @@ import Foundation
 /// pane and its note, held in memory.
 ///
 /// The method is that of the instant search engines that forgive typing mistakes, with
-/// Meilisearch's published defaults. Text is split into words and folded (case, diacritics,
-/// width). Every word of the query must match a word of the entry, in any order: exactly,
-/// as its beginning, or within a Damerau–Levenshtein distance (optimal string alignment) of
-/// one for a word of five letters or more and two for nine or more, the first letter never
-/// counted as a mistake. Entries are ordered by fewer mistakes, then by the field matched,
-/// then by whole words before beginnings, then as declared.
+/// Meilisearch's published defaults. Text is split into words by the system's word breaking
+/// for the language of the interface, so a language written without spaces splits too, and
+/// folded by that language's rules (compatibility forms, case, width, diacritics). Every
+/// word of the query must match a word of the entry, in any order: exactly, as its
+/// beginning, or within a Damerau–Levenshtein distance (optimal string alignment) of one
+/// for a word of five characters or more and two for nine or more, the first character
+/// never counted as a mistake. A character is what a reader takes for one, whatever it is
+/// made of. A word of Chinese or Japanese is seldom five characters long, so it matches
+/// exactly or as a beginning. Where words are written without a space between them, the
+/// system may split what is typed so far otherwise than it splits the whole text; what is
+/// typed without a space then also matches as the beginning of the text from the start of
+/// any word. Entries are ordered by fewer mistakes, then by the field matched, then by
+/// whole words before beginnings, then as declared.
 nonisolated struct SettingsSearchIndex: Sendable {
     struct Entry: Sendable {
         let destination: SettingsDestination
@@ -19,7 +26,10 @@ nonisolated struct SettingsSearchIndex: Sendable {
         var group: String?
         /// The name of the pane.
         let page: String
+        /// What else is said of the row: a longer label, its note, its group's footer.
         var note: String?
+        /// Where the row is, as the result says it. `nil` for a pane itself.
+        var context: String?
     }
 
     struct Result: Sendable, Equatable {
@@ -27,7 +37,7 @@ nonisolated struct SettingsSearchIndex: Sendable {
         let title: String
         /// The parts of the title that the query's words matched.
         let matches: [Range<String.Index>]
-        /// Where the row is: its pane and its group. `nil` for a pane itself.
+        /// Where the row is. `nil` for a pane itself.
         let context: String?
     }
 
@@ -38,8 +48,13 @@ nonisolated struct SettingsSearchIndex: Sendable {
 
     private struct Word: Sendable {
         let folded: [Character]
-        /// Where the word is in the title; `nil` in another field.
-        let range: Range<String.Index>?
+        /// Where the word begins in the title, and for each folded character where the
+        /// character it came from ends: folding can make two characters of one. `nil` in
+        /// another field.
+        let source: (start: String.Index, ends: [String.Index])?
+        /// Whether the next word of the field follows with nothing between them.
+        var joinsNext = false
+        var joinsPrevious = false
     }
 
     private struct Indexed: Sendable {
@@ -49,11 +64,17 @@ nonisolated struct SettingsSearchIndex: Sendable {
     }
 
     private let entries: [Indexed]
+    /// The language of the entries, whose rules split and fold them and the query.
+    private let locale: Locale
 
-    init(entries: [Entry]) {
+    init(entries: [Entry], locale: Locale) {
+        self.locale = locale
         self.entries = entries.map { entry in
-            let other: [String?] = [entry.keywords.joined(separator: " "), entry.group, entry.page, entry.note]
-            return Indexed(entry: entry, fields: [Self.words(of: entry.title, ranged: true)] + other.map { Self.words(of: $0 ?? "", ranged: false) })
+            let other: [String?] = [entry.keywords.joined(separator: "\n"), entry.group, entry.page, entry.note]
+            return Indexed(
+                entry: entry,
+                fields: [Self.words(of: entry.title, locale: locale, ranged: true)] + other.map { Self.words(of: $0 ?? "", locale: locale, ranged: false) }
+            )
         }
     }
 
@@ -64,63 +85,119 @@ nonisolated struct SettingsSearchIndex: Sendable {
 
     /// The entries that every word of `query` matches, the best first.
     func results(for query: String, limit: Int = 40) -> [Result] {
-        let queryWords = Self.words(of: query, ranged: false).map(\.folded)
-        guard !queryWords.isEmpty else { return [] }
+        // What was typed without a space, as the words the system splits it into.
+        var runs: [[[Character]]] = []
+        for word in Self.words(of: query, locale: locale, ranged: false) {
+            if runs.last != nil, word.joinsPrevious { runs[runs.count - 1].append(word.folded) } else { runs.append([word.folded]) }
+        }
+        guard !runs.isEmpty else { return [] }
         var found: [(rank: (Int, Int, Int, Int), result: Result)] = []
         for (order, indexed) in entries.enumerated() {
-            var mistakes = 0, fieldRanks = 0, beginnings = 0
+            var rank = (mistakes: 0, fields: 0, beginnings: 0)
             var matches: [Range<String.Index>] = []
             var matchesAll = true
-            for queryWord in queryWords {
-                // The best word of the entry for this word of the query.
-                var best: (rank: (Int, Int, Int), word: Word, match: Match)?
-                for field in Field.allCases {
-                    for word in indexed.fields[field.rawValue] {
-                        guard let match = Self.match(queryWord, word.folded) else { continue }
-                        let rank = (match.mistakes, field.rawValue, match.isWhole ? 0 : 1)
-                        if best.map({ rank < $0.rank }) ?? true { best = (rank, word, match) }
+            for run in runs {
+                var ofRun: [(rank: (Int, Int, Int), range: Range<String.Index>?)] = []
+                for queryWord in run {
+                    guard let best = Self.best(queryWord, in: indexed) else { break }
+                    ofRun.append(best)
+                }
+                if ofRun.count < run.count {
+                    guard run.count > 1, let whole = Self.beginning(Array(run.joined()), in: indexed) else {
+                        matchesAll = false
+                        break
                     }
+                    ofRun = [whole]
                 }
-                guard let best else {
-                    matchesAll = false
-                    break
+                for match in ofRun {
+                    rank.mistakes += match.rank.0
+                    rank.fields += match.rank.1
+                    rank.beginnings += match.rank.2
+                    if let range = match.range { matches.append(range) }
                 }
-                mistakes += best.rank.0
-                fieldRanks += best.rank.1
-                beginnings += best.rank.2
-                if let range = best.word.range { matches.append(Self.matched(best.match, in: range, of: indexed.entry.title, letters: queryWord.count)) }
             }
             guard matchesAll else { continue }
             let entry = indexed.entry
-            let context = entry.destination.row == nil ? nil : [entry.page, entry.group].compactMap { $0 }.joined(separator: " > ")
-            found.append(((mistakes, fieldRanks, beginnings, order), Result(destination: entry.destination, title: entry.title, matches: matches, context: context)))
+            found.append(((rank.mistakes, rank.fields, rank.beginnings, order), Result(destination: entry.destination, title: entry.title, matches: matches, context: entry.context)))
         }
         return found.sorted { $0.rank < $1.rank }.prefix(limit).map(\.result)
     }
 
-    // MARK: - Words
-
-    /// The words of a text: runs of letters and digits, folded so that case, diacritics and
-    /// width make no difference.
-    private static func words(of text: String, ranged: Bool) -> [Word] {
-        var words: [Word] = []
-        var start: String.Index?
-        func end(at index: String.Index) {
-            guard let from = start else { return }
-            let folded = text[from..<index].folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-            words.append(Word(folded: Array(folded), range: ranged ? from..<index : nil))
-            start = nil
-        }
-        for index in text.indices {
-            let character = text[index]
-            if character.isLetter || character.isNumber {
-                if start == nil { start = index }
-            } else {
-                end(at: index)
+    /// The best word of the entry for a word of the query: its rank, and what it marks in the title.
+    private static func best(_ queryWord: [Character], in indexed: Indexed) -> (rank: (Int, Int, Int), range: Range<String.Index>?)? {
+        var best: (rank: (Int, Int, Int), range: Range<String.Index>?)?
+        for field in Field.allCases {
+            for word in indexed.fields[field.rawValue] {
+                guard let match = match(queryWord, word.folded) else { continue }
+                let rank = (match.mistakes, field.rawValue, match.isWhole ? 0 : 1)
+                if best.map({ rank < $0.rank }) ?? true { best = (rank, word.source.map { matched(match, in: $0, characters: queryWord.count) }) }
             }
         }
-        end(at: text.endIndex)
+        return best
+    }
+
+    /// The first field in which `typed` is the beginning of the text from the start of a
+    /// word, through the words that follow it with nothing between them.
+    private static func beginning(_ typed: [Character], in indexed: Indexed) -> (rank: (Int, Int, Int), range: Range<String.Index>?)? {
+        for field in Field.allCases {
+            let words = indexed.fields[field.rawValue]
+            for start in words.indices {
+                var text = words[start].folded
+                var ends = words[start].source?.ends ?? []
+                var last = start
+                while text.count < typed.count, words[last].joinsNext, last + 1 < words.count {
+                    last += 1
+                    text += words[last].folded
+                    ends += words[last].source?.ends ?? []
+                }
+                guard text.starts(with: typed) else { continue }
+                let range = words[start].source.map { $0.start..<ends[typed.count - 1] }
+                return ((0, field.rawValue, text.count == typed.count ? 0 : 1), range)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Words
+
+    /// The words of a text by the system's word breaking for `locale`, each folded.
+    private static func words(of text: String, locale: Locale, ranged: Bool) -> [Word] {
+        guard !text.isEmpty else { return [] }
+        let string = text as NSString
+        guard let tokenizer = CFStringTokenizerCreate(nil, string, CFRange(location: 0, length: string.length), kCFStringTokenizerUnitWord, locale as CFLocale) else { return [] }
+        var words: [Word] = []
+        var end = -1
+        while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
+            let token = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            let joins = token.location == end
+            end = token.location + token.length
+            guard let range = Range(NSRange(location: token.location, length: token.length), in: text) else { continue }
+            var folded: [Character] = []
+            var ends: [String.Index] = []
+            var index = range.lowerBound
+            while index < range.upperBound {
+                let next = text.index(after: index)
+                for character in fold(text[index..<next], locale: locale) {
+                    folded.append(character)
+                    ends.append(next)
+                }
+                index = next
+            }
+            guard !folded.isEmpty else { continue }
+            if joins, !words.isEmpty { words[words.count - 1].joinsNext = true }
+            words.append(Word(folded: folded, source: ranged ? (range.lowerBound, ends) : nil, joinsPrevious: joins && !words.isEmpty))
+        }
         return words
+    }
+
+    /// A text without what makes no difference to a search: compatibility forms (a ligature,
+    /// a half-width letter), case and width by the rules of `locale`, then diacritics. Case
+    /// goes first, so that a capital whose small letter differs by language (the Turkish
+    /// dotted and dotless i) becomes that language's letter before its marks are dropped.
+    static func fold(_ text: some StringProtocol, locale: Locale) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: locale)
+            .folding(options: .diacriticInsensitive, locale: locale)
     }
 
     /// How a word of the query matches a word of an entry.
@@ -164,10 +241,11 @@ nonisolated struct SettingsSearchIndex: Sendable {
         return previous
     }
 
-    /// The part of a title's word to mark: as many letters as were typed when the word
-    /// begins with them, else the whole word.
-    private static func matched(_ match: Match, in range: Range<String.Index>, of title: String, letters: Int) -> Range<String.Index> {
-        guard match.mistakes == 0, !match.isWhole, let end = title.index(range.lowerBound, offsetBy: letters, limitedBy: range.upperBound) else { return range }
-        return range.lowerBound..<end
+    /// The part of a title's word to mark: the characters that the typed ones came from
+    /// when the word begins with them, else the whole word.
+    private static func matched(_ match: Match, in source: (start: String.Index, ends: [String.Index]), characters: Int) -> Range<String.Index> {
+        let whole = source.start..<(source.ends.last ?? source.start)
+        guard match.mistakes == 0, !match.isWhole, characters <= source.ends.count else { return whole }
+        return source.start..<source.ends[characters - 1]
     }
 }

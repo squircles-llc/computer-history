@@ -30,14 +30,16 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
     private(set) var applications: [SettingsPage.Application] = []
     /// The parts of each shown app's name that the field's words matched, by bundle identifier.
     private var matches: [String: [Range<String.Index>]] = [:]
-    private var index = SettingsSearchIndex(entries: [])
+    private var index: SettingsSearchIndex
     private let searchBar = NSView()
-    private let noResults = NSTextField(labelWithString: "No Results")
+    private let noResults: NSTextField
     private let height: NSLayoutConstraint
 
     init(list: SettingsPage.ApplicationList, page: SettingsPage.ID) {
         self.list = list
         self.page = page
+        index = SettingsSearchIndex(entries: [], locale: list.strings.locale)
+        noResults = NSTextField(labelWithString: list.strings("No Results"))
         height = tableView.heightAnchor.constraint(equalToConstant: SettingsRowView.minimumHeight)
         super.init()
         let column = NSTableColumn(identifier: ExcludedApplicationCellView.identifier)
@@ -56,10 +58,10 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         tableView.delegate = self
         height.isActive = true
 
-        searchField.placeholderString = "Search"
+        searchField.placeholderString = list.strings("Search")
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
-        searchField.setAccessibilityLabel("Search Apps")
+        searchField.setAccessibilityLabel(list.strings("Search Apps"))
         let separator = SettingsGroupView.makeSeparator()
         for view in [searchField, separator] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -94,7 +96,7 @@ final class ExcludedApplicationsList: NSObject, NSTableViewDataSource, NSTableVi
         all = ordered
         index = SettingsSearchIndex(entries: ordered.map {
             .init(destination: SettingsDestination(page, row: SettingsPage.applicationRowID($0.bundleID)), title: $0.name, keywords: [$0.bundleID], page: "")
-        })
+        }, locale: list.strings.locale)
         searchBar.isHidden = ordered.count <= Self.mostRowsWithoutSearch
         if searchBar.isHidden { searchField.stringValue = "" }
         filter()

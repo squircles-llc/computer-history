@@ -20,7 +20,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private let titleLabel: NSTextField
     private lazy var noteLabel: NSTextField = {
         let label = NSTextField(wrappingLabelWithString: "")
-        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+        label.font = .preferredFont(forTextStyle: .callout)
         label.textColor = .secondaryLabelColor
         label.isSelectable = false
         return label

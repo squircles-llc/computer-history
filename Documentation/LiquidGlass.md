@@ -213,7 +213,7 @@ The state of the app on 2026-12-02. Where it departs from the guidance above, th
 
 **Popovers and menus.** Popovers are standard `NSPopover`s with no backgrounds of their own. Menus are plain `NSMenu`s; the menu bar item uses a template symbol.
 
-**Settings.** An `NSSplitViewController` with a sidebar item (full-height glass sidebar, a search field as its top accessory, a source list) and a unified toolbar with a navigational Back and Forward control; the pane is grouped rows on plates of `quaternarySystemFill` with a continuous 12-point corner, mini switches and standard controls; the window cannot be minimized.
+**Settings.** An `NSSplitViewController` with a sidebar item (full-height glass sidebar, a search field as its top accessory with the soft scroll edge effect, a source list) and a toolbar with a navigational Back and Forward control, under which the pane shows the system's line only while rows are scrolled under it (`Lessons.md`); the pane is grouped rows on plates of `quaternarySystemFill` with a continuous 12-point corner, mini switches and standard controls; the window cannot be minimized.
 
 **Accessibility settings.** Reduce Motion turns off the search morph and the tick trail. Reduce Transparency turns the soft edge into a nearly solid veil. Increase Contrast has not been checked.
 

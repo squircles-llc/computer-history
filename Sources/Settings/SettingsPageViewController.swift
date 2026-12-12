@@ -62,6 +62,10 @@ final class SettingsPageViewController: NSViewController {
         ])
         NSLayoutConstraint.activate(groupViews.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor) })
         view = scrollView
+        clip.postsBoundsChangedNotifications = true
+        observers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showEdgeSeparatorWhileScrolled() }
+        })
         for group in groupViews {
             group.onCommit = { [weak self] in self?.load() }
         }
@@ -76,6 +80,25 @@ final class SettingsPageViewController: NSViewController {
                     self?.load()
                 }
             })
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        showEdgeSeparatorWhileScrolled()
+    }
+
+    /// Whether rows are under the toolbar now.
+    var isScrolledUnderToolbar: Bool { scrollView.contentView.bounds.minY > -scrollView.contentInsets.top + 0.5 }
+
+    /// Lets the system draw its line under the toolbar only while rows are under it. The
+    /// toolbar gives the pane's scroll view the hard edge, whose line the system shows at
+    /// rest too; the part that draws it (`NSScrollPocket`, not in the SDK) is told when.
+    /// Where the part is not found the line stays as the system shows it.
+    private func showEdgeSeparatorWhileScrolled() {
+        let key = "allowsSeparator"
+        for pocket in scrollView.subviews where pocket.className == "NSScrollPocket" && pocket.responds(to: NSSelectorFromString(key)) {
+            if (pocket.value(forKey: key) as? Bool) != isScrolledUnderToolbar { pocket.setValue(isScrolledUnderToolbar, forKey: key) }
         }
     }
 
