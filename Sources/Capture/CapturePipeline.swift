@@ -29,9 +29,21 @@ actor CapturePipeline {
     private let work = OrderedTasks(priority: .utility)
     private let pendingSampleCount = Atomic<Int>(0)
     private let logger = Logger(subsystem: "Capture", category: "CapturePipeline")
-    /// Called when frames stop being stored (`false`) and when they are stored again (`true`).
-    private let storageObserver = Mutex<(@Sendable (Bool) -> Void)?>(nil)
-    private var isStoring = true
+    /// Whether frames are stored, and why not.
+    nonisolated enum Storage: Equatable, Sendable {
+        case storing
+        /// The last frame could not be stored, for the reason its error says, if it says one.
+        case notStoring(StorageFailure?)
+    }
+
+    /// Called when `storage` changes.
+    private let storageObserver = Mutex<(@Sendable (Storage) -> Void)?>(nil)
+    private var storage = Storage.storing {
+        didSet {
+            guard storage != oldValue else { return }
+            storageObserver.withLock { $0 }?(storage)
+        }
+    }
 
     private var nextChunkID: Int64
     private var nextFrameID: Int64
@@ -49,9 +61,8 @@ actor CapturePipeline {
         nextFrameID = seeds.frame + 1
     }
 
-    /// Sets who is told when frames stop being stored (`false`) and when they are stored
-    /// again (`true`).
-    nonisolated func observeStorage(_ observer: @escaping @Sendable (Bool) -> Void) {
+    /// Sets who is told when frames stop being stored, why, and when they are stored again.
+    nonisolated func observeStorage(_ observer: @escaping @Sendable (Storage) -> Void) {
         storageObserver.withLock { $0 = observer }
     }
 
@@ -77,16 +88,10 @@ actor CapturePipeline {
         pendingSampleCount.subtract(1, ordering: .relaxed)
         do {
             try await record(sample)
-            if !isStoring {
-                isStoring = true
-                storageObserver.withLock { $0 }?(true)
-            }
+            storage = .storing
         } catch {
             logger.error("Failed to record frame: \(error.localizedDescription)")
-            if isStoring {
-                isStoring = false
-                storageObserver.withLock { $0 }?(false)
-            }
+            storage = .notStoring(StorageFailure(error))
         }
     }
 

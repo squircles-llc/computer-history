@@ -49,6 +49,8 @@ final class AppServices {
     let people: PeopleDirectory
     /// What Settings reads and changes of the Mac.
     let settingsSystem: SettingsSystem
+    /// Opens a pane of System Settings by its address.
+    let openSystemSettings: (URL) -> Void
     private var waitingWork: WaitingWork?
 
     /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
@@ -56,6 +58,7 @@ final class AppServices {
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) {
         self.preferences = preferences
         settingsSystem = system.settings
+        openSystemSettings = system.openSystemSettings
         let permissions = PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
         self.permissions = permissions
         self.library = library

@@ -192,7 +192,7 @@ import Testing
             state.set(quiet)
             #expect(await CaptureStateSource(state: state).read().isEmpty)
         }
-        state.set(.failed)
+        state.set(.couldNotStart)
         let reading = try #require(await CaptureStateSource(state: state).read().first)
         #expect(reading.kind == SpanRecord.unavailableKind)
         #expect(reading.identifier == Permission.screenRecording.identifier)

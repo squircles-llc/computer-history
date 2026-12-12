@@ -17,6 +17,9 @@ nonisolated enum SystemSettingsNames {
     static let settingsPath = "/System/Applications/System Settings.app"
     static let privacyPath = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex"
     static let notificationsPath = "/System/Library/ExtensionKit/Extensions/NotificationsSettings.appex"
+    static let storagePath = "/System/Library/ExtensionKit/Extensions/Storage.appex"
+    /// The Storage pane, where the user sees what fills the disk and frees space.
+    static let storageURL = URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!
 
     /// The name of System Settings, as the Finder and the Dock show it.
     static var systemSettings: String { names.systemSettings }
@@ -31,6 +34,9 @@ nonisolated enum SystemSettingsNames {
     /// The name of the list of apps in Privacy & Security that says what files and folders
     /// each may read, where Full Disk Access is given; `nil` when the system has none.
     static var filesAndFolders: String? { names.filesAndFolders }
+
+    /// The name of the Storage pane, in the language the app runs in.
+    static var storage: String? { names.storage }
 
     /// Where the name of the Files & Folders list is read.
     static let filesAndFoldersSource = Source(location: .path(privacyPath), table: "Localizable", key: "FILE_ACCESS_COMBINED")
@@ -57,6 +63,7 @@ nonisolated enum SystemSettingsNames {
         let systemSettings: String
         let privacyAndSecurity: String?
         let filesAndFolders: String?
+        let storage: String?
         let lists: [Permission: String?]
     }
 
@@ -66,7 +73,13 @@ nonisolated enum SystemSettingsNames {
             // System Settings shows itself in the user's next language when it lacks the app's;
             // so does the app. Only a string missing in every language is a fault.
             let absent = "\u{0}"
-            guard let value = source.bundle?.localizedString(forKey: source.key, value: absent, table: source.table), value != absent, !value.isEmpty else {
+            if let value = source.bundle?.localizedString(forKey: source.key, value: absent, table: source.table), value != absent, !value.isEmpty {
+                return value
+            }
+            // A bundle's InfoPlist table holds only the languages that differ from its Info.plist
+            // (System Settings' tables have no English), so the Info.plist's own value is the
+            // word in the bundle's development language.
+            guard source.table == "InfoPlist", let value = source.bundle?.infoDictionary?[source.key] as? String, !value.isEmpty else {
                 log.fault("System Settings has no string at \(source.description, privacy: .public)")
                 return nil
             }
@@ -81,6 +94,7 @@ nonisolated enum SystemSettingsNames {
             systemSettings: settings ?? settingsURL.deletingPathExtension().lastPathComponent,
             privacyAndSecurity: pane,
             filesAndFolders: string(filesAndFoldersSource),
+            storage: string(Source(location: .path(storagePath), table: "InfoPlist", key: "CFBundleDisplayName")),
             lists: Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, string(source(of: $0))) })
         )
     }()

@@ -14,11 +14,22 @@ final class CaptureController {
         case capturing
         /// Capture is wanted but macOS has not granted screen recording access.
         case needsPermission
-        /// Capture is wanted and allowed, but it could not start or frames cannot be stored.
-        case failed
+        /// Capture is wanted and allowed, but it could not start. It is tried again.
+        case couldNotStart
+        /// Images are taken, but they cannot be stored, for the reason given if one is known.
+        /// Capture goes back to `capturing` as soon as one is stored.
+        case couldNotSave(StorageFailure?)
         /// Capture is wanted, but the displays are asleep and show nothing. It starts again
         /// when they wake.
         case displaysAsleep
+
+        /// Whether capture is wanted and allowed and fails.
+        var isFailed: Bool {
+            switch self {
+            case .couldNotStart, .couldNotSave: true
+            default: false
+            }
+        }
     }
 
     private(set) var state: State = .paused {
@@ -75,8 +86,8 @@ final class CaptureController {
         self.clock = clock
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
-        pipeline.observeStorage { [weak self] isStoring in
-            Task { @MainActor in self?.storageDidChange(isStoring: isStoring) }
+        pipeline.observeStorage { [weak self] storage in
+            Task { @MainActor in self?.storageDidChange(storage) }
         }
         recorder = ScreenRecorder(
             clock: clock, displays: screen.displays,
@@ -193,6 +204,13 @@ final class CaptureController {
         state = .paused
     }
 
+    #if DEBUG
+    /// Stands in a state as if capture had come to it: the stage's pictures of failures.
+    func showOnStage(_ state: State) {
+        self.state = state
+    }
+    #endif
+
     /// Returns once no indexer has a frame in work. After `endCapture` that is when
     /// nothing reads or writes a frame any more: the frame in work has stopped.
     func finishFrameInWork() async {
@@ -212,9 +230,12 @@ final class CaptureController {
     }
 
     /// Frames stopped being stored, or are stored again, while images are taken.
-    private func storageDidChange(isStoring: Bool) {
-        if state == .capturing, !isStoring { state = .failed }
-        if state == .failed, isStoring, isTakingImages { state = .capturing }
+    private func storageDidChange(_ storage: CapturePipeline.Storage) {
+        switch (state, storage) {
+        case (.capturing, .notStoring(let failure)), (.couldNotSave, .notStoring(let failure)): state = .couldNotSave(failure)
+        case (.couldNotSave, .storing) where isTakingImages: state = .capturing
+        default: break
+        }
     }
 
     private func synchronize() async {
@@ -253,9 +274,9 @@ final class CaptureController {
             isTakingImages = false
             // The permission can be withdrawn while the app runs; anything else is a failure.
             permissions.check()
-            state = permissions.isGranted(.screenRecording) ? .failed : .needsPermission
+            state = permissions.isGranted(.screenRecording) ? .couldNotStart : .needsPermission
             // A display that gave no image may give one later; nothing else would ask again.
-            if state == .failed { restart(after: Self.retryDelay) }
+            if state == .couldNotStart { restart(after: Self.retryDelay) }
         }
     }
 }

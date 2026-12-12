@@ -46,7 +46,8 @@ extension SystemSources {
             textReader: TestReader(),
             readPictureText: { _ in nil },
             motion: .test,
-            settings: SettingsSystem(opensAtLogin: { false }, setOpensAtLogin: { _ in })
+            settings: SettingsSystem(opensAtLogin: { false }, setOpensAtLogin: { _ in }),
+            openSystemSettings: { _ in }
         )
     }
 }

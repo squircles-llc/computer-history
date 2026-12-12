@@ -51,6 +51,9 @@ final class Stage {
         /// Gives a global shortcut, `timeline` or `marker`, other keys (⌃⌥J) or its default
         /// back (`reset`), as the recorder would; false for a name that is none.
         var setShortcut: (String, String) -> Bool
+        /// Has screen capture stand in a state of failure, `start`, `save` or `full`, as if it
+        /// had met it; false for a name that is none.
+        var setCaptureFailure: (String) -> Bool
     }
 
     var actions: Actions?
@@ -297,7 +300,8 @@ final class Stage {
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
-    alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
+    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
+    capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
@@ -430,6 +434,9 @@ final class Stage {
         case "shortcut":
             let words = rest.split(separator: " ").map(String.init)
             guard words.count == 2, actions?.setShortcut(words[0], words[1]) == true else { return "shortcut <timeline|marker> <other|reset>" }
+            return "ok"
+        case "capture":
+            guard actions?.setCaptureFailure(rest.trimmingCharacters(in: .whitespaces)) == true else { return "capture <start|save|full>" }
             return "ok"
         case "readiness":
             guard actions?.setReadiness(rest.trimmingCharacters(in: .whitespaces)) == true else { return "readiness <checking|working|missing|done|library>" }

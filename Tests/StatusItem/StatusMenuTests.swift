@@ -99,7 +99,10 @@ import Testing
             (.capturing, "Recording"),
             (.displaysAsleep, "Displays Asleep"),
             (.needsPermission, "Not Allowed in \(privacy)"),
-            (.failed, "Could Not Be Captured"),
+            (.couldNotStart, "Can’t Record the Screen"),
+            (.couldNotSave(nil), "Can’t Save Recordings"),
+            (.couldNotSave(.notPermitted), "Can’t Save Recordings"),
+            (.couldNotSave(.diskFull), "Not Enough Storage"),
         ]
         for (state, line) in expected {
             #expect(StatusItemController.statusLine(Self.recording(state)) == line)
@@ -110,6 +113,19 @@ import Testing
         // While the screen's recording starts, the line says whether anything else records.
         #expect(StatusItemController.statusLine(Self.recording(.paused)) == "Recording")
         #expect(StatusItemController.statusLine(Self.recording(.paused, isLogging: false)) == "Not Recording")
+    }
+
+    /// Each failure of the screen's recording says what it is; only a full disk has a place
+    /// to put it right.
+    @Test func eachFailureSaysWhatItIs() {
+        #expect(StatusItemController.failureSentence(.couldNotStart) == "The screen can’t be recorded right now. Recording is tried again every 30 seconds.")
+        #expect(StatusItemController.failureSentence(.couldNotSave(nil)) == "What is recorded can’t be saved.")
+        #expect(StatusItemController.failureSentence(.couldNotSave(.diskFull)) == "There isn’t enough storage to save what is recorded. Recording continues once space is freed.")
+        #expect(StatusItemController.failureSentence(.capturing) == nil)
+        #expect(StatusItemController.offersStorage(Self.recording(.couldNotSave(.diskFull))))
+        #expect(!StatusItemController.offersStorage(Self.recording(.couldNotSave(.damaged))))
+        #expect(!StatusItemController.offersStorage(Self.recording(.couldNotStart)))
+        #expect(!StatusItemController.offersStorage(Self.recording(.couldNotSave(.diskFull), isRecordingEnabled: false)))
     }
 
     /// Audio's subtitle names only the sources of sound recorded now.

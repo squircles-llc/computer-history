@@ -61,9 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.
             logger.fault("Could not open the library: \(error)")
-            let alert = NSAlert(error: error)
-            alert.messageText = String(localized: "\(LocalizedText.appName) can’t open its library.", comment: "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
-            _ = foreground.runModal(alert)
+            let alert = LibraryOpenAlert(error)
+            if foreground.runModal(alert.make()) == .alertSecondButtonReturn {
+                switch alert.remedy {
+                case .storage: NSWorkspace.shared.open(SystemSettingsNames.storageURL)
+                case .folder: NSWorkspace.shared.activateFileViewerSelecting([LibraryLocation.standard.directory])
+                case nil: break
+                }
+            }
             NSApp.terminate(nil)
             return
         }
@@ -137,6 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: return false
                 }
                 preferences.shortcutsDidChange()
+                return true
+            },
+            setCaptureFailure: { [services] name in
+                let states: [String: CaptureController.State] = ["start": .couldNotStart, "save": .couldNotSave(nil), "full": .couldNotSave(.diskFull)]
+                guard let services, let state = states[name] else { return false }
+                services.capture.showOnStage(state)
                 return true
             }
         )
@@ -314,8 +325,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return "offer <bundle identifier of a running app>"
             }
             notices.openAlert(for: audioOffer.notice(for: app, identifier: AudioOffer.identifier(app: app.bundleID, useStart: Date())), whenEnded: true)
+        case "library":
+            let errors: [String: any Error] = [
+                "full": SQLiteError(code: 13, message: "database or disk is full"), "damaged": SQLiteError(code: 26, message: "file is not a database"),
+                "notPermitted": CocoaError(.fileWriteNoPermission), "other": CocoaError(.fileReadUnknown),
+            ]
+            guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
+            _ = foreground.runModal(LibraryOpenAlert(error).make())
         default:
-            return "alert pause, or alert offer <bundle identifier>"
+            return "alert pause, alert offer <bundle identifier>, or alert library <cause>"
         }
         return "ok"
     }
@@ -334,9 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, while: services.recording) {
             switch QuitConfirmation.ask(through: foreground) {
             case .quit: break
-            case .keepRecording:
-                timelineWindowController.close()
-                return .terminateCancel
+            case .keepRecording: return .terminateCancel
             case .cancel: return .terminateCancel
             }
         }

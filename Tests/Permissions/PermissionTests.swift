@@ -13,6 +13,8 @@ import UserNotifications
         #expect(names.count == Permission.allCases.count && names.allSatisfy { !$0.isEmpty })
         #expect(Set(names).isDisjoint(with: Permission.allCases.map { SystemSettingsNames.source(of: $0).key }))
         #expect(SystemSettingsNames.privacyAndSecurity != nil)
+        // A pane whose table has no English takes its name from its Info.plist.
+        #expect(SystemSettingsNames.storage != nil)
         #expect(Permission.allCases.allSatisfy { $0.settingsPlace == $0.settingsName })
         // The rename of macOS 27.3, on a Mac that has it.
         if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)),
@@ -25,6 +27,7 @@ import UserNotifications
             #expect(SystemSettingsNames.filesAndFolders == "Files & Folders")
             #expect(Permission.notifications.settingsName == "Notifications")
             #expect(SystemSettingsNames.systemSettings == "System Settings")
+            #expect(SystemSettingsNames.storage == "Storage")
         }
     }
 

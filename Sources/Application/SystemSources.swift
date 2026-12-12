@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import VisionKit
 /// Every part of the Mac that the app's services read, listen to or ask: the permissions,
@@ -36,6 +36,8 @@ struct SystemSources {
     var motion: Motion
     /// What Settings reads and changes of the Mac.
     var settings: SettingsSystem
+    /// Opens a pane of System Settings by its address (`SystemSettingsNames.storageURL`).
+    var openSystemSettings: (URL) -> Void
 
     static var real: SystemSources {
         SystemSources(
@@ -43,7 +45,8 @@ struct SystemSources {
             activity: { .real }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: .real, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
-            readPictureText: FrameView.systemReader(), motion: .real, settings: .real
+            readPictureText: FrameView.systemReader(), motion: .real, settings: .real,
+            openSystemSettings: { NSWorkspace.shared.open($0) }
         )
     }
 }

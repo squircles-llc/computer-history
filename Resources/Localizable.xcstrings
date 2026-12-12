@@ -3945,269 +3945,6 @@
         }
       }
     },
-    "%@ can’t open its library." : {
-      "comment" : "The title of the alert shown when the app cannot open its recordings at launch; under it, the system's description of the error. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يتعذر على %@ فتح مكتبته."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’app %@ no pot obrir la biblioteca."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikace %@ nemůže otevřít svou knihovnu."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ kan ikke åbne sit bibliotek."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ kann die Mediathek nicht öffnen."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Το %@ δεν μπορεί να ανοίξει τη βιβλιοθήκη του."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ can’t open its library."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ can’t open its library."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ can’t open its library."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ can’t open its library."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ can’t open its library."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no puede abrir su biblioteca."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no puede abrir su biblioteca."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no puede abrir su biblioteca."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tietokoneen historia ei voi avata kirjastoaan."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ ne peut pas ouvrir sa bibliothèque."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’app %@ ne peut pas ouvrir sa bibliothèque."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "לא ניתן לפתוח את הספרייה של ״%@״."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ की लाइब्रेरी खोली नहीं जा सकती।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ ne može otvoriti svoju medijateku."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A %@ app nem tudja megnyitni a könyvtárát."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ tidak dapat membuka perpustakaannya."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ non riesce ad aprire la sua libreria."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%@”でライブラリを開けません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@이 보관함을 열 수 없습니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ tidak dapat membuka pustakanya."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ kan ikke åpne biblioteket."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ kan de bibliotheek niet openen."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikacja %@ nie może otworzyć swojej biblioteki."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O %@ não pode abrir a biblioteca."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O %@ não consegue abrir a biblioteca."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nu poate deschide biblioteca."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Истории компьютера не удается открыть медиатеку."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nemôže otvoriť svoju knižnicu."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ ne more odpreti svoje knjižnice."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ kan inte öppna sitt bibliotek."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ ไม่สามารถเปิดคลังได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ arşivini açamıyor."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Програма «%@» не може відкрити свою бібліотеку."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ không thể mở thư viện."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%@”无法打开资料库。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "「%@」無法打開其資料庫。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "「%@」無法開啟其資料庫。"
-          }
-        }
-      }
-    },
     "%@ does not allow external agents. Select %@ in %@ Settings, General." : {
       "comment" : "Shown by an AI agent when it cannot use the app: the setting that allows agents is off. The second placeholder is the setting's title, quoted; the first and third are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. Settings and General are the names of the window and its pane.",
       "localizations" : {
@@ -4473,6 +4210,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "「%1$@」不允許外部代理程式。請在「%3$@」設定的「一般」中選取%2$@。"
+          }
+        }
+      }
+    },
+    "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions." : {
+      "comment" : "Under the alert that the app can’t open its library, when the app may not read or write its folder. File > Get Info, Read & Write and Sharing & Permissions are the Finder’s own words: write them as the Finder in your language does. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ليس لدى %@ إذن باستخدام مجلد المكتبة. في Finder، حدد المجلد، واختر ملف > إحضار المعلومات، ثم امنح نفسك صلاحية القراءة والكتابة في المشاركة والأذونات."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ no té permís per fer servir la carpeta de la biblioteca. Al Finder, selecciona la carpeta, tria Arxiu > Obtenir informació i dona’t accés de lectura i escriptura a “Compartir i permisos”."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikace %@ nemá oprávnění používat složku knihovny. Ve Finderu vyberte složku, zvolte Soubor > Informace a v části Sdílení a oprávnění si nastavte přístup Čtení a zápis."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har ikke tilladelse til at bruge bibliotekets mappe. Vælg mappen i Finder, vælg Arkiv > Vis info, og giv dig selv adgangen Læse og skrive under Deling og tilladelser."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ hat keine Berechtigung, den Ordner der Mediathek zu verwenden. Wähle den Ordner im Finder aus, wähle „Ablage“ > „Informationen“ und gib dir unter „Teilen & Zugriffsrechte“ den Zugriff „Lesen & Schreiben“."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το %@ δεν έχει άδεια χρήσης του φακέλου της βιβλιοθήκης. Στο Finder, επιλέξτε τον φάκελο, επιλέξτε «Αρχείο» > «Λήψη πληροφοριών» και μετά δώστε στον εαυτό σας πρόσβαση «Ανάγνωση και εγγραφή» στο «Κοινή χρήση και άδειες»."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sovelluksella %@ ei ole lupaa käyttää kirjaston kansiota. Valitse kansio Finderissa, valitse Arkisto > Näytä tiedot ja anna itsellesi Luku ja kirjoitus ‑oikeus kohdassa Jako ja oikeudet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque. Dans le Finder, sélectionnez le dossier, choisissez Fichier > Lire les informations, puis accordez‑vous l’accès Lecture et écriture dans Partage et permissions."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque. Dans le Finder, sélectionnez le dossier, choisissez Fichier > Lire les informations, puis accordez‑vous l’accès Lecture et écriture dans Partage et permissions."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ל״%@״ אין הרשאה להשתמש בתיקיית הספרייה. ב‑Finder, יש לבחור את התיקייה, לבחור ״קובץ״ > ״הצג מידע״ ולהעניק לעצמך גישת ״קריאה וכתיבה״ ב״שיתוף והרשאות״."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ के पास लाइब्रेरी का फ़ोल्डर इस्तेमाल करने की अनुमति नहीं है। Finder में फ़ोल्डर चुनें, फ़ाइल > जानकारी पाएँ चुनें, फिर शेयरिंग और अनुमतियाँ में ख़ुद को पढ़ें और लिखें ऐक्सेस दें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nema dopuštenje za korištenje mape medijateke. U Finderu odaberite mapu, odaberite Datoteka > Prikaži info, a zatim si u odjeljku Dijeljenje i dopuštenja dodijelite pristup Čitanje i pisanje."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A(z) %@ app nem jogosult a könyvtár mappájának használatára. A Finderben jelölje ki a mappát, válassza a Fájl > Infók megjelenítése lehetőséget, majd a Megosztás és engedélyek részben adjon magának Írás és olvasás jogot."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak memiliki izin untuk menggunakan folder perpustakaan. Di Finder, pilih folder, pilih File > Dapatkan Info, lalu berikan diri Anda akses Baca & Tulis di Berbagi & Izin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ non ha l’autorizzazione per usare la cartella della libreria. Nel Finder, seleziona la cartella, scegli Archivio > Ottieni informazioni, quindi assegnati l’accesso Lettura e scrittura in “Condivisione e permessi”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”にはライブラリのフォルダを使用する権限がありません。Finderでフォルダを選択し、“ファイル”>“情報を見る”を選択してから、“共有とアクセス権”で自分に“読み/書き”のアクセス権を与えてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@은 보관함 폴더를 사용할 권한이 없습니다. Finder에서 폴더를 선택하고 파일 > 정보 가져오기를 선택한 다음, 공유 및 권한에서 자신에게 읽기 및 쓰기 접근 권한을 부여하십시오."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak mempunyai keizinan untuk menggunakan folder pustaka. Dalam Finder, pilih folder, pilih Fail > Dapatkan Maklumat, kemudian berikan diri anda akses Baca & Tulis dalam Perkongsian & Keizinan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har ikke tillatelse til å bruke bibliotekets mappe. Marker mappen i Finder, velg Arkiv > Vis info, og gi deg selv tilgangen Lese og skrive under Deling og tillatelser."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ heeft geen toestemming om de map van de bibliotheek te gebruiken. Selecteer de map in de Finder, kies ‘Archief’ > ‘Toon info’ en geef jezelf onder ‘Delen en toegangsrechten’ de toegang ‘Lees en schrijf’."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikacja %@ nie ma uprawnień do korzystania z folderu biblioteki. W Finderze zaznacz folder, wybierz Plik > Pokaż informacje, a następnie w sekcji Udostępnianie i uprawnienia nadaj sobie dostęp Odczyt i zapis."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não tem permissão para usar a pasta da biblioteca. No Finder, selecione a pasta, escolha Arquivo > Obter Informações e conceda a si mesmo acesso de Leitura e Gravação em Compartilhamento e Permissões."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não tem permissão para usar a pasta da biblioteca. No Finder, selecione a pasta, escolha Ficheiro > Obter informações e, depois, atribua a si próprio acesso de Leitura e escrita em Partilha e permissões."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nu are permisiunea de a folosi dosarul bibliotecii. În Finder, selectați dosarul, alegeți Fișier > Obține informații, apoi acordați‑vă accesul Citire și scriere în Partajare și permisiuni."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "У %@ нет разрешения на использование папки медиатеки. В Finder выберите папку, выберите «Файл» > «Свойства», затем в разделе «Общий доступ и права доступа» предоставьте себе доступ «Чтение и запись»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nemá povolenie používať priečinok knižnice. Vo Finderi vyberte priečinok, zvoľte Súbor > Informácie a potom si v časti Zdieľanie a povolenia nastavte prístup Čítanie a zápis."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nima dovoljenja za uporabo mape knjižnice. V Finderju izberite mapo, izberite Datoteka > Pridobi informacije in si nato v razdelku Skupna raba in dovoljenja dodelite dostop Branje in pisanje."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har inte behörighet att använda bibliotekets mapp. Markera mappen i Finder, välj Arkiv > Visa info och ge dig själv åtkomsten Läsa och skriva under Delning och behörigheter."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ไม่มีสิทธิ์ใช้โฟลเดอร์ของคลัง ใน Finder ให้เลือกโฟลเดอร์ เลือก ไฟล์ > ขอข้อมูล แล้วให้สิทธิ์การเข้าถึงแบบอ่านและเขียนแก่ตัวคุณเองในการแชร์และการอนุญาต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ uygulamasının arşivin klasörünü kullanma izni yok. Finder’da klasörü seçin, Dosya > Bilgi Al’ı seçin, sonra Paylaşma ve İzinler’de kendinize Okuma ve Yazma erişimi verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Програма «%@» не має дозволу використовувати папку бібліотеки. У Finder виберіть папку, виберіть «Файл» > «Отримати інформацію», а потім надайте собі доступ «Читання і запис» у розділі «Спільний доступ і дозволи»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ không có quyền sử dụng thư mục của thư viện. Trong Finder, hãy chọn thư mục, chọn Tệp > Lấy thông tin, sau đó cấp cho bạn quyền truy cập Đọc & ghi trong Chia sẻ & quyền."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」沒有使用資料庫檔案夾的權限。請在 Finder 中選取該檔案夾，選擇「檔案」>「取得資訊」，然後在「共享與權限」中為自己設定「讀取和寫入」權限。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”没有使用资料库文件夹的权限。请在“访达”中选择该文件夹，选取“文件”>“显示简介”，然后在“共享与权限”中为自己设定“读与写”权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」沒有使用資料庫檔案夾的權限。請在 Finder 中選取該檔案夾，選擇「檔案」>「取得資訊」，然後在「共享與權限」中為自己設定「讀取和寫入」權限。"
           }
         }
       }
@@ -5005,6 +5005,269 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "「%@」未有在此Mac上錄製任何內容。"
+          }
+        }
+      }
+    },
+    "%@ has stopped recording because it can’t open its library." : {
+      "comment" : "The title of the alert shown when the app cannot open its recordings at launch; the app quits after it. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "توقف %@ عن التسجيل لأنه يتعذر عليه فتح مكتبته."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ ha deixat de gravar perquè no pot obrir la biblioteca."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikace %@ přestala nahrávat, protože nemůže otevřít svou knihovnu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ er stoppet med at optage, fordi det ikke kan åbne sit bibliotek."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ hat die Aufnahme gestoppt, da die Mediathek nicht geöffnet werden kann."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το %@ σταμάτησε την εγγραφή επειδή δεν μπορεί να ανοίξει τη βιβλιοθήκη του."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ has stopped recording because it can’t open its library."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ has stopped recording because it can’t open its library."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ has stopped recording because it can’t open its library."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ has stopped recording because it can’t open its library."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ has stopped recording because it can’t open its library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ha dejado de grabar porque no puede abrir su biblioteca."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ dejó de grabar porque no puede abrir su biblioteca."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ dejó de grabar porque no puede abrir su biblioteca."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ lopetti tallentamisen, koska se ei voi avata kirjastoaan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ a arrêté l’enregistrement, car il ne peut pas ouvrir sa bibliothèque."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ a arrêté l’enregistrement, car elle ne peut pas ouvrir sa bibliothèque."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "״%@״ הפסיק להקליט כי לא ניתן לפתוח את הספרייה שלו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ने रिकॉर्डिंग बंद कर दी है क्योंकि वह अपनी लाइब्रेरी नहीं खोल सकता।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ je prestao snimati jer ne može otvoriti svoju medijateku."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A %@ app leállította a rögzítést, mert nem tudja megnyitni a könyvtárát."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ telah berhenti merekam karena tidak dapat membuka perpustakaannya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ha interrotto la registrazione perché non riesce ad aprire la sua libreria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”はライブラリを開けないため、記録を停止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@이 보관함을 열 수 없어 기록을 중단했습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ telah berhenti merakam kerana tidak dapat membuka pustakanya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har sluttet å ta opp fordi det ikke kan åpne biblioteket."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ is gestopt met opnemen omdat de bibliotheek niet kan worden geopend."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikacja %@ przestała nagrywać, ponieważ nie może otworzyć swojej biblioteki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ parou de gravar porque não pode abrir a biblioteca."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ parou de gravar porque não consegue abrir a biblioteca."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ a oprit înregistrarea deoarece nu poate deschide biblioteca."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ прекращает запись, так как не удается открыть медиатеку."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ prestala nahrávať, pretože nemôže otvoriť svoju knižnicu."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ je prenehal snemati, ker ne more odpreti svoje knjižnice."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har slutat spela in eftersom det inte kan öppna sitt bibliotek."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ หยุดบันทึกแล้วเนื่องจากไม่สามารถเปิดคลังได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ arşivini açamadığı için kaydı durdurdu."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Програма «%@» припинила запис, бо не може відкрити свою бібліотеку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ đã dừng ghi vì không thể mở thư viện."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」無法開啟其資料庫，因此已停止錄製。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”无法打开资料库，因此已停止录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」無法打開其資料庫，因此已停止錄製。"
           }
         }
       }
@@ -35970,6 +36233,532 @@
         }
       }
     },
+    "Can’t Record the Screen" : {
+      "comment" : "The status under the app's name in its menu: recording the screen could not start, and is tried again.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يتعذر تسجيل الشاشة"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No es pot gravar la pantalla"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Obrazovku nelze nahrávat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan ikke optage skærmen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bildschirm kann nicht aufgenommen werden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν είναι δυνατή η εγγραφή της οθόνης"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Record the Screen"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Record the Screen"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Record the Screen"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Record the Screen"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Record the Screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede grabar la pantalla"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede grabar la pantalla"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede grabar la pantalla"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Näyttöä ei voi tallentaa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible d’enregistrer l’écran"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible d’enregistrer l’écran"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא ניתן להקליט את המסך"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "स्क्रीन रिकॉर्ड नहीं की जा सकती"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nije moguće snimati zaslon"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A képernyő nem rögzíthető"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Dapat Merekam Layar"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossibile registrare lo schermo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "画面を記録できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "화면을 기록할 수 없음"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Dapat Merakam Skrin"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan ikke ta opp skjermen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan scherm niet opnemen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie można nagrywać ekranu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não É Possível Gravar a Tela"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível gravar o ecrã"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ecranul nu poate fi înregistrat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не удается записать экран"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Obrazovku nie je možné nahrávať"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaslona ni mogoče snemati"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan inte spela in skärmen"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่สามารถบันทึกหน้าจอได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ekran Kaydedilemiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не вдається записувати екран"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không thể ghi màn hình"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法錄製螢幕"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法录制屏幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法錄製螢幕"
+          }
+        }
+      }
+    },
+    "Can’t Save Recordings" : {
+      "comment" : "The status under the app's name in its menu: what is recorded cannot be saved.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يتعذر حفظ التسجيلات"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No es poden desar les gravacions"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahrávky nelze uložit"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan ikke gemme optagelser"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aufnahmen können nicht gesichert werden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν είναι δυνατή η αποθήκευση των εγγραφών"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Save Recordings"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Save Recordings"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Save Recordings"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Save Recordings"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Can’t Save Recordings"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se pueden guardar las grabaciones"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se pueden guardar las grabaciones"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se pueden guardar las grabaciones"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallenteita ei voi tallentaa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible d’enregistrer les enregistrements"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible de sauvegarder les enregistrements"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא ניתן לשמור את ההקלטות"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "रिकॉर्डिंग सहेजी नहीं जा सकतीं"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nije moguće spremiti snimke"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A felvételek nem menthetők"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Dapat Menyimpan Rekaman"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossibile salvare le registrazioni"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記録を保存できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "기록을 저장할 수 없음"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidak Dapat Menyimpan Rakaman"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan ikke lagre opptak"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan opnamen niet bewaren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie można zachować nagrań"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não É Possível Salvar as Gravações"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível guardar as gravações"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Înregistrările nu pot fi salvate"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не удается сохранить записи"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahrávky nie je možné uložiť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Posnetkov ni mogoče shraniti"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kan inte spara inspelningar"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่สามารถบันทึกการบันทึกได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kayıtlar Kaydedilemiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не вдається зберегти записи"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không thể lưu bản ghi"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法儲存錄製內容"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法存储录制内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法儲存錄製內容"
+          }
+        }
+      }
+    },
     "Can’t be read on this version of macOS" : {
       "comment" : "Why something macOS reports was not recorded at a moment: this version of macOS keeps it in a way the app cannot read.",
       "localizations" : {
@@ -44876,269 +45665,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "複製影像"
-          }
-        }
-      }
-    },
-    "Could Not Be Captured" : {
-      "comment" : "The status under the app's name in its menu: recording the screen failed.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تعذر الالتقاط"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No s’ha pogut capturar"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Záznam se nezdařil"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kunne ikke optages"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Konnte nicht aufgenommen werden"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Δεν είναι δυνατή η καταγραφή"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Could Not Be Captured"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Could Not Be Captured"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Could Not Be Captured"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Could Not Be Captured"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Could Not Be Captured"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se ha podido capturar"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pudo capturar"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pudo capturar"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallennus epäonnistui"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Échec de la capture"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Échec de la capture"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ההקלטה נכשלה"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "कैप्चर नहीं किया जा सका"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nije moguće snimiti"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nem sikerült rögzíteni"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tidak Dapat Direkam"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Acquisizione non riuscita"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "収録できませんでした"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "캡처할 수 없음"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tidak Dapat Ditangkap"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kunne ikke tas opp"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vastleggen mislukt"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nie udało się nagrać"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não Foi Possível Capturar"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não foi possível capturar"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Capturarea nu a reușit"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не удалось записать"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nepodarilo sa nahrať"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ni mogoče posneti"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kunde inte spela in"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ไม่สามารถบันทึกหน้าจอได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Yakalanamadı"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не вдалося записати"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Không thể ghi"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "未能捕捉"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法擷取"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法擷取"
           }
         }
       }
@@ -78409,6 +78935,269 @@
         }
       }
     },
+    "Not Enough Storage" : {
+      "comment" : "The status under the app's name in its menu: what is recorded cannot be saved because the disk is full.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "مساحة التخزين غير كافية"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hi ha prou espai"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nedostatek úložného prostoru"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ikke nok lagringsplads"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nicht genügend Speicherplatz"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ανεπαρκής αποθηκευτικός χώρος"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Enough Storage"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Enough Storage"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Enough Storage"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Enough Storage"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Not Enough Storage"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente espacio"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Almacenamiento insuficiente"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Almacenamiento insuficiente"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallennustila ei riitä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stockage insuffisant"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stockage insuffisant"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "אין מספיק שטח אחסון"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "पर्याप्त स्टोरेज नहीं है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nema dovoljno prostora za pohranu"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nincs elég tárhely"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Penyimpanan Tidak Cukup"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spazio insufficiente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ストレージ不足"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "저장 공간 부족"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Storan Tidak Mencukupi"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ikke nok lagringsplass"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Onvoldoende opslagruimte"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Za mało miejsca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Armazenamento Insuficiente"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Armazenamento insuficiente"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spațiu de stocare insuficient"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недостаточно места"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nedostatok úložného priestoru"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ni dovolj prostora"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Inte tillräckligt med lagringsutrymme"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "พื้นที่จัดเก็บข้อมูลไม่เพียงพอ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Yeterli Depolama Alanı Yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недостатньо місця"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không đủ dung lượng"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "儲存空間不足"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "储存空间不足"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "儲存空間不足"
+          }
+        }
+      }
+    },
     "Not Now" : {
       "comment" : "A button that puts a question off without answering it.",
       "localizations" : {
@@ -101033,269 +101822,6 @@
         }
       }
     },
-    "Recording could not start, or what was recorded could not be saved." : {
-      "comment" : "The help tag of the app's icon in the menu bar when recording failed.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تعذر بدء التسجيل، أو تعذر حفظ ما تم تسجيله."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No s’ha pogut iniciar la gravació o no s’ha pogut desar el que s’ha gravat."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Záznam nelze spustit nebo nelze uložit, co bylo zaznamenáno."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optagelsen kunne ikke starte, eller det optagne kunne ikke gemmes."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Die Aufnahme konnte nicht starten oder das Aufgenommene konnte nicht gesichert werden."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Δεν ήταν δυνατή η έναρξη της εγγραφής ή η αποθήκευση όσων καταγράφηκαν."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording could not start, or what was recorded could not be saved."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording could not start, or what was recorded could not be saved."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording could not start, or what was recorded could not be saved."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording could not start, or what was recorded could not be saved."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Recording could not start, or what was recorded could not be saved."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se ha podido iniciar la grabación o no se ha podido guardar lo grabado."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pudo iniciar la grabación o no se pudo guardar lo grabado."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pudo iniciar la grabación o no se pudo guardar lo grabado."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallennusta ei voitu aloittaa tai tallennettua sisältöä ei voitu tallentaa."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’enregistrement n’a pas pu démarrer, ou ce qui a été enregistré n’a pas pu être sauvegardé."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’enregistrement n’a pas pu démarrer, ou ce qui a été enregistré n’a pas pu être sauvegardé."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "לא ניתן היה להתחיל את ההקלטה או לשמור את מה שהוקלט."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "रिकॉर्डिंग शुरू नहीं हो सकी, या जो रिकॉर्ड किया गया उसे सहेजा नहीं जा सका।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snimanje se nije moglo pokrenuti ili se snimljeno nije moglo spremiti."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A felvétel nem tudott elindulni, vagy a rögzített tartalmat nem sikerült menteni."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Perekaman tidak dapat dimulai, atau yang direkam tidak dapat disimpan."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Impossibile avviare la registrazione o salvare ciò che è stato registrato."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "記録を開始できなかったか、記録した内容を保存できませんでした。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "기록을 시작할 수 없거나 기록한 내용을 저장할 수 없습니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rakaman tidak dapat dimulakan atau perkara yang dirakam tidak dapat disimpan."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Opptaket kunne ikke starte, eller det som ble tatt opp, kunne ikke lagres."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Het opnemen kon niet starten of wat is opgenomen kon niet worden bewaard."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nie udało się rozpocząć nagrywania lub zachować nagrania"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não foi possível iniciar a gravação ou salvar o que foi gravado."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não foi possível iniciar a gravação ou guardar o que foi gravado."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Înregistrarea nu a putut porni sau conținutul înregistrat nu a putut fi salvat."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не удалось начать запись или сохранить записанное."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nahrávanie sa nepodarilo spustiť alebo sa nahraté nepodarilo uložiť."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snemanja ni bilo mogoče začeti ali posnetega ni bilo mogoče shraniti."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Inspelningen kunde inte starta eller så kunde det inspelade inte sparas."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ไม่สามารถเริ่มการบันทึก หรือไม่สามารถจัดเก็บสิ่งที่บันทึกไว้ได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kayıt başlatılamadı ya da kaydedilenler saklanamadı."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Не вдалося почати записування або зберегти записане."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Không thể bắt đầu ghi hoặc không thể lưu nội dung đã ghi."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "录制无法开始，或录制的内容无法存储。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法開始錄製，或無法儲存錄製的內容。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法開始錄製，或無法儲存錄製的內容。"
-          }
-        }
-      }
-    },
     "Recording paused" : {
       "comment" : "Why nothing was recorded at a moment: the user paused recording.",
       "localizations" : {
@@ -114179,6 +114705,1584 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "設定"
+          }
+        }
+      }
+    },
+    "Show in Finder" : {
+      "comment" : "A button that shows the library's folder in the Finder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "إظهار في Finder"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar al Finder"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zobrazit ve Finderu"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vis i Finder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Im Finder anzeigen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Εμφάνιση στο Finder"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in Finder"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in Finder"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in Finder"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in Finder"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in Finder"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el Finder"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el Finder"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el Finder"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Näytä Finderissa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afficher dans le Finder"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afficher dans le Finder"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הצג ב‑Finder"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Finder में दिखाएँ"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prikaži u Finderu"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Megjelenítés a Finderben"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tampilkan di Finder"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostra nel Finder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Finderに表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Finder에서 보기"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tunjukkan dalam Finder"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vis i Finder"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Toon in Finder"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pokaż w Finderze"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar no Finder"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar no Finder"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afișează în Finder"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Показать в Finder"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zobraziť vo Finderi"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prikaži v Finderju"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Visa i Finder"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "แสดงใน Finder"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Finder’da Göster"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Показати у Finder"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hiển thị trong Finder"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在 Finder 中顯示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在“访达”中显示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在 Finder 中顯示"
+          }
+        }
+      }
+    },
+    "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup." : {
+      "comment" : "Under the alert that the app can’t open its library, when its database is damaged. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "المكتبة تالفة. لبدء مكتبة جديدة، انقل مجلد المكتبة إلى مكان آخر، ثم افتح %@ مرة أخرى. يمكنك أيضًا استعادة المجلد من نسخة احتياطية."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La biblioteca està malmesa. Per començar-ne una de nova, mou la carpeta de la biblioteca a un altre lloc i torna a obrir l’app %@. També pots restaurar la carpeta des d’una còpia de seguretat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Knihovna je poškozená. Chcete‑li začít novou, přesuňte složku knihovny jinam a pak aplikaci %@ otevřete znovu. Složku můžete také obnovit ze zálohy."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Biblioteket er beskadiget. Du kan starte et nyt ved at flytte bibliotekets mappe et andet sted hen og derefter åbne %@ igen. Du kan også gendanne mappen fra en sikkerhedskopi."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Die Mediathek ist beschädigt. Um eine neue zu beginnen, bewege den Ordner der Mediathek an einen anderen Ort und öffne %@ dann erneut. Du kannst den Ordner auch aus einem Backup wiederherstellen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Η βιβλιοθήκη είναι κατεστραμμένη. Για να ξεκινήσετε νέα, μετακινήστε τον φάκελο της βιβλιοθήκης σε άλλη θέση και μετά ανοίξτε ξανά το %@. Μπορείτε επίσης να επαναφέρετε τον φάκελο από ένα εφεδρικό αντίγραφο."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The library is damaged. To start a new one, move the library’s folder to another place, then open %@ again. You can also restore the folder from a backup."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La biblioteca está dañada. Para empezar una nueva, traslada la carpeta de la biblioteca a otro lugar y vuelve a abrir %@. También puedes restaurar la carpeta desde una copia de seguridad."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La biblioteca está dañada. Para empezar una nueva, mueve la carpeta de la biblioteca a otro lugar y vuelve a abrir %@. También puedes restaurar la carpeta desde un respaldo."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La biblioteca está dañada. Para empezar una nueva, mueve la carpeta de la biblioteca a otro lugar y vuelve a abrir %@. También puedes restaurar la carpeta desde un respaldo."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kirjasto on vahingoittunut. Aloita uusi siirtämällä kirjaston kansio toiseen paikkaan ja avaamalla sitten %@ uudelleen. Voit myös palauttaa kansion varmuuskopiosta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La bibliothèque est endommagée. Pour en créer une nouvelle, déplacez le dossier de la bibliothèque ailleurs, puis rouvrez %@. Vous pouvez aussi restaurer le dossier à partir d’une sauvegarde."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La bibliothèque est endommagée. Pour en créer une nouvelle, déplacez le dossier de la bibliothèque ailleurs, puis rouvrez l’app %@. Vous pouvez aussi restaurer le dossier à partir d’une sauvegarde."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הספרייה פגומה. כדי להתחיל ספרייה חדשה, יש להעביר את תיקיית הספרייה למקום אחר ולאחר מכן לפתוח שוב את ״%@״. ניתן גם לשחזר את התיקייה מגיבוי."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "लाइब्रेरी क्षतिग्रस्त है। नई लाइब्रेरी शुरू करने के लिए, लाइब्रेरी के फ़ोल्डर को किसी दूसरी जगह ले जाएँ, फिर %@ दोबारा खोलें। आप बैकअप से फ़ोल्डर रीस्टोर भी कर सकते हैं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Medijateka je oštećena. Da biste započeli novu, premjestite mapu medijateke na drugo mjesto, a zatim ponovno otvorite %@. Mapu možete i vratiti iz sigurnosne kopije."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A könyvtár sérült. Új könyvtár indításához helyezze át a könyvtár mappáját máshová, majd nyissa meg újra a(z) %@ appot. A mappát biztonsági mentésből is visszaállíthatja."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Perpustakaan rusak. Untuk memulai yang baru, pindahkan folder perpustakaan ke tempat lain, lalu buka %@ lagi. Anda juga dapat memulihkan folder dari cadangan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La libreria è danneggiata. Per iniziarne una nuova, sposta la cartella della libreria in un’altra posizione, quindi apri di nuovo %@. Puoi anche ripristinare la cartella da un backup."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ライブラリが破損しています。新しいライブラリを始めるには、ライブラリのフォルダを別の場所に移動してから、“%@”をもう一度開いてください。バックアップからフォルダを復元することもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "보관함이 손상되었습니다. 새 보관함을 시작하려면 보관함 폴더를 다른 위치로 이동한 다음 %@을 다시 여십시오. 백업에서 폴더를 복원할 수도 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pustaka rosak. Untuk memulakan yang baharu, alihkan folder pustaka ke tempat lain, kemudian buka %@ semula. Anda juga boleh memulihkan folder daripada sandaran."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Biblioteket er skadet. Hvis du vil starte et nytt, flytter du bibliotekets mappe til et annet sted og åpner deretter %@ igjen. Du kan også gjenopprette mappen fra en sikkerhetskopi."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "De bibliotheek is beschadigd. Om een nieuwe te beginnen, verplaats je de map van de bibliotheek naar een andere plek en open je %@ opnieuw. Je kunt de map ook herstellen vanuit een reservekopie."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Biblioteka jest uszkodzona. Aby zacząć nową, przenieś folder biblioteki w inne miejsce, a następnie ponownie otwórz aplikację %@. Możesz też odtworzyć folder z kopii zapasowej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A biblioteca está danificada. Para começar uma nova, mova a pasta da biblioteca para outro local e abra o %@ novamente. Você também pode restaurar a pasta a partir de um backup."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A biblioteca está danificada. Para começar uma nova, mova a pasta da biblioteca para outro local e, depois, abra novamente o %@. Também pode restaurar a pasta a partir de uma cópia de segurança."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Biblioteca este deteriorată. Pentru a începe una nouă, mutați dosarul bibliotecii în alt loc, apoi deschideți din nou %@. Puteți și restaura dosarul dintr‑un backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Медиатека повреждена. Чтобы начать новую, переместите папку медиатеки в другое место, затем снова откройте %@. Можно также восстановить папку из резервной копии."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Knižnica je poškodená. Ak chcete začať novú, presuňte priečinok knižnice na iné miesto a potom znova otvorte %@. Priečinok môžete obnoviť aj zo zálohy."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Knjižnica je poškodovana. Če želite začeti novo, premaknite mapo knjižnice drugam in nato znova odprite %@. Mapo lahko tudi obnovite iz varnostne kopije."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Biblioteket är skadat. Om du vill börja om med ett nytt flyttar du bibliotekets mapp till en annan plats och öppnar sedan %@ igen. Du kan också återskapa mappen från en säkerhetskopia."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "คลังเสียหาย หากต้องการเริ่มคลังใหม่ ให้ย้ายโฟลเดอร์ของคลังไปที่อื่น แล้วเปิด %@ อีกครั้ง คุณยังสามารถกู้คืนโฟลเดอร์จากข้อมูลสำรองได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Arşiv hasarlı. Yeni bir arşiv başlatmak için arşivin klasörünü başka bir yere taşıyın, sonra %@ uygulamasını yeniden açın. Klasörü bir yedekten de geri yükleyebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Бібліотеку пошкоджено. Щоб почати нову, перемістіть папку бібліотеки в інше місце, а потім знову відкрийте «%@». Також можна відновити папку з резервної копії."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Thư viện bị hỏng. Để bắt đầu thư viện mới, hãy di chuyển thư mục của thư viện đến nơi khác, sau đó mở lại %@. Bạn cũng có thể khôi phục thư mục từ bản sao lưu."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "資料庫已損毀。如要開始新的資料庫，請將資料庫的檔案夾移到其他位置，然後再次開啟「%@」。你亦可以從備份回復該檔案夾。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "资料库已损坏。若要开始新的资料库，请将资料库的文件夹移到其他位置，然后再次打开“%@”。你也可以从备份恢复该文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "資料庫已損毀。若要開始新的資料庫，請將資料庫的檔案夾移到其他位置，然後再次打開「%@」。你也可以從備份回復該檔案夾。"
+          }
+        }
+      }
+    },
+    "The screen can’t be recorded right now. Recording is tried again every 30 seconds." : {
+      "comment" : "The help tag of the app's icon in the menu bar when recording the screen could not start.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يتعذر تسجيل الشاشة حاليًا. تتم إعادة محاولة التسجيل كل ٣٠ ثانية."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ara mateix no es pot gravar la pantalla. Es torna a provar de gravar cada 30 segons."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Obrazovku teď nelze nahrávat. Nahrávání se zkouší znovu každých 30 sekund."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Skærmen kan ikke optages lige nu. Der prøves igen hvert 30. sekund."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der Bildschirm kann gerade nicht aufgenommen werden. Die Aufnahme wird alle 30 Sekunden erneut versucht."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν είναι δυνατή η εγγραφή της οθόνης αυτήν τη στιγμή. Η εγγραφή επιχειρείται ξανά κάθε 30 δευτερόλεπτα."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The screen can’t be recorded right now. Recording is tried again every 30 seconds."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The screen can’t be recorded right now. Recording is tried again every 30 seconds."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The screen can’t be recorded right now. Recording is tried again every 30 seconds."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The screen can’t be recorded right now. Recording is tried again every 30 seconds."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "The screen can’t be recorded right now. Recording is tried again every 30 seconds."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ahora no se puede grabar la pantalla. Se vuelve a intentar cada 30 segundos."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede grabar la pantalla en este momento. Se vuelve a intentar cada 30 segundos."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede grabar la pantalla en este momento. Se vuelve a intentar cada 30 segundos."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Näyttöä ei voi tallentaa juuri nyt. Tallennusta yritetään uudelleen 30 sekunnin välein."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’écran ne peut pas être enregistré pour le moment. Une nouvelle tentative a lieu toutes les 30 secondes."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’écran ne peut pas être enregistré pour le moment. Une nouvelle tentative a lieu toutes les 30 secondes."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא ניתן להקליט את המסך כרגע. ההקלטה מנוסה שוב כל 30 שניות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "अभी स्क्रीन रिकॉर्ड नहीं की जा सकती। हर 30 सेकंड में रिकॉर्डिंग फिर से आज़माई जाती है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaslon trenutačno nije moguće snimati. Snimanje se ponovno pokušava svakih 30 sekundi."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A képernyő most nem rögzíthető. A rögzítést 30 másodpercenként újrapróbálja."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Layar tidak dapat direkam saat ini. Perekaman dicoba lagi setiap 30 detik."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Al momento non è possibile registrare lo schermo. La registrazione viene ritentata ogni 30 secondi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "現在、画面を記録できません。30秒ごとに記録を再試行します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "현재 화면을 기록할 수 없습니다. 30초마다 기록을 다시 시도합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Skrin tidak dapat dirakam sekarang. Rakaman dicuba semula setiap 30 saat."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Skjermen kan ikke tas opp akkurat nå. Opptak prøves på nytt hvert 30. sekund."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Het scherm kan nu niet worden opgenomen. Opnemen wordt elke 30 seconden opnieuw geprobeerd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie można teraz nagrywać ekranu. Ponowna próba następuje co 30 sekund."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível gravar a tela agora. A gravação é tentada novamente a cada 30 segundos."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível gravar o ecrã neste momento. A gravação é tentada novamente a cada 30 segundos."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ecranul nu poate fi înregistrat acum. Înregistrarea este reîncercată la fiecare 30 de secunde."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Сейчас не удается записать экран. Попытка повторяется каждые 30 секунд."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Obrazovku momentálne nie je možné nahrávať. Nahrávanie sa skúša znova každých 30 sekúnd."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaslona trenutno ni mogoče snemati. Snemanje se znova poskusi vsakih 30 sekund."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Skärmen kan inte spelas in just nu. Inspelning provas igen var 30:e sekund."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่สามารถบันทึกหน้าจอได้ในขณะนี้ ระบบจะลองบันทึกอีกครั้งทุก 30 วินาที"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ekran şu anda kaydedilemiyor. Kayıt her 30 saniyede bir yeniden deneniyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Зараз не вдається записувати екран. Запис повторно пробується кожні 30 секунд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hiện không thể ghi màn hình. Việc ghi được thử lại sau mỗi 30 giây."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "目前無法錄製螢幕。每 30 秒會再次嘗試錄製。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "目前无法录制屏幕。每 30 秒会再次尝试录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "目前無法錄製螢幕。每 30 秒會再次嘗試錄製。"
+          }
+        }
+      }
+    },
+    "There isn’t enough storage on this Mac. Free up space, then open %@ again." : {
+      "comment" : "Under the alert that the app can’t open its library, when the disk is full. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "لا توجد مساحة تخزين كافية على هذا الـ Mac. قم بتحرير مساحة، ثم افتح %@ مرة أخرى."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hi ha prou espai d’emmagatzematge en aquest Mac. Allibera espai i torna a obrir l’app %@."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V tomto Macu není dost úložného prostoru. Uvolněte místo a pak aplikaci %@ otevřete znovu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der er ikke nok lagringsplads på denne Mac. Frigør plads, og åbn derefter %@ igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Auf diesem Mac ist nicht genügend Speicherplatz verfügbar. Gib Speicherplatz frei und öffne %@ dann erneut."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν υπάρχει αρκετός αποθηκευτικός χώρος σε αυτό το Mac. Ελευθερώστε χώρο και μετά ανοίξτε ξανά το %@."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage on this Mac. Free up space, then open %@ again."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage on this Mac. Free up space, then open %@ again."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage on this Mac. Free up space, then open %@ again."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage on this Mac. Free up space, then open %@ again."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage on this Mac. Free up space, then open %@ again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente espacio de almacenamiento en este Mac. Libera espacio y vuelve a abrir %@."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente almacenamiento en esta Mac. Libera espacio y vuelve a abrir %@."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente almacenamiento en esta Mac. Libera espacio y vuelve a abrir %@."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tässä Macissa ei ole tarpeeksi tallennustilaa. Vapauta tilaa ja avaa sitten %@ uudelleen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’espace de stockage de ce Mac est insuffisant. Libérez de l’espace, puis rouvrez %@."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’espace de stockage de ce Mac est insuffisant. Libérez de l’espace, puis rouvrez l’app %@."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "אין מספיק שטח אחסון ב‑Mac זה. יש לפנות שטח ולאחר מכן לפתוח שוב את ״%@״."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "इस Mac पर पर्याप्त स्टोरेज नहीं है। स्पेस ख़ाली करें, फिर %@ दोबारा खोलें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Na ovom Macu nema dovoljno prostora za pohranu. Oslobodite prostor, a zatim ponovno otvorite %@."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nincs elég tárhely ezen a Macen. Szabadítson fel helyet, majd nyissa meg újra a(z) %@ appot."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Penyimpanan di Mac ini tidak cukup. Kosongkan ruang, lalu buka %@ lagi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lo spazio di archiviazione su questo Mac non è sufficiente. Libera spazio, quindi apri di nuovo %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "このMacのストレージが不足しています。空き領域を増やしてから、“%@”をもう一度開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "이 Mac에 저장 공간이 부족합니다. 공간을 확보한 다음 %@을 다시 여십시오."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Storan pada Mac ini tidak mencukupi. Kosongkan ruang, kemudian buka %@ semula."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det er ikke nok lagringsplass på denne Macen. Frigjør plass, og åpne deretter %@ igjen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Er is niet genoeg opslagruimte op deze Mac. Maak ruimte vrij en open %@ vervolgens opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Na tym Macu brakuje miejsca. Zwolnij miejsce, a następnie ponownie otwórz aplikację %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não há armazenamento suficiente neste Mac. Libere espaço e abra o %@ novamente."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não há armazenamento suficiente neste Mac. Liberte espaço e, depois, abra novamente o %@."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nu există suficient spațiu de stocare pe acest Mac. Eliberați spațiu, apoi deschideți din nou %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "На этом Mac недостаточно места. Освободите место, затем снова откройте %@."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V tomto Macu nie je dostatok úložného priestoru. Uvoľnite miesto a potom znova otvorte %@."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V tem Macu ni dovolj prostora za shranjevanje. Sprostite prostor in nato znova odprite %@."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det finns inte tillräckligt med lagringsutrymme på den här datorn. Frigör utrymme och öppna sedan %@ igen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "พื้นที่จัดเก็บข้อมูลบน Mac เครื่องนี้ไม่เพียงพอ ให้เพิ่มพื้นที่ว่าง แล้วเปิด %@ อีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bu Mac’te yeterli depolama alanı yok. Yer açın, sonra %@ uygulamasını yeniden açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "На цьому Mac недостатньо місця. Звільніть місце, а потім знову відкрийте «%@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không có đủ dung lượng trên máy Mac này. Hãy giải phóng dung lượng, sau đó mở lại %@."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此 Mac 沒有足夠的儲存空間。請騰出空間，然後再次開啟「%@」。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "这台Mac的储存空间不足。请释放空间，然后再次打开“%@”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "此 Mac 沒有足夠的儲存空間。請釋放空間，然後再次打開「%@」。"
+          }
+        }
+      }
+    },
+    "There isn’t enough storage to save what is recorded. Recording continues once space is freed." : {
+      "comment" : "The help tag of the app's icon in the menu bar, and the note under the menu's item that opens Storage, when the disk is full.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "لا توجد مساحة تخزين كافية لحفظ ما يتم تسجيله. يستمر التسجيل بمجرد تحرير مساحة."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hi ha prou espai per desar el que es grava. La gravació continua quan s’allibera espai."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Není dost úložného prostoru pro uložení toho, co se nahrává. Nahrávání bude pokračovat, jakmile se uvolní místo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Der er ikke nok lagringsplads til at gemme det, der optages. Optagelsen fortsætter, når der er frigjort plads."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es ist nicht genügend Speicherplatz vorhanden, um die Aufnahme zu sichern. Die Aufnahme wird fortgesetzt, sobald Speicherplatz frei ist."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν υπάρχει αρκετός αποθηκευτικός χώρος για αποθήκευση όσων εγγράφονται. Η εγγραφή συνεχίζεται μόλις ελευθερωθεί χώρος."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage to save what is recorded. Recording continues once space is freed."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage to save what is recorded. Recording continues once space is freed."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage to save what is recorded. Recording continues once space is freed."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage to save what is recorded. Recording continues once space is freed."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "There isn’t enough storage to save what is recorded. Recording continues once space is freed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente espacio para guardar lo que se graba. La grabación continuará en cuanto se libere espacio."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente almacenamiento para guardar lo que se graba. La grabación continuará en cuanto se libere espacio."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No hay suficiente almacenamiento para guardar lo que se graba. La grabación continuará en cuanto se libere espacio."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallennustila ei riitä tallennetun sisällön tallentamiseen. Tallennus jatkuu, kun tilaa vapautuu."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’espace de stockage est insuffisant pour enregistrer ce qui est capturé. L’enregistrement reprend dès que de l’espace est libéré."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’espace de stockage est insuffisant pour sauvegarder ce qui est capturé. L’enregistrement reprend dès que de l’espace est libéré."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "אין מספיק שטח אחסון כדי לשמור את מה שמוקלט. ההקלטה תימשך לאחר פינוי שטח."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "जो रिकॉर्ड किया जा रहा है उसे सहेजने के लिए पर्याप्त स्टोरेज नहीं है। स्पेस ख़ाली होते ही रिकॉर्डिंग जारी रहती है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nema dovoljno prostora za spremanje snimljenog. Snimanje se nastavlja čim se oslobodi prostor."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nincs elég tárhely a rögzítettek mentéséhez. A rögzítés folytatódik, amint felszabadul hely."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Penyimpanan tidak cukup untuk menyimpan yang direkam. Perekaman berlanjut setelah ruang dikosongkan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lo spazio non è sufficiente per salvare ciò che viene registrato. La registrazione riprende appena si libera spazio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記録した内容を保存するためのストレージが不足しています。空き領域ができると記録が再開されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "기록된 내용을 저장할 공간이 부족합니다. 공간이 확보되면 기록이 계속됩니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Storan tidak mencukupi untuk menyimpan apa yang dirakam. Rakaman diteruskan sebaik sahaja ruang dikosongkan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det er ikke nok lagringsplass til å lagre det som tas opp. Opptaket fortsetter når det er frigjort plass."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Er is niet genoeg opslagruimte om op te slaan wat wordt opgenomen. Opnemen gaat verder zodra er ruimte vrijkomt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Za mało miejsca, aby zachować to, co jest nagrywane. Nagrywanie będzie kontynuowane po zwolnieniu miejsca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não há armazenamento suficiente para salvar o que é gravado. A gravação continua assim que houver espaço livre."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não há armazenamento suficiente para guardar o que é gravado. A gravação continua assim que houver espaço livre."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nu există suficient spațiu de stocare pentru a salva ce se înregistrează. Înregistrarea continuă după ce se eliberează spațiu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недостаточно места для сохранения записываемого. Запись продолжится, как только освободится место."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie je dostatok úložného priestoru na uloženie nahrávaného obsahu. Nahrávanie bude pokračovať po uvoľnení miesta."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ni dovolj prostora za shranjevanje posnetega. Snemanje se nadaljuje, ko se sprosti prostor."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det finns inte tillräckligt med lagringsutrymme för att spara det som spelas in. Inspelningen fortsätter när utrymme har frigjorts."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "พื้นที่จัดเก็บข้อมูลไม่เพียงพอที่จะบันทึกสิ่งที่บันทึกไว้ การบันทึกจะดำเนินต่อเมื่อมีพื้นที่ว่าง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kaydedilenleri saklamak için yeterli depolama alanı yok. Yer açıldığında kayıt devam eder."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Недостатньо місця, щоб зберегти записане. Запис продовжиться, щойно звільниться місце."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không đủ dung lượng để lưu nội dung được ghi. Việc ghi sẽ tiếp tục khi có dung lượng trống."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "沒有足夠的儲存空間儲存錄製的內容。騰出空間後便會繼續錄製。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "储存空间不足，无法存储录制的内容。释放空间后将继续录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "沒有足夠的儲存空間儲存錄製的內容。釋放空間後便會繼續錄製。"
+          }
+        }
+      }
+    },
+    "What is recorded can’t be saved." : {
+      "comment" : "The help tag of the app's icon in the menu bar when what is recorded cannot be saved.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يتعذر حفظ ما يتم تسجيله."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No es pot desar el que es grava."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "To, co se nahrává, nelze uložit."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det, der optages, kan ikke gemmes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Die Aufnahme kann nicht gesichert werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν είναι δυνατή η αποθήκευση όσων εγγράφονται."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "What is recorded can’t be saved."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "What is recorded can’t be saved."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "What is recorded can’t be saved."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "What is recorded can’t be saved."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "What is recorded can’t be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede guardar lo que se graba."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede guardar lo que se graba."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se puede guardar lo que se graba."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallennettua sisältöä ei voi tallentaa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce qui est capturé ne peut pas être enregistré."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce qui est capturé ne peut pas être sauvegardé."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא ניתן לשמור את מה שמוקלט."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "जो रिकॉर्ड किया जा रहा है उसे सहेजा नहीं जा सकता।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snimljeno nije moguće spremiti."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A rögzítettek nem menthetők."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Yang direkam tidak dapat disimpan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossibile salvare ciò che viene registrato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "記録した内容を保存できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "기록된 내용을 저장할 수 없습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Apa yang dirakam tidak dapat disimpan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det som tas opp, kan ikke lagres."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Wat wordt opgenomen, kan niet worden bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie można zachować tego, co jest nagrywane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível salvar o que é gravado."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível guardar o que é gravado."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ce se înregistrează nu poate fi salvat."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не удается сохранить записываемое."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahrávaný obsah nie je možné uložiť."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Posnetega ni mogoče shraniti."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Det som spelas in kan inte sparas."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่สามารถบันทึกสิ่งที่บันทึกไว้ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kaydedilenler saklanamıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не вдається зберегти записане."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không thể lưu nội dung được ghi."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法儲存錄製的內容。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法存储录制的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法儲存錄製的內容。"
           }
         }
       }

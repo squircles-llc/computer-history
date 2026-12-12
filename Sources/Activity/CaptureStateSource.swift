@@ -12,7 +12,7 @@ nonisolated struct CaptureStateSource: StateSource {
     let kinds: Set<String> = [SpanRecord.unavailableKind]
 
     func read() async -> [StateReading] {
-        guard state.current == .failed else { return [] }
+        guard state.current.isFailed else { return [] }
         return [StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.screenRecording.identifier, value: Unavailable())]
     }
 }
