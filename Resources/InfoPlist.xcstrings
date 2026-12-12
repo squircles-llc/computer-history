@@ -47,6 +47,36 @@
             "value" : "Computer History"
           }
         },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -284,6 +314,36 @@
         "en" : {
           "stringUnit" : {
             "state" : "new",
+            "value" : "Computer History"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
             "value" : "Computer History"
           }
         },
@@ -527,6 +587,36 @@
             "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
           }
         },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes the sound your Mac plays."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -763,6 +853,36 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
+            "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
             "value" : "Computer History uses Contacts to show the names and pictures of the people you messaged or called."
           }
         },
@@ -1007,6 +1127,36 @@
             "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
           }
         },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Copyright © 2026 Squircles LLC. All rights reserved."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -1243,6 +1393,36 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
+            "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
             "value" : "While Audio is on, Computer History records and transcribes what your microphone hears."
           }
         },
