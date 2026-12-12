@@ -64,12 +64,28 @@ final class SettingsCatalog {
         var places: [(page: SettingsPage, subpage: SettingsSubpage?)] = pages.map { ($0, nil) } + [(devices, .devices), (audioNotSuggested, .audioNotSuggested)]
         if let acknowledgments {
             places.append((AcknowledgmentsPages.list(acknowledgments, strings: strings), .acknowledgments))
+            // The packages that come with a component are found on its page.
+            for component in acknowledgments.taken where !acknowledgments.included(in: component).isEmpty {
+                places.append((AcknowledgmentsPages.component(component, in: acknowledgments, strings: strings), .component(component.id)))
+            }
         }
         return places
     }
 
+    /// The acknowledgments of what the app holds now: the models installed are acknowledged,
+    /// and those not installed are not.
+    var acknowledgments: Acknowledgments? {
+        bundledAcknowledgments?.holding(installedModels: installedModels)
+    }
+
+    /// The folders of the models installed now.
+    var installedModels: Set<String> {
+        let models = [services.searchModel, services.pictureModel, services.rerankerModel, services.transcriptionModel]
+        return Set(models.filter { $0.state == .installed }.map(\.package.identifier))
+    }
+
     /// The acknowledgments in the app's resources, read when first asked for.
-    private(set) lazy var acknowledgments: Acknowledgments? = {
+    private lazy var bundledAcknowledgments: Acknowledgments? = {
         do {
             return try Acknowledgments.load()
         } catch {

@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import App
 
-/// The build's script that makes the acknowledgments from cargo-about's listing and the bill
-/// of materials (`Scripts/Acknowledgments/MakeAcknowledgments.swift`), run on files made here.
+/// The build's script that makes the acknowledgments from cargo-about's listing, Cargo's graph
+/// and the bill of materials (`Scripts/Acknowledgments/MakeAcknowledgments.swift`), run on files made here.
 @Suite(.temporaryFolder)
 struct MakeAcknowledgmentsTests {
     /// The script, in the repository's folder.
@@ -40,9 +40,9 @@ struct MakeAcknowledgmentsTests {
        limitations under the License.
     """
 
-    /// The files the script reads: a listing of three packages, the folder of one copied
-    /// project, a model's and a Swift package's licences, the bill of materials and the
-    /// licences accepted.
+    /// The files the script reads: a listing of three packages and Cargo's graph of them, in
+    /// which the word index names tantivy and tantivy brings in the other two; the folder of
+    /// one copied project, a model's licence, the bill of materials and the licences accepted.
     struct Fixture {
         let folder = TemporaryFolder.current.appending(path: "Acknowledgments-\(UUID().uuidString)")
         /// Lines before the terms of each package's MIT text.
@@ -53,6 +53,11 @@ struct MakeAcknowledgmentsTests {
         var listedFolder = "Example"
         var extraFiles: [String: String] = [:]
         var copiedLicenseID = "Apache-2.0"
+        /// The packages of Cargo's graph that tantivy brings in.
+        var tantivyDependencies = ["memchr 2.7.0", "sketch 1.0.0"]
+        var modelFolder: String? = "model-folder"
+        /// The packages the word index names, apart from the one for its tests.
+        var rootDependencies = ["tantivy 0.27.0"]
 
         func run() throws -> (status: Int32, output: String, error: String) {
             let manager = FileManager.default
@@ -84,14 +89,33 @@ struct MakeAcknowledgmentsTests {
                 ],
             ]
             try JSONSerialization.data(withJSONObject: listing).write(to: folder.appending(path: "listing.json"))
+            // Cargo's graph: the word index names tantivy, and a package for its tests only;
+            // tantivy names the rest, and sketch names memchr again.
+            func node(_ id: String, _ dependencies: [String], kind: String? = nil) -> [String: Any] {
+                ["id": id, "deps": dependencies.map { ["pkg": $0, "dep_kinds": [["kind": kind.map { $0 as Any } ?? NSNull()]]] }]
+            }
+            let metadata: [String: Any] = [
+                "packages": ["word-index 0.1.0", "tantivy 0.27.0", "memchr 2.7.0", "sketch 1.0.0", "proptest 1.0.0", "private 1.0.0"].map { id in
+                    let parts = id.split(separator: " ")
+                    return ["id": id, "name": String(parts[0]), "version": String(parts[1])]
+                },
+                "resolve": [
+                    "root": "word-index 0.1.0",
+                    "nodes": [
+                        ["id": "word-index 0.1.0", "deps": rootDependencies.map { ["pkg": $0, "dep_kinds": [["kind": NSNull()]]] } + [["pkg": "proptest 1.0.0", "dep_kinds": [["kind": "dev"]]]]],
+                        // A package tantivy takes for its tests alone is not one it brings in.
+                        ["id": "tantivy 0.27.0", "deps": tantivyDependencies.map { ["pkg": $0, "dep_kinds": [["kind": NSNull()]]] } + [["pkg": "proptest 1.0.0", "dep_kinds": [["kind": "dev"]]]]],
+                        node("sketch 1.0.0", ["memchr 2.7.0"]), node("memchr 2.7.0", []), node("proptest 1.0.0", []), node("private 1.0.0", ["memchr 2.7.0", "sketch 1.0.0"]),
+                    ],
+                ],
+            ]
+            try JSONSerialization.data(withJSONObject: metadata).write(to: folder.appending(path: "metadata.json"))
 
             // Source files copied into the repository, and a model under the MIT License.
             try write(copiedLicense, to: "Example/LICENSE")
             for (path, text) in extraFiles { try write(text, to: path) }
             let modelLicense = "MIT License\n\nCopyright (c) 2020 Nils\n\n" + MakeAcknowledgmentsTests.mitTerms
             try write(modelLicense, to: "ModelLicenses/Model.txt")
-            let packageLicense = "MIT License\n\nCopyright (c) Ann Example <ann@example.com>\n\n" + MakeAcknowledgmentsTests.mitTerms
-            try write(packageLicense, to: "PackageLicenses/SwiftPackage.txt")
             let sha = checksum ?? Self.sha256(copiedLicense)
             let bom: [String: Any] = ["bomFormat": "CycloneDX", "components": [
                 [
@@ -106,14 +130,7 @@ struct MakeAcknowledgmentsTests {
                     "licenses": [["license": ["id": "MIT", "url": "ModelLicenses/Model.txt"]]],
                     "externalReferences": [["type": "license", "url": "ModelLicenses/Model.txt", "hashes": [["alg": "SHA-256", "content": Self.sha256(modelLicense)]]]],
                     "pedigree": ["ancestors": [["name": "model-1", "publisher": "Example Labs", "version": "1234567890abcdef"]]],
-                ],
-                [
-                    "bom-ref": "swift-package", "type": "library", "name": "SwiftPackage", "version": "3.1.0", "description": "Does a thing.",
-                    "licenses": [["license": ["id": "MIT", "url": "PackageLicenses/SwiftPackage.txt"]]],
-                    "externalReferences": [
-                        ["type": "vcs", "url": "https://github.com/example/swift-package"],
-                        ["type": "license", "url": "PackageLicenses/SwiftPackage.txt", "hashes": [["alg": "SHA-256", "content": Self.sha256(packageLicense)]]],
-                    ],
+                    "properties": modelFolder.map { [["name": "computer-history:model:folder", "value": $0]] } ?? [],
                 ],
                 ["bom-ref": "tool", "type": "application", "name": "A tool"],
             ]]
@@ -124,7 +141,7 @@ struct MakeAcknowledgmentsTests {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             process.arguments = [
                 "swift", MakeAcknowledgmentsTests.script.path,
-                "--cargo-about", folder.appending(path: "listing.json").path, "--bom", folder.appending(path: "bom.json").path,
+                "--cargo-about", folder.appending(path: "listing.json").path, "--cargo-metadata", folder.appending(path: "metadata.json").path, "--bom", folder.appending(path: "bom.json").path,
                 "--accepted", folder.appending(path: "about.toml").path, "--repository", folder.path,
                 "--output", folder.appending(path: "Acknowledgments.json").path,
             ]
@@ -180,14 +197,51 @@ struct MakeAcknowledgmentsTests {
         #expect(copied.terms.map(\.license) == [apache.id])
         let model = try component("model-1")
         #expect(model.kind == .model && model.publisher == "Example Labs" && model.copyright == ["Copyright (c) 2020 Nils"])
-        #expect(model.terms.map(\.license) == [mit.id])
-        // A Swift package, by its own name and the version taken.
-        let package = try component("SwiftPackage")
-        #expect(package.kind == .package && package.id == "package:SwiftPackage@3.1.0" && package.version == "3.1.0")
-        #expect(package.copyright == ["Copyright (c) Ann Example <ann@example.com>"] && package.homepage == URL(string: "https://github.com/example/swift-package"))
-        #expect(package.terms.map(\.license) == [mit.id])
+        #expect(model.terms.map(\.license) == [mit.id] && model.folder == "model-folder")
         // The bill of materials' components without licence files are not acknowledged.
-        #expect(acknowledgments.components.count == 6)
+        #expect(acknowledgments.components.count == 5)
+    }
+
+    @Test func aPackageThatComesWithAnotherIsListedUnderIt() throws {
+        let fixture = Fixture()
+        let result = try fixture.run()
+        try #require(result.status == 0, "\(result.error)")
+        let acknowledgments = try fixture.acknowledgments()
+        func component(_ name: String) throws -> Acknowledgments.Component { try #require(acknowledgments.components.first { $0.name == name }) }
+        // The word index names tantivy; what tantivy brings in, however deep, is under it.
+        #expect(try component("tantivy").includedIn.isEmpty)
+        #expect(try component("memchr").includedIn == ["package:tantivy@0.27.0"])
+        #expect(try component("sketch").includedIn == ["package:tantivy@0.27.0"])
+        #expect(acknowledgments.taken.map(\.name).sorted() == ["Example", "model-1", "tantivy"])
+        #expect(try acknowledgments.included(in: component("tantivy")).map(\.name) == ["memchr", "sketch"])
+    }
+
+    @Test func aPackageOutsideCargosGraphFailsTheBuild() throws {
+        var fixture = Fixture()
+        fixture.tantivyDependencies = ["memchr 2.7.0"]
+        let result = try fixture.run()
+        #expect(result.status != 0)
+        #expect(result.error.contains("package:sketch@1.0.0 is in cargo-about's listing but not in Cargo's graph"))
+    }
+
+    @Test func aPackageThatComesOnlyWithOneNotListedFailsTheBuild() throws {
+        // The word index takes a package cargo-about does not list (one of its own, say),
+        // which alone brings in sketch: sketch would be on no page. memchr comes with tantivy
+        // as well and is listed under it.
+        var fixture = Fixture()
+        fixture.tantivyDependencies = ["memchr 2.7.0"]
+        fixture.rootDependencies = ["tantivy 0.27.0", "private 1.0.0"]
+        let result = try fixture.run()
+        #expect(result.status != 0)
+        #expect(result.error.contains("package:sketch@1.0.0 comes only with package:private@1.0.0, which cargo-about does not list"))
+    }
+
+    @Test func aModelWithoutItsFolderFailsTheBuild() throws {
+        var fixture = Fixture()
+        fixture.modelFolder = nil
+        let result = try fixture.run()
+        #expect(result.status != 0)
+        #expect(result.error.contains("which folder model-1 is installed in"))
     }
 
     @Test func aCopyrightLineFilledIntoTheApacheAppendixIsKept() throws {

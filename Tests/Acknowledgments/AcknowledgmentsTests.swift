@@ -67,6 +67,30 @@ struct AcknowledgmentsTests {
         #expect(acknowledgments.components.count { $0.kind == .model } == 6)
     }
 
+    @Test func thePackagesTheWordIndexBringsInAreListedUnderTheOneItTakes() throws {
+        let acknowledgments = try Acknowledgments.load()
+        // The word index takes tantivy alone; every other package comes with it.
+        let taken = acknowledgments.taken.filter { $0.kind == .package }
+        #expect(taken.map(\.name) == ["tantivy"])
+        let tantivy = try #require(taken.first)
+        let included = acknowledgments.included(in: tantivy)
+        #expect(included.count == acknowledgments.components.count { $0.kind == .package } - 1)
+        #expect(included.count > 100)
+        #expect(included.allSatisfy { $0.includedIn == [tantivy.id] })
+        // Every model names the folder it is installed in; nothing else does.
+        #expect(acknowledgments.components.allSatisfy { ($0.kind == .model) == ($0.folder != nil) })
+    }
+
+    @Test func onlyTheModelsInstalledAreAcknowledged() throws {
+        let acknowledgments = try Acknowledgments.load()
+        let none = acknowledgments.holding(installedModels: [])
+        #expect(!none.components.contains { $0.kind == .model })
+        #expect(none.components.count == acknowledgments.components.count - 6)
+        // The picture model and its finder share a folder, as the transcription model and its echo canceller do.
+        let some = acknowledgments.holding(installedModels: ["siglip2-base-patch16-256", "embeddinggemma-2-text"])
+        #expect(Set(some.components.filter { $0.kind == .model }.map(\.name)) == ["siglip2-base-patch16-256", "PP-DocLayoutV4_safetensors", "embeddinggemma-2"])
+    }
+
     // MARK: - What the app reads of them
 
     static let sample = Acknowledgments(
@@ -81,11 +105,12 @@ struct AcknowledgmentsTests {
             ),
             .init(
                 id: "package:alpha@2.0", name: "alpha", version: "2.0", kind: .package, summary: nil, publisher: nil, homepage: nil,
-                offeredUnder: nil, authors: [], terms: [.init(license: "Apache-2.0-1", copyright: [])], notice: "Alpha\nCopyright 2024 The Foundation"
+                offeredUnder: nil, authors: [], terms: [.init(license: "Apache-2.0-1", copyright: [])], notice: "Alpha\nCopyright 2024 The Foundation",
+                includedIn: ["package:zeta@1.0"]
             ),
             .init(
                 id: "model:m", name: "Model", version: "abcdef0", kind: .model, summary: "Finds pictures.", publisher: "Example", homepage: URL(string: "https://example.com/m"),
-                offeredUnder: nil, authors: [], terms: [.init(license: "Apache-2.0-1", copyright: [])], notice: nil
+                offeredUnder: nil, authors: [], terms: [.init(license: "Apache-2.0-1", copyright: [])], notice: nil, folder: "m"
             ),
         ]
     )
@@ -93,5 +118,20 @@ struct AcknowledgmentsTests {
     @Test func aCopyrightLineIsShownOnce() {
         #expect(Self.sample.components[0].copyright == ["Copyright 2020 Ann", "Copyright 2021 Bo"])
         #expect(Self.sample.licenses[1].paragraphs == ["Apache License\nVersion 2.0", "END OF TERMS AND CONDITIONS"])
+    }
+
+    @MainActor @Test func theListShowsWhatTheAppTakesAndAComponentsPageWhatComesWithIt() throws {
+        let list = AcknowledgmentsPages.list(Self.sample, strings: .app)
+        let rows = list.groups.flatMap(\.content.declaredRows)
+        #expect(!rows.contains { $0.id == "about.component.package:alpha@2.0" })
+        let zeta = try #require(rows.first { $0.id == "about.component.package:zeta@1.0" })
+        #expect(zeta.note()?.contains("Includes 1 package") == true)
+        let page = AcknowledgmentsPages.component(Self.sample.components[0], in: Self.sample, strings: .app)
+        let included = try #require(page.groups.last)
+        #expect(included.id == "about.component.package:zeta@1.0.included" && included.title == "Included Packages")
+        guard case .subpage(.component("package:alpha@2.0"), _)? = included.content.declaredRows.first?.control else {
+            Issue.record("The included package does not open its own page")
+            return
+        }
     }
 }

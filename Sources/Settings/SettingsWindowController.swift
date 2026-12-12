@@ -93,7 +93,33 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
                 MainActor.assumeIsolated { if self?.indexing != nil { self?.readIndex() } }
             })
         }
+        // The acknowledgments list a model while it is installed: when one comes or goes,
+        // their pages are made again and search finds what they list now.
+        installedModels = catalog.installedModels
+        observers.append(NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installedModelsMayHaveChanged() }
+        })
         open(SettingsDestination(.general))
+    }
+
+    /// The folders of the models installed when the acknowledgments were last made.
+    private var installedModels: Set<String> = []
+
+    private func installedModelsMayHaveChanged() {
+        let installed = catalog.installedModels
+        guard installed != installedModels else { return }
+        installedModels = installed
+        let shown = detailController
+        for subpage in subpageControllers.keys {
+            switch subpage {
+            case .acknowledgments, .component, .license: subpageControllers[subpage] = nil
+            case .devices: break
+            }
+        }
+        if let shown, !subpageControllers.values.contains(where: { $0 === shown }), !pageControllers.values.contains(where: { $0 === shown }) {
+            show(destination)
+        }
+        if indexing != nil { readIndex() }
     }
 
     @available(*, unavailable)

@@ -1,12 +1,18 @@
 // Makes the app's acknowledgments: every component of other projects that the app is built
 // from or runs, with what its licence asks to be passed on, as a JSON file that the app
 // reads (`Acknowledgments` in the app's sources). Run by `build.sh`, which gives it
-// cargo-about's listing of the Rust packages; it reads the components of the bill of
-// materials that have licence files itself: the Swift packages, the source files copied from
-// other projects and the models.
+// cargo-about's listing of the Rust packages and Cargo's graph of them; it reads the
+// components of the bill of materials that have licence files itself: the source files copied
+// from other projects and the models.
 //
-//   xcrun swift MakeAcknowledgments.swift --cargo-about <listing.json> --bom <bom.json>
-//       --accepted <about.toml> --repository <folder> --output <Acknowledgments.json>
+//   xcrun swift MakeAcknowledgments.swift --cargo-about <listing.json> --cargo-metadata <metadata.json>
+//       --bom <bom.json> --accepted <about.toml> --repository <folder> --output <Acknowledgments.json>
+//
+// A component is one the app takes itself, or one that comes with such a component: a Rust
+// package that the word index does not name in its manifest is listed under each package it
+// names that brings it in (`includedIn`), so that the app can list what it takes and keep
+// every notice of what comes with it one step away. A model names the folder it is installed
+// in (`folder`), so that the app lists only the models installed.
 //
 // A licence text as a package ships it holds two kinds of thing: the terms, which are the
 // same for every component under the licence, and the component's own notices (its copyright
@@ -58,6 +64,10 @@ struct Component: Encodable {
     let authors: [String]
     var terms: [Term]
     var notice: String?
+    /// The components the app takes itself that bring this one in; empty for one of those.
+    var includedIn: [String] = []
+    /// For a model, the folder of the library's models it is installed in.
+    var folder: String? = nil
 }
 
 struct Term: Encodable {
@@ -257,7 +267,7 @@ func notices(in folder: URL) -> String? {
 var arguments: [String: String] = [:]
 var remaining = CommandLine.arguments.dropFirst()
 while let key = remaining.popFirst() {
-    guard key.hasPrefix("--"), let value = remaining.popFirst() else { fail("usage: --cargo-about <file> --bom <file> --accepted <file> --repository <folder> --output <file>") }
+    guard key.hasPrefix("--"), let value = remaining.popFirst() else { fail("usage: --cargo-about <file> --cargo-metadata <file> --bom <file> --accepted <file> --repository <folder> --output <file>") }
     arguments[String(key.dropFirst(2))] = value
 }
 func argument(_ name: String) -> String {
@@ -308,26 +318,83 @@ if let path = arguments["cargo-about"] {
     }
 }
 
+// MARK: - Which Rust packages come with which
+
+// Cargo's graph says which packages the word index names (the root's dependencies, apart from
+// those it uses only for its tests) and which each of those brings in, however deep.
+if let path = arguments["cargo-metadata"] {
+    let metadata = json(path)
+    let packages = Dictionary(uniqueKeysWithValues: (metadata["packages"] as? [[String: Any]] ?? []).compactMap { package -> (String, String)? in
+        guard let id = package["id"] as? String, let name = package["name"] as? String, let version = package["version"] as? String else { return nil }
+        return (id, "package:\(name)@\(version)")
+    })
+    let resolve = metadata["resolve"] as? [String: Any] ?? [:]
+    let nodes = Dictionary(uniqueKeysWithValues: (resolve["nodes"] as? [[String: Any]] ?? []).compactMap { node -> (String, [[String: Any]])? in
+        (node["id"] as? String).map { ($0, node["deps"] as? [[String: Any]] ?? []) }
+    })
+    /// The packages a package takes to be built and run: every edge but those for its tests alone.
+    func dependencies(of id: String) -> [String] {
+        (nodes[id] ?? []).filter { dependency in
+            (dependency["dep_kinds"] as? [[String: Any]] ?? []).contains { $0["kind"] as? String != "dev" }
+        }.compactMap { $0["pkg"] as? String }
+    }
+    guard let root = resolve["root"] as? String, nodes[root] != nil else { fail("Cargo's graph has no root package.") }
+    let direct = dependencies(of: root)
+    var includedIn: [String: [String]] = [:]
+    for top in direct {
+        guard let topID = packages[top] else { continue }
+        var seen: Set<String> = [top], queue = [top]
+        while let next = queue.popLast() {
+            for id in dependencies(of: next) {
+                guard !seen.contains(id) else { continue }
+                seen.insert(id)
+                queue.append(id)
+            }
+        }
+        for id in seen.subtracting([top]).compactMap({ packages[$0] }) where !direct.compactMap({ packages[$0] }).contains(id) {
+            includedIn[id, default: []].append(topID)
+        }
+    }
+    let directIDs = Set(direct.compactMap { packages[$0] })
+    for index in components.indices where components[index].kind == "package" {
+        let id = components[index].id
+        guard directIDs.contains(id) || includedIn[id] != nil else { fail("\(id) is in cargo-about's listing but not in Cargo's graph of the word index.") }
+        components[index].includedIn = (includedIn[id] ?? []).sorted()
+    }
+    // A package listed under another is reached through it, so it is listed under those that
+    // are listed themselves; one that comes only with packages not listed would be on no page.
+    let listed = Set(components.map(\.id))
+    for index in components.indices where !components[index].includedIn.isEmpty {
+        let parents = components[index].includedIn
+        components[index].includedIn = parents.filter(listed.contains)
+        guard !components[index].includedIn.isEmpty else {
+            fail("\(components[index].id) comes only with \(parents.joined(separator: ", ")), which cargo-about does not list: its notice would be on no page.")
+        }
+    }
+}
+
 // MARK: - The components of the bill of materials with licence files
 
-// Three kinds of component have their licence texts in the repository: source files copied
+// Two kinds of component have their licence texts in the repository: source files copied
 // from other projects, in a folder of their own with the licence's text (evidence.occurrences
-// names the folder); models, which are installed beside the app and whose licences' texts are
-// in ModelLicenses/; and Swift packages that the project takes by version, which are not kept
-// in the repository and whose licences' texts are in PackageLicenses/. Each lists the files
-// read (externalReferences of the type license, with their SHA-256) and, for each licence,
-// the file with its text (licenses[].license.url). A file that no licence names is a notice.
-// A copied source or a model is named by the project it was made from (pedigree.ancestors),
-// at the revision used; a package is used as it is released, by its own name and version.
+// names the folder); and models, which are installed beside the app and whose licences' texts
+// are in ModelLicenses/. Each lists the files read (externalReferences of the type license,
+// with their SHA-256) and, for each licence, the file with its text (licenses[].license.url).
+// A file that no licence names is a notice. Each is named by the project it was made from
+// (pedigree.ancestors), at the revision used. A model names the folder it is installed in
+// (the property computer-history:model:folder).
 let bom = json(argument("bom"))
 for source in bom["components"] as? [[String: Any]] ?? [] {
     let references = (source["externalReferences"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "license" }
     guard !references.isEmpty else { continue }
     let locations = ((source["evidence"] as? [String: Any])?["occurrences"] as? [[String: Any]] ?? []).compactMap { $0["location"] as? String }
-    let kind = source["type"] as? String == "machine-learning-model" ? "model" : locations.isEmpty ? "package" : "source"
-    let ancestor: [String: Any] = kind == "package" ? [:] : ((source["pedigree"] as? [String: Any])?["ancestors"] as? [[String: Any]])?.first ?? [:]
+    let kind = source["type"] as? String == "machine-learning-model" ? "model" : "source"
+    guard kind == "model" || !locations.isEmpty else { fail("bom.json does not say where the files of \(source["name"] as? String ?? "a component") are.") }
+    let ancestor: [String: Any] = ((source["pedigree"] as? [String: Any])?["ancestors"] as? [[String: Any]])?.first ?? [:]
     let name = ancestor["name"] as? String ?? source["name"] as? String ?? ""
-    let version = kind == "package" ? source["version"] as? String : (ancestor["version"] as? String).map { String($0.prefix(7)) }
+    let version = (ancestor["version"] as? String).map { String($0.prefix(7)) }
+    let folder = (source["properties"] as? [[String: Any]] ?? []).first { $0["name"] as? String == "computer-history:model:folder" }?["value"] as? String
+    if kind == "model", folder == nil { fail("bom.json does not say which folder \(name) is installed in.") }
     guard let version, !version.isEmpty else { fail("bom.json does not say which revision or version of \(name) is used.") }
     let listed = Set(references.compactMap { $0["url"] as? String })
 
@@ -366,12 +433,13 @@ for source in bom["components"] as? [[String: Any]] ?? [] {
         terms.append(Term(license: licenses.entry(spdx: spdx, terms: split.terms), copyright: split.copyright))
     }
     guard !terms.isEmpty else { fail("\(name) lists no file with its licence's text.") }
-    let project = kind == "package" ? source : ancestor
+    let project = ancestor
     let homepage = (project["externalReferences"] as? [[String: Any]] ?? []).first { $0["type"] as? String == "vcs" }?["url"] as? String
     components.append(Component(
-        id: kind == "package" ? "package:\(name)@\(version)" : "\(kind):\(source["bom-ref"] as? String ?? name)", name: name, version: version,
+        id: "\(kind):\(source["bom-ref"] as? String ?? name)", name: name, version: version,
         kind: kind, summary: oneLine(source["description"] as? String), publisher: project["publisher"] as? String,
-        homepage: homepage, offeredUnder: nil, authors: [], terms: merged(terms), notice: notice.isEmpty ? nil : notice.joined(separator: "\n\n")
+        homepage: homepage, offeredUnder: nil, authors: [], terms: merged(terms), notice: notice.isEmpty ? nil : notice.joined(separator: "\n\n"),
+        folder: folder
     ))
 }
 

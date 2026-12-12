@@ -59,6 +59,51 @@ nonisolated struct Acknowledgments: Decodable, Sendable {
         let terms: [Term]
         /// What the component asks to be passed on besides its licence: its `NOTICE` file.
         let notice: String?
+        /// The components the app takes itself that bring this one in, by `id`; empty for a
+        /// component the app takes itself.
+        let includedIn: [String]
+        /// For a model, the folder of the library's models it is installed in.
+        let folder: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, version, kind, summary, publisher, homepage, offeredUnder, authors, terms, notice, includedIn, folder
+        }
+
+        init(
+            id: String, name: String, version: String?, kind: Kind, summary: String?, publisher: String?, homepage: URL?, offeredUnder: String?,
+            authors: [String], terms: [Term], notice: String?, includedIn: [String] = [], folder: String? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.version = version
+            self.kind = kind
+            self.summary = summary
+            self.publisher = publisher
+            self.homepage = homepage
+            self.offeredUnder = offeredUnder
+            self.authors = authors
+            self.terms = terms
+            self.notice = notice
+            self.includedIn = includedIn
+            self.folder = folder
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            version = try container.decodeIfPresent(String.self, forKey: .version)
+            kind = try container.decode(Kind.self, forKey: .kind)
+            summary = try container.decodeIfPresent(String.self, forKey: .summary)
+            publisher = try container.decodeIfPresent(String.self, forKey: .publisher)
+            homepage = try container.decodeIfPresent(URL.self, forKey: .homepage)
+            offeredUnder = try container.decodeIfPresent(String.self, forKey: .offeredUnder)
+            authors = try container.decode([String].self, forKey: .authors)
+            terms = try container.decode([Term].self, forKey: .terms)
+            notice = try container.decodeIfPresent(String.self, forKey: .notice)
+            includedIn = try container.decodeIfPresent([String].self, forKey: .includedIn) ?? []
+            folder = try container.decodeIfPresent(String.self, forKey: .folder)
+        }
 
         /// Every copyright line, each once, in the order the terms give them.
         var copyright: [String] {
@@ -70,6 +115,25 @@ nonisolated struct Acknowledgments: Decodable, Sendable {
 
     let licenses: [License]
     let components: [Component]
+
+    init(licenses: [License], components: [Component]) {
+        self.licenses = licenses
+        self.components = components
+    }
+
+    /// The acknowledgments of what this copy of the app holds: every model is acknowledged
+    /// while it is installed, because its notice goes with the copy of it that the user has;
+    /// the app itself holds no model.
+    /// - Parameter installedModels: The folders of the models installed.
+    func holding(installedModels: Set<String>) -> Acknowledgments {
+        Acknowledgments(licenses: licenses, components: components.filter { $0.kind != .model || $0.folder.map(installedModels.contains) == true })
+    }
+
+    /// The components the app takes itself, in their order: those that come with no other.
+    var taken: [Component] { components.filter(\.includedIn.isEmpty) }
+
+    /// The components that come with one the app takes, in their order.
+    func included(in component: Component) -> [Component] { components.filter { $0.includedIn.contains(component.id) } }
 
     /// The acknowledgments in the app's resources.
     static func load(from bundle: Bundle = .main) throws -> Acknowledgments {

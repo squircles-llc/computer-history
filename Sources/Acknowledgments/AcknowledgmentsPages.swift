@@ -1,8 +1,9 @@
 import AppKit
 
 /// The pages of the acknowledgments in Settings, About, as Settings declares its panes: the
-/// list of components by kind, each a row that opens its page, and a component's page, whose
-/// licence rows open each licence as the component's notice.
+/// list of the components the app takes, by kind, each a row that opens its page, and a
+/// component's page, whose licence rows open each licence as the component's notice and whose
+/// included packages, those that come with it, each open their own page.
 enum AcknowledgmentsPages {
     /// Every component the app ships whose licence asks for a notice, in groups by kind.
     static func list(_ acknowledgments: Acknowledgments, strings s: SettingsStrings) -> SettingsPage {
@@ -13,17 +14,25 @@ enum AcknowledgmentsPages {
         intro.isSearchable = false
         var groups = [SettingsPage.Group(id: "about.acknowledgments.intro", content: .rows([intro]))]
         for kind in Acknowledgments.Kind.allCases {
-            let components = acknowledgments.components.filter { $0.kind == kind }
+            let components = acknowledgments.taken.filter { $0.kind == kind }
             guard !components.isEmpty else { continue }
             groups.append(SettingsPage.Group(id: "about.acknowledgments.\(kind.rawValue)", title: title(of: kind, strings: s), content: .rows(components.map { component in
-                let names = acknowledgments.licenses(of: component).map(\.name).formatted(.list(type: .and))
-                return SettingsPage.Row(
-                    "about.component.\(component.id)", component.name, note: LocalizedText.facts([component.version, names].compactMap(\.self)),
-                    keywords: keywords(of: component, in: acknowledgments), control: .subpage(.component(component.id))
-                )
+                row(for: component, in: acknowledgments, strings: s)
             })))
         }
         return SettingsPage(id: .about, title: s(SettingsCatalog.acknowledgmentsTitle), symbolName: "info.circle", section: .about, groups: groups)
+    }
+
+    /// The row of a component that opens its page: its name, with its version, its licences
+    /// and how many packages come with it.
+    static func row(for component: Acknowledgments.Component, in acknowledgments: Acknowledgments, strings s: SettingsStrings) -> SettingsPage.Row {
+        let names = acknowledgments.licenses(of: component).map(\.name).formatted(.list(type: .and))
+        let included = acknowledgments.included(in: component).count
+        let includes = included == 0 ? nil : s(.init("Includes \(included) packages", comment: "In Settings, About, Acknowledgments: in the note under a component, how many software packages come with it, each with its own acknowledgment on the component’s page."))
+        return SettingsPage.Row(
+            "about.component.\(component.id)", component.name, note: LocalizedText.facts([component.version, names, includes].compactMap(\.self)),
+            keywords: keywords(of: component, in: acknowledgments), control: .subpage(.component(component.id))
+        )
     }
 
     static func title(of kind: Acknowledgments.Kind, strings s: SettingsStrings) -> String {
@@ -99,6 +108,14 @@ enum AcknowledgmentsPages {
                 return row
             })
         ))
+        let included = acknowledgments.included(in: component)
+        if !included.isEmpty {
+            groups.append(SettingsPage.Group(
+                id: id + ".included",
+                title: s(.init("Included Packages", comment: "In Settings, About, Acknowledgments: the header of the software packages that come with a component, each a row that opens its own acknowledgment.")),
+                content: .rows(included.map { row(for: $0, in: acknowledgments, strings: s) })
+            ))
+        }
         return SettingsPage(id: .about, title: component.name, symbolName: "info.circle", section: .about, groups: groups)
     }
 }
