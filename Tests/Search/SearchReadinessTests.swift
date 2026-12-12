@@ -35,17 +35,15 @@ import Testing
 
         // The pane in Settings that shows them, as it reads them itself.
         guard PreviewImage.directory != nil else { return }
-        let pane = SearchSettingsViewController(services: services, title: "Search", symbolName: "magnifyingglass")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.search, services: services)
         defer { window.close() }
         pane.viewWillAppear()
-        try await Task.sleep(for: .milliseconds(300))
-        window.setContentSize(pane.view.fittingSize)
+        let readiness = try #require(pane.rowView("search.status")?.content as? SearchReadinessView)
+        while readiness.readiness == nil { await Task.yield() }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-search-\(name)")
         }
-        pane.viewWillDisappear()
+        pane.viewDidDisappear()
     }
 
     @Test func theStatusSaysWhatTheUserCanSearch() throws {

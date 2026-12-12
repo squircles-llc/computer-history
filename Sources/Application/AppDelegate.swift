@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hasRepliedToTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings))
+        NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
         notices.onReopenTakenByClick = { [weak self] in self?.closeTimelineShownByReopen() }
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         stage?.actions = Stage.Actions(
             openTimeline: { [weak self] in self?.timelineWindowController.show() },
-            openSettings: { [weak self] in self?.openSettings() },
+            openSettings: { [weak self] in self?.openSettings(at: $0) },
             statusMenu: { [statusItemController] in statusItemController!.menu },
             checkPermissions: { [services] in services!.permissions.check() },
             openAlert: { [weak self] name in self?.openAlertOnStage(name) ?? "no app" }
@@ -186,8 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         foreground.showAboutPanel(options: [.credits: Acknowledgments.credits()])
     }
 
-    @objc private func openSettings() {
-        settingsWindowController.show(through: foreground)
+    @objc private func openSettings() { openSettings(at: nil) }
+
+    /// Opens Settings, at a pane or a row of one when it is named.
+    private func openSettings(at destination: SettingsDestination?) {
+        settingsWindowController.show(through: foreground, at: destination)
     }
 
     /// Opens the overlay at the moment a link names (`LibraryLink`). A link that opens the

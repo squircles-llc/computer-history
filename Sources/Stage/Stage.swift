@@ -26,7 +26,8 @@ final class Stage {
     /// What the stage opens, given by the app once it has launched.
     struct Actions {
         var openTimeline: () -> Void
-        var openSettings: () -> Void
+        /// Opens Settings, at the pane or the row named when one is.
+        var openSettings: (SettingsDestination?) -> Void
         var statusMenu: () -> NSMenu
         /// Has the permission monitor ask about every permission again.
         var checkPermissions: () -> Void
@@ -248,7 +249,7 @@ final class Stage {
     shot <path>           save a picture of the display as PNG
     film <seconds> <path> save a movie of the display; it is made meanwhile, and quit waits for it
     timeline              open the overlay
-    settings              open Settings
+    settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
     alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
     windows               the app's windows on the stage
@@ -273,7 +274,13 @@ final class Stage {
         case "timeline":
             actions?.openTimeline()
         case "settings":
-            actions?.openSettings()
+            let names = rest.split(separator: " ").map(String.init)
+            guard let pane = names.first else {
+                actions?.openSettings(nil)
+                break
+            }
+            guard let page = SettingsPage.ID(rawValue: pane) else { return "no pane named \(pane)" }
+            actions?.openSettings(SettingsDestination(page, row: names.count > 1 ? names[1] : nil))
         case "alert":
             // The alert's modal loop runs until it is answered; the answer does not wait for it.
             later { [self] in

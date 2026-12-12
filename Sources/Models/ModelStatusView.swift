@@ -104,9 +104,6 @@ final class ModelStatusView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    // In a form the label beside this view lines up with the first line of the note.
-    override var firstBaselineOffsetFromTop: CGFloat { note.firstBaselineOffsetFromTop }
-
     /// The note and the buttons, for a state of the store.
     private func update() {
         let size = ByteCountFormatter.string(fromByteCount: store.package.byteCount, countStyle: .file)

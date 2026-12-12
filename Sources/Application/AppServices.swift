@@ -43,12 +43,15 @@ final class AppServices {
     let importer: BiomeImporter
     /// The people the user messaged or called, joined by the user's contacts.
     let people: PeopleDirectory
+    /// What Settings reads and changes of the Mac.
+    let settingsSystem: SettingsSystem
     private var waitingWork: WaitingWork?
 
     /// - Parameter system: The parts of the Mac that the services read, listen to and ask.
     ///   None of them is reached any other way.
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) {
         self.preferences = preferences
+        settingsSystem = system.settings
         let permissions = PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
         self.permissions = permissions
         self.library = library

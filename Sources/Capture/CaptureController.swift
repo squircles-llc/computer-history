@@ -3,7 +3,7 @@ import OSLog
 
 extension Notification.Name {
     static let captureStateDidChange = Notification.Name("CaptureController.stateDidChange")
-    /// Posted after recordings older than the retention period were deleted.
+    /// Posted after recordings were deleted: those older than the retention period, or all.
     static let libraryDidDeleteRecordings = Notification.Name("Library.didDeleteRecordings")
 }
 

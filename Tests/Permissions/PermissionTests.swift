@@ -178,20 +178,19 @@ import UserNotifications
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
         let services = AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = StatusItemController(services: services, statusBar: nil)
-        let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.permissions, services: services)
         defer { window.close() }
+        let rows = try #require(pane.groupViews.first).rowViews
         let index = try #require(Permission.allCases.firstIndex(of: .notifications))
-        let button = try #require(pane.allowButtons.last)
+        let button = try #require(rows.last?.button)
         #expect(index == Permission.allCases.count - 1)
 
         // Not decided: missing, said in Settings, where the button shows the system's request.
         pane.viewWillAppear()
         #expect(services.permissions.missing == [.notifications])
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
-        #expect(pane.statuses[index] == "Not Allowed" && button.title == "Allow…")
-        #expect(pane.notes[index] == Permission.notifications.purpose)
+        #expect(rows[index].statusText == "Not Allowed" && button.title == "Allow…")
+        #expect(rows[index].noteText == Permission.notifications.purpose)
         button.sendAction(button.action, to: button.target)
         while record.asked.isEmpty { await Task.yield() }
         #expect(record.asked == [.notifications] && record.opened.isEmpty)
@@ -200,20 +199,19 @@ import UserNotifications
         notifications = .limited
         services.permissions.check()
         #expect(services.permissions.missing.isEmpty && services.permissions.isGranted(.notifications))
-        #expect(pane.statuses[index] == "Allowed" && button.title == "Open \(SystemSettingsNames.systemSettings)")
-        #expect(pane.notes[index] == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
+        #expect(rows[index].statusText == "Allowed" && button.title == "Open \(SystemSettingsNames.systemSettings)")
+        #expect(rows[index].noteText == [Permission.notifications.purpose, try #require(Permission.notifications.advice(in: .limited))].joined(separator: " "))
 
         // Turned off: the button opens the app's page in Notifications.
         notifications = .refused
         services.permissions.check()
-        #expect(pane.statuses[index] == "Not Allowed" && pane.notes[index] == Permission.notifications.purpose)
+        #expect(rows[index].statusText == "Not Allowed" && rows[index].noteText == Permission.notifications.purpose)
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
         button.sendAction(button.action, to: button.target)
         #expect(record.opened == [.notifications] && record.asked == [.notifications])
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             notifications = .limited
             services.permissions.check()
-            window.setContentSize(pane.view.fittingSize)
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-notifications-not-shown-\(appearanceName)")
         }
     }
@@ -307,13 +305,12 @@ import UserNotifications
         #expect(!controller.icon.needsAttention)
 
         // Settings lists both as they are, and its button shows the system's request.
-        let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.permissions, services: services)
         defer { window.close() }
+        let rows = try #require(pane.groupViews.first).rowViews
         pane.viewWillAppear()
-        #expect(pane.statuses == Permission.allCases.map { $0.isForSound ? "Not Allowed" : "Allowed" })
-        let buttons = pane.allowButtons
+        #expect(rows.map(\.statusText) == Permission.allCases.map { $0.isForSound ? "Not Allowed" : "Allowed" })
+        let buttons = rows.compactMap(\.button)
         try #require(buttons.map(\.title) == Permission.allCases.map { $0.isForSound ? "Allow…" : "Open \(SystemSettingsNames.systemSettings)" })
         let microphone = buttons[try #require(Permission.allCases.firstIndex(of: .microphone))]
         microphone.sendAction(microphone.action, to: microphone.target)
@@ -353,13 +350,11 @@ import UserNotifications
                 preferences: preferences, library: library, seeds: try await library.identifierSeeds(),
                 system: .test { granted.contains($0) }
             )
-            let pane = PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised")
-            let window = NSWindow(contentViewController: pane)
-            window.isReleasedWhenClosed = false
+            let (pane, window) = settingsPane(.permissions, services: services)
             defer { window.close() }
+            let rows = try #require(pane.groupViews.first).rowViews
             pane.viewWillAppear()
-            #expect(pane.statuses == Permission.allCases.map { granted.contains($0) ? "Allowed" : "Not Allowed" })
-            window.setContentSize(pane.view.fittingSize)
+            #expect(rows.map(\.statusText) == Permission.allCases.map { granted.contains($0) ? "Allowed" : "Not Allowed" })
             for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try PreviewImage.write(pane.view, appearance: appearance, name: "settings-permissions-\(name)-\(appearanceName)")
             }

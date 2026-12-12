@@ -34,6 +34,8 @@ struct SystemSources {
     var readPictureText: @MainActor (CGImage) async -> ImageAnalysis?
     /// How the interface shows its changes: AppKit's animations, which step with the displays.
     var motion: Motion
+    /// What Settings reads and changes of the Mac.
+    var settings: SettingsSystem
 
     static var real: SystemSources {
         SystemSources(
@@ -41,7 +43,7 @@ struct SystemSources {
             activity: { .real }, siteIcons: { SiteIcons(library: $0, isOnline: nil, fetch: SiteIcons.askSite) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: .real, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
-            readPictureText: FrameView.systemReader(), motion: .real
+            readPictureText: FrameView.systemReader(), motion: .real, settings: .real
         )
     }
 }

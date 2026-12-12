@@ -36,6 +36,13 @@ enum MainMenu {
         editMenu.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
+        // Settings answers these while it is the key window.
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Back", action: #selector(SettingsWindowController.goBack(_:)), keyEquivalent: "[")
+        viewMenu.addItem(withTitle: "Forward", action: #selector(SettingsWindowController.goForward(_:)), keyEquivalent: "]")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Search", action: #selector(SettingsWindowController.focusSearch(_:)), keyEquivalent: "f")
+
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -48,7 +55,7 @@ enum MainMenu {
         let helpMenu = NSMenu(title: "Help")
         NSApp.helpMenu = helpMenu
 
-        for menu in [appMenu, fileMenu, editMenu, windowMenu, helpMenu] {
+        for menu in [appMenu, fileMenu, editMenu, viewMenu, windowMenu, helpMenu] {
             let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
             item.submenu = menu
             mainMenu.addItem(item)

@@ -45,7 +45,8 @@ extension SystemSources {
             clock: clock,
             textReader: TestReader(),
             readPictureText: { _ in nil },
-            motion: .test
+            motion: .test,
+            settings: SettingsSystem(opensAtLogin: { false }, setOpensAtLogin: { _ in }, applications: { [] })
         )
     }
 }

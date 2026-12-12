@@ -1,38 +1,205 @@
 import AppKit
 
-/// The Settings window: one toolbar tab per pane.
-final class SettingsWindowController: NSWindowController {
+/// The Settings window: a sidebar of the panes with a search field, and the chosen pane
+/// beside it, with Back and Forward in the toolbar. What it shows is declared in
+/// `SettingsCatalog`; a pane's views are made when it is first opened.
+final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSUserInterfaceValidations {
+    /// The widths System Settings has; the window's width is their sum and does not change.
+    static let sidebarWidth: CGFloat = 232
+    static let detailWidth: CGFloat = 508
+    private static let minimumHeight: CGFloat = 440
+    private static let navigationItem = NSToolbarItem.Identifier("navigation")
+
+    let catalog: SettingsCatalog
+    let sidebar: SettingsSidebarViewController
+    /// The places opened, which Back and Forward go through.
+    private(set) var history = SettingsHistory()
+    private let preferences: Preferences
+    private let detail = NSViewController()
+    private var pageControllers: [SettingsPage.ID: SettingsPageViewController] = [:]
+    /// What each place opened is called in the lists of Back and Forward.
+    private var titles: [SettingsDestination: String] = [:]
+    private let navigation: NSSegmentedControl
+    private var indexing: Task<Void, Never>?
+
     init(services: AppServices) {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        let panes: [SettingsPaneViewController] = [
-            GeneralSettingsViewController(services: services, title: "General", symbolName: "gearshape"),
-            ScreenSettingsViewController(services: services, catalog: .shared, title: "Screen", symbolName: "display"),
-            StorageSettingsViewController(services: services, title: "Storage", symbolName: "externaldrive"),
-            SearchSettingsViewController(services: services, title: "Search", symbolName: "magnifyingglass"),
-            DevicesSettingsViewController(services: services, title: "Devices", symbolName: "laptopcomputer.and.iphone"),
-            PermissionsSettingsViewController(services: services, title: "Permissions", symbolName: "hand.raised"),
-            ShortcutsSettingsViewController(services: services, title: "Shortcuts", symbolName: "keyboard"),
-        ]
-        for pane in panes {
-            let item = NSTabViewItem(viewController: pane)
-            item.label = pane.title ?? ""
-            item.image = pane.tabImage
-            tabs.addTabViewItem(item)
+        preferences = services.preferences
+        catalog = SettingsCatalog(services: services)
+        sidebar = SettingsSidebarViewController(pages: catalog.pages, index: SettingsSearchIndex(entries: catalog.entries), currentPage: .general)
+        let images = ["chevron.backward", "chevron.forward"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil) ?? NSImage() }
+        navigation = NSSegmentedControl(images: images, trackingMode: .momentary, target: nil, action: #selector(navigate(_:)))
+        navigation.segmentStyle = .separated
+        for (segment, label) in ["Back", "Forward"].enumerated() {
+            navigation.setToolTip(label, forSegment: segment)
+            navigation.setShowsMenuIndicator(false, forSegment: segment)
+            (navigation.cell as? NSSegmentedCell)?.setTag(segment, forSegment: segment)
         }
-        let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable]
-        window.title = "Settings"
-        window.toolbarStyle = .preference
+
+        detail.view = NSView()
+        let split = NSSplitViewController()
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.canCollapse = false
+        sidebarItem.minimumThickness = Self.sidebarWidth
+        sidebarItem.maximumThickness = Self.sidebarWidth
+        sidebarItem.addTopAlignedAccessoryViewController(sidebar.makeSearchAccessory())
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = Self.detailWidth
+        split.addSplitViewItem(sidebarItem)
+        split.addSplitViewItem(detailItem)
+
+        let window = NSWindow(contentViewController: split)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        let width = Self.sidebarWidth + Self.detailWidth
+        window.contentMinSize = NSSize(width: width, height: Self.minimumHeight)
+        window.contentMaxSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        window.setContentSize(NSSize(width: width, height: 640))
         super.init(window: window)
+        navigation.target = self
+        let toolbar = NSToolbar(identifier: "Settings")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        sidebar.onOpen = { [weak self] destination, title in self?.open(destination, title: title) }
+        open(SettingsDestination(.general))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(through foreground: Foreground) {
+    isolated deinit { indexing?.cancel() }
+
+    /// The place shown.
+    var destination: SettingsDestination { history.current ?? SettingsDestination(.general) }
+
+    /// The panes whose views have been made.
+    var madePages: Set<SettingsPage.ID> { Set(pageControllers.keys) }
+
+    /// The view controller of a pane, made when first asked for.
+    func pageController(_ id: SettingsPage.ID) -> SettingsPageViewController {
+        if let controller = pageControllers[id] { return controller }
+        let controller = SettingsPageViewController(page: catalog.page(id), preferences: preferences)
+        pageControllers[id] = controller
+        return controller
+    }
+
+    /// Brings the window in front, at `destination` when one is given: a pane, or a row of
+    /// a pane, which is scrolled to and marked.
+    func show(through foreground: Foreground, at destination: SettingsDestination? = nil) {
         guard let window else { return }
-        if !window.isVisible { window.center() }
+        if let destination { open(destination) }
+        if !window.isVisible {
+            window.center()
+            catalog.forgetApplications()
+        }
+        readIndex()
         foreground.show(window)
+    }
+
+    /// Reads the rows that come from data, for the search: the apps, the devices.
+    private func readIndex() {
+        indexing?.cancel()
+        indexing = Task { [weak self, catalog] in
+            let loaded = await catalog.loadedEntries()
+            guard !Task.isCancelled else { return }
+            self?.sidebar.index = SettingsSearchIndex(entries: catalog.entries + loaded)
+        }
+    }
+
+    /// Waits until search knows the rows that come from data.
+    func indexed() async {
+        if indexing == nil { readIndex() }
+        await indexing?.value
+    }
+
+    // MARK: - Places
+
+    /// Opens a place and adds it to the places Back leads to.
+    func open(_ destination: SettingsDestination, title: String? = nil) {
+        titles[destination] = title ?? titles[destination] ?? catalog.page(destination.page).title
+        history.visit(destination)
+        show(destination)
+    }
+
+    private func show(_ destination: SettingsDestination) {
+        let controller = pageController(destination.page)
+        if detail.children.first !== controller {
+            for child in detail.children {
+                child.view.removeFromSuperview()
+                child.removeFromParent()
+            }
+            detail.addChild(controller)
+            controller.view.translatesAutoresizingMaskIntoConstraints = false
+            detail.view.addSubview(controller.view)
+            NSLayoutConstraint.activate([
+                controller.view.topAnchor.constraint(equalTo: detail.view.topAnchor), controller.view.bottomAnchor.constraint(equalTo: detail.view.bottomAnchor),
+                controller.view.leadingAnchor.constraint(equalTo: detail.view.leadingAnchor),
+                controller.view.trailingAnchor.constraint(equalTo: detail.view.trailingAnchor),
+            ])
+        }
+        window?.title = controller.page.title
+        sidebar.currentPage = destination.page
+        if let row = destination.row { Task { await controller.reveal(row) } }
+        updateNavigation()
+    }
+
+    @objc func goBack(_ sender: Any?) { go(-1) }
+    @objc func goForward(_ sender: Any?) { go(1) }
+
+    /// Puts the insertion point in the search field.
+    @objc func focusSearch(_ sender: Any?) { sidebar.focusSearch() }
+
+    private func go(_ steps: Int) {
+        guard let destination = history.go(steps) else { return }
+        show(destination)
+    }
+
+    @objc private func navigate(_ sender: NSSegmentedControl) {
+        go(sender.selectedSegment == 0 ? -1 : 1)
+    }
+
+    @objc private func goToPlace(_ sender: NSMenuItem) { go(sender.tag) }
+
+    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(goBack(_:)): history.canGoBack
+        case #selector(goForward(_:)): history.canGoForward
+        default: true
+        }
+    }
+
+    /// Sets the Back and Forward buttons to what the history allows; each has the list of
+    /// the places it leads to, which a long press shows.
+    private func updateNavigation() {
+        for (segment, places, sign) in [(0, history.backList, -1), (1, history.forwardList, 1)] {
+            navigation.setEnabled(!places.isEmpty, forSegment: segment)
+            let menu = NSMenu()
+            for (offset, place) in places.enumerated() {
+                let item = NSMenuItem(title: titles[place] ?? catalog.page(place.page).title, action: #selector(goToPlace(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = sign * (offset + 1)
+                menu.addItem(item)
+            }
+            navigation.setMenu(places.isEmpty ? nil : menu, forSegment: segment)
+        }
+    }
+
+    // MARK: - Toolbar
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.sidebarTrackingSeparator, Self.navigationItem]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard itemIdentifier == Self.navigationItem else { return nil }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.view = navigation
+        item.label = "Back/Forward"
+        item.isNavigational = true
+        return item
     }
 }

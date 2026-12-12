@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import App
 
-/// The list of the user's other devices in Settings, with what tells each from another and
+/// The rows of the user's other devices in Settings, with what tells each from another and
 /// the name the user gives it. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct DevicesSettingsTests {
@@ -27,21 +27,22 @@ import Testing
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "DevicesSettingsTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
-        let pane = DevicesSettingsViewController(services: services, title: "Devices", symbolName: "laptopcomputer.and.iphone")
-        let window = NSWindow(contentViewController: pane)
-        window.isReleasedWhenClosed = false
+        let (pane, window) = settingsPane(.devices, services: services)
         defer { window.close() }
-        await pane.reload()
-        #expect(pane.rows.map { $0[1] } == ["iPhone\nBuild 24C65", "Apple TV\nBuild 23K54"])
-        #expect(pane.rows.map { $0[3] } == ["com.example.maps\ncom.example.mail", "com.example.films"])
-        #expect(pane.rows.allSatisfy { $0[0].isEmpty })
+        await pane.loaded()
+        #expect(pane.rowViews.map(\.row.title) == ["iPhone", "Apple TV"])
+        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: " · ").first } == ["Build 24C65", "Build 23K54"])
+        #expect(pane.rowViews.map { $0.noteText.components(separatedBy: "\n").last } == ["Most used: com.example.maps, com.example.mail", "Most used: com.example.films"])
+        #expect(pane.rowViews.allSatisfy { $0.field?.stringValue == "" && $0.field?.placeholderString == $0.row.title })
 
+        // A name typed into a device's field is stored, and the rows are read again.
         let phone = try #require(try await library.devices().first { $0.syncIdentifier == "PHONE" })
-        try await library.setLabel("Work Phone", forDevice: phone.id)
-        await pane.reload()
-        #expect(pane.rows.first?[0] == "Work Phone")
+        let field = try #require(pane.rowViews.first?.field)
+        field.stringValue = " Work Phone "
+        pane.rowViews.first?.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        while try await library.devices().first(where: { $0.id == phone.id })?.label != "Work Phone" { await Task.yield() }
+        while pane.rowViews.first?.field?.stringValue != "Work Phone" { await Task.yield() }
 
-        window.setContentSize(pane.view.fittingSize)
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try PreviewImage.write(pane.view, appearance: appearance, name: "settings-devices-\(appearanceName)")
         }

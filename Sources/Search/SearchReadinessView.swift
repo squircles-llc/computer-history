@@ -3,7 +3,7 @@ import AppKit
 /// Says in Settings whether everything recorded can be searched yet (`SearchReadiness`):
 /// a line, a bar while recordings are being prepared, what is being prepared, about how
 /// long it takes, and what search leaves out until a model is installed.
-final class SearchReadinessView: NSStackView {
+final class SearchReadinessView: NSStackView, SettingsRowContent {
     private let headline = NSTextField(wrappingLabelWithString: "")
     private let bar = NSProgressIndicator()
     private let work = NSTextField(wrappingLabelWithString: "")
@@ -13,6 +13,11 @@ final class SearchReadinessView: NSStackView {
 
     /// What the view says now, for tests.
     private(set) var readiness: SearchReadiness?
+    /// Reads the indexes; asked again and again while the view's pane is shown.
+    var read: (() async -> IndexingProgress?)?
+    private var reading: Task<Void, Never>?
+    /// How often the counts are read again while the pane is shown.
+    private static let refreshInterval: Duration = .seconds(2)
 
     init(width: CGFloat) {
         super.init(frame: .zero)
@@ -38,8 +43,20 @@ final class SearchReadinessView: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Lines the headline up with the label of the form it stands in.
-    override var firstBaselineOffsetFromTop: CGFloat { headline.firstBaselineOffsetFromTop }
+    func paneWillAppear() {
+        reading?.cancel()
+        reading = Task { [weak self] in
+            while !Task.isCancelled, let self, let read = self.read {
+                if let progress = await read() { show(progress) }
+                try? await Task.sleep(for: Self.refreshInterval)
+            }
+        }
+    }
+
+    func paneDidDisappear() {
+        reading?.cancel()
+        reading = nil
+    }
 
     /// Shows a reading of the indexes; readings that follow each other give the estimate
     /// of the time left.
