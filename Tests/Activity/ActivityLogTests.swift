@@ -123,7 +123,7 @@ import Testing
         ))
         try await library.setActivityCheckpoint(ActivityCheckpoint(date: start.addingTimeInterval(120), resolution: 60))
 
-        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test")
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", application: .current)
 
         let spans = try await library.spans(from: .distantPast, to: .distantFuture)
         let left = try #require(spans.first { $0.kind == "test" })
@@ -132,7 +132,7 @@ import Testing
         let gap = try #require(spans.first { $0.kind == SpanRecord.unavailableKind })
         #expect(gap.startDate == start.addingTimeInterval(120))
         #expect(gap.endDate == start.addingTimeInterval(900))
-        #expect(gap.value == #"{"reason":"notRunning"}"#)
+        #expect(gap.value == StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current)))
     }
 
     /// A run that wrote after its last checkpoint ran until the last thing it wrote: the
@@ -154,7 +154,7 @@ import Testing
         // Captured by the next run before its log began: not the run before's.
         try await library.insert(FrameRecord(id: 2, date: start.addingTimeInterval(905), chunkID: 1, chunkIndex: 1, windowSpanID: nil))
 
-        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test")
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", application: .current)
 
         let spans = try await library.spans(from: .distantPast, to: .distantFuture)
         let left = try #require(spans.first { $0.kind == "test" })

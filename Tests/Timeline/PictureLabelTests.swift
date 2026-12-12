@@ -87,6 +87,22 @@ import Testing
         #expect(line([span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: Permission.accessibility.identifier, reason: "permissionMissing")]) == nil)
     }
 
+    /// The time an app did not run names the app the stretch records, not the build that reads
+    /// the library: another app by the name it gives, this app by its name in the language it
+    /// runs in.
+    @Test func theTimeAnAppDidNotRunNamesThatApp() {
+        func line(_ application: ApplicationIdentity) -> String? {
+            let value = StateReading.encoded(ActivityRecorder.NotRunningValue(application: application))
+            let stretch = SpanRecord(
+                kind: SpanRecord.unavailableKind, deviceID: 1, startDate: date(0), endDate: date(1), resolution: 0,
+                identifier: ActivityRecorder.logIdentifier, value: value, source: "test"
+            )
+            return MomentDescription.notRecordedLine(for: [stretch])?.text
+        }
+        #expect(line(ApplicationIdentity(bundleID: "com.example.recorder", name: "Example Recorder")) == "Example Recorder was not running")
+        #expect(line(ApplicationIdentity(bundleID: ApplicationIdentity.current.bundleID, name: "Another Name")) == "\(LocalizedText.appName) was not running")
+    }
+
     /// The label says when the picture was taken, in the info's form of a time, and VoiceOver
     /// reads it whole.
     @Test func theLabelSaysWhenThePictureWasTaken() throws {

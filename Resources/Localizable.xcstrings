@@ -7120,7 +7120,7 @@
       }
     },
     "%@ was not running" : {
-      "comment" : "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "comment" : "Why nothing was recorded at a moment. The placeholder is the name of the app that was not running: this app’s name as translated for the Finder, or another app’s name as it gives it; where your language gives this app’s name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

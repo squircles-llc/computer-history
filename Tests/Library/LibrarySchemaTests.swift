@@ -323,6 +323,9 @@ struct LibrarySchemaTests {
         let database = try SQLiteDatabase(url: location.databaseURL)
         let spans = try database.query("SELECT startDate, endDate, resolution FROM span ORDER BY id") { [$0.double(0), $0.double(1), $0.double(2)] }
         #expect(spans == [[0, 130, 30], [130, 990, 30], [2000, 2005, 0], [3000, 3100, 60], [3100, 4000, 60]])
+        // Each stretch the app did not run names the app that keeps the library; a pause names none.
+        let named = StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current))
+        #expect(try database.query("SELECT value FROM span WHERE kind = 'unavailable' ORDER BY id") { $0.text(0) } == [named, named, paused, named])
     }
 }
 

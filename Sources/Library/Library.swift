@@ -1162,7 +1162,21 @@ actor Library {
         23: { database, _ in try nameModifiersByIdentifier(database) }, 25: { database, _ in try nameSpansByUUID(database) },
         28: moveVectorsToFoldersByKind, 29: placeReadingsInDocuments, 30: { database, _ in try keepValuesInBlocks(database) },
         32: { database, _ in try cutImportedWhilePaused(database) }, 37: { database, _ in try describePlays(database) },
+        45: { database, _ in try nameTheAppNotRunning(database, application: .current) },
     ]
+
+    /// Names in each stretch the app did not run the app that keeps the log: the app migrating
+    /// the library, since each app keeps a library of its own.
+    static func nameTheAppNotRunning(_ database: SQLiteDatabase, application: ApplicationIdentity) throws {
+        try database.run(
+            """
+            UPDATE span SET value = ?
+            WHERE kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(ActivityRecorder.logIdentifier)'
+                AND json_extract(value, '$.reason') = '\(ActivityRecorder.notRunningReason)' AND json_extract(value, '$.bundleID') IS NULL
+            """,
+            StateReading.encoded(ActivityRecorder.NotRunningValue(application: application))
+        )
+    }
 
     /// Gives every span of what played the reading of its title, artist and album.
     private static func describePlays(_ database: SQLiteDatabase) throws {
@@ -4232,11 +4246,14 @@ actor Library {
     /// stretch from there to `date` is stored as one during which the log was not available,
     /// so that it does not read as a stretch where nothing happened: `paused` when recording
     /// was paused when the app stopped and is paused now (`isPaused`), since the setting does
-    /// not change while the app does not run, else `notRunning`.
+    /// not change while the app does not run, else `notRunning`, with the app that keeps the
+    /// log (`application`).
     ///
     /// The run ended within the checkpoint's resolution after it, so what it wrote later
     /// narrows that: the end keeps the part of it that is left.
-    func resumeActivity(at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String) throws {
+    func resumeActivity(
+        at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String, application: ApplicationIdentity
+    ) throws {
         try change {
             let checkpoint = try activityCheckpoint()
             // A switch still off at launch also covers reports dated while the
@@ -4274,14 +4291,15 @@ actor Library {
                 end, resolution, deviceID, source
             )
             guard date > end else { return }
-            let reason = wasPaused && isPaused ? ActivityRecorder.pausedReason : ActivityRecorder.notRunningReason
+            let value = wasPaused && isPaused
+                ? StateReading.encoded(["reason": ActivityRecorder.pausedReason])
+                : StateReading.encoded(ActivityRecorder.NotRunningValue(application: application))
             try database.run(
                 """
                 INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                SpanRecord.unavailableKind, deviceID, end, date, resolution, ActivityRecorder.logIdentifier,
-                StateReading.encoded(["reason": reason]), source,
+                SpanRecord.unavailableKind, deviceID, end, date, resolution, ActivityRecorder.logIdentifier, value, source,
                 UUID.timeOrdered()
             )
         }

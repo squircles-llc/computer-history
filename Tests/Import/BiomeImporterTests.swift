@@ -1071,7 +1071,7 @@ import Testing
         try setup.fixture.write([Fixture.nowPlaying("On the Mac", state: 1, at: at(0))], to: .nowPlaying)
         _ = await setup.importer.read()
         let deviceID = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
-        try await setup.library.resumeActivity(at: Date(), deviceID: deviceID, isPaused: false, source: "ActivityRecorder")
+        try await setup.library.resumeActivity(at: Date(), deviceID: deviceID, isPaused: false, source: "ActivityRecorder", application: .current)
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [nil])
     }
 
@@ -1224,7 +1224,7 @@ import Testing
         // What the app recorded itself is not touched.
         #expect(stored.first { $0.kind == SpanRecord.windowKind }?.endDate == at(150))
         #expect(stored.filter { $0.kind == SpanRecord.unavailableKind }.map(\.value) == [
-            #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"notRunning"}"#,
+            #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, #"{"reason":"paused"}"#, StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current)),
         ])
         #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier).sorted() == ["NOT-RUNNING", "PHONE"])
     }

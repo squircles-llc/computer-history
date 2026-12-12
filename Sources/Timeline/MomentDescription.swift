@@ -439,7 +439,7 @@ struct MomentDescription: Equatable {
         missing = moment.unavailableSources.map { span in
             let reason = Self.object(span.value)?["reason"] as? String
             return Missing(
-                source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason, of: span.identifier),
+                source: Self.sourceName(span.identifier), symbolName: Self.sourceSymbol(span.identifier), reason: Self.reasonText(reason, of: span.identifier, value: Self.object(span.value)),
                 since: since(span)
             )
         }
@@ -866,7 +866,7 @@ struct MomentDescription: Equatable {
             if span.identifier == ActivityRecorder.logIdentifier {
                 return NotRecordedLine(
                     symbolName: symbolName,
-                    text: reason == "paused" ? String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.") : reasonText(reason, of: span.identifier)
+                    text: reason == "paused" ? String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.") : reasonText(reason, of: span.identifier, value: object(span.value))
                 )
             }
             return NotRecordedLine(symbolName: symbolName, text: screenReasonText(reason))
@@ -926,13 +926,15 @@ struct MomentDescription: Equatable {
         }
     }
 
-    /// Why a source was not recorded, as a few words; `identifier` names the source.
-    private static func reasonText(_ reason: String?, of identifier: String?) -> String {
+    /// Why a source was not recorded, as a few words; `identifier` names the source, and
+    /// `value`, the value of the span that says so, names the app for the time it did not run.
+    private static func reasonText(_ reason: String?, of identifier: String?, value: [String: Any]? = nil) -> String {
         switch reason {
         case "permissionMissing":
             String(localized: "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "paused": String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.")
-        case "notRunning": String(localized: "\(LocalizedText.appName) was not running", comment: "Why nothing was recorded at a moment. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+        case ActivityRecorder.notRunningReason:
+            String(localized: "\(notRunningName(value)) was not running", comment: "Why nothing was recorded at a moment. The placeholder is the name of the app that was not running: this app’s name as translated for the Finder, or another app’s name as it gives it; where your language gives this app’s name another form in this sentence, write that form instead of the placeholder.")
         case RecordingSwitch.turnedOffReason where identifier == SoundStateSource.soundIdentifier:
             String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
         case RecordingSwitch.turnedOffReason: String(localized: "Turned off in Settings", comment: "Why something was not recorded at a moment: the user had turned it off in the app's Settings.")
@@ -944,6 +946,15 @@ struct MomentDescription: Equatable {
         case let reason?: reason
         case nil: String(localized: "Reason unknown", comment: "Why something was not recorded at a moment, when it is not known.")
         }
+    }
+
+    /// The name of the app that a span of the time it did not run names: this app's name in the
+    /// language it runs in when the span names this app, else the name the span holds. A
+    /// library may be read by a build other than the one that keeps it.
+    static func notRunningName(_ value: [String: Any]?) -> String {
+        let bundleID = value?["bundleID"] as? String
+        guard let name = value?["applicationName"] as? String, bundleID != Bundle.main.bundleIdentifier else { return LocalizedText.appName }
+        return name
     }
 
     // MARK: Text

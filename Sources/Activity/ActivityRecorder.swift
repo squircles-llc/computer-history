@@ -23,7 +23,20 @@ actor ActivityRecorder {
     /// did not run between a pause at quitting and a pause at the next launch.
     nonisolated static let pausedReason = "paused"
     /// The reason of such a span for the time the app did not run while recording was on.
+    /// The span's value also names the app (`NotRunningValue`).
     nonisolated static let notRunningReason = "notRunning"
+
+    /// The value of a span of the time the app did not run: the reason, and the app.
+    nonisolated struct NotRunningValue: Codable, Equatable {
+        var reason = ActivityRecorder.notRunningReason
+        let bundleID: String
+        let applicationName: String
+
+        init(application: ApplicationIdentity) {
+            bundleID = application.bundleID
+            applicationName = application.name
+        }
+    }
 
     private enum Command: Sendable {
         /// Begin the log of a run that began at the date given.
@@ -55,6 +68,7 @@ actor ActivityRecorder {
     private let sources: [any StateSource]
     private let device: DeviceIdentity
     private let counterparts: @Sendable (String) -> [String]
+    private let application: ApplicationIdentity
     private let displaysAreAsleep: @Sendable () -> Bool
     /// What the reads of the sources every `pollingInterval` wait on.
     private let clock: any Clock<Duration>
@@ -100,7 +114,7 @@ actor ActivityRecorder {
     ///   - onRead: Told what holds after each read of every source, as the log keeps it: none
     ///     of the excluded apps, and only unavailability while recording is paused.
     init(
-        library: Library, sources: [any StateSource], device: DeviceIdentity = .current,
+        library: Library, sources: [any StateSource], device: DeviceIdentity = .current, application: ApplicationIdentity = .current,
         counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, clock: any Clock<Duration>,
         displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in }
     ) {
@@ -108,6 +122,7 @@ actor ActivityRecorder {
         self.library = library
         self.sources = sources
         self.device = device
+        self.application = application
         self.clock = clock
         self.counterparts = counterparts
         self.displaysAreAsleep = displaysAreAsleep
@@ -246,7 +261,8 @@ actor ActivityRecorder {
                 let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
                 self.deviceID = deviceID
                 try await library.resumeActivity(
-                    at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName
+                    at: now, deviceID: deviceID, isPaused: applied.isPaused, turnedOff: applied.turnedOff, source: Self.sourceName,
+                    application: application
                 )
                 isRunning = true
                 updateListeners()
