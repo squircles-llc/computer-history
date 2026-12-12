@@ -6,20 +6,55 @@ import Testing
 /// The menu bar icon in every state. Images go to the preview folder when one is given
 /// (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite struct StatusIconTests {
-    /// Every state there is. Sound is recorded only while the screen is: a pause stops both.
+    /// Every symbol there is. Sound recorded is something recorded: a pause stops both.
     private static let states: [(name: String, icon: StatusIcon)] = [
-        ("Recording", StatusIcon(isRecording: true, isRecordingAudio: false, needsAttention: false)),
-        ("Recording, with sound", StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: false)),
-        ("Recording, needs attention", StatusIcon(isRecording: true, isRecordingAudio: false, needsAttention: true)),
-        ("Recording, with sound, needs attention", StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: true)),
-        ("Not recording", StatusIcon(isRecording: false, isRecordingAudio: false, needsAttention: false)),
-        ("Not recording, needs attention", StatusIcon(isRecording: false, isRecordingAudio: false, needsAttention: true)),
+        ("Recording", StatusIcon(isRecording: true, isRecordingScreen: true, isRecordingAudio: false, needsAttention: false)),
+        ("Recording, with sound", StatusIcon(isRecording: true, isRecordingScreen: true, isRecordingAudio: true, needsAttention: false)),
+        ("Recording, needs attention", StatusIcon(isRecording: true, isRecordingScreen: true, isRecordingAudio: false, needsAttention: true)),
+        ("Recording, with sound, needs attention", StatusIcon(isRecording: true, isRecordingScreen: true, isRecordingAudio: true, needsAttention: true)),
+        ("Not recording", StatusIcon(isRecording: false, isRecordingScreen: false, isRecordingAudio: false, needsAttention: false)),
+        ("Not recording, needs attention", StatusIcon(isRecording: false, isRecordingScreen: false, isRecordingAudio: false, needsAttention: true)),
     ]
 
+    /// A state of the recorders: the switch on, and what each records.
+    private static func recording(
+        screen: CaptureController.State, macSound: Bool = false, microphone: Bool = false, isLogging: Bool = true, isRecordingEnabled: Bool = true
+    ) -> RecordingState {
+        RecordingState(
+            isRecordingEnabled: isRecordingEnabled, screen: screen,
+            sound: SoundCaptureStatus(
+                isOn: macSound || microphone, microphones: microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "MacBook Pro Microphone", transport: "bltn")] : [],
+                systemSoundPermission: macSound ? .allowed : .refused
+            ),
+            isLogging: isLogging
+        )
+    }
+
     @Test func theDescriptionSaysTheState() {
-        #expect(StatusIcon(isRecording: true, isRecordingAudio: false, needsAttention: false).accessibilityDescription == "Recording")
-        #expect(StatusIcon(isRecording: true, isRecordingAudio: true, needsAttention: false).accessibilityDescription == "Recording screen and audio")
-        #expect(StatusIcon(isRecording: false, isRecordingAudio: false, needsAttention: true).accessibilityDescription == "Not recording, needs attention")
+        #expect(StatusIcon(Self.recording(screen: .capturing), needsAttention: false).accessibilityDescription == "Recording")
+        #expect(StatusIcon(Self.recording(screen: .capturing, macSound: true), needsAttention: false).accessibilityDescription == "Recording screen and audio")
+        #expect(StatusIcon(Self.recording(screen: .paused, isLogging: false, isRecordingEnabled: false), needsAttention: true).accessibilityDescription == "Not recording, needs attention")
+    }
+
+    /// The icon follows everything that records, not the screen alone. Without the Screen
+    /// Recording permission, the log and sound go on: the symbol is not crossed out, VoiceOver
+    /// does not say "Not recording", and the waveform shows while sound is recorded.
+    @Test func theIconFollowsEveryRecorder() {
+        let logOnly = StatusIcon(Self.recording(screen: .needsPermission), needsAttention: true)
+        #expect(logOnly.symbolName == "backward.badge.exclamationmark.fill")
+        #expect(logOnly.accessibilityDescription == "Recording, needs attention")
+
+        let soundWithoutScreen = StatusIcon(Self.recording(screen: .needsPermission, microphone: true), needsAttention: true)
+        #expect(soundWithoutScreen.symbolName == "backward.badge.waveform.badge.exclamationmark.fill")
+        #expect(soundWithoutScreen.accessibilityDescription == "Recording audio, needs attention")
+        let soundWhileDisplaysSleep = StatusIcon(Self.recording(screen: .displaysAsleep, macSound: true), needsAttention: false)
+        #expect(soundWhileDisplaysSleep.symbolName == "backward.badge.waveform.fill")
+        #expect(soundWhileDisplaysSleep.accessibilityDescription == "Recording audio")
+
+        // Crossed out only while nothing records.
+        let paused = StatusIcon(Self.recording(screen: .paused, isLogging: false, isRecordingEnabled: false), needsAttention: false)
+        #expect(paused.symbolName == "backward.slash.fill")
+        #expect(paused.accessibilityDescription == "Not recording")
     }
 
     /// Each state is drawn from a symbol the app or the system has, on one canvas, so that

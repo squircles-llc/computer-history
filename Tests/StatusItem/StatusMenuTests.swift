@@ -6,13 +6,17 @@ import Testing
 /// its status line, the Audio row, and the permissions that are missing. Images of the header
 /// go to the preview folder when one is given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder) struct StatusMenuTests {
-    private func services(granted: @escaping (Permission) -> Bool = { _ in true }) throws -> (AppServices, Preferences) {
+    private func services(
+        granted: @escaping (Permission) -> Bool = { _ in true }, microphones: @escaping () -> MicrophoneChoice.Choice = { .record([]) }
+    ) throws -> (AppServices, Preferences) {
         let directory = TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)")
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)")))
+        var system = SystemSources.test(isGranted: granted)
+        system.sound.microphoneChoice = { _ in microphones() }
         let services = AppServices(
             preferences: preferences,
             library: try Library(location: LibraryLocation(directory: directory)), seeds: IdentifierSeeds(chunk: 1, frame: 1),
-            system: .test(isGranted: granted)
+            system: system
         )
         return (services, preferences)
     }
@@ -73,22 +77,97 @@ import Testing
         #expect(titles().filter { $0.hasPrefix("Allow") }.count == 1)
     }
 
+    /// A state of the recorders.
+    private static func recording(
+        _ screen: CaptureController.State, isRecordingEnabled: Bool = true, isLogging: Bool = true, macSound: Bool = false, microphone: Bool = false
+    ) -> RecordingState {
+        RecordingState(
+            isRecordingEnabled: isRecordingEnabled, screen: screen,
+            sound: SoundCaptureStatus(
+                isOn: macSound || microphone, microphones: microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")] : [],
+                systemSoundPermission: macSound ? .allowed : .refused
+            ),
+            isLogging: isLogging
+        )
+    }
+
     /// The status line says the state as it is: whether recording is on, and when it is on
-    /// but nothing is recorded, why.
+    /// but the screen is not recorded, why.
     @Test func theStatusLineSaysTheStateAsItIs() {
         let privacy = SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings
         let expected: [(CaptureController.State, String)] = [
             (.capturing, "Recording"),
-            (.paused, "Not Recording"),
             (.displaysAsleep, "Displays Asleep"),
             (.needsPermission, "Not Allowed in \(privacy)"),
             (.failed, "Could Not Be Captured"),
         ]
         for (state, line) in expected {
-            #expect(StatusItemController.statusLine(isRecordingEnabled: true, state: state) == line)
+            #expect(StatusItemController.statusLine(Self.recording(state)) == line)
             // With the switch off nothing else matters, also while capture is still stopping.
-            #expect(StatusItemController.statusLine(isRecordingEnabled: false, state: state) == "Not Recording")
+            #expect(StatusItemController.statusLine(Self.recording(state, isRecordingEnabled: false, isLogging: false)) == "Not Recording")
         }
+        // While the screen's recording starts, the line says whether anything else records.
+        #expect(StatusItemController.statusLine(Self.recording(.paused)) == "Recording")
+        #expect(StatusItemController.statusLine(Self.recording(.paused, isLogging: false)) == "Not Recording")
+    }
+
+    /// Audio's subtitle names only the sources of sound recorded now.
+    @Test func audiosSubtitleNamesWhatIsRecorded() {
+        let subtitle = StatusItemController.audioSubtitle
+        #expect(subtitle(.off, Self.recording(.capturing)) == "Off")
+        #expect(subtitle(.on, Self.recording(.capturing, macSound: true, microphone: true)) == "Mac and Microphone")
+        #expect(subtitle(.on, Self.recording(.capturing, macSound: true)) == "Mac")
+        #expect(subtitle(.on, Self.recording(.capturing, microphone: true)) == "Microphone")
+        #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, macSound: true, microphone: true)) == "Mac and Microphone, This Time Only")
+        #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, macSound: true)) == "Mac, This Time Only")
+        #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, microphone: true)) == "Microphone, This Time Only")
+        #expect(subtitle(.on, Self.recording(.capturing)) == "Not Recording")
+    }
+
+    /// The icon, the status line, Audio's subtitle and the question before quitting follow
+    /// every recorder. Without the Screen Recording permission the log and sound go on, and
+    /// nothing says that nothing is recorded; without the microphone, Audio names the Mac
+    /// alone; while an excluded app listens, the microphone is not named.
+    @Test(.timeLimit(.minutes(1))) func everythingFollowsEveryRecorder() async throws {
+        @MainActor final class Microphones { var choice = MicrophoneChoice.Choice.record([]) }
+        let microphones = Microphones()
+        let device = MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")
+        let (services, preferences) = try services(granted: { $0 != .screenRecording }, microphones: { microphones.choice })
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let asksBeforeQuitting = { QuitConfirmation.asks(about: nil, while: services.recording) }
+        // Nothing has started.
+        #expect(controller.icon.symbolName == "backward.badge.exclamationmark.slash.fill")
+        #expect(!asksBeforeQuitting())
+
+        // The log records; the screen may not be.
+        services.activity.start()
+        services.capture.restart(after: .zero)
+        while services.capture.state != .needsPermission { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.icon.symbolName == "backward.badge.exclamationmark.fill")
+        #expect(controller.icon.accessibilityDescription == "Recording, needs attention")
+        #expect(asksBeforeQuitting())
+
+        // Sound records the Mac and, once it is chosen, the microphone.
+        microphones.choice = .record([device])
+        preferences.audioRecording = .on
+        while !services.recording.recordsMicrophone { await Task.yield() }
+        #expect(controller.icon.symbolName == "backward.badge.waveform.badge.exclamationmark.fill")
+        #expect(controller.icon.accessibilityDescription == "Recording audio, needs attention")
+        #expect(controller.audioRow.subtitle == "Mac and Microphone")
+        // An excluded app listens: the microphone is left out, and not named.
+        microphones.choice = .leftOut
+        preferences.excludedBundleIDs = ["us.zoom.xos"]
+        #expect(!services.recording.recordsMicrophone)
+        #expect(controller.audioRow.subtitle == "Mac")
+
+        // The switch off: nothing records, nothing is asked.
+        preferences.isRecordingEnabled = false
+        while services.recording.recordsSound { await Task.yield() }
+        #expect(controller.icon.symbolName == "backward.badge.exclamationmark.slash.fill")
+        #expect(controller.header.statusLine == "Not Recording")
+        #expect(!asksBeforeQuitting())
+        await services.activity.shutDown()
+        await services.capture.shutDown()
     }
 
     /// The header's switch is the recording setting, and its status line follows capture. The
@@ -103,7 +182,7 @@ import Testing
         // Recording is on but not allowed: the line says why.
         services.capture.restart(after: .zero)
         while services.capture.state != .needsPermission { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(header.statusLine == StatusItemController.statusLine(isRecordingEnabled: true, state: .needsPermission))
+        #expect(header.statusLine == "Not Allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)")
         #expect(header.toggleSwitch.state == .on)
 
         // The switch turns recording off, and the line says so at once.
@@ -227,7 +306,7 @@ import Testing
         #expect(row.accessibilityRole() == .checkBox)
         #expect(row.accessibilitySubrole() == .switch)
         #expect(row.accessibilityLabel() == "Audio")
-        #expect(row.accessibilityHelp() == "Mac and Microphone")
+        #expect(row.accessibilityHelp() == "Off")
         #expect(row.accessibilityValue() as? NSNumber == false)
 
         // Recording off: Audio is dimmed and keeps its choice.
@@ -253,6 +332,8 @@ import Testing
         #expect(preferences.audioRecording.isOn)
         #expect(row.isOn)
         #expect(row.accessibilityValue() as? NSNumber == true)
+        // What is recorded is said: the Mac's sound, as the test's Mac has no microphone.
+        #expect(row.accessibilityHelp() == "Mac")
         press(" ", on: row)
         #expect(!preferences.audioRecording.isOn)
         press("\r", on: row)

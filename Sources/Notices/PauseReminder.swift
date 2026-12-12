@@ -75,6 +75,7 @@ final class PauseReminder {
         let since = start.map { bodyFormatter.timeInSentence($0) }
         return Notice(
             identifier: Self.identifier,
+            category: Self.identifier,
             title: String(localized: "Resume Recording?", comment: "The title of the notification that reminds the user that recording is paused."),
             body: since.map {
                 String(localized: "\(LocalizedText.appName) has not recorded anything on this Mac since \($0).", comment: "The notification that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")

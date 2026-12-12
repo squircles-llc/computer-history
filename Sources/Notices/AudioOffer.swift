@@ -13,7 +13,15 @@ import AppKit
 /// The offer is taken back when the app lets the microphone go, when Audio is turned on or
 /// when it can no longer be made.
 final class AudioOffer {
-    static let identifier = "audioOffer"
+    /// The category of every offer's notification, which holds its actions.
+    static let category = "audioOffer"
+
+    /// The identifier of the offer for one use of the microphone: its app and when the use
+    /// began. Each offer has its own, so that an answer to an offer that has ended is never
+    /// taken for an answer to a later one.
+    static func identifier(app bundleID: String, useStart: Date) -> String {
+        "\(category).\(bundleID).\(useStart.timeIntervalSinceReferenceDate)"
+    }
     /// How long an app holds a microphone before the offer: a level check, a permission test or
     /// a short press to talk passes without one.
     static let wait: TimeInterval = 5
@@ -95,7 +103,7 @@ final class AudioOffer {
     private var holders: Set<String> = []
     private var isScreenLocked = false
     /// The offer that stands: notified, and still true.
-    private var standing: (app: App, process: String?)?
+    private var standing: (app: App, process: String?, identifier: String)?
     /// The apps whose wait ends at a read already asked for.
     private var waiting: Set<String> = []
     /// While Audio is on for one use: when an app last held a microphone, or when that began
@@ -172,7 +180,7 @@ final class AudioOffer {
     private func evaluate() {
         if let standing, !(canOffer && holders.contains(standing.app.bundleID) && mayOffer(for: standing.app.bundleID)) {
             self.standing = nil
-            notices.withdraw(Self.identifier)
+            notices.withdraw(standing.identifier)
             system.record(Event(step: .withdrawn, bundleID: standing.app.bundleID, name: standing.app.name, process: standing.process))
         }
         guard standing == nil, canOffer else { return }
@@ -199,16 +207,16 @@ final class AudioOffer {
             case .refused:
                 return
             case .allowed, .limited:
-                offer(app, process: use.process)
+                offer(app, process: use.process, identifier: Self.identifier(app: bundleID, useStart: use.start))
                 return
             }
         }
     }
 
-    private func offer(_ app: App, process: String?) {
+    private func offer(_ app: App, process: String?, identifier: String) {
         uses[app.bundleID]?.isOffered = true
-        standing = (app, process)
-        notices.post(notice(for: app))
+        standing = (app, process, identifier)
+        notices.post(notice(for: app, identifier: identifier))
         system.record(Event(step: .offered, bundleID: app.bundleID, name: app.name, process: process))
     }
 
@@ -227,11 +235,13 @@ final class AudioOffer {
         String(localized: "Don’t Suggest for \(app)", comment: "A button of the offer to record audio: no longer offers it when this app uses the microphone. The placeholder is the app's name.")
     }
 
-    /// The offer for an app: the notification and the alert its click opens.
-    func notice(for app: App) -> Notice {
+    /// The offer for an app: the notification and the alert its click opens. It holds, and
+    /// is answered, only while it is the offer that stands.
+    func notice(for app: App, identifier: String) -> Notice {
         let dontSuggest = Self.dontSuggestTitle(app.name)
         return Notice(
-            identifier: Self.identifier,
+            identifier: identifier,
+            category: Self.category,
             title: String(localized: "Record Audio with \(LocalizedText.appName)?", comment: "The title of the notification that offers to record audio while an app uses the microphone. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."),
             body: String(localized: "\(app.name) is using the microphone.", comment: "The notification that offers to record audio. The placeholder is the name of the app that uses the microphone."),
             actions: [
@@ -253,25 +263,25 @@ final class AudioOffer {
                     icon: Self.icon(badgedWith: app.icon)
                 )
             },
-            holds: { [weak self] in self?.standing?.app.bundleID == app.bundleID },
-            answer: { [weak self] choice, place in self?.answer(choice, at: place, for: app) }
+            holds: { [weak self] in self?.standing?.identifier == identifier },
+            answer: { [weak self] choice, place in self?.answer(choice, at: place, for: app, offer: identifier) }
         )
     }
 
-    private func answer(_ choice: String?, at place: Notice.Place, for app: App) {
-        let process = standing?.app.bundleID == app.bundleID ? standing?.process : uses[app.bundleID]?.process
+    /// Takes an answer to the offer `offer`. An answer to an offer that no longer stands is
+    /// refused: its sentence is no longer true, and it was not given to the offer that stands.
+    private func answer(_ choice: String?, at place: Notice.Place, for app: App, offer: String) {
+        guard let standing, standing.identifier == offer else { return }
         let step = choice.flatMap(Event.Step.init(rawValue:)) ?? .closed
-        system.record(Event(step: step, bundleID: app.bundleID, name: app.name, process: process, place: place.rawValue))
+        system.record(Event(step: step, bundleID: app.bundleID, name: app.name, process: standing.process, place: place.rawValue))
         switch step {
         case .dontSuggest:
-            standing = nil
-            notices.withdraw(Self.identifier)
+            self.standing = nil
+            notices.withdraw(offer)
             preferences.audioNotSuggestedBundleIDs.insert(app.bundleID)
         case .recordThisTimeOnly, .keepRecordingOn:
-            // An answer that crossed the offer's end changes nothing: its sentence is no longer true.
-            guard standing?.app.bundleID == app.bundleID else { return }
-            standing = nil
-            notices.withdraw(Self.identifier)
+            self.standing = nil
+            notices.withdraw(offer)
             lastHeld = system.clock()
             preferences.audioRecording = step == .recordThisTimeOnly ? .thisTimeOnly : .on
         case .notNow, .closed, .offered, .withdrawn:

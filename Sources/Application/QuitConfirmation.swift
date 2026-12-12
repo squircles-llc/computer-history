@@ -20,6 +20,12 @@ enum QuitConfirmation {
         return !(event.eventClass == AEEventClass(kCoreEventClass) && event.eventID == AEEventID(kAEQuitApplication))
     }
 
+    /// Whether to ask before this quit: something is recorded, the screen, sound or the
+    /// activity log, which quitting stops, and the quit is one to ask about.
+    static func asks(about event: NSAppleEventDescriptor?, while recording: RecordingState) -> Bool {
+        recording.recordsAnything && asks(about: event)
+    }
+
     /// The alert, with the buttons in the order the choices are listed: the default first.
     static func makeAlert() -> NSAlert {
         let alert = NSAlert()

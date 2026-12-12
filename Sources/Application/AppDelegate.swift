@@ -27,9 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     private var pauseReminder: PauseReminder?
     private var audioOffer: AudioOffer?
-    /// When a reopen of the app last showed the timeline, which a click on a notification
-    /// that belongs to it closes again.
-    private var timelineShownByReopen: Date?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
     /// The link that opened the app, opened once the app has launched.
@@ -42,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
-        notices.onReopenTakenByClick = { [weak self] in self?.closeTimelineShownByReopen() }
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
         Task.detached(priority: .utility) { SystemSettingsNames.load() }
@@ -283,21 +279,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A click on the Dock icon, or opening the app again, opens the overlay; while one of
     /// the app's windows is open, it only brings the app forward with its windows. A reopen
     /// that belongs to a click on a notification opens nothing: the click opens its alert.
+    /// Which it is, is decided before anything is drawn.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if notices.reopened() { return false }
-        guard !foreground.hasOpenWindow else { return true }
-        guard let timelineWindowController else { return false }
-        timelineWindowController.show()
-        timelineShownByReopen = Date()
-        return false
+        let sender = ReopenSender(NSAppleEventManager.shared().currentAppleEvent)
+        switch notices.reopened(by: sender, open: { [weak self] in self?.openForReopen() }) {
+        case .click, .undecided: return false
+        case .user:
+            guard !foreground.hasOpenWindow else { return true }
+            openForReopen()
+            return false
+        }
     }
 
-    /// Closes the timeline that a reopen just showed, when the reopen turned out to belong to
-    /// a click on a notification.
-    private func closeTimelineShownByReopen() {
-        guard let shown = timelineShownByReopen, Date().timeIntervalSince(shown) < Notices.pairing else { return }
-        timelineShownByReopen = nil
-        timelineWindowController?.close(animated: false)
+    /// What the user's reopen opens: the overlay, or the app's open windows in front.
+    private func openForReopen() {
+        if foreground.hasOpenWindow { foreground.bringForward() } else { timelineWindowController?.show() }
     }
 
     #if DEBUG
@@ -313,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard words.count == 2, let audioOffer, let app = AudioOffer.System.real(activity: services.activity).app(words[1]) else {
                 return "offer <bundle identifier of a running app>"
             }
-            notices.openAlert(for: audioOffer.notice(for: app), whenEnded: true)
+            notices.openAlert(for: audioOffer.notice(for: app, identifier: AudioOffer.identifier(app: app.bundleID, useStart: Date())), whenEnded: true)
         default:
             return "alert pause, or alert offer <bundle identifier>"
         }
@@ -331,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let services else { return .terminateNow }
         // Quitting stops recording, so the user who quits from the app is asked first.
-        if services.capture.state == .capturing, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent) {
+        if QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, while: services.recording) {
             switch QuitConfirmation.ask(through: foreground) {
             case .quit: break
             case .keepRecording:

@@ -1,6 +1,12 @@
 import AppKit
 import Carbon
 
+extension Notification.Name {
+    /// Posted by `ActivityController` when whether the log writes changed other than by the
+    /// Recording switch: when it starts and when it shuts down.
+    static let activityLogDidChange = Notification.Name("ActivityController.logDidChange")
+}
+
 /// Runs the activity log for the app: creates the recorder and its sources, tells it when
 /// the system announces a change, and keeps it in line with the preferences.
 final class ActivityController {
@@ -36,6 +42,8 @@ final class ActivityController {
     private let inputSource: any InputEventSource
     private let onPauseRecorded: @Sendable () -> Void
     private var isPaused: Bool?
+    /// Whether the log has started and not shut down.
+    private var isStarted = false
     /// Told what holds after each read of every source, as the log keeps it.
     var onRead: (([StateReading], Date) -> Void)?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
@@ -85,6 +93,10 @@ final class ActivityController {
         }
     }
 
+    /// Whether the log writes now: it has started, and recording is not paused. Read from the
+    /// preferences themselves, so that it is right also for whoever hears of their change first.
+    var isLogging: Bool { isStarted && preferences.isRecordingEnabled }
+
     /// Has the log read every source now.
     func readNow() {
         recorder.refresh()
@@ -104,6 +116,10 @@ final class ActivityController {
     func start() {
         applyPreferences()
         recorder.start()
+        if !isStarted {
+            isStarted = true
+            NotificationCenter.default.post(name: .activityLogDidChange, object: self)
+        }
         inputSource.start { [input] event, date in
             Task { await input.handle(event, at: date) }
         }
@@ -185,6 +201,10 @@ final class ActivityController {
 
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
+        if isStarted {
+            isStarted = false
+            NotificationCenter.default.post(name: .activityLogDidChange, object: self)
+        }
         inputSource.stop()
         await input.finishTyping()
         await recorder.stop()

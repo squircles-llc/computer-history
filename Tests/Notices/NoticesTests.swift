@@ -10,9 +10,9 @@ import UserNotifications
         var answers: [String] = []
         var holds = true
 
-        func notice(_ identifier: String = "test", checkbox: String? = "Keep") -> Notice {
+        func notice(_ identifier: String = "test", category: String? = nil, checkbox: String? = "Keep") -> Notice {
             Notice(
-                identifier: identifier, title: "Title", body: "Body",
+                identifier: identifier, category: category ?? identifier, title: "Title", body: "Body",
                 actions: [.init(choice: "a", title: "Do A"), .init(choice: "b", title: "Do B")],
                 reportsClosing: true,
                 alert: {
@@ -107,46 +107,111 @@ import UserNotifications
         #expect(!test.entries.contains("abort"))
     }
 
-    /// The response first, then the reopen, as measured: the reopen opens nothing.
-    @Test func aReopenAfterAClickOpensNothing() async {
+    /// Notices of one category share its actions, each with its own identifier. One withdrawn
+    /// is answered no more: neither its actions, its closing nor a click on it reach its
+    /// owner or another notice of the category, and the click does not wait for it to come back.
+    @Test func aWithdrawnNoticeIsAnsweredNoMore() async {
         let test = TestNotices()
-        let owner = Owner()
-        var closed = 0
-        test.notices.onReopenTakenByClick = { closed += 1 }
-        test.notices.post(owner.notice())
-        test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
-        test.clock += 0.026
-        #expect(test.notices.reopened())
+        let first = Owner(), second = Owner()
+        test.notices.post(first.notice("offer.1", category: "offer"))
+        test.notices.withdraw("offer.1")
+        test.notices.post(second.notice("offer.2", category: "offer"))
+        #expect(test.categories.map(\.identifier) == ["offer"])
+        #expect(test.set["offer.2"]?.content.categoryIdentifier == "offer")
+        test.answerAlert = { _ in 0 }
+        for action in ["a", UNNotificationDismissActionIdentifier, UNNotificationDefaultActionIdentifier] {
+            test.notices.respond(to: "offer.1", action: action)
+        }
         await test.settle()
-        #expect(test.alerts.count == 1 && closed == 0)
-        // The reopen is used up: the next one, from the Dock or Finder, opens the timeline.
-        test.clock += 0.1
-        #expect(!test.notices.reopened())
-        // So does one that comes long after a click.
-        test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
-        test.clock += 5
-        #expect(!test.notices.reopened())
+        #expect(first.answers.isEmpty && second.answers.isEmpty && test.alerts.isEmpty)
+        // Set again, it is answered again, and the click on it before did not wait for it.
+        test.notices.post(first.notice("offer.1", category: "offer"))
+        await test.settle()
+        #expect(test.alerts.isEmpty)
+        test.notices.respond(to: "offer.1", action: "b")
+        test.notices.respond(to: "offer.2", action: "a")
+        #expect(first.answers == ["b notification"] && second.answers == ["a notification"])
     }
 
-    /// The reopen first, then the response: what the reopen opened is closed, and the alert opens.
-    @Test func aClickJustAfterAReopenClosesWhatTheReopenOpened() async {
+    /// A reopen sent by the notification daemon belongs to a click, whichever comes first: it
+    /// opens nothing, and the click opens the alert. One sent by another program is the user's.
+    @Test func aReopenIsDecidedByItsSender() async {
         let test = TestNotices()
         let owner = Owner()
-        var closed = 0
-        test.notices.onReopenTakenByClick = { closed += 1 }
+        var opened = 0
         test.notices.post(owner.notice())
-        #expect(!test.notices.reopened())
+        // The reopen first.
+        #expect(test.notices.reopened(by: .notifications) { opened += 1 } == .click)
         test.clock += 0.026
         test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
         await test.settle()
-        #expect(closed == 1 && test.alerts.count == 1)
-        // A click long after a reopen closes nothing.
-        test.clock += 5
-        #expect(!test.notices.reopened())
+        #expect(test.alerts.count == 1)
+        // The response first.
         test.clock += 5
         test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
+        test.clock += 0.026
+        #expect(test.notices.reopened(by: .notifications) { opened += 1 } == .click)
         await test.settle()
-        #expect(closed == 1)
+        #expect(test.alerts.count == 2)
+        // The Dock, the Finder, `open`: the user's, at once.
+        test.clock += 5
+        #expect(test.notices.reopened(by: .other) { opened += 1 } == .user)
+        test.pass(5)
+        #expect(opened == 0)
+    }
+
+    /// The response first, then a reopen from another sender within the pairing, as measured:
+    /// the reopen is the click's. A reopen long after a click is the user's.
+    @Test func aReopenJustAfterAClickOpensNothing() async {
+        let test = TestNotices()
+        let owner = Owner()
+        test.notices.post(owner.notice())
+        test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
+        test.clock += 0.026
+        #expect(test.notices.reopened(by: .other) {} == .click)
+        await test.settle()
+        #expect(test.alerts.count == 1)
+        // The reopen is used up: the next one is the user's.
+        test.clock += 0.1
+        #expect(test.notices.reopened(by: .other) {} == .user)
+        test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
+        test.clock += 5
+        #expect(test.notices.reopened(by: .other) {} == .user)
+    }
+
+    /// A reopen whose sender cannot be told shows nothing until the pairing has passed: a
+    /// click's response in that time takes it, and nothing of the reopen is ever drawn.
+    @Test func aReopenOfUnknownSenderWaitsForAClick() async {
+        let test = TestNotices()
+        let owner = Owner()
+        var opened = 0
+        test.notices.post(owner.notice())
+        #expect(test.notices.reopened(by: .unknown) { opened += 1 } == .undecided)
+        test.pass(0.026)
+        test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
+        test.pass(Notices.pairing)
+        await test.settle()
+        #expect(opened == 0 && test.alerts.count == 1)
+        // With no click, it opens once the pairing has passed, once.
+        test.pass(5)
+        #expect(test.notices.reopened(by: .unknown) { opened += 1 } == .undecided)
+        test.pass(Notices.pairing / 2)
+        #expect(opened == 0)
+        test.pass(Notices.pairing)
+        test.pass(Notices.pairing)
+        #expect(opened == 1)
+    }
+
+    /// The sender is the process that asked Launch Services for the reopen; the notification
+    /// daemon is told by its executable.
+    @Test func theSenderIsToldByItsExecutable() {
+        #expect(ReopenSender(executable: "/usr/sbin/usernoted") == .notifications)
+        #expect(ReopenSender(executable: "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock") == .other)
+        #expect(ReopenSender(executable: nil) == .unknown)
+        #expect(ReopenSender(nil) == .unknown)
+        // A running process is told by its executable; this one is not the daemon.
+        #expect(ReopenSender(pid: ProcessInfo.processInfo.processIdentifier) == .other)
+        #expect(ReopenSender(pid: 0) == .unknown)
     }
 
     /// A click that started the app comes before the notice is made again; it opens the alert

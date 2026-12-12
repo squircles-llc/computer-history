@@ -186,6 +186,12 @@ final class AppServices {
         )
     }
 
+    /// What is recorded now, by every recorder. It changes with the preferences and is
+    /// announced by `captureStateDidChange`, `soundStatusDidChange` and `activityLogDidChange`.
+    var recording: RecordingState {
+        RecordingState(isRecordingEnabled: preferences.isRecordingEnabled, screen: capture.state, sound: audio.status.current, isLogging: activity.isLogging)
+    }
+
     /// Shows the system's request for the user's contacts once the library holds someone the
     /// user messaged or called and the user has not decided, as the request for the
     /// microphone comes once sound is to be recorded: the contacts are of use only to show people.

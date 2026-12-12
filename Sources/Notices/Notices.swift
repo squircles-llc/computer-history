@@ -10,10 +10,10 @@ import UserNotifications
 /// the notification away, tells the delegate, and also opens the app again, which would show
 /// the timeline. A notification click never shows the timeline: the alert opens instead, if
 /// the notice still holds. The response and the reopen come in an order that is not
-/// documented (the response first, 26 ms before the reopen, when it was measured), so both
-/// orders are taken: a reopen that comes within `pairing` after a click's response is used up
-/// (`reopened()` says so), and a click's response that comes within `pairing` after a reopen
-/// tells `onReopenTakenByClick`, so that what the reopen opened is closed again.
+/// documented (the response first, 26 ms before the reopen, when it was measured), so what a
+/// reopen belongs to is decided by the reopen itself, before anything is drawn: by its sender
+/// (`ReopenSender`), and by a click's response that came within `pairing` before it. Only a
+/// reopen whose sender cannot be told waits, for `pairing`, for a click that would take it.
 final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// What notifications are set and taken back with: the system's notification centre, or a
     /// test's own.
@@ -39,7 +39,13 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     private let center: Center
     private let alerts: Alerts
     private let clock: () -> Date
+    /// The notices that may be answered, by identifier. A notice withdrawn is no longer here,
+    /// so that a late answer to it is refused.
     private var notices: [String: Notice] = [:]
+    /// The notices withdrawn since launch and not set again.
+    private var withdrawn: Set<String> = []
+    /// What the categories set with the notification centre hold, by identifier.
+    private var categories: [String: (actions: [Notice.Action], reportsClosing: Bool)] = [:]
     /// Clicks on notices not known yet: a click on a notification can start the app, and
     /// the response comes before the notice's owner has made it.
     private var waitingClicks: [String] = []
@@ -48,17 +54,26 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// The alerts being opened, from the click to the answer, by the order they were asked for.
     private var openings: [Int: Task<Void, Never>] = [:]
     private var nextOpening = 0
+    private let after: (TimeInterval, @escaping @MainActor () -> Void) -> Void
     private var lastClick: Date?
-    private var lastReopen: Date?
+    /// What a reopen whose sender cannot be told opens, once `pairing` has passed without a click.
+    private var waitingReopen: (key: Int, open: @MainActor () -> Void)?
+    private var nextReopen = 0
     private let logger = Logger(subsystem: "Notices", category: "Notices")
-    /// Told when a click's response came just after a reopen: what the reopen opened is the
-    /// click's, and is closed.
-    var onReopenTakenByClick: (() -> Void)?
 
-    init(center: Center, alerts: Alerts, clock: @escaping () -> Date = Date.init) {
+    /// - Parameters:
+    ///   - clock: The time now.
+    ///   - after: Calls an action once, after some seconds.
+    init(
+        center: Center, alerts: Alerts, clock: @escaping () -> Date = Date.init,
+        after: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { seconds, action in
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(action) }
+        }
+    ) {
         self.center = center
         self.alerts = alerts
         self.clock = clock
+        self.after = after
         super.init()
         center.setDelegate(self)
     }
@@ -66,9 +81,18 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// Makes a notice known: its notification's actions, and the answers to it. A notice set
     /// at an earlier launch is answered once it is known again.
     func register(_ notice: Notice) {
-        let isNew = notices[notice.identifier].map { $0.actions != notice.actions || $0.reportsClosing != notice.reportsClosing } ?? true
         notices[notice.identifier] = notice
-        if isNew { setCategories() }
+        withdrawn.remove(notice.identifier)
+        let isNew = categories[notice.category].map { $0.actions != notice.actions || $0.reportsClosing != notice.reportsClosing } ?? true
+        if isNew {
+            categories[notice.category] = (notice.actions, notice.reportsClosing)
+            center.setCategories(Set(categories.map { identifier, category in
+                UNNotificationCategory(
+                    identifier: identifier, actions: category.actions.map { UNNotificationAction(identifier: $0.choice, title: $0.title) },
+                    intentIdentifiers: [], options: category.reportsClosing ? [.customDismissAction] : []
+                )
+            }))
+        }
         if let index = waitingClicks.firstIndex(of: notice.identifier) {
             waitingClicks.remove(at: index)
             clicked(notice.identifier)
@@ -82,7 +106,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body
-        content.categoryIdentifier = notice.identifier
+        content.categoryIdentifier = notice.category
         if notice.playsSound { content.sound = .default }
         let trigger = delay.map { UNTimeIntervalNotificationTrigger(timeInterval: $0, repeats: false) }
         let request = UNNotificationRequest(identifier: notice.identifier, content: content, trigger: trigger)
@@ -90,22 +114,48 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Takes the notice's notification back, and closes its alert if it is open, changing
-    /// nothing.
+    /// nothing. An answer to it that comes later is refused.
     func withdraw(_ identifier: String) {
         center.remove(identifier)
+        notices[identifier] = nil
+        withdrawn.insert(identifier)
+        waitingClicks.removeAll { $0 == identifier }
         if let openAlert, openAlert.identifier == identifier { alerts.abort(openAlert.alert) }
     }
 
-    /// Whether a reopen of the app belongs to a click on a notification just answered, and
-    /// so opens nothing.
-    func reopened() -> Bool {
+    /// What a reopen of the app belongs to.
+    enum Reopen: Equatable {
+        /// A click on a notification: it opens nothing of its own.
+        case click
+        /// The user: it opens what a reopen opens, now.
+        case user
+        /// Not known yet: what it opens is opened once `pairing` has passed without a click.
+        case undecided
+    }
+
+    /// Decides what a reopen of the app belongs to, from its sender and from a click's response
+    /// just before it. For `.undecided`, `open` is called once `pairing` has passed, unless a
+    /// click's response comes first and takes the reopen.
+    func reopened(by sender: ReopenSender, open: @escaping @MainActor () -> Void) -> Reopen {
         let now = clock()
+        if sender == .notifications {
+            lastClick = nil
+            return .click
+        }
         if let lastClick, now.timeIntervalSince(lastClick) < Self.pairing {
             self.lastClick = nil
-            return true
+            return .click
         }
-        lastReopen = now
-        return false
+        guard sender == .unknown else { return .user }
+        let key = nextReopen
+        nextReopen += 1
+        waitingReopen = (key, open)
+        after(Self.pairing) { [weak self] in
+            guard let self, let waiting = waitingReopen, waiting.key == key else { return }
+            waitingReopen = nil
+            waiting.open()
+        }
+        return .undecided
     }
 
     /// Opens the notice's alert in front, and gives its answer to the notice. It closes by
@@ -170,16 +220,6 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         return isChecked ? button.choiceWhenChecked ?? button.choice : button.choice
     }
 
-    private func setCategories() {
-        center.setCategories(Set(notices.values.map { notice in
-            UNNotificationCategory(
-                identifier: notice.identifier,
-                actions: notice.actions.map { UNNotificationAction(identifier: $0.choice, title: $0.title) },
-                intentIdentifiers: [], options: notice.reportsClosing ? [.customDismissAction] : []
-            )
-        }))
-    }
-
     /// Answers a response of the notification centre, as the delegate does.
     func respond(to identifier: String, action: String) {
         switch action {
@@ -189,24 +229,25 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         case UNNotificationDismissActionIdentifier:
             notices[identifier]?.answer(nil, .notification)
         default:
-            guard let notice = notices[identifier] else { return logger.error("A notification no notice knows was answered: \(identifier, privacy: .public)") }
+            // A notice withdrawn no longer holds, and another of its category may stand now.
+            guard let notice = notices[identifier] else { return logger.notice("An answer to a notification that no longer holds was refused: \(identifier, privacy: .public)") }
             notice.answer(action, .notification)
         }
     }
 
+    /// A click's response takes the reopen that waits, or else the reopen that comes within
+    /// `pairing` after it.
     private func noteClick() {
-        let now = clock()
-        if let lastReopen, now.timeIntervalSince(lastReopen) < Self.pairing {
-            self.lastReopen = nil
-            onReopenTakenByClick?()
+        if waitingReopen != nil {
+            waitingReopen = nil
         } else {
-            lastClick = now
+            lastClick = clock()
         }
     }
 
     private func clicked(_ identifier: String) {
         guard let notice = notices[identifier] else {
-            waitingClicks.append(identifier)
+            if !withdrawn.contains(identifier) { waitingClicks.append(identifier) }
             return
         }
         guard notice.holds() else { return }

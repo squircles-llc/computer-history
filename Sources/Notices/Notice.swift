@@ -48,8 +48,11 @@ struct Notice {
         case alert
     }
 
-    /// The notification's identifier, and its category's.
+    /// The notification's identifier: this notice's own, so that an answer to it is never
+    /// taken for an answer to another of its category.
     var identifier: String
+    /// The notification's category, which holds its actions: one for every notice of a kind.
+    var category: String
     var title: String
     var body: String
     /// The notification's actions, in order.
