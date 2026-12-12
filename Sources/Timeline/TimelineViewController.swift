@@ -12,14 +12,21 @@ final class TimelineViewController: NSViewController {
         String(localized: "Unable to Load Recording", comment: "Shown over the timeline when the recording of the moment shown cannot be read.")
     }
     static var markerAdded: String { String(localized: "Marker Added", comment: "Shown briefly after the user added a marker.") }
+    static var markerDeleted: String { String(localized: "Marker Deleted", comment: "Shown briefly after the user deleted a marker.") }
+    static var addMarkerTitle: String { String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again.") }
+    static var deleteMarkerTitle: String { String(localized: "Delete Marker", comment: "A command that deletes the marker at the moment shown.") }
 
     /// Called when the overlay should close.
     var onClose: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     /// Shows a save panel in front and calls back with the answer.
     var beginSavePanel: ((NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
+    /// Shows an error in an alert in front.
+    var presentError: ((any Error) -> Void)?
 
     private let services: AppServices
+    /// Confirms what an action did, on the screen the user is at.
+    private let toasts: ToastPresenter
     private let frameView: FrameView
     private let pauseView = PauseView()
     /// Stands in for the frame when it cannot be read, and for the timeline when it
@@ -150,8 +157,9 @@ final class TimelineViewController: NSViewController {
     /// Height of the band along the bottom that holds the timeline and every floating control.
     private static let controlsHeight: CGFloat = 120
 
-    init(services: AppServices) {
+    init(services: AppServices, toasts: ToastPresenter) {
         self.services = services
+        self.toasts = toasts
         frameView = FrameView(clock: services.clock, readText: services.readPictureText)
         super.init(nibName: nil, bundle: nil)
     }
@@ -1083,9 +1091,19 @@ final class TimelineViewController: NSViewController {
         case (27, [.command]): zoom(byMagnification: -1.0 / 3) // ⌘−, the inverse step
         case (Shortcut.copyImage.keyCode, Shortcut.copyImage.modifiers): copyImage()
         case (Shortcut.getInfo.keyCode, Shortcut.getInfo.modifiers): showMomentInfo()
+        // The overlay has no menu bar with Edit's commands, so it takes their keys itself.
+        case (Shortcut.undo.keyCode, Shortcut.undo.modifiers): undoOrBeep(redo: false)
+        case (Shortcut.redo.keyCode, Shortcut.redo.modifiers): undoOrBeep(redo: true)
         default: return false
         }
         return true
+    }
+
+    /// Undoes or redoes the last change, the window's: a change of markers, or of the search
+    /// field's text, which shares the window's undo manager.
+    private func undoOrBeep(redo: Bool) {
+        guard let undoManager, redo ? undoManager.canRedo : undoManager.canUndo else { return NSSound.beep() }
+        if redo { undoManager.redo() } else { undoManager.undo() }
     }
 
     // MARK: Moment actions
@@ -1105,7 +1123,7 @@ final class TimelineViewController: NSViewController {
         }
         let hasFrame = currentFrame != nil
         // As Final Cut Pro names its items.
-        add(hasMarker ? String(localized: "Delete Marker", comment: "A command that deletes the marker at the moment shown.") : String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker),
+        add(hasMarker ? Self.deleteMarkerTitle : Self.addMarkerTitle, #selector(toggleMarker),
             // The global shortcut, which adds or deletes the marker in view while the overlay is open.
             shortcut: services.preferences.markerShortcut, image: hasMarker ? MarkerSymbol.delete : MarkerSymbol.add)
         add(String(localized: "Save Image…", comment: "A command that saves the picture of the screen shown as a file."), #selector(saveImage), isEnabled: hasFrame)
@@ -1124,37 +1142,88 @@ final class TimelineViewController: NSViewController {
         onClose?()
     }
 
-    /// Adds a marker at the moment under the playhead, or deletes the marker that is there. A
-    /// marker belongs to the time itself, so it appears exactly at the playhead. At "Now" the
-    /// marker is added at the present moment.
+    /// Adds a marker at the moment under the playhead, or deletes the one marker there nearest
+    /// to it. A marker belongs to the time itself, so it appears exactly at the playhead. At
+    /// "Now" the marker is added at the present moment.
     @objc func toggleMarker() {
         Task {
-            // The toast says what happened, so it is shown only once it has.
+            let library = services.library
+            let change: Library.MarkerChange
+            // The toast says what the library did, so it is shown only once it has, and not
+            // what this view last read of it: a press made before the markers of an earlier
+            // one were read again toggles back.
             do {
-                try await toggleMarker(in: services.library)
+                if isAtNow {
+                    let date = Date()
+                    try await library.addMarker(at: date)
+                    change = .added(date)
+                } else {
+                    change = try await library.toggleMarker(at: layout.date(at: playheadOffset), within: markerRange)
+                }
             } catch {
                 NSSound.beep()
+                return
             }
-            await reloadMarkers()
-            searchPanel.refresh()
+            await applied(change)
         }
     }
 
-    private func toggleMarker(in library: Library) async throws {
-        if isAtNow {
-            try await library.addMarker(at: Date())
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: Self.markerAdded, motion: services.motion)
-            // The present moment is later than the end of this timeline, which is when
-            // the overlay opened. Bring the timeline up to date so the marker can be
-            // seen, searched for and opened right away.
-            await extendToPresent()
-        } else if hasMarker {
-            let range = markerRange
-            try await library.deleteMarkers(from: range.lowerBound, to: range.upperBound)
-            ToastPresenter.shared.show(symbol: MarkerSymbol.delete, title: String(localized: "Marker Deleted", comment: "Shown briefly after the user deleted a marker."), motion: services.motion)
-        } else {
-            try await library.addMarker(at: layout.date(at: playheadOffset))
-            ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: Self.markerAdded, motion: services.motion)
+    /// Confirms a change of markers that the library made, offers to undo it, and shows the
+    /// markers as they now are.
+    private func applied(_ change: Library.MarkerChange) async {
+        offerUndo(of: change)
+        await show(change)
+    }
+
+    /// Registers the change's reverse with the window's undo manager, named for the command.
+    private func offerUndo(of change: Library.MarkerChange) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { controller in
+            MainActor.assumeIsolated { controller.reverse(change) }
+        }
+        switch change {
+        case .added: undoManager.setActionName(Self.addMarkerTitle)
+        case .deleted: undoManager.setActionName(Self.deleteMarkerTitle)
+        }
+    }
+
+    private func show(_ change: Library.MarkerChange) async {
+        switch change {
+        case .added:
+            toasts.show(symbol: MarkerSymbol.add, title: Self.markerAdded)
+        case .deleted:
+            toasts.show(symbol: MarkerSymbol.delete, title: Self.markerDeleted)
+        }
+        // A marker added at "Now" is later than the end of this timeline, which is when the
+        // overlay opened. The timeline is brought up to date so the marker can be seen,
+        // searched for and opened right away.
+        if case .added(let date) = change, date > now { await extendToPresent() }
+        await reloadMarkers()
+        searchPanel.refresh()
+    }
+
+    /// Undoes a change of markers, or redoes it, by the marker's own time. The reverse of the
+    /// reverse is registered at once, inside the undo manager's undo or redo, so it becomes
+    /// the redo or the undo.
+    private func reverse(_ change: Library.MarkerChange) {
+        let reversed: Library.MarkerChange = switch change {
+        case .added(let date): .deleted(date)
+        case .deleted(let date): .added(date)
+        }
+        offerUndo(of: reversed)
+        Task {
+            do {
+                switch reversed {
+                case .added(let date): try await services.library.addMarker(at: date)
+                case .deleted(let date): try await services.library.deleteMarker(at: date)
+                }
+            } catch {
+                // What is offered to undo next would undo what did not happen.
+                undoManager?.removeAllActions(withTarget: self)
+                NSSound.beep()
+                return
+            }
+            await show(reversed)
         }
     }
 
@@ -1179,8 +1248,12 @@ final class TimelineViewController: NSViewController {
             return
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)])
-        ToastPresenter.shared.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: String(localized: "toast.copied", defaultValue: "Copied", comment: "Shown briefly after the user copied the picture of the screen."), motion: services.motion)
+        // Confirmed only once the pasteboard has taken it.
+        guard NSPasteboard.general.writeObjects([NSImage(cgImage: image, size: .zero)]) else {
+            NSSound.beep()
+            return
+        }
+        toasts.show(symbol: NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil) ?? NSImage(), title: String(localized: "toast.copied", defaultValue: "Copied", comment: "Shown briefly after the user copied the picture of the screen."))
     }
 
     @objc private func saveImage() {
@@ -1189,10 +1262,17 @@ final class TimelineViewController: NSViewController {
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = String(localized: "picture.fileName", defaultValue: "\(LocalizedText.appName) \(frame.date.formatted(.iso8601.dateSeparator(.dash).timeSeparator(.omitted)))", comment: "The name of a picture of the screen saved as a file, without its extension: the first placeholder is the app’s name as translated for the Finder, the second when the picture was taken, as numbers.") + ".png"
         // The save panel takes focus, which closes the overlay; the image is already in hand.
-        beginSavePanel?(panel) { response in
-            guard response == .OK, let url = panel.url,
-                  let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-            try? data.write(to: url)
+        beginSavePanel?(panel) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            // A picture that was not saved says why, in the system's words for the error.
+            do {
+                guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
+                }
+                try data.write(to: url)
+            } catch {
+                self?.presentError?(error)
+            }
         }
     }
 

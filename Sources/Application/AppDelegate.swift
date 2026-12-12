@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         stage?.actions = Stage.Actions(
             openTimeline: { [weak self] in self?.timelineWindowController.show() },
+            toggleMarker: { [weak self] in self?.timelineWindowController.toggleMarker() },
             openSettings: { [weak self] in self?.openSettings(at: $0) },
             statusMenu: { [statusItemController] in statusItemController!.menu },
             checkPermissions: { [services] in services!.permissions.check() },

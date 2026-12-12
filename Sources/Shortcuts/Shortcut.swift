@@ -14,6 +14,8 @@ struct Shortcut: Equatable {
     static let find = Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: [.command])
     static let copyImage = Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: [.shift, .command])
     static let getInfo = Shortcut(keyCode: UInt32(kVK_ANSI_I), modifiers: [.command])
+    static let undo = Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: [.command])
+    static let redo = Shortcut(keyCode: UInt32(kVK_ANSI_Z), modifiers: [.shift, .command])
 
     init(keyCode: UInt32, modifiers: NSEvent.ModifierFlags) {
         self.keyCode = keyCode

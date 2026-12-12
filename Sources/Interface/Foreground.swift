@@ -5,7 +5,8 @@ import OSLog
 /// Brings this app, and what it opens for the user, in front of the user, gives the app its
 /// menu bar while one of its windows is open, and gives the keyboard back to the app that
 /// had it when what the app opened goes away. Every window, panel and alert the app opens for
-/// the user comes in through here: the overlay, Settings, About, the alerts and the save panel.
+/// the user comes in through here: the overlay, Settings, About, the alerts, the save panel and
+/// the confirmations.
 ///
 /// Since macOS 14 activation is a request that the system may decline (`NSApplication.activate()`),
 /// and a window that an inactive app orders in goes below the active app's windows. The
@@ -43,6 +44,8 @@ final class Foreground {
         var pointerScreen: () -> NSScreen?
         /// Orders a window in as the key window.
         var orderIn: (NSWindow) -> Void
+        /// Orders a window in front without making it key or activating the app.
+        var orderInWithoutFocus: (NSWindow) -> Void
         var runModal: (NSAlert) -> NSApplication.ModalResponse
         /// Ends a running alert's modal session without an answer, so that `runModal` returns
         /// `.abort`.
@@ -71,6 +74,7 @@ final class Foreground {
                 setActivationPolicy: { NSApp.setActivationPolicy($0) },
                 pointerScreen: { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main },
                 orderIn: { $0.makeKeyAndOrderFront(nil) },
+                orderInWithoutFocus: { $0.orderFrontRegardless() },
                 runModal: { $0.runModal() },
                 abortModal: { alert in
                     // Only the alert's own session: another may run above it.
@@ -165,14 +169,21 @@ final class Foreground {
         }
     }
 
-    /// The screen the overlay opens on: the one the pointer is on.
-    var overlayScreen: NSScreen? { system.pointerScreen() }
+    /// The screen the user is at, where the overlay and the confirmations open: the one the
+    /// pointer is on.
+    var pointerScreen: NSScreen? { system.pointerScreen() }
 
     /// Brings the overlay in front. It is not one of the app's windows: the app stays as it
     /// is in the menu bar and the Dock.
     func showOverlay(_ panel: NSPanel) {
         bringForward()
         system.orderIn(panel)
+    }
+
+    /// Shows a window that takes no input, such as a confirmation, in front of everything,
+    /// leaving the app, the menu bar and the keyboard as they are.
+    func showConfirmation(_ window: NSWindow) {
+        system.orderInWithoutFocus(window)
     }
 
     /// Gives the keyboard back once the overlay has gone.

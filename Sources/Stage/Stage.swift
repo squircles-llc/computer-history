@@ -26,6 +26,8 @@ final class Stage {
     /// What the stage opens, given by the app once it has launched.
     struct Actions {
         var openTimeline: () -> Void
+        /// What the shortcut Add Marker does, which the stage cannot press: it is global.
+        var toggleMarker: () -> Void
         /// Opens Settings, at the pane or the row named when one is.
         var openSettings: (SettingsDestination?) -> Void
         var statusMenu: () -> NSMenu
@@ -123,6 +125,7 @@ final class Stage {
         system.setActivationPolicy = { _ in }
         system.pointerScreen = { [self] in screen }
         system.orderIn = { [self] in bringIn($0) }
+        system.orderInWithoutFocus = { [self] in bringIn($0) }
         // An alert runs as AppKit runs it, as the modal window of the app, but on the stage's
         // display: it is laid out and put there before its session begins, so that AppKit does
         // not place it on the user's screen. Its buttons are pressed with `press`.
@@ -276,6 +279,7 @@ final class Stage {
     shot <path>           save a picture of the display as PNG
     film <seconds> <path> save a movie of the display; it is made meanwhile, and quit waits for it
     timeline              open the overlay
+    marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row]] open Settings, at a pane or at a row of it, by their identifiers
     menu                  open the menu bar item's menu on the stage
     alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
@@ -304,6 +308,8 @@ final class Stage {
             return Self.help
         case "timeline":
             actions?.openTimeline()
+        case "marker":
+            actions?.toggleMarker()
         case "settings":
             let names = rest.split(separator: " ").map(String.init)
             guard let pane = names.first else {

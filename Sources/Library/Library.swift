@@ -1890,8 +1890,32 @@ actor Library {
         try change(commit: .atOnce) { try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date) }
     }
 
-    func deleteMarkers(from start: Date, to end: Date) throws {
-        try change(commit: .atOnce) { try database.run("DELETE FROM marker WHERE date >= ? AND date <= ?", start, end) }
+    /// Deletes the marker at exactly `date`, the marker's own time, which is what it is known by.
+    func deleteMarker(at date: Date) throws {
+        try change(commit: .atOnce) { try database.run("DELETE FROM marker WHERE date = ?", date) }
+    }
+
+    /// What a toggle of a marker did, with the time of the marker added or deleted.
+    enum MarkerChange: Hashable {
+        case added(Date)
+        case deleted(Date)
+    }
+
+    /// Deletes the one marker within `range` nearest to `date`, or adds one at `date` when
+    /// the range holds none. Reading and writing are one change, so what it did follows from
+    /// what the library holds after every toggle asked for before it.
+    func toggleMarker(at date: Date, within range: ClosedRange<Date>) throws -> MarkerChange {
+        try change(commit: .atOnce) {
+            let held = try database.query(
+                "SELECT date FROM marker WHERE date >= ? AND date <= ?", [range.lowerBound, range.upperBound]
+            ) { $0.date(0) }
+            if let nearest = held.min(by: { abs($0.timeIntervalSince(date)) < abs($1.timeIntervalSince(date)) }) {
+                try database.run("DELETE FROM marker WHERE date = ?", nearest)
+                return .deleted(nearest)
+            }
+            try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date)
+            return .added(date)
+        }
     }
 
     /// The times of the markers within a range, in order.

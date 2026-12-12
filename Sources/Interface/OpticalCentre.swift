@@ -3,8 +3,12 @@ import AppKit
 extension NSImage {
     /// The centre of the blob the image becomes when blurred, in points from the image's
     /// bottom left: its opacity-weighted centre, which a Gaussian blur keeps. Measured on a
-    /// render at 8×, where AppKit draws a symbol's outlines where they are.
+    /// render at 8×, where AppKit draws a symbol's outlines where they are. A symbol is
+    /// measured in monochrome, by its outlines alone: the opacity its rendering gives a layer
+    /// is colour, and one drawing in two colourings stands in one place.
     var opticalCentre: NSPoint {
+        // An image that is not a symbol takes no configuration.
+        let shape = withSymbolConfiguration(symbolConfiguration.applying(.preferringMonochrome())) ?? self
         let scale = 8
         let width = Int(size.width.rounded(.up)) * scale, height = Int(size.height.rounded(.up)) * scale
         guard width > 0, height > 0, let rep = NSBitmapImageRep(
@@ -16,7 +20,7 @@ extension NSImage {
         // Scaled as a screen's backing scales what is drawn, not drawn into a larger rectangle:
         // a symbol drawn into a rectangle eight times its size stands 0.25 points higher.
         NSGraphicsContext.current?.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
-        draw(in: NSRect(origin: .zero, size: size))
+        shape.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         var total = 0.0, sumX = 0.0, sumY = 0.0
         for row in 0..<height {

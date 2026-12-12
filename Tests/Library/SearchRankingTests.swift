@@ -116,7 +116,35 @@ struct SearchRankingTests {
         #expect(try await library.search(SearchQuery(text: "first", isLimitedToMarked: true)).count == 1)
         #expect(try await library.search(SearchQuery(text: "second", isLimitedToMarked: true)).isEmpty)
 
-        try await library.deleteMarkers(from: moment.addingTimeInterval(-1), to: moment.addingTimeInterval(1))
+        #expect(try await library.toggleMarker(at: moment, within: moment.addingTimeInterval(-1)...moment.addingTimeInterval(1)) == .deleted(moment))
         #expect(try await library.search(SearchQuery(isLimitedToMarked: true)).isEmpty)
+    }
+
+    /// Each toggle answers from what the library holds, so toggles asked for one after another,
+    /// before anyone reads the markers again, alternate.
+    @Test(.timeLimit(.minutes(1))) func togglesOfOneMomentAlternate() async throws {
+        let (library, _) = try await makeLibrary()
+        let moment = start.addingTimeInterval(90)
+        let range = moment.addingTimeInterval(-0.5)...moment.addingTimeInterval(0.5)
+        async let first = library.toggleMarker(at: moment, within: range)
+        async let second = library.toggleMarker(at: moment, within: range)
+        let answers = try await [first, second]
+        #expect(Set(answers) == [.added(moment), .deleted(moment)])
+        #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)).isEmpty)
+        #expect(try await library.toggleMarker(at: moment, within: range) == .added(moment))
+        #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)) == [moment])
+    }
+
+    /// The stretch one tick covers grows as the timeline zooms out; a toggle there deletes one
+    /// marker, the nearest, and the others stay.
+    @Test(.timeLimit(.minutes(1))) func aToggleDeletesOnlyTheNearestMarker() async throws {
+        let (library, _) = try await makeLibrary()
+        let markers = [60.0, 100, 170].map { start.addingTimeInterval($0) }
+        for marker in markers { try await library.addMarker(at: marker) }
+        let range = start...start.addingTimeInterval(300)
+        #expect(try await library.toggleMarker(at: start.addingTimeInterval(120), within: range) == .deleted(markers[1]))
+        #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)) == [markers[0], markers[2]])
+        try await library.deleteMarker(at: markers[2])
+        #expect(try await library.markerDates(from: start, to: start.addingTimeInterval(600)) == [markers[0]])
     }
 }

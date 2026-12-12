@@ -42,6 +42,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private let foreground: Foreground
     private let panel: OverlayPanel
     private let viewController: TimelineViewController
+    private let toasts: ToastPresenter
     private var isOpening = false
     /// Scrolling of the open gesture that came after the overlay began to open.
     private var scrubPointsWhileOpening: CGFloat = 0
@@ -57,7 +58,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     init(services: AppServices, foreground: Foreground) {
         self.services = services
         self.foreground = foreground
-        viewController = TimelineViewController(services: services)
+        let toasts = ToastPresenter(motion: services.motion, screen: { foreground.pointerScreen }, orderIn: { foreground.showConfirmation($0) })
+        self.toasts = toasts
+        viewController = TimelineViewController(services: services, toasts: toasts)
         // Not deferred: the window must exist from launch, because screen capture can only
         // exclude this app once the system lists it, which takes a window.
         panel = OverlayPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -79,6 +82,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         panel.delegate = self
         viewController.onClose = { [weak self] in self?.close() }
         viewController.beginSavePanel = { [foreground] in foreground.begin($0, completion: $1) }
+        viewController.presentError = { [foreground] in _ = foreground.runModal(NSAlert(error: $0)) }
         panel.keyHandler = { [viewController] in viewController.performKey(with: $0) }
         panel.gestureHandler = { [viewController] in viewController.handleGesture($0) }
         panel.shortcutHandler = { [viewController] in viewController.performShortcut(with: $0) }
@@ -124,7 +128,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private func open(_ place: TimelineViewController.Opening) {
         isOpening = true
         scrubPointsWhileOpening = 0
-        let screen = foreground.overlayScreen
+        let screen = foreground.pointerScreen
         let frame = screen?.frame ?? .zero
         // The overlay has exactly one size, its screen's, so no edge can be dragged.
         panel.minSize = frame.size
@@ -170,7 +174,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             Task {
                 do {
                     try await services.library.addMarker(at: Date())
-                    ToastPresenter.shared.show(symbol: MarkerSymbol.add, title: TimelineViewController.markerAdded, motion: services.motion)
+                    toasts.show(symbol: MarkerSymbol.add, title: TimelineViewController.markerAdded)
                 } catch {
                     NSSound.beep()
                 }

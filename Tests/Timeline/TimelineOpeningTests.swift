@@ -97,7 +97,7 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
 
-        let controller = TimelineViewController(services: services)
+        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller

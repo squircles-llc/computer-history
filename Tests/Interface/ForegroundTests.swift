@@ -29,6 +29,7 @@ import Testing
             setActivationPolicy: { self.calls.append($0 == .regular ? "regular" : "accessory") },
             pointerScreen: { nil },
             orderIn: { self.calls.append("order in \($0.title)") },
+            orderInWithoutFocus: { self.calls.append("order in without focus \($0.title)") },
             runModal: { _ in self.calls.append("run"); return self.modalResponse },
             abortModal: { _ in self.calls.append("abort") },
             beginSavePanel: { _, completion in self.calls.append("begin"); self.answerSavePanel = completion },
@@ -206,7 +207,7 @@ import Testing
     /// another app's menu bar, or leave the keyboard with no window when it goes.
     private static let callsThatBringForward = [
         "NSApp.activate(", ".activate(ignoringOtherApps", "kAXFrontmostAttribute", "yieldActivation(",
-        "setActivationPolicy(", "makeKeyAndOrderFront(", "runModal()", "orderFrontStandardAboutPanel(",
+        "setActivationPolicy(", "makeKeyAndOrderFront(", "orderFrontRegardless(", "runModal()", "orderFrontStandardAboutPanel(",
         ".begin {", ".begin(completionHandler",
     ]
 
@@ -221,7 +222,8 @@ import Testing
             .filter { $0.pathExtension == "swift" }
         #expect(files.count > 50)
         var found: [String] = []
-        for file in files where file.lastPathComponent != "Foreground.swift" {
+        // The stage gives `Foreground` the parts it works through on the stage's display.
+        for file in files where !["Foreground.swift", "Stage.swift"].contains(file.lastPathComponent) {
             let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
             for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
                 for call in Self.callsThatBringForward where line.contains(call) {
