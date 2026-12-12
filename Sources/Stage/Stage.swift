@@ -215,7 +215,7 @@ final class Stage {
     press <name>          press the element with this label, title or identifier
     click <x> <y>         press and release the mouse button at a point
     hover <x> <y>         move over a point
-    scroll <dx> <dy>      scroll the front window by points
+    scroll <dx> <dy> [<x> <y>]  scroll by points: the front window, or the scroll view at a point
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
     permission <name> <state>  read a permission as allowed, limited, refused or notDecided
@@ -268,11 +268,20 @@ final class Stage {
             guard numbers.count == 2, let point = screenPoint(numbers[0], numbers[1]) else { return "hover <x> <y>" }
             return hover(at: point)
         case "scroll":
-            guard numbers.count == 2, let window = keyWindow,
+            guard numbers.count == 2 || numbers.count == 4,
                   let source = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(numbers[1]), wheel2: Int32(numbers[0]), wheel3: 0),
                   let event = NSEvent(cgEvent: source)
-            else { return "scroll <dx> <dy>, with a window open" }
-            window.sendEvent(event)
+            else { return "scroll <dx> <dy> [<x> <y>]" }
+            if numbers.count == 4 {
+                // The event's own place is the pointer's, so the scroll view is found by the point given.
+                guard let point = screenPoint(numbers[2], numbers[3]), let window = window(at: point),
+                      let view = window.contentView?.superview?.hitTest(window.convertPoint(fromScreen: point)),
+                      let scrollView = view as? NSScrollView ?? view.enclosingScrollView else { return "no scroll view there" }
+                scrollView.scrollWheel(with: event)
+            } else {
+                guard let window = keyWindow else { return "no window open" }
+                window.sendEvent(event)
+            }
         case "key":
             return key(rest)
         case "type":
