@@ -147,4 +147,30 @@ import Testing
         #expect(try name(of: item) == AppCatalog.shared.name(for: "com.example.notes"))
         await item.thumbnailSettled()
     }
+
+    /// The pointer over a result tints its picture, a press tints it more, and the selection is
+    /// two lines, the accent's and one of the content's background inside it, so that it shows
+    /// on bright and dark pictures alike.
+    @Test func aResultShowsHoverPressAndATwoToneSelection() async throws {
+        let services = try await makeServices()
+        let item = SearchResultItem()
+        item.configure(with: result(bundleID: "com.example", appName: "Example"), person: nil, imageProvider: services.imageProvider)
+        let thumbnail = try #require(item.view.descendants(ofType: NSImageView.self).first { $0.layer?.cornerRadius == 8 })
+        let sublayers = try #require(thumbnail.layer?.sublayers?.filter { $0.zPosition == 1 })
+        #expect(sublayers.count == 2)
+        func tint() -> CGFloat { sublayers.compactMap { $0.backgroundColor.flatMap { NSColor(cgColor: $0)?.alphaComponent } }.max() ?? 0 }
+        #expect(tint() == 0)
+        item.isHovered = true
+        let hover = tint()
+        item.isPressed = true
+        #expect(hover > 0 && tint() > hover)
+        item.isPressed = false
+        item.isHovered = false
+        #expect(tint() == 0)
+        #expect(sublayers.allSatisfy { $0.borderWidth == 0 })
+        item.isSelected = true
+        #expect(thumbnail.layer?.borderWidth == 3)
+        #expect(sublayers.contains { $0.borderWidth == 1 })
+        await item.thumbnailSettled()
+    }
 }

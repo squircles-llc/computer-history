@@ -25,7 +25,11 @@ final class SearchResultsGrid: NSCollectionView {
 
     override func mouseDown(with event: NSEvent) {
         let clicked = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        // Pressed while the button is down: the collection view tracks the click until it is up.
+        let pressed = clicked.flatMap { item(at: $0) as? SearchResultItem }
+        pressed?.isPressed = true
         super.mouseDown(with: event)
+        pressed?.isPressed = false
         // The collection view selects the result clicked; one outside every result, or a
         // drag that ends elsewhere, opens nothing.
         if let clicked, selectionIndexPaths.contains(clicked) { onOpen?(clicked) }

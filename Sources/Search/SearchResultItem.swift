@@ -39,6 +39,8 @@ final class SearchResultItem: NSCollectionViewItem {
     override func loadView() {
         let itemView = ItemView(frame: NSRect(origin: .zero, size: Self.size))
         itemView.onAppearanceChange = { [weak self] in self?.updateSelection() }
+        itemView.onLayout = { [weak self] in self?.updateSelection() }
+        itemView.onHoverChange = { [weak self] in self?.isHovered = $0 }
         view = itemView
         thumbnailView.imageScaling = .scaleAxesIndependently
         thumbnailView.wantsLayer = true
@@ -204,27 +206,75 @@ final class SearchResultItem: NSCollectionViewItem {
     /// The selection is drawn around the thumbnail, as Photos draws a selected photo: in the
     /// accent colour while the grid has the keyboard, in the unemphasized selection colour
     /// otherwise. An unselected thumbnail has a hairline.
+    /// Whether the pointer is over the result.
+    var isHovered = false { didSet { updateSelection() } }
+    /// Whether the result is being clicked: the button is down on it.
+    var isPressed = false { didSet { updateSelection() } }
+
+    /// The line inside the selection's, in the colour of the content behind text, so that the
+    /// selection shows on a bright picture and on a dark one alike.
+    private let innerRing = CALayer()
+    /// A tint over the picture while the pointer is over it, darker while it is pressed, as a
+    /// control shows its hover and pressed states.
+    private let stateTint = CALayer()
+
     private func updateSelection() {
         guard isViewLoaded, let layer = thumbnailView.layer else { return }
+        if innerRing.superlayer == nil {
+            for sublayer in [stateTint, innerRing] {
+                sublayer.cornerCurve = .continuous
+                sublayer.zPosition = 1
+                layer.addSublayer(sublayer)
+            }
+            stateTint.cornerRadius = layer.cornerRadius
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let bounds = layer.bounds
+        stateTint.frame = bounds
+        innerRing.frame = bounds.insetBy(dx: Self.selectionWidth, dy: Self.selectionWidth)
+        innerRing.cornerRadius = max(layer.cornerRadius - Self.selectionWidth, 0)
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             if isSelected {
                 layer.borderWidth = Self.selectionWidth
                 layer.borderColor = (isEmphasized ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).cgColor
+                innerRing.borderWidth = 1
+                innerRing.borderColor = NSColor.textBackgroundColor.withAlphaComponent(0.85).cgColor
             } else {
                 layer.borderWidth = 1
                 layer.borderColor = NSColor.separatorColor.cgColor
+                innerRing.borderWidth = 0
             }
+            let tint = isPressed ? 0.18 : isHovered ? 0.08 : 0
+            stateTint.backgroundColor = NSColor.labelColor.withAlphaComponent(tint).cgColor
         }
+        CATransaction.commit()
     }
 
     /// The cell's view, which tells it when the appearance changes: a layer's colours are fixed
     /// when they are set, so the selection's are set again.
     private final class ItemView: NSView {
         var onAppearanceChange: (() -> Void)?
+        var onHoverChange: ((Bool) -> Void)?
+        var onLayout: (() -> Void)?
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             onAppearanceChange?()
         }
+
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for area in trackingAreas { removeTrackingArea(area) }
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { onHoverChange?(true) }
+        override func mouseExited(with event: NSEvent) { onHoverChange?(false) }
     }
 
     /// What says that a result was found by a name and where the name stood, in the words
@@ -241,5 +291,7 @@ final class SearchResultItem: NSCollectionViewItem {
         super.prepareForReuse()
         thumbnailTask?.cancel()
         isEmphasized = false
+        isHovered = false
+        isPressed = false
     }
 }
