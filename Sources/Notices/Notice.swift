@@ -4,7 +4,7 @@ import AppKit
 /// this one value by `Notices`, so that their words and their choices cannot differ.
 ///
 /// A choice is named by an identifier. The notification's actions and the alert's buttons
-/// each give the identifier of the choice they make; the owner of the notice is told which
+/// each give the identifier of the choice they make; the code that sent the notice is told which
 /// choice was made and where (`answer`).
 struct Notice {
     /// A choice as one of the notification's actions.
