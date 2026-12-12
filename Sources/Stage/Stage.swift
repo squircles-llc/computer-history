@@ -284,7 +284,7 @@ final class Stage {
     menu                  open the menu bar item's menu on the stage
     alert <name>          open the alert of a notification: pause, or offer <bundle identifier of a running app>
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
-    model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
+    model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
     windows               the app's windows on the stage
     inactive              take the key window's look from the app's windows, as when another app is in front
@@ -408,7 +408,7 @@ final class Stage {
         case "model":
             let words = rest.split(separator: " ").map(String.init)
             guard words.count == 2, actions?.setModel(words[0], words[1]) == true else {
-                return "model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|waiting|preparing|installed>"
+                return "model <search|pictures|ranking|transcription> <absent|failed|downloading|paused|cellular|waiting|preparing|installed>"
             }
             return "ok"
         case "readiness":

@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "failed": store.show(.notDownloaded, error: .unavailable(status: 503))
                 case "downloading": store.show(.downloading(0.4))
                 case "paused": store.show(.waiting(0.4, .constrainedNetwork))
+                case "cellular": store.show(.waiting(0.4, .expensiveNetwork))
                 case "waiting": store.show(.waiting(0.4, .network))
                 case "preparing": store.show(.installing)
                 case "installed": store.show(.installed)

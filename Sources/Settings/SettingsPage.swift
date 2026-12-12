@@ -52,13 +52,26 @@ struct SettingsPage {
         var symbol: (name: String, color: NSColor?)?
         var value: String?
         var progress: Progress?
+        /// Why the state is as it is, shown in a popover from the symbol or the circle.
+        var reason: Reason?
         var actions: [Action] = []
+    }
+
+    /// Why a state is as it is (a download failed, or waits): shown in a popover from the
+    /// state's symbol or circle rather than in the note, which says only what the row is.
+    struct Reason {
+        /// What the symbol or circle stands for, for VoiceOver and its help tag: "Download Failed".
+        var label: String
+        /// One or two short sentences.
+        var text: String
     }
 
     /// How far work has come.
     enum Progress: Equatable {
         /// A circle that fills, for one thing being fetched: 0 to 1.
         case circle(Double)
+        /// The circle of a fetch that waits: frozen where it stopped, and grey.
+        case paused(Double)
         /// Work whose end cannot be told.
         case spinning
     }

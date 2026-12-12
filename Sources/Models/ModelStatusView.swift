@@ -127,9 +127,9 @@ final class ModelStatusView: NSView {
     /// names the model already.
     static func shortMessage(for error: ModelDownloadError) -> String {
         switch error {
-        case .insufficientSpace: String(localized: "There isn’t enough disk space.", comment: "In Settings, Search: under a model’s name, when it could not be downloaded for want of disk space.")
-        case .unavailable: String(localized: "The download failed. Try again later.", comment: "In Settings, Search: under a model’s name, when it could not be downloaded.")
-        case .damaged: String(localized: "The download was damaged. Try again.", comment: "In Settings, Search: under a model’s name, when the downloaded model is not the one expected.")
+        case .insufficientSpace: String(localized: "There isn’t enough disk space.", comment: "In Settings, Search: in the popover of the warning symbol beside a model, when it could not be downloaded for want of disk space.")
+        case .unavailable: String(localized: "The download failed. Try again later.", comment: "In Settings, Search: in the popover of the warning symbol beside a model, when it could not be downloaded.")
+        case .damaged: String(localized: "The download was damaged. Try again.", comment: "In Settings, Search: in the popover of the warning symbol beside a model, when the downloaded model is not the one expected.")
         // The system's description of the failure, in the user's language.
         case .failed(let description): description
         }

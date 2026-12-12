@@ -4477,9 +4477,6 @@
         }
       }
     },
-    "%@ downloaded" : {
-      "comment" : "In Settings, Search: beside a model whose download is paused, how much of it is done. The placeholder is a percentage, such as 40%."
-    },
     "%@ has been paused since %@." : {
       "comment" : "The alert that reminds the user that recording is paused. The placeholder is when it was paused: a time, such as 2:14 PM, or a day and a time, such as yesterday at 9:05 PM. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
@@ -19598,24 +19595,6 @@
         "ar" : {
           "variations" : {
             "plural" : {
-              "zero" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld مقطع متبقٍ"
-                }
-              },
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld مقطع متبقٍ"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld مقطعان متبقيان"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19628,7 +19607,25 @@
                   "value" : "%lld مقطعًا متبقيًا"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld مقطع متبقٍ"
+                }
+              },
               "other" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld مقطع متبقٍ"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld مقطعان متبقيان"
+                }
+              },
+              "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld مقطع متبقٍ"
@@ -19640,6 +19637,12 @@
         "ca" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Queden %lld fragments"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19651,12 +19654,6 @@
                   "state" : "machine_translated",
                   "value" : "Queden %lld fragments"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Queden %lld fragments"
-                }
               }
             }
           }
@@ -19664,12 +19661,6 @@
         "cs" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zbývá %lld úryvek textu"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19680,6 +19671,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zbývá %lld úryvku textu"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zbývá %lld úryvek textu"
                 }
               },
               "other" : {
@@ -19856,6 +19853,12 @@
         "es" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld fragmentos"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19863,12 +19866,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld fragmentos"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld fragmentos"
@@ -19880,6 +19877,12 @@
         "es-419" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld fragmentos"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19887,12 +19890,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld fragmentos"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld fragmentos"
@@ -19904,6 +19901,12 @@
         "es-US" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld fragmentos"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19911,12 +19914,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld fragmentos"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld fragmentos"
@@ -19946,6 +19943,12 @@
         "fr" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld passages restants"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19953,12 +19956,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld passages restants"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld passages restants"
@@ -19970,6 +19967,12 @@
         "fr-CA" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld passages restants"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -19977,12 +19980,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld passages restants"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld passages restants"
@@ -20000,13 +19997,13 @@
                   "value" : "נותר %lld קטע מלל"
                 }
               },
-              "two" : {
+              "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld קטעי מלל"
                 }
               },
-              "other" : {
+              "two" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld קטעי מלל"
@@ -20036,16 +20033,16 @@
         "hr" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaje %lld odlomak"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaju %lld odlomka"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaje %lld odlomak"
                 }
               },
               "other" : {
@@ -20090,6 +20087,12 @@
         "it" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld passaggi rimanenti"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20097,12 +20100,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld passaggi rimanenti"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld passaggi rimanenti"
@@ -20186,12 +20183,6 @@
         "pl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Pozostał %lld fragment tekstu"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20202,6 +20193,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Pozostało %lld fragmentów tekstu"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Pozostał %lld fragment tekstu"
                 }
               },
               "other" : {
@@ -20216,6 +20213,12 @@
         "pt-BR" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld trechos restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20227,12 +20230,6 @@
                   "state" : "machine_translated",
                   "value" : "%lld trechos restantes"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld trechos restantes"
-                }
               }
             }
           }
@@ -20240,6 +20237,12 @@
         "pt-PT" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld excertos restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20251,12 +20254,6 @@
                   "state" : "machine_translated",
                   "value" : "%lld excertos restantes"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld excertos restantes"
-                }
               }
             }
           }
@@ -20264,6 +20261,12 @@
         "ro" : {
           "variations" : {
             "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Mai rămân %lld fragmente"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20275,12 +20278,6 @@
                   "state" : "machine_translated",
                   "value" : "Mai rămân %lld de fragmente"
                 }
-              },
-              "few" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Mai rămân %lld fragmente"
-                }
               }
             }
           }
@@ -20288,12 +20285,6 @@
         "ru" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Остался %lld фрагмент текста"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20304,6 +20295,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Осталось %lld фрагментов текста"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Остался %lld фрагмент текста"
                 }
               },
               "other" : {
@@ -20318,12 +20315,6 @@
         "sk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zostáva %lld úryvok textu"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20334,6 +20325,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zostáva %lld úryvku textu"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zostáva %lld úryvok textu"
                 }
               },
               "other" : {
@@ -20348,28 +20345,28 @@
         "sl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaja %lld odlomek"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostajata %lld odlomka"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostajajo %lld odlomki"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaja %lld odlomek"
+                }
+              },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaja %lld odlomkov"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostajata %lld odlomka"
                 }
               }
             }
@@ -20426,12 +20423,6 @@
         "uk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Залишився %lld фрагмент тексту"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20442,6 +20433,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Залишилося %lld фрагментів тексту"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Залишився %lld фрагмент тексту"
                 }
               },
               "other" : {
@@ -20509,24 +20506,6 @@
         "ar" : {
           "variations" : {
             "plural" : {
-              "zero" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld صورة متبقية"
-                }
-              },
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld صورة متبقية"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld صورتان متبقيتان"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20539,7 +20518,25 @@
                   "value" : "%lld صورة متبقية"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld صورة متبقية"
+                }
+              },
               "other" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld صورة متبقية"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld صورتان متبقيتان"
+                }
+              },
+              "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld صورة متبقية"
@@ -20551,6 +20548,12 @@
         "ca" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Queden %lld imatges"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20562,12 +20565,6 @@
                   "state" : "machine_translated",
                   "value" : "Queden %lld imatges"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Queden %lld imatges"
-                }
               }
             }
           }
@@ -20575,12 +20572,6 @@
         "cs" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zbývá %lld snímek"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20591,6 +20582,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zbývá %lld snímku"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zbývá %lld snímek"
                 }
               },
               "other" : {
@@ -20767,6 +20764,12 @@
         "es" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld imágenes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20774,12 +20777,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld imágenes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld imágenes"
@@ -20791,6 +20788,12 @@
         "es-419" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld imágenes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20798,12 +20801,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld imágenes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld imágenes"
@@ -20815,6 +20812,12 @@
         "es-US" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld imágenes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20822,12 +20825,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld imágenes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld imágenes"
@@ -20857,6 +20854,12 @@
         "fr" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld images restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20864,12 +20867,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld images restantes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld images restantes"
@@ -20881,6 +20878,12 @@
         "fr-CA" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld images restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -20888,12 +20891,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld images restantes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld images restantes"
@@ -20911,13 +20908,13 @@
                   "value" : "נותרה %lld תמונה"
                 }
               },
-              "two" : {
+              "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld תמונות"
                 }
               },
-              "other" : {
+              "two" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld תמונות"
@@ -20947,16 +20944,16 @@
         "hr" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaje %lld slika"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaju %lld slike"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaje %lld slika"
                 }
               },
               "other" : {
@@ -21001,6 +20998,12 @@
         "it" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld immagini rimanenti"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21008,12 +21011,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld immagini rimanenti"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld immagini rimanenti"
@@ -21097,12 +21094,6 @@
         "pl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Pozostał %lld obraz"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21113,6 +21104,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Pozostało %lld obrazów"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Pozostał %lld obraz"
                 }
               },
               "other" : {
@@ -21127,6 +21124,12 @@
         "pt-BR" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld imagens restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21134,12 +21137,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld imagens restantes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld imagens restantes"
@@ -21151,6 +21148,12 @@
         "pt-PT" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld imagens restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21162,12 +21165,6 @@
                   "state" : "machine_translated",
                   "value" : "%lld imagens restantes"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld imagens restantes"
-                }
               }
             }
           }
@@ -21175,6 +21172,12 @@
         "ro" : {
           "variations" : {
             "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Mai rămân %lld imagini"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21186,12 +21189,6 @@
                   "state" : "machine_translated",
                   "value" : "Mai rămân %lld de imagini"
                 }
-              },
-              "few" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Mai rămân %lld imagini"
-                }
               }
             }
           }
@@ -21199,12 +21196,6 @@
         "ru" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Осталось %lld изображение"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21215,6 +21206,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Осталось %lld изображений"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Осталось %lld изображение"
                 }
               },
               "other" : {
@@ -21229,12 +21226,6 @@
         "sk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zostáva %lld obrázok"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21245,6 +21236,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zostáva %lld obrázka"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zostáva %lld obrázok"
                 }
               },
               "other" : {
@@ -21259,28 +21256,28 @@
         "sl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaja %lld slika"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostajata %lld sliki"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostajajo %lld slike"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaja %lld slika"
+                }
+              },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaja %lld slik"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostajata %lld sliki"
                 }
               }
             }
@@ -21337,12 +21334,6 @@
         "uk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Залишилося %lld зображення"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -21353,6 +21344,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Залишилося %lld зображень"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Залишилося %lld зображення"
                 }
               },
               "other" : {
@@ -22331,24 +22328,6 @@
         "ar" : {
           "variations" : {
             "plural" : {
-              "zero" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld تسجيل متبقٍ"
-                }
-              },
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld تسجيل متبقٍ"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld تسجيلان متبقيان"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22361,7 +22340,25 @@
                   "value" : "%lld تسجيلًا متبقيًا"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld تسجيل متبقٍ"
+                }
+              },
               "other" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld تسجيل متبقٍ"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld تسجيلان متبقيان"
+                }
+              },
+              "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld تسجيل متبقٍ"
@@ -22373,6 +22370,12 @@
         "ca" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Queden %lld gravacions"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22384,12 +22387,6 @@
                   "state" : "machine_translated",
                   "value" : "Queden %lld gravacions"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Queden %lld gravacions"
-                }
               }
             }
           }
@@ -22397,12 +22394,6 @@
         "cs" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zbývá %lld nahrávka"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22413,6 +22404,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zbývá %lld nahrávky"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zbývá %lld nahrávka"
                 }
               },
               "other" : {
@@ -22589,6 +22586,12 @@
         "es" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld grabaciones"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22596,12 +22599,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld grabaciones"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld grabaciones"
@@ -22613,6 +22610,12 @@
         "es-419" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld grabaciones"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22620,12 +22623,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld grabaciones"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld grabaciones"
@@ -22637,6 +22634,12 @@
         "es-US" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Quedan %lld grabaciones"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22644,12 +22647,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Quedan %lld grabaciones"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Quedan %lld grabaciones"
@@ -22679,6 +22676,12 @@
         "fr" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld enregistrements restants"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22686,12 +22689,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld enregistrements restants"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld enregistrements restants"
@@ -22703,6 +22700,12 @@
         "fr-CA" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld enregistrements restants"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22710,12 +22713,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld enregistrements restants"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld enregistrements restants"
@@ -22733,13 +22730,13 @@
                   "value" : "נותרה %lld הקלטה"
                 }
               },
-              "two" : {
+              "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld הקלטות"
                 }
               },
-              "other" : {
+              "two" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "נותרו %lld הקלטות"
@@ -22769,16 +22766,16 @@
         "hr" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaje %lld snimka"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaju %lld snimke"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaje %lld snimka"
                 }
               },
               "other" : {
@@ -22823,6 +22820,12 @@
         "it" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld registrazioni rimanenti"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22830,12 +22833,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld registrazioni rimanenti"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld registrazioni rimanenti"
@@ -22919,12 +22916,6 @@
         "pl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Pozostało %lld nagranie"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22935,6 +22926,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Pozostało %lld nagrań"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Pozostało %lld nagranie"
                 }
               },
               "other" : {
@@ -22949,6 +22946,12 @@
         "pt-BR" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld gravações restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22956,12 +22959,6 @@
                 }
               },
               "other" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld gravações restantes"
-                }
-              },
-              "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "%lld gravações restantes"
@@ -22973,6 +22970,12 @@
         "pt-PT" : {
           "variations" : {
             "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "%lld gravações restantes"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -22984,12 +22987,6 @@
                   "state" : "machine_translated",
                   "value" : "%lld gravações restantes"
                 }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "%lld gravações restantes"
-                }
               }
             }
           }
@@ -22997,6 +22994,12 @@
         "ro" : {
           "variations" : {
             "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Mai rămân %lld înregistrări"
+                }
+              },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -23008,12 +23011,6 @@
                   "state" : "machine_translated",
                   "value" : "Mai rămân %lld de înregistrări"
                 }
-              },
-              "few" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Mai rămân %lld înregistrări"
-                }
               }
             }
           }
@@ -23021,12 +23018,6 @@
         "ru" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Осталась %lld запись"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -23037,6 +23028,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Осталось %lld записей"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Осталась %lld запись"
                 }
               },
               "other" : {
@@ -23051,12 +23048,6 @@
         "sk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Zostáva %lld nahrávka"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -23067,6 +23058,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Zostáva %lld nahrávky"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Zostáva %lld nahrávka"
                 }
               },
               "other" : {
@@ -23081,28 +23078,28 @@
         "sl" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostaja %lld posnetek"
-                }
-              },
-              "two" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Preostajata %lld posnetka"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostajajo %lld posnetki"
                 }
               },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostaja %lld posnetek"
+                }
+              },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Preostaja %lld posnetkov"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Preostajata %lld posnetka"
                 }
               }
             }
@@ -23159,12 +23156,6 @@
         "uk" : {
           "variations" : {
             "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "machine_translated",
-                  "value" : "Залишився %lld запис"
-                }
-              },
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
@@ -23175,6 +23166,12 @@
                 "stringUnit" : {
                   "state" : "machine_translated",
                   "value" : "Залишилося %lld записів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "machine_translated",
+                  "value" : "Залишився %lld запис"
                 }
               },
               "other" : {
@@ -53177,6 +53174,9 @@
           }
         }
       }
+    },
+    "Download Failed" : {
+      "comment" : "In Settings, Search: what the warning symbol beside a model stands for, read by VoiceOver and shown as its help tag when the model’s download failed. A click on the symbol tells why."
     },
     "Download Paused" : {
       "comment" : "The search panel's model button while the download of the search model is paused.",
@@ -83728,10 +83728,10 @@
       }
     },
     "Paused for Low Data Mode." : {
-      "comment" : "In Settings, Search: under a model’s name, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting."
+      "comment" : "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting."
     },
     "Paused to save cellular data." : {
-      "comment" : "In Settings, Search: under a model’s name, while its download waits because the network is a cellular one."
+      "comment" : "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is a cellular one."
     },
     "People" : {
       "comment" : "A heading of the suggestions under the search field: people to keep the search to.",
@@ -107164,6 +107164,18 @@
         }
       }
     },
+    "settings.model.paused" : {
+      "comment" : "In Settings, Search: what the grey circle beside a model stands for, read by VoiceOver and shown as its help tag while the model’s download waits. A click on the circle tells why.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Download Paused"
+          }
+        }
+      }
+    },
     "Settings…" : {
       "comment" : "A command that opens the app's settings.",
       "localizations" : {
@@ -115058,7 +115070,7 @@
       }
     },
     "The download failed. Try again later." : {
-      "comment" : "In Settings, Search: under a model’s name, when it could not be downloaded."
+      "comment" : "In Settings, Search: in the popover of the warning symbol beside a model, when it could not be downloaded."
     },
     "The download is paused to save cellular data." : {
       "comment" : "While a download waits because the network is a cellular one.",
@@ -115587,7 +115599,7 @@
       }
     },
     "The download was damaged. Try again." : {
-      "comment" : "In Settings, Search: under a model’s name, when the downloaded model is not the one expected."
+      "comment" : "In Settings, Search: in the popover of the warning symbol beside a model, when the downloaded model is not the one expected."
     },
     "The library can’t be read." : {
       "comment" : "Under Unable to Load Timeline.",
@@ -120342,7 +120354,7 @@
       }
     },
     "There isn’t enough disk space." : {
-      "comment" : "In Settings, Search: under a model’s name, when it could not be downloaded for want of disk space."
+      "comment" : "In Settings, Search: in the popover of the warning symbol beside a model, when it could not be downloaded for want of disk space."
     },
     "This Mac" : {
       "comment" : "The Mac the app records on, where a device is named.",
@@ -122710,6 +122722,9 @@
           }
         }
       }
+    },
+    "Try Again" : {
+      "comment" : "In Settings, Search: the button that downloads a model again after its download failed."
     },
     "Type Shortcut…" : {
       "comment" : "In Settings, Shortcuts: the title of the button that records a keyboard shortcut, while it waits for the keys.",
@@ -126131,7 +126146,7 @@
       }
     },
     "Waiting for the network." : {
-      "comment" : "In Settings, Search: under a model’s name, while its download waits for the network."
+      "comment" : "In Settings, Search: in the popover of a model’s grey circle, while its download waits for the network."
     },
     "Waiting…" : {
       "comment" : "While a download waits for the network.",

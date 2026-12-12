@@ -25,8 +25,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// The views a row has only when its declaration needs them.
     private lazy var symbol = NSImageView()
-    /// The symbol of a row's state, before its value.
-    private lazy var stateSymbol = NSImageView()
+    /// The symbol or circle of a row's state.
+    private(set) lazy var status = SettingsStatusButton()
     private let titleLabel: NSTextField
     private lazy var noteLabel: NSTextField = {
         let label = NSTextField(wrappingLabelWithString: "")
@@ -67,8 +67,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     /// The buttons of a row's state, as many as any state of the row has.
     private(set) var actionButtons: [NSButton] = []
     private var actions: [SettingsPage.Action] = []
-    private var progressWidth: NSLayoutConstraint?
-    /// The widths of a bar and of a circle of progress.
+    /// The width of the spinner of a row's state.
     private static let circleWidth: CGFloat = 16
     private var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
@@ -151,9 +150,9 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         case .state(let read):
             // Every part a state of the row can have; `refresh` shows those of the state now.
             let progress = NSProgressIndicator()
+            progress.style = .spinning
             progress.controlSize = .small
-            progress.minValue = 0
-            progress.maxValue = 1
+            progress.isIndeterminate = true
             self.progress = progress
             actionButtons = (0..<max(read().actions.count, 2)).map { index in
                 let button = NSButton(title: "", target: self, action: #selector(actionPressed))
@@ -162,7 +161,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             }
             // One line at the row's own trailing edge, as System Settings draws it: the symbol
             // right before the value it qualifies, then progress, then the buttons.
-            trailing += [stateSymbol, valueLabel, progress] + actionButtons
+            trailing += [status, valueLabel, progress] + actionButtons
         case .progress:
             // A bar under the text, across the row.
             let bar = NSProgressIndicator()
@@ -229,7 +228,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             controls.orientation = .horizontal
             controls.alignment = .centerY
             controls.spacing = 8
-            if trailing.contains(stateSymbol) { controls.setCustomSpacing(4, after: stateSymbol) }
+            if trailing.contains(status) { controls.setCustomSpacing(4, after: status) }
             controls.translatesAutoresizingMaskIntoConstraints = false
             controls.setHuggingPriority(.required, for: .horizontal)
             for view in trailing {
@@ -242,14 +241,11 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
                 constraints.append(field.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.5))
             }
             if let progress {
-                let width = progress.widthAnchor.constraint(equalToConstant: Self.circleWidth)
-                progressWidth = width
-                constraints.append(width)
+                constraints.append(progress.widthAnchor.constraint(equalToConstant: Self.circleWidth))
             }
             addSubview(controls)
             self.controls = controls
             constraints += [
-                // A pop-up button without a bezel keeps the bezel's margin after its chevrons.
                 controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
                 controls.leadingAnchor.constraint(greaterThanOrEqualTo: column.trailingAnchor, constant: 8),
                 controls.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.minimumHeight / 2),
@@ -313,26 +309,21 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             recorder?.shortcut = get()
         case .state(let read):
             let state = read()
-            if let symbol = state.symbol {
-                show(symbolName: symbol.name, color: symbol.color, in: stateSymbol)
+            switch (state.symbol, state.progress) {
+            case (_, .circle(let fraction)): status.show(fraction: fraction, isPaused: false, reason: state.reason)
+            case (_, .paused(let fraction)): status.show(fraction: fraction, isPaused: true, reason: state.reason)
+            case (let symbol?, _): status.show(symbol: symbol.name, color: symbol.color, reason: state.reason)
+            default: status.clear()
             }
-            stateSymbol.isHidden = state.symbol == nil
+            status.isHidden = !status.isShowing
+            status.setAccessibilityIdentifier(row.id + ".status")
             valueText = state.value ?? ""
             valueLabel.stringValue = valueText
             valueLabel.isHidden = state.value == nil
             if let progress {
-                progress.isHidden = state.progress == nil
-                switch state.progress {
-                case .circle(let fraction):
-                    show(fraction, as: .spinning, in: progress)
-                case .spinning:
-                    progress.style = .spinning
-                    progressWidth?.constant = Self.circleWidth
-                    progress.isIndeterminate = true
-                    progress.startAnimation(nil)
-                case nil:
-                    progress.stopAnimation(nil)
-                }
+                // The spinner of work whose end cannot be told; a circle that fills is the status's.
+                progress.isHidden = state.progress != .spinning
+                if state.progress == .spinning { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
             }
             actions = state.actions
             for (index, button) in actionButtons.enumerated() {
@@ -355,20 +346,11 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
 
     /// Shows a symbol in a colour, or in its own colours (its multicolour rendering) where
     /// none is given.
-    private func show(symbolName: String, color: NSColor?, in view: NSImageView? = nil) {
-        let view = view ?? symbol
+    private func show(symbolName: String, color: NSColor?) {
+        let view = symbol
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
         view.image = color == nil ? image?.withSymbolConfiguration(.preferringMulticolor()) : image
         view.contentTintColor = color
-    }
-
-    /// Shows how far work has come, as a circle that fills.
-    private func show(_ fraction: Double, as style: NSProgressIndicator.Style, in progress: NSProgressIndicator) {
-        progress.stopAnimation(nil)
-        progress.style = style
-        progressWidth?.constant = Self.circleWidth
-        progress.isIndeterminate = false
-        progress.doubleValue = fraction
     }
 
     /// Marks the row as the one that was looked for: filled with the selection's colour for

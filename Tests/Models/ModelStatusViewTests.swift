@@ -36,11 +36,19 @@ import Testing
         #expect(try parts(of: pictures).note.stringValue == "The download is paused while in Low Data Mode to reduce network data usage.")
         let pausedButtons = descendants(of: pictures).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
         #expect(pausedButtons == ["Resume", "Cancel"])
-        // The row: what the model adds and why it waits, no progress, since nothing moves
-        // (nothing is done yet, so no amount either), and the same buttons.
+        // The row: what the model adds, the frozen circle where it stopped, and the same
+        // buttons; why it waits is in the circle's popover, not in the note.
         picturesRow.refresh()
-        #expect(picturesRow.noteText == "Finds pictures by what they show. Paused for Low Data Mode." && buttons(of: picturesRow) == ["Resume", "Cancel"])
+        #expect(picturesRow.noteText == "Finds pictures by what they show." && buttons(of: picturesRow) == ["Resume", "Cancel"])
         #expect(picturesRow.progress?.isHidden == true && picturesRow.valueText.isEmpty)
+        #expect(!picturesRow.status.isHidden && picturesRow.status.isEnabled && picturesRow.status.image == nil)
+        #expect(picturesRow.status.accessibilityLabel() == "Download Paused" && picturesRow.status.accessibilityValue() as? String == 0.0.formatted(.percent.precision(.fractionLength(0))))
+        var shown: [String] = []
+        picturesRow.status.present = { popover, _ in
+            shown += popover.contentViewController.map { descendants(of: $0.view).compactMap { ($0 as? NSTextField)?.stringValue } } ?? []
+        }
+        picturesRow.status.performClick(nil)
+        #expect(shown == ["Paused for Low Data Mode."])
 
         // A model whose download fails and then succeeds.
         let archiveFolder = TemporaryFolder.current.appending(path: "archive-\(UUID().uuidString)")
@@ -60,16 +68,22 @@ import Testing
         #expect(try !parts(of: search).button.isHiddenOrHasHiddenAncestor)
         // The size is the row's value, never the note's.
         #expect(searchRow.noteText == "Finds text with a similar meaning to your search.")
-        #expect(searchRow.valueText == size && buttons(of: searchRow) == ["Download"] && searchRow.progress?.isHidden == true)
+        #expect(searchRow.valueText == size && buttons(of: searchRow) == ["Download"] && searchRow.progress?.isHidden == true && searchRow.status.isHidden)
 
         store.download()
         while store.state != .notDownloaded { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try parts(of: search).note.stringValue.hasPrefix("The search model could not be downloaded. Try again later.\n\n"))
         #expect(try parts(of: search).button.title == "Download")
-        // The row says why in a few words after what the model adds, and marks its state.
+        // The row keeps its note; the warning symbol stands where the circle stood, and a
+        // click on it (or Space, as it is a button) tells why.
         searchRow.refresh()
-        #expect(searchRow.noteText == "Finds text with a similar meaning to your search. The download failed. Try again later.")
-        #expect(buttons(of: searchRow) == ["Download"] && searchRow.valueText == size)
+        #expect(searchRow.noteText == "Finds text with a similar meaning to your search.")
+        #expect(buttons(of: searchRow) == ["Try Again"] && searchRow.valueText.isEmpty)
+        #expect(!searchRow.status.isHidden && searchRow.status.image != nil && searchRow.status.accessibilityLabel() == "Download Failed" && !searchRow.status.refusesFirstResponder)
+        shown = []
+        searchRow.status.present = picturesRow.status.present
+        searchRow.status.performClick(nil)
+        #expect(shown == ["The download failed. Try again later."])
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -95,6 +109,7 @@ import Testing
         searchRow.refresh()
         #expect(searchRow.noteText == "Finds text with a similar meaning to your search.")
         #expect(searchRow.valueText == ByteCountFormatter.string(fromByteCount: 5, countStyle: .file) && buttons(of: searchRow) == ["Delete…"] && searchRow.actionButtons[0].hasDestructiveAction)
+        #expect(searchRow.status.isHidden && !searchRow.status.isEnabled)
         #expect(ModelStatusView.Wording.search.deleteQuestion == "Are you sure you want to delete the search model?" && ModelStatusView.Wording.search.deleteTitle == "Delete Search Model")
         // Without a window there is nothing to ask in, and nothing is deleted.
         searchRow.actionButtons[0].performClick(nil)

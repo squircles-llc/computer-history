@@ -496,32 +496,36 @@ final class SettingsCatalog {
         // What deleting the model gives back.
         let installed = ByteCountFormatter.string(fromByteCount: store.package.unpackedByteCount, countStyle: .file)
         let cancel = SettingsPage.Action(title: s(.cancel)) { _ in store.cancelDownload() }
-        var row = SettingsPage.Row(
+        let failed = s(.init("Download Failed", comment: "In Settings, Search: what the warning symbol beside a model stands for, read by VoiceOver and shown as its help tag when the model’s download failed. A click on the symbol tells why."))
+        let paused = s(.init("settings.model.paused", defaultValue: "Download Paused", comment: "In Settings, Search: what the grey circle beside a model stands for, read by VoiceOver and shown as its help tag while the model’s download waits. A click on the circle tells why."))
+        let row = SettingsPage.Row(
             id, title,
-            // What the model adds, and why it is not downloading where something holds it up.
-            note: LocalizedText.sentences([wording.purpose] + [{
-                switch store.state {
-                case .notDownloaded: store.lastError.map(ModelStatusView.shortMessage(for:))
-                case .waiting(_, .constrainedNetwork): s(.init("Paused for Low Data Mode.", comment: "In Settings, Search: under a model’s name, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting."))
-                case .waiting(_, .expensiveNetwork): s(.init("Paused to save cellular data.", comment: "In Settings, Search: under a model’s name, while its download waits because the network is a cellular one."))
-                case .waiting: s(.init("Waiting for the network.", comment: "In Settings, Search: under a model’s name, while its download waits for the network."))
-                case .downloading, .installing, .installed: nil
-                }
-            }()].compactMap { $0 }),
+            // What the model adds; why a download failed or waits is in the popover of its status.
+            note: wording.purpose,
             keywords: keywords,
             control: .state {
                 switch store.state {
                 case .notDownloaded:
-                    SettingsPage.State(
-                        symbol: store.lastError == nil ? nil : ("exclamationmark.triangle.fill", nil), value: download,
-                        actions: [SettingsPage.Action(title: ModelStatusView.downloadTitle) { _ in store.download() }]
-                    )
+                    if let error = store.lastError {
+                        SettingsPage.State(
+                            symbol: ("exclamationmark.triangle.fill", nil), reason: SettingsPage.Reason(label: failed, text: ModelStatusView.shortMessage(for: error)),
+                            actions: [SettingsPage.Action(title: s(.init("Try Again", comment: "In Settings, Search: the button that downloads a model again after its download failed."))) { _ in store.download() }]
+                        )
+                    } else {
+                        SettingsPage.State(value: download, actions: [SettingsPage.Action(title: ModelStatusView.downloadTitle) { _ in store.download() }])
+                    }
                 case .downloading(let fraction):
                     SettingsPage.State(progress: .circle(fraction), actions: [cancel])
                 case .waiting(let fraction, let wait):
-                    // A paused download does not move: how much of it is done, and no progress.
                     SettingsPage.State(
-                        value: fraction > 0 ? s(.init("\(fraction.formatted(.percent.precision(.fractionLength(0)))) downloaded", comment: "In Settings, Search: beside a model whose download is paused, how much of it is done. The placeholder is a percentage, such as 40%.")) : nil,
+                        progress: .paused(fraction),
+                        reason: SettingsPage.Reason(label: paused, text: {
+                            switch wait {
+                            case .constrainedNetwork: s(.init("Paused for Low Data Mode.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting."))
+                            case .expensiveNetwork: s(.init("Paused to save cellular data.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is a cellular one."))
+                            case .network, .retry: s(.init("Waiting for the network.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits for the network."))
+                            }
+                        }()),
                         actions: (wait == .constrainedNetwork || wait == .expensiveNetwork ? [SettingsPage.Action(title: ModelStatusView.resumeTitle) { _ in store.resume() }] : []) + [cancel]
                     )
                 case .installing:
@@ -533,7 +537,6 @@ final class SettingsCatalog {
                 }
             }
         )
-        row.noteVaries = true
         return row
     }
 

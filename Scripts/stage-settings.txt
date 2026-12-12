@@ -70,6 +70,12 @@ readiness working
 settings search
 wait 2.5
 shot search
+press search.rankingModel.status
+wait 0.8
+shot search-failed-popover
+press search.transcriptionModel.status
+wait 0.8
+shot search-paused-popover
 model search absent
 model pictures preparing
 model ranking waiting
@@ -77,6 +83,10 @@ model transcription installed
 readiness missing
 wait 2.5
 shot search-models
+model pictures cellular
+model ranking absent
+wait 2.5
+shot search-models-cellular
 readiness done
 wait 2.5
 shot search-done
