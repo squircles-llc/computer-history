@@ -34,7 +34,7 @@ import Testing
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date))
         try await library.insert(FrameRecord(id: 1, date: date, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
-        let services = AppServices(
+        let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "RecentIndexingTests-\(UUID().uuidString)"))),
             library: library, seeds: try await library.identifierSeeds(), system: system
         )
