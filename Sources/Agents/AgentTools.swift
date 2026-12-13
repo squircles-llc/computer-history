@@ -481,7 +481,7 @@ nonisolated struct AgentTools: Sendable {
             || moment.frame.map { excluded.isExcluded($0.reference.bundleID) } == true
         // What a link to anything but a time leads to could be of the excluded app.
         if showsExcluded, link.kind != "moment" { throw Refusal("Nothing in the library has this link any more.") }
-        // A link to anything but a time leads to a frame's time, which the frame's own link keeps.
+        // The screen keeps its own link. A still can predate the text that led here.
         answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
         answer["time"] = .string(Self.format(date))
         if let frame = moment.frame {

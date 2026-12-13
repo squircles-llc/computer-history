@@ -4624,11 +4624,9 @@ actor Library {
         let document = windows.sql(span: "window", firstParameter: 6, screenAt: "frame.date")
         let stretches = periods ?? [DateInterval(start: .distantPast, end: now)]
         for id in remaining {
-            if let frame = try heldPicture(
+            moments[id] = try heldPicture(
                 of: id, in: stretches, during: during, held: held, document: document, excluding: windows.excluded.identifiers, now: now
-            ) {
-                moments[id] = (frame, frame.date)
-            }
+            )
         }
         return moments
     }
@@ -4704,12 +4702,12 @@ actor Library {
     }
 
     /// Window text, background windows and playing items have no frame pointer.
-    /// A still may predate the observation. Only the picture actually held then
-    /// can stand in for it, and a blocked visit must not hide earlier visits.
+    /// A still can show the observation without dating it. The match is at the
+    /// observation or a later picture taken while the same text was held.
     private func heldPicture(
         of readingID: Int64, in periods: [DateInterval], during: String, held: WindowCondition.SQL, document: WindowCondition.SQL,
         excluding excluded: Set<String>, now: Date
-    ) throws -> FrameReference? {
+    ) throws -> Candidate? {
         guard let last = periods.last else { return nil }
         var cursor = (last.end, Int64.max)
         while true {
@@ -4739,6 +4737,9 @@ actor Library {
             }
             guard let span = spans.first else { break }
             cursor = (span.start, span.id)
+            func candidate(_ frame: FrameReference) -> Candidate {
+                (frame, max(frame.date, span.start))
+            }
             for period in periods.reversed() where period.end >= span.start && period.start <= span.end {
                 var through = min(period.end, span.end)
                 if let description = span.description {
@@ -4753,7 +4754,7 @@ actor Library {
                             SELECT id FROM span WHERE json_extract(value, '$.reading') = ?1 AND \(Self.isFrontWindow)
                                 AND json_extract(value, '$.bundleID') = ?2 AND startDate <= ?3 AND (endDate IS NULL OR endDate > ?3)
                             ORDER BY startDate DESC, id DESC LIMIT 1
-                        ) AND frame.date BETWEEN ?4 AND ?5 AND \(document.sql)
+                        ) AND MAX(frame.date, ?3) BETWEEN ?4 AND ?5 AND \(document.sql)
                         AND (frame.date >= ?3 OR frame.id = (
                             SELECT prior.id FROM frame AS prior WHERE prior.windowSpanID = frame.windowSpanID AND prior.date <= ?3
                             ORDER BY prior.id DESC LIMIT 1
@@ -4761,12 +4762,27 @@ actor Library {
                         ORDER BY frame.id DESC LIMIT 1
                         """, values + document.bindings, map: Self.frameReference
                     )
-                    if let frame = pictures.first { return frame }
+                    if let frame = pictures.first { return candidate(frame) }
                     continue
                 }
                 while through >= max(period.start, span.start) {
                     try Task.checkCancellation()
-                    guard let frame = try frame(at: through), frame.date <= through, frame.date >= period.start else { break }
+                    guard let frame = try frame(at: through) else { break }
+                    // Only a change of front window can switch the display.
+                    // Without one, asking again at the reading would search
+                    // the same pictures twice.
+                    if span.start >= period.start, through > span.start, frame.date < span.start || frame.date > through {
+                        let activations = try database.query(
+                            "SELECT 1 FROM span WHERE \(Self.isFrontWindow) AND startDate > ?1 AND startDate <= ?2 LIMIT 1",
+                            [span.start, through]
+                        ) { _ in true }
+                        if !activations.isEmpty {
+                            through = span.start
+                            continue
+                        }
+                    }
+                    let match = candidate(frame)
+                    guard match.date >= period.start, match.date <= through else { break }
                     if let blocked = try excludedWindow(from: frame.date, to: frame.date, excluding: excluded) {
                         through = Self.lastMoment(before: blocked)
                         continue
@@ -4775,7 +4791,7 @@ actor Library {
                         through = Self.lastMoment(before: frame.date)
                         continue
                     }
-                    return frame
+                    return match
                 }
             }
         }

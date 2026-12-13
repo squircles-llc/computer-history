@@ -269,6 +269,114 @@ struct AgentAccessTests {
         #expect(later["results"]?.array?.isEmpty == true)
     }
 
+    private func recordWindowText(overAttachedPicture attached: Bool, in library: Library) async throws {
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        if attached {
+            try await library.insert(frontWindow(
+                id: 1, bundleID: "editor", appName: "Editor", windowTitle: nil, url: nil,
+                displayID: 1, startDate: start, endDate: start + 1
+            ))
+        }
+        try await library.insert(FrameRecord(id: 1, date: start + 1, chunkID: 1, chunkIndex: 0, windowSpanID: attached ? 1 : nil))
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: start + 2, endDate: start + 4, resolution: 0,
+            identifier: nil, value: StateReading.encoded(WindowContentValue(bundleID: "reader", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Hawfinch"]))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func windowTextIsDatedWhenReadOverAStill(_ attached: Bool) async throws {
+        let (library, location) = try await makeLibrary()
+        try await recordWindowText(overAttachedPicture: attached, in: library)
+        let agent = tools(library, location)
+        let query: [String: JSONValue] = ["query": "hawfinch"]
+        let initial = try await agent.search(query)
+        let row = try #require(initial["results"]?.array?.first)
+        let link = try #require(row["passage"]?["link"])
+        let observed = AgentTools.format(start + 2)
+        #expect(row["time"]?.string == observed)
+        let moment = try #require(row["moment"])
+        let direct = try answer(await agent.call("moment", arguments: ["link": moment]))
+        #expect(direct["time"]?.string == observed)
+        #expect(direct["screen"]?["time"]?.string == AgentTools.format(start + 1))
+        for restricted in [false, true] {
+            agent.exclusions.set(restricted ? ["private"] : [])
+            let opened = try answer(await agent.call("moment", arguments: ["link": link]))
+            #expect(opened["time"]?.string == observed)
+            #expect(opened["moment"] == row["moment"])
+            #expect(opened["passage"]?["first"]?.string == observed)
+            #expect(opened["passage"]?["last"]?.string == observed)
+            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + 1))
+            #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
+            for (lo, hi, found) in [(1, 1, false), (1, 2, true), (2, 2, true), (2, 3, true), (3, 3, false), (4, 4, false)] {
+                let results = try await agent.search([
+                    "query": "hawfinch", "from": .string(LibraryLink.format(start + Double(lo))),
+                    "to": .string(LibraryLink.format(start + Double(hi)))
+                ])
+                #expect(results["results"]?.array?.compactMap { $0["time"]?.string } == (found ? [observed] : []))
+            }
+        }
+        try await library.insert(FrameRecord(id: 2, date: start + 3, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        let later = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(later["passage"]?["first"]?.string == observed)
+        #expect(later["passage"]?["last"]?.string == AgentTools.format(start + 3))
+        #expect(later["screen"]?["time"]?.string == AgentTools.format(start + 3))
+        for instant in [start + 2, start + 3] {
+            let time = JSONValue.string(LibraryLink.format(instant))
+            let hits = try await agent.search(["query": "hawfinch", "from": time, "to": time])
+            #expect(hits["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(instant)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPlayOverAnEarlierStillStartsWhenItWasReported() async throws {
+        let (library, _) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(FrameRecord(id: 1, date: start + 1, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        let play = NowPlayingValue(bundleID: "player", title: "Hawfinch", artist: "Singer", album: "Album")
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: start + 2, endDate: start + 4,
+            resolution: 0, identifier: "1", value: StateReading.encoded(play), source: NowPlayingSource.Method.helper.rawValue
+        ))
+        let results = try await library.search(SearchQuery(text: "hawfinch"))
+        #expect(results.map(\.date) == [start + 2])
+        #expect(results.compactMap(\.frame?.date) == [start + 1])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOlderStillBelongsToTheDisplayActiveAtTheRead() async throws {
+        let (library, _) = try await makeLibrary()
+        try await recordWindowText(overAttachedPicture: true, in: library)
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 2, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        try await library.insert(frontWindow(
+            id: 10, bundleID: "other", appName: "Other", windowTitle: nil, url: nil, displayID: 2,
+            startDate: start + 3, endDate: start + 5
+        ))
+        let result = try #require(try await library.search(SearchQuery(text: "hawfinch")).first)
+        #expect(result.frame?.id == 1)
+        #expect(result.date == start + 2)
+        let hidden = try await library.search(SearchQuery(text: "hawfinch", excluded: ExcludedApps(["editor"])))
+        #expect(hidden.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [1.0, 2.0])
+    func bothTheStillAndTheReadingHaveToBePermitted(_ hidden: Double) async throws {
+        let (library, location) = try await makeLibrary()
+        try await recordWindowText(overAttachedPicture: false, in: library)
+        let agent = tools(library, location)
+        let query: [String: JSONValue] = ["query": "hawfinch"]
+        let initial = try await agent.search(query)
+        let link = try #require(initial["results"]?.array?.first?["passage"]?["link"])
+        try await addExcludedWindow(in: library, from: start + hidden, to: start + hidden + 0.5)
+        agent.exclusions.set(["private"])
+        #expect(try await agent.search(query)["results"]?.array == [])
+        #expect(await agent.call("moment", arguments: ["link": link])["isError"] == true)
+        agent.exclusions.set(["reader"])
+        #expect(try await agent.search(query)["results"]?.array == [])
+        agent.exclusions.set([])
+        #expect(try await agent.search(query) == initial)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPassageLinkCanStartAtTheFirstClearPictureOfATitle() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "private", text: "Osprey")

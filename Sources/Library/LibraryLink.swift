@@ -92,10 +92,9 @@ nonisolated enum LibraryLink: Sendable, Hashable {
         }
     }
 
-    /// The link of a moment that a frame shows: its time to the millisecond, rounded up, so
-    /// that the frame shown for the link is that frame and not the one before it.
-    static func moment(of frameDate: Date) -> LibraryLink {
-        .moment(Date(timeIntervalSince1970: (frameDate.timeIntervalSince1970 * 1000).rounded(.up) / 1000))
+    /// Round up to the millisecond so the link never opens before the frame or reading.
+    static func moment(of date: Date) -> LibraryLink {
+        .moment(Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000).rounded(.up) / 1000))
     }
 
     // MARK: Times

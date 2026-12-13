@@ -351,7 +351,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     let interaction: InteractionRecord?
     /// The moment the result stands for: the marker's time for a moment at a marker, the
     /// interaction's start for an interaction, the first matching instant of a sentence
-    /// for speech, otherwise the frame's.
+    /// for speech, or the observation time for text or playback metadata over an
+    /// earlier still. Otherwise the frame's date.
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
     /// There are some only when the frame's text holds every word of the query.

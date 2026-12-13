@@ -72,6 +72,24 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "cable", hosts: ["www.example.org"])).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPagesEarlierPictureCanShowALaterReading() async throws {
+        let library = try await makeLibrary()
+        var query = SearchQuery(text: "mast", bundleIDs: ["com.example.browser"], hosts: ["www.example.org"])
+        let frame = try #require(try await library.frame(id: 1))
+        let picture = PictureMatch(pictureID: 1, cosine: 1, probability: 1, appearances: [
+            PictureAppearance(frame: frame, box: CGRect(x: 0, y: 0, width: 1, height: 1))
+        ])
+        let matches = try await library.search(query, pictures: { _, _ in [picture] })
+        #expect(matches.map(\.date) == [date(100)])
+        #expect(matches.compactMap(\.frame?.date) == [date(10)])
+        query.period = DateInterval(start: date(100), end: date(100))
+        let found = try await library.search(query)
+        #expect(found.map(\.date) == [date(100)])
+        #expect(found.compactMap(\.frame?.id) == [1])
+        query.period = DateInterval(start: date(101), end: date(149))
+        #expect(try await library.search(query).isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func textBetweenPagesBelongsToNeitherAndEndsBeforeTheNextFrame() async throws {
         let library = try await makeLibrary()
         let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
