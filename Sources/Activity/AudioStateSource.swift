@@ -36,10 +36,27 @@ nonisolated final class AudioStateSource: StateSource {
         let bundleID: String?
     }
 
+    /// A removed device has taken its listeners with it. Asking Core Audio to
+    /// remove one after that reports an unknown object. Keep subscriptions on
+    /// unchanged inputs and stop only those whose device still exists.
+    struct InputListeners {
+        typealias Stop = @Sendable () -> Void
+        private var stops: [AudioObjectID: Stop] = [:]
+
+        mutating func update(devices: Set<AudioObjectID>, inputs: Set<AudioObjectID>, listen: (AudioObjectID) -> Stop?) -> [Stop] {
+            var removed: [Stop] = []
+            for id in stops.keys where !inputs.contains(id) {
+                if let stop = stops.removeValue(forKey: id), devices.contains(id) { removed.append(stop) }
+            }
+            for id in inputs where stops[id] == nil { stops[id] = listen(id) }
+            return removed
+        }
+    }
+
     /// The ways to stop listening: to the list of devices, and to each input device.
     private struct Listeners {
         var devices: (@Sendable () -> Void)?
-        var inputs: [@Sendable () -> Void] = []
+        var inputs = InputListeners()
         var isListening = false
     }
 
@@ -60,25 +77,28 @@ nonisolated final class AudioStateSource: StateSource {
     }
 
     func stopListening() {
+        let devices = Self.devices()
         let stops = listeners.withLock { listeners in
             defer { listeners = Listeners() }
-            return [listeners.devices].compactMap { $0 } + listeners.inputs
+            return [listeners.devices].compactMap { $0 } + listeners.inputs.update(devices: devices, inputs: []) { _ in nil }
         }
         for stop in stops { stop() }
     }
 
-    /// Listens to whether each input device runs, in place of the devices listened to before.
+    private static func devices() -> Set<AudioObjectID> {
+        Set(AudioObjectProperty.values(of: AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices, as: AudioObjectID.self))
+    }
+
     private func listenToInputDevices(announcing announce: @escaping @Sendable (Set<String>) -> Void) {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        let inputs = AudioObjectProperty.values(of: system, kAudioHardwarePropertyDevices, as: AudioObjectID.self).filter {
+        let devices = Self.devices()
+        let inputs = devices.filter {
             !AudioObjectProperty.values(of: $0, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput, as: AudioStreamID.self).isEmpty
         }
-        var stops = inputs.compactMap { Self.listen(to: $0, kAudioDevicePropertyDeviceIsRunningSomewhere, on: queue) { announce([Self.inputUseKind]) } }
-        // Stopped meanwhile: the new listeners go at once.
-        stops = listeners.withLock { listeners in
-            guard listeners.isListening else { return stops }
-            defer { listeners.inputs = stops }
-            return listeners.inputs
+        let stops = listeners.withLock { listeners -> [InputListeners.Stop] in
+            guard listeners.isListening else { return [] }
+            return listeners.inputs.update(devices: devices, inputs: inputs) { device in
+                Self.listen(to: device, kAudioDevicePropertyDeviceIsRunningSomewhere, on: queue) { announce([Self.inputUseKind]) }
+            }
         }
         for stop in stops { stop() }
     }

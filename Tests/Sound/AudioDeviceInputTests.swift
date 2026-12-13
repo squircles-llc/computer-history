@@ -7,6 +7,24 @@ import Testing
 /// Hearing a device through an input procedure of its own: a microphone, and the aggregate
 /// device that holds the tap of what the Mac plays.
 @Suite struct AudioDeviceInputTests {
+    @Test func onlyConnectedDevicesNeedTheirListenersRemoved() {
+        var inputs = AudioStateSource.InputListeners()
+        let stopped = Mutex<[AudioObjectID]>([])
+        var added: [AudioObjectID] = []
+        func listen(_ id: AudioObjectID) -> AudioStateSource.InputListeners.Stop {
+            added.append(id)
+            return { stopped.withLock { $0.append(id) } }
+        }
+        #expect(inputs.update(devices: [1, 2, 3], inputs: [1, 2, 3], listen: listen).isEmpty)
+        // One device disappeared, another lost its input, the third is unchanged.
+        let stops = inputs.update(devices: [2, 3, 4], inputs: [3, 4], listen: listen)
+        for stop in stops { stop() }
+        #expect(added.sorted() == [1, 2, 3, 4])
+        #expect(stopped.withLock { $0 } == [2])
+        for stop in inputs.update(devices: [2, 4], inputs: [], listen: listen) { stop() }
+        #expect(stopped.withLock { $0 } == [2, 4])
+    }
+
     /// Every channel of every buffer counts the same, whether a device gives one buffer of
     /// interleaved channels or one buffer for each channel.
     @Test func everyChannelOfEveryBufferIsMixedIntoOne() {
