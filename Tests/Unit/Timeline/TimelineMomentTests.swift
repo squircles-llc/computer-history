@@ -543,6 +543,28 @@ import Testing
         #expect(strip.layout.spans.last?.end == end)
     }
 
+    /// Time can pass between taking the time for a read and scheduling the
+    /// next wake. The end must catch up without waiting for another second.
+    @Test(.timeLimit(.minutes(1))) func aDelayedReadDoesNotLoseTheLastTick() async throws {
+        let clock = TestClock()
+        let start = Date()
+        var delayNextRead = false
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 30)], system: .test(clock: clock), wallTime: {
+            if delayNextRead {
+                delayNextRead = false
+                clock.advance(to: clock.now.advanced(by: .seconds(12)))
+                return start + 0.1
+            }
+            return start
+        })
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        delayNextRead = true
+        overlay.controller.didOpen(isVisible: true)
+        while overlay.strip.layout.end < start + 12 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(overlay.strip.layout.end == start + 0.1 + 12)
+    }
+
     @Test(.timeLimit(.minutes(1))) func theClockRunsOnlyWhileTheOpenOverlayCanBeSeen() async throws {
         let clock = TestClock()
         let system = SystemSources.test(clock: clock)

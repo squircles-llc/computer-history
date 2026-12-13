@@ -601,9 +601,14 @@ final class TimelineViewController: NSViewController {
         let start = clock.now
         presentUpdates = Task { [weak self] in
             while !Task.isCancelled {
+                // Catch up once if a read crosses a tick. After a second slow
+                // read, wait for the next tick to give other work a turn.
+                let tick = start.duration(to: clock.now).components.seconds
                 guard let date = self?.presentDate() else { return }
                 await self?.refreshPresent(at: date)
-                // Read time and coalescing can delay a tick, never the ones after it.
+                if !Task.isCancelled, start.duration(to: clock.now).components.seconds > tick, let latest = self?.presentDate() {
+                    await self?.refreshPresent(at: latest)
+                }
                 let seconds = start.duration(to: clock.now).components.seconds
                 let next = start.advanced(by: .seconds(seconds + 1))
                 guard (try? await clock.sleep(until: next, tolerance: .milliseconds(100))) != nil else { return }
