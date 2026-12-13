@@ -60,6 +60,7 @@ nonisolated final class WindowImages: Sendable {
     struct Window {
         var id: CGWindowID
         var processID: pid_t
+        /// `nil` if unidentified, or if no exclusion or menu check needs the source.
         var source: Source?
         var layer: Int
 
@@ -103,8 +104,7 @@ nonisolated final class WindowImages: Sendable {
     private let notifications: NotificationBanners
     private let senders: NotificationSenders
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
-    /// Only positively identified processes with windows at the last capture.
-    private let sources = Mutex<[pid_t: Source]>([:])
+    private let sources = Mutex(Sources())
 
     init(excludedApps: ExcludedApps, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
@@ -125,6 +125,52 @@ nonisolated final class WindowImages: Sendable {
         }
     }
 
+    /// Each display image has its own window list. Reuse an identified app from the
+    /// previous list only when the kernel confirms the same execution of the process.
+    struct Sources {
+        private struct Process {
+            let version: Int32?
+            let source: Source?
+        }
+
+        private var previous: [pid_t: Process] = [:]
+
+        mutating func includedWindows(
+            in windows: [[CFString: Any]], excluding apps: ExcludedApps, ownProcessID: pid_t,
+            version: (pid_t) -> Int32?, identify: (pid_t) -> Source?
+        ) -> [Window] {
+            var current = Dictionary<pid_t, Process>(minimumCapacity: previous.count)
+            func source(of pid: pid_t) -> Source? {
+                if let known = current[pid] { return known.source }
+                let execution = version(pid)
+                let source: Source?
+                if let execution, let last = previous[pid], last.version == execution, let known = last.source {
+                    source = known
+                } else {
+                    source = identify(pid)
+                }
+                current[pid] = Process(version: execution, source: source)
+                return source
+            }
+
+            let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
+            let menuLayer = Int(CGWindowLevelForKey(.mainMenuWindow))
+            let isExcluding = !apps.identifiers.isEmpty
+            let included = windows.compactMap { info -> Window? in
+                let layer = info[kCGWindowLayer] as? Int ?? 0
+                guard let processID = info[kCGWindowOwnerPID] as? pid_t, let number = info[kCGWindowNumber] as? CGWindowID,
+                      processID != ownProcessID, layer < pointerLayer
+                else { return nil }
+                // Without exclusions only the shared menu bar needs to be identified.
+                let owner = isExcluding || layer == menuLayer ? source(of: processID) : nil
+                let window = Window(id: number, processID: processID, source: owner, layer: layer)
+                return window.isIncluded(excluding: apps) ? window : nil
+            }
+            previous = current
+            return included
+        }
+    }
+
     /// `isCurrent` tells whether the request is still wanted: one made before the choices
     /// changed composes nothing.
     private func composedImage(of bounds: CGRect, while isCurrent: () -> Bool) throws -> ScreenImage {
@@ -132,29 +178,16 @@ nonisolated final class WindowImages: Sendable {
         guard let createImage = Self.createImage,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]]
         else { throw ScreenContent.NoImage() }
-        // The pointer's layer holds the window server's own indicators; a screen image has no pointer.
-        let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
-        let shown = sources.withLock { known in
-            // A process that ended may have its number taken by another app's.
-            let processes = Set(windows.compactMap { $0[kCGWindowOwnerPID] as? pid_t })
-            known = known.filter { processes.contains($0.key) }
-            return windows.compactMap { window -> Window? in
-                let layer = window[kCGWindowLayer] as? Int ?? 0
-                guard let processID = window[kCGWindowOwnerPID] as? pid_t, let number = window[kCGWindowNumber] as? CGWindowID,
-                      processID != ownProcessID, layer < pointerLayer
-                else { return nil }
-                if known[processID] == nil {
-                    known[processID] = Source.identify(
-                        bundleID: NSRunningApplication(processIdentifier: processID)?.bundleIdentifier,
-                        executable: { ProcessInfo.executablePath(of: processID) }, serverPath: Self.serverPath
-                    )
-                }
-                return Window(id: number, processID: processID, source: known[processID], layer: layer)
+        let included = sources.withLock { sources in
+            sources.includedWindows(
+                in: windows, excluding: excludedApps, ownProcessID: ownProcessID, version: ProcessInfo.executionVersion(of:)
+            ) { processID in
+                Source.identify(
+                    bundleID: NSRunningApplication(processIdentifier: processID)?.bundleIdentifier,
+                    executable: { ProcessInfo.executablePath(of: processID) }, serverPath: Self.serverPath
+                )
             }
         }
-        let isExcluding = !excludedApps.identifiers.isEmpty
-        // While any app is excluded, a window whose app cannot be told may be an excluded app's.
-        let included = shown.filter { $0.isIncluded(excluding: excludedApps) }
         func compose(_ windows: [Window]) throws -> CGImage {
             guard isCurrent() else { throw CancellationError() }
             var list = windows.map { UnsafeRawPointer(bitPattern: UInt($0.id)) }
@@ -171,8 +204,9 @@ nonisolated final class WindowImages: Sendable {
                 }
             }, compose: compose)
         }
+        guard !excludedApps.identifiers.isEmpty else { return try ScreenImage(baseImage(included)) }
         let centerWindows = included.filter { $0.source == .app(Self.notificationCenter) }
-        guard isExcluding, !centerWindows.isEmpty else { return try ScreenImage(baseImage(included)) }
+        guard !centerWindows.isEmpty else { return try ScreenImage(baseImage(included)) }
         let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let centers = Set(centerWindows.map(\.processID))
         let before = shownNotifications(of: centers)

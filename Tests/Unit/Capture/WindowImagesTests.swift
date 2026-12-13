@@ -8,6 +8,73 @@ import Testing
     private let excluded = ExcludedApps(["com.example.vault"], counterparts: { _ in [] })
     private let vault = UUID(), editor = UUID(), unknown = UUID()
 
+    /// A process can quit and its number be reused between consecutive images.
+    @Test func aProcessNumberNamesAnAppOnlyWithinOneImage() {
+        var sources = WindowImages.Sources()
+        var lookups = 0
+        func capture(_ first: CGWindowID, _ app: String?) -> [CGWindowID] {
+            let windows: [[CFString: Any]] = [first, first + 1].map {
+                [kCGWindowOwnerPID: pid_t(42), kCGWindowNumber: $0, kCGWindowLayer: 0]
+            }
+            return sources.includedWindows(in: windows, excluding: excluded, ownProcessID: 1, version: { _ in nil }) { _ in
+                lookups += 1
+                return app.map(WindowImages.Source.app)
+            }.map(\.id)
+        }
+        #expect(capture(1, "com.example.editor") == [1, 2])
+        #expect(capture(3, "com.example.vault").isEmpty)
+        #expect(capture(5, nil).isEmpty)
+        #expect(capture(7, "com.example.editor") == [7, 8])
+        #expect(lookups == 4)
+    }
+
+    @Test func onlyTheSameExecutionCanReuseAnApp() {
+        var sources = WindowImages.Sources()
+        var lookups = 0
+        let windows: [[CFString: Any]] = [[kCGWindowOwnerPID: pid_t(42), kCGWindowNumber: CGWindowID(1), kCGWindowLayer: 0]]
+        func shown(version: Int32?, app: String?) -> Bool {
+            let included = sources.includedWindows(in: windows, excluding: excluded, ownProcessID: 1, version: { _ in version }) { _ in
+                lookups += 1
+                return app.map(WindowImages.Source.app)
+            }
+            return !included.isEmpty
+        }
+
+        let editor = "com.example.editor"
+        let vault = "com.example.vault"
+        #expect(shown(version: 1, app: editor))
+        #expect(shown(version: 1, app: editor))
+        #expect(lookups == 1)
+        #expect(!shown(version: 2, app: vault))
+        #expect(!shown(version: 3, app: nil))
+        #expect(shown(version: 3, app: editor))
+        #expect(!shown(version: nil, app: vault))
+        #expect(shown(version: nil, app: editor))
+        #expect(!shown(version: nil, app: vault))
+        #expect(lookups == 7)
+    }
+
+    @Test func withoutExclusionsOnlyMenuLevelWindowsNeedIdentification() {
+        let menu = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let cursor = Int(CGWindowLevelForKey(.cursorWindow))
+        func window(_ id: CGWindowID, _ process: pid_t, _ layer: Int) -> [CFString: Any] {
+            [kCGWindowNumber: id, kCGWindowOwnerPID: process, kCGWindowLayer: layer]
+        }
+        let windows = [
+            window(6, 1, menu), window(5, 2, cursor), window(4, 3, menu),
+            window(3, 4, menu), window(2, 3, menu), window(1, 5, 0)
+        ]
+        var sources = WindowImages.Sources()
+        var lookups: [pid_t] = []
+        let shown = sources.includedWindows(in: windows, excluding: .none, ownProcessID: 1, version: { _ in nil }) { pid in
+            lookups.append(pid)
+            return pid == 3 ? .windowServer : nil
+        }
+        #expect(lookups == [3, 4])
+        #expect(shown.map(\.id) == [4, 3, 2, 1])
+        #expect(shown.filter(\.isMenuBar).map(\.id) == [4, 2])
+    }
+
     @Test func onlyTheSystemMenuBarIsIdentifiedWithoutAnApp() {
         let level = Int(CGWindowLevelForKey(.mainMenuWindow))
         let server = "/system/WindowServer"
