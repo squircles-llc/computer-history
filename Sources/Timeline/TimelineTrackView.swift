@@ -31,6 +31,14 @@ final class TimelineTrackView: NSView {
             // A growing end outside the laid-out stretch leaves the picture as it is.
             guard !layout.isEmpty, contentX(for: oldValue.duration) <= content.frame.width + Self.barOverhang else { return }
             revealScale()
+            // The newest marker may move onto a tick that was beyond the end.
+            if let last = markerOffsets.last, last + (scale.momentTickStep ?? 0) >= oldValue.duration {
+                let date = layout.clockDate(at: last)
+                if scale.momentTick(for: date, on: oldValue) != scale.momentTick(for: date, on: layout) {
+                    scaleView.needsDisplay = true
+                    raisedView.needsDisplay = true
+                }
+            }
             if layout.gaps.last?.upperBound != layout.duration { extendLastBar() }
         }
     }
@@ -55,7 +63,7 @@ final class TimelineTrackView: NSView {
     var onPress: (() -> Void)?
     /// Called when the user lets go of the timeline, after a drag and after a click.
     var onRelease: (() -> Void)?
-    /// Offsets of the markers. The tick of the scale that stands for a marker's moment is
+    /// Offsets of the markers in order. The tick of the scale that stands for a marker's moment is
     /// in the marker's colour.
     var markerOffsets: [TimeInterval] = [] {
         didSet {
@@ -226,7 +234,10 @@ final class TimelineTrackView: NSView {
             // Keep the exact time in the scroll view. At a coarse zoom the drawing
             // can stay put until the changes since the last translation add to a pixel.
             if isContentValid, let layer = content.layer,
-               abs(contentMargin - visibleMinX - layer.sublayerTransform.m41) < pixel { return }
+               abs(contentMargin - visibleMinX - layer.sublayerTransform.m41) < pixel {
+                if scale.momentTick(for: middle, on: layout) != shownPlayheadTick { showRaisedTicks() }
+                return
+            }
             wake.reset()
             shownPlayheadTick = nil
         case .jump:
@@ -402,7 +413,7 @@ final class TimelineTrackView: NSView {
         let reach = (scale.momentTickStep ?? 0) / 2
         func tickX(at offset: TimeInterval) -> CGFloat {
             let date = layout.clockDate(at: offset)
-            return contentX(for: (scale.momentTick(for: date) ?? date).timeIntervalSince(layout.start))
+            return contentX(for: (scale.momentTick(for: date, on: layout) ?? date).timeIntervalSince(layout.start))
         }
         // Only edges near the content can change anything in it.
         let pauses = layout.gaps.filter { $0.lowerBound <= range.upperBound + reach && $0.upperBound >= range.lowerBound - reach }
@@ -513,9 +524,9 @@ final class TimelineTrackView: NSView {
     /// The ticks in the marker's colour. A marker has no tick of its own: the regular tick
     /// that stands for its moment has its colour, also while it is the playhead tick or
     /// settling from it.
-    private var markerTicks: Set<Date> {
+    var markerTicks: Set<Date> {
         let scale = scale
-        return Set(markerOffsets.compactMap { scale.momentTick(for: layout.clockDate(at: $0)) })
+        return Set(markerOffsets.compactMap { scale.momentTick(for: layout.clockDate(at: $0), on: layout) })
     }
 
     private static func height(of tick: TimelineScale.Tick) -> CGFloat {
@@ -565,7 +576,7 @@ final class TimelineTrackView: NSView {
     private func showRaisedTicks() {
         let middle = middle
         let scale = scale
-        shownPlayheadTick = scale.momentTick(for: middle)
+        shownPlayheadTick = scale.momentTick(for: middle, on: layout)
         raisedView.needsDisplay = true
         guard let step = scale.momentTickStep else {
             raisedMoments = nil
@@ -590,7 +601,7 @@ final class TimelineTrackView: NSView {
         let time = CACurrentMediaTime()
         let middle = middle
         if motion.reducesMotion() { wake.reset() } else { wake.move(to: middle, at: time) }
-        guard scale.momentTick(for: middle) != shownPlayheadTick else { return }
+        guard scale.momentTick(for: middle, on: layout) != shownPlayheadTick else { return }
         // After a jump nothing settles: the wake holds only the moment arrived at.
         if wake.isActive(at: time) {
             settlingEnd = time + TimelineTickWake.duration
@@ -638,9 +649,8 @@ final class TimelineTrackView: NSView {
         // The moment shown moves continuously and the ticks are discrete, so the tick
         // nearest the middle stands for it; frames between two ticks share a tick. A tick
         // that is still fading in is too faint to be the playhead tick.
-        let middle = middle
         let candidates = scale.ticks(from: raisedMoments.lowerBound, to: raisedMoments.upperBound).filter { $0.opacity >= 0.5 }
-        let current = candidates.min { abs($0.date.timeIntervalSince(middle)) < abs($1.date.timeIntervalSince(middle)) }
+        let current = candidates.first { $0.date == shownPlayheadTick }
         // A tick is the playhead tick while the middle is within half a step of it.
         let reach = (scale.momentTickStep ?? 0) / 2
         let currentHeight = bounds.height - Self.currentTickTopInset

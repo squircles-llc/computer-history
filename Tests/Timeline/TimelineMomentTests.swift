@@ -54,7 +54,7 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "TimelineMomentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineMomentTests-\(UUID().uuidString)")))
-        let now = Date()
+        let now = wallTime()
         for window in Set(frames.map(\.window)) {
             let times = frames.filter { $0.window == window }.map(\.secondsAgo)
             try await library.insert(frontWindow(
@@ -122,6 +122,26 @@ import Testing
         #expect(overlay.controller.currentFrame?.id == frame.id)
         #expect(overlay.timeButton.title == title(of: result.date))
         #expect(overlay.frameView.highlights == result.matches)
+    }
+
+    /// A recording removed while the timeline is open leaves no picture to
+    /// copy and no earlier picture's details for Get Info to display.
+    @Test(.timeLimit(.minutes(1))) func aMissingFrameClearsThePictureAndItsInfo() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 800)))
+        let first = try #require(controller.shownPicture)
+        #expect(try await controller.momentInfo(at: overlay.date(secondsAgo: 800)).frame?.reference.id == first.frame.id)
+        try await overlay.library.deleteAll().requireComplete()
+        let next = overlay.date(secondsAgo: 100)
+        controller.show(next)
+        await controller.settle()
+        #expect(overlay.timeButton.title == title(of: next))
+        #expect(controller.currentFrame == nil)
+        #expect(overlay.frameView.image == nil)
+        #expect(controller.shownPicture == nil)
+        #expect(try await controller.momentInfo(at: next).frame == nil)
     }
 
     /// Two places asked for one after the other, the second further back than the loaded
@@ -193,6 +213,65 @@ import Testing
         #expect(strip.layout.date(at: strip.playheadOffset) == next.date)
         let second = try await overlay.library.moment(at: next.date)
         #expect(MomentDescription(second).header.title == "Window 2")
+    }
+
+    /// The clock at the edge is halfway between ticks. Its marker belongs to the
+    /// last recorded instant but colors the very tick the playhead raises there.
+    @Test(.timeLimit(.minutes(1))) func aMarkerAtAHalfStepPauseEdgeColorsOnlyThePlayheadTick() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000.5)
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1800), Recorded(secondsAgo: 750),
+            Recorded(secondsAgo: 120, window: 2), Recorded(secondsAgo: 5, window: 2),
+        ], wallTime: { now }, endsAtLastFrame: true)
+        defer { overlay.close() }
+        let controller = overlay.controller, strip = overlay.strip
+        await controller.prepare(on: nil, opening: .present)
+        let pause = try #require(strip.layout.gaps.first)
+        let edge = now - 750
+        strip.skip(to: pause.lowerBound)
+        await controller.settle()
+        controller.toggleMarker()
+        while strip.markerOffsets.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let track = try #require(overlay.views.compactMap { $0 as? TimelineTrackView }.first)
+        track.layoutContentIfNeeded()
+        let raised = track.raisedTicks(at: CACurrentMediaTime()).filter(\.isPlayheadTick)
+        #expect(raised.map(\.tick.date) == [edge + 0.5])
+        #expect(track.markerTicks == [edge + 0.5])
+        #expect((strip.accessibilityValue() as? String)?.contains("marker") == true)
+        let stored = try await overlay.library.markerDates(from: edge - 1, to: edge + 1)
+        #expect(stored == [Library.lastMoment(before: edge)])
+        strip.skip(to: pause.lowerBound - 0.5)
+        await controller.settle()
+        #expect((strip.accessibilityValue() as? String)?.contains("marker") == false)
+        controller.show(try #require(stored.first))
+        await controller.settle()
+        #expect(controller.shownPicture?.frame.id == 2)
+        controller.toggleMarker()
+        while !strip.markerOffsets.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect((strip.accessibilityValue() as? String)?.contains("marker") == false)
+    }
+
+    /// The nearest tick may still be beyond the visible scale. As the clock
+    /// reaches it the marker and the playhead move onto that tick together.
+    @Test(.timeLimit(.minutes(1))) func aMarkerAtNowUsesOnlyVisibleTicks() async throws {
+        let second = Date(timeIntervalSince1970: 1_800_000_000)
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1800), Recorded(secondsAgo: 5)
+        ], system: .test(clock: TestClock()), wallTime: { second + 0.95 })
+        defer { overlay.close() }
+        let controller = overlay.controller
+        try await overlay.library.addMarker(at: second + 0.75)
+        await controller.prepare(on: nil, opening: .present)
+        let track = try #require(overlay.views.compactMap { $0 as? TimelineTrackView }.first)
+        track.layoutContentIfNeeded()
+        func playhead() -> [Date] {
+            track.raisedTicks(at: CACurrentMediaTime()).filter(\.isPlayheadTick).map(\.tick.date)
+        }
+        #expect(playhead() == [second])
+        #expect(track.markerTicks == [second])
+        await controller.refreshPresent(at: second + 1)
+        #expect(playhead() == [second + 1])
+        #expect(track.markerTicks == [second + 1])
     }
 
     /// The stretch loaded for a destination in a long pause reaches the previous

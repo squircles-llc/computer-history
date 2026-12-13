@@ -170,6 +170,15 @@ nonisolated struct TimelineLayout {
         min(max(date.timeIntervalSince(start), 0), duration)
     }
 
+    /// Places a recorded moment back on the ruler. The last instant before a
+    /// pause belongs to its edge, including when the edge is between two ticks.
+    func offset(ofMoment date: Date) -> TimeInterval {
+        guard let index = lastIndex(of: gaps, where: { Library.lastMoment(before: clockDate(at: $0.lowerBound)) <= date })
+        else { return offset(for: date) }
+        let edge = gaps[index].lowerBound
+        return Library.lastMoment(before: clockDate(at: edge)) == date ? edge : offset(for: date)
+    }
+
     /// The exact time on the ruler, including the boundaries of a pause.
     func clockDate(at offset: TimeInterval) -> Date {
         start.addingTimeInterval(min(max(offset, 0), duration))

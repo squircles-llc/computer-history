@@ -42,10 +42,17 @@ nonisolated struct TimelineScale {
 
     /// The tick that stands for `date`, the moment tick: the nearest of those. It is the
     /// playhead tick of the moment shown, and the tick a marker at `date` colours.
-    func momentTick(for date: Date) -> Date? {
+    /// The later tick wins a tie. At either end only a tick on the ruler can win.
+    func momentTick(for date: Date, on layout: TimelineLayout? = nil) -> Date? {
         guard let step = momentTickStep else { return nil }
         let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: date))
-        return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded() * step - zoneOffset)
+        let earlier = Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded(.down) * step - zoneOffset)
+        let later = earlier + step
+        if let layout {
+            if earlier < layout.start { return later <= layout.end ? later : nil }
+            if later > layout.end { return earlier }
+        }
+        return date < earlier + step / 2 ? earlier : later
     }
 
     private var finestLevel: Int? { Self.intervals.firstIndex { $0 * pointsPerSecond >= Self.minimumSpacing } }

@@ -505,7 +505,7 @@ final class TimelineViewController: NSViewController {
             case .scrolled(let points):
                 setPlayheadOffset(layout.skippingGaps(from: layout.duration, to: layout.duration - TimeInterval(points / pointsPerSecond)))
             case .moment(let date):
-                setPlayheadOffset(layout.offset(for: min(date, now)))
+                setPlayheadOffset(layout.offset(ofMoment: min(date, now)))
             case .present, .resumed:
                 setPlayheadOffset(layout.duration)
             }
@@ -668,23 +668,32 @@ final class TimelineViewController: NSViewController {
         } else {
             markerDates = (try? await services.library.markerDates(from: max(loadedStart, layout.start), to: now)) ?? []
         }
-        stripView.markerOffsets = markerDates.map { layout.offset(for: $0) }
+        stripView.markerOffsets = markerDates.map { layout.offset(ofMoment: $0) }
     }
 
     /// The stretch of time in which a marker counts as the one under the playhead: the
     /// moments that share the playhead tick, which is the tick a marker there would color.
-    private var markerRange: ClosedRange<Date> { markerRange(at: layout.date(at: playheadOffset)) }
+    private var markerRange: ClosedRange<Date> { markerRange(at: playheadOffset) }
 
     /// The stretch of time in which a marker counts as the one at a moment: the moments that
     /// share its tick.
-    private func markerRange(at date: Date) -> ClosedRange<Date> {
+    private func markerRange(at offset: TimeInterval) -> ClosedRange<Date> {
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
-        guard let step = scale.momentTickStep, let tick = scale.momentTick(for: date) else { return date...date }
-        return tick.addingTimeInterval(-step / 2)...tick.addingTimeInterval(step / 2)
+        guard let step = scale.momentTickStep, let tick = scale.momentTick(for: layout.clockDate(at: offset), on: layout) else {
+            let date = layout.date(at: offset)
+            return date...date
+        }
+        // Each midpoint belongs only to the later tick. Map both boundaries
+        // back to recorded moments before taking the last instant in the range.
+        let lower = tick - step < layout.start ? layout.start : layout.date(at: layout.offset(for: tick - step / 2))
+        let upper = tick + step > layout.end ? layout.end : Library.lastMoment(before: layout.date(at: layout.offset(for: tick + step / 2)))
+        return lower...upper
     }
 
     private var hasMarker: Bool {
-        !isAtNow && markerDates.contains { markerRange.contains($0) }
+        guard !isAtNow else { return false }
+        let range = markerRange
+        return markerDates.contains { range.contains($0) }
     }
 
     /// Has the timeline say to VoiceOver what it shows: the moment as the time button says
@@ -692,12 +701,12 @@ final class TimelineViewController: NSViewController {
     private func updateStripAccessibility() {
         var value = Self.nowTitle
         if let momentDate, !isAtNow {
-            let range = markerRange(at: momentDate)
+            let offset = layout.offset(ofMoment: momentDate)
+            let range = markerRange(at: offset)
             let time = playbackControls.time.title
             var facts = [markerDates.contains { range.contains($0) }
                 ? String(localized: "\(time), marker", comment: "What VoiceOver says of a moment's time when the user added a marker at it.")
                 : time]
-            let offset = layout.offset(for: momentDate)
             if layout.gap(containing: offset) != nil {
                 facts.append(PauseView.noRecordingTitle)
             } else if let span = layout.spans.last(where: { $0.offset <= offset }), offset <= span.offset + span.duration {
@@ -819,25 +828,26 @@ final class TimelineViewController: NSViewController {
         // The playhead may have reached "Now" meanwhile, where no frame is shown.
         guard !isAtNow else { return }
         let isAnotherFrame = frame?.id != currentFrame?.id
+        momentDate = request.date
         if let frame, let image {
             unreadableFrame = nil
-            updateNotice()
             currentFrame = frame
+            updateNotice()
             frameView.show(image, scale: frame.scale)
             if !isAdaptedToPause { adaptToFrame() }
             isAdaptedToPresent = false
             setFrameVisible(true)
-        } else if let frame, isAnotherFrame, frame.id != unreadableFrame?.id {
+        } else if frame == nil || (isAnotherFrame && frame?.id != unreadableFrame?.id) {
             showUnreadable(frame)
         }
+        if currentFrame == nil { textButton.isEnabled = false }
         // The opened result's marks and reason belong to its own frame only, however the
         // playhead left it: a scroll, playback or a zoom.
-        if let result = request.result {
+        if let result = request.result, currentFrame != nil {
             openedResult = result
         } else if isAnotherFrame {
             openedResult = nil
         }
-        momentDate = request.date
         // A newer request shows another moment next.
         isPictureOfPlayhead = !momentRequests.hasWaiting
         updateTextProgress()
@@ -893,7 +903,7 @@ final class TimelineViewController: NSViewController {
 
     /// Says that a frame cannot be shown, over the blurred frames from before and after
     /// it. The frame view is emptied: the picture it held is of another moment.
-    private func showUnreadable(_ frame: FrameReference) {
+    private func showUnreadable(_ frame: FrameReference?) {
         unreadableFrame = frame
         currentFrame = nil
         frameView.show(nil)
@@ -901,6 +911,7 @@ final class TimelineViewController: NSViewController {
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
         noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
         updateNotice()
+        guard let frame else { return }
         Task {
             let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
             func picture(of candidates: [FrameReference]) async -> CGImage? {
@@ -918,7 +929,7 @@ final class TimelineViewController: NSViewController {
 
     /// Shows the notice while there is something to say, and turns the controls dark over it.
     private func updateNotice() {
-        let isShown = hasLoadFailed || unreadableFrame != nil
+        let isShown = hasLoadFailed || (momentDate != nil && currentFrame == nil)
         guard isShown != (noticeView.alphaValue > 0) else { return }
         noticeView.alphaValue = isShown ? 1 : 0
         if isShown { adaptToDarkBackdrop() } else { adaptToFrame() }
@@ -932,7 +943,7 @@ final class TimelineViewController: NSViewController {
     /// - Parameter date: The moment shown, `momentDate` unless the recording as it plays has
     ///   moved the timeline on since.
     private func updatePictureLabel(at date: Date? = nil) {
-        guard let date = date ?? momentDate, !hasLoadFailed, unreadableFrame == nil else {
+        guard let date = date ?? momentDate, !hasLoadFailed, currentFrame != nil else {
             return pictureLabel.show(nil)
         }
         if let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date)) {
@@ -1141,7 +1152,7 @@ final class TimelineViewController: NSViewController {
             if date > now { await extendToPresent() }
             if date < loadedStart { await loadEarlier(until: date) }
             guard !destinations.hasWaiting else { return }
-            setPlayheadOffset(layout.offset(for: min(date, now)), showing: frame, result: result)
+            setPlayheadOffset(layout.offset(ofMoment: min(date, now)), showing: frame, result: result)
         }
     }
 
@@ -1608,6 +1619,7 @@ final class TimelineViewController: NSViewController {
             if date > now { await extendToPresent() } else { await services.capture.sealForViewing(through: date) }
         }
         await reloadMarkers()
+        updateStripAccessibility()
         searchPanel.refresh()
     }
 
@@ -1707,7 +1719,7 @@ final class TimelineViewController: NSViewController {
 
     /// Match the frame details to the visible picture, including a frame stamped at
     /// the start of a pause. The state of the moment still comes from its own date.
-    private func momentInfo(at date: Date) async throws -> MomentRecord {
+    func momentInfo(at date: Date) async throws -> MomentRecord {
         let frame = date == momentDate ? shownPicture?.frame : nil
         return try await services.library.moment(at: date, showing: frame)
     }
