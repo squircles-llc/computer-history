@@ -10,6 +10,19 @@ import Testing
     /// The clock of the panel's pause for typing.
     private let clock = TestClock()
 
+    /// The grid requests pictures for visible results even when the test measures only
+    /// the panel’s layout. Give every frame it can show a decodable image.
+    private func insertThumbnails(_ count: Int, startingAt start: Date, in library: Library) async throws {
+        let path = "1.mov"
+        let side = 128
+        let writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: path), width: side, height: side)
+        let frame = TestImages.pixelBuffer(width: side, height: side) { _ in }
+        for _ in 0..<count { _ = try await writer.append(frame) }
+        let bytes = try await writer.finish()
+        try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: side, height: side, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: count, byteCount: bytes)
+    }
+
     /// A search panel inside a window that is never shown. Auto Layout only resolves
     /// fully for views that are in a window.
     private func makePanel(offersTokens: Bool = true) async throws -> (SearchPanelView, NSWindow) {
@@ -708,14 +721,13 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
-        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        try await insertThumbnails(24, startingAt: start, in: library)
         for id in Int64(1)...24 {
             let date = start.addingTimeInterval(Double(id) * 600)
             try await library.insert(frontWindow(
                 id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
             ))
-            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id - 1), windowSpanID: id))
             let content = FrameContent(lines: [FrameContent.Line(text: "budget \(id)", box: CGRect(x: 0.1, y: 0.1, width: 0.03 * Double(id), height: 0.02))])
             try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
         }
@@ -797,14 +809,13 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
-        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        try await insertThumbnails(3, startingAt: start, in: library)
         func record(_ id: Int64, _ text: String, width: CGFloat) async throws {
             let date = start.addingTimeInterval(Double(id) * 600)
             try await library.insert(frontWindow(
                 id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
             ))
-            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id - 1), windowSpanID: id))
             let content = FrameContent(lines: [FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1, width: width, height: 0.02))])
             try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
         }
@@ -853,14 +864,13 @@ import Testing
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
-        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        try await insertThumbnails(7, startingAt: start, in: library)
         for id in Int64(1)...7 {
             let date = start.addingTimeInterval(Double(id) * 600)
             try await library.insert(frontWindow(
                 id: id, bundleID: "app\(id)", appName: "App \(id)", windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
             ))
-            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id - 1), windowSpanID: id))
             let content = FrameContent(lines: [FrameContent.Line(text: "budget \(id)", box: CGRect(x: 0.1, y: 0.1, width: 0.03 * Double(id), height: 0.02))])
             try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
         }
