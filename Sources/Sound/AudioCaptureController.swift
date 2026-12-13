@@ -44,7 +44,8 @@ final class AudioCaptureController {
     private var microphonesLeftOutSince: Date?
     /// Whether the last look found a microphone. Opening it can fail.
     private var hasMicrophone: Bool?
-    /// Whether the tap of the Mac's sound started and is open.
+    /// Only a successful start establishes a tap for the current output.
+    /// Process assignments can still succeed on the previous device.
     private var isTapping = false
     /// Device callbacks can already be in flight when an input is closed. Retiring a
     /// run and submitting samples from it must have a single order.
@@ -80,7 +81,6 @@ final class AudioCaptureController {
     private let counterparts: @Sendable (String) -> [String]
     private var excludedBundleIDs: Set<String> = []
     private var excludedApps = ExcludedApps.none
-    private var retryTap = false
     private var checkTask: Task<Void, Never>?
     /// The ways to stop listening to the devices and processes.
     private var listeners: [() -> Void] = []
@@ -170,13 +170,13 @@ final class AudioCaptureController {
             // a grant starts the microphone through permissionsDidChange().
             if permissions.isGranted(.microphone) { updateMicrophones() }
             checkTask = Task { [weak self, permissions, clock] in
-                // Asking for the microphone shows the system's request once.
                 guard !Task.isCancelled else { return }
-                await permissions.ask(.microphone)
+                // The Mac's sound can recover while the microphone request waits for an answer.
+                async let _ = permissions.ask(.microphone)
                 while !Task.isCancelled {
                     try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
                     guard !Task.isCancelled else { return }
-                    if self?.retryTap == true { self?.startTap() }
+                    if self?.isTapping == false { self?.startTap() }
                     self?.updateMicrophones()
                 }
             }
@@ -215,7 +215,6 @@ final class AudioCaptureController {
         microphonesLeftOutSince = nil
         hasMicrophone = nil
         isTapping = false
-        retryTap = false
         finishing = recorder.finishRecording()
     }
 
@@ -246,9 +245,7 @@ final class AudioCaptureController {
                 }
             )
             isTapping = true
-            retryTap = false
         } catch {
-            retryTap = true
             logger.error("Could not record the Mac's sound: \(String(describing: error))")
         }
     }
@@ -260,7 +257,6 @@ final class AudioCaptureController {
         let processes = currentProcesses()
         do {
             try tap.assign(processes)
-            retryTap = false
         } catch {
             logger.error("Could not change which processes the recording of the Mac's sound takes: \(String(describing: error))")
             startTap()

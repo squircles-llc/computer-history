@@ -13,8 +13,10 @@ import Testing
         var changes: [@MainActor () -> Void] = []
         var sinks: [Sink] = []
         var stops = 0
+        var canStart = true
 
         func start(_ processes: [SoundSource: [AudioObjectID]], sink: @escaping Sink, onChange: @escaping @MainActor () -> Void) throws {
+            guard canStart else { throw AudioDeviceInput.Failure(step: "Starting the test tap", status: kAudioHardwareBadDeviceError) }
             changes.append(onChange)
             sinks.append(sink)
             assigned.append(processes)
@@ -98,6 +100,107 @@ import Testing
         #expect(try await library.soundsAwaitingText(limit: 1).isEmpty)
         await services.capture.shutDown()
         await services.activity.shutDown()
+    }
+
+    @Test func assigningProcessesToTheOldTapDoesNotCancelItsReplacement() async throws {
+        let suite = "SampleGateTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.audioRecording = .on
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let tap = RecordingTap()
+        let clock = TestClock()
+        var system = SystemSources.test(clock: clock)
+        var processChange: (@MainActor @Sendable () -> Void)?
+        var checks = 0
+        system.sound.makeSystemSoundInput = { tap }
+        var processes: [(AudioObjectID, AudioProcess.Owner)] = []
+        system.sound.processes = { processes }
+        system.sound.listen = { selector, action in
+            if selector == kAudioHardwarePropertyProcessObjectList { processChange = action }
+            return nil
+        }
+        system.sound.microphoneChoice = { _ in
+            checks += 1
+            return .record([])
+        }
+        let controller = AudioCaptureController(
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
+        )
+        controller.synchronize()
+        #expect(controller.status.isTappingMacSound)
+        let deviceChanged = try #require(tap.changes.first)
+        tap.canStart = false
+        deviceChanged()
+        #expect(!controller.status.isTappingMacSound)
+        let processesChanged = try #require(processChange)
+        processes = Self.processes
+        processesChanged()
+        #expect(tap.assigned.count == 2)
+        #expect(tap.assigned.last?[.application("com.example.Music")] == [10])
+        #expect(!controller.status.isTappingMacSound)
+
+        // A successful assignment on the old device cannot move it to the new output.
+        tap.canStart = true
+        func waitForCheck() async throws {
+            let before = checks
+            while checks == before {
+                try Task.checkCancellation()
+                await clock.advance(by: AudioCaptureController.microphoneCheckInterval)
+            }
+        }
+        try await waitForCheck()
+        #expect(tap.changes.count == 2)
+        #expect(tap.assigned.last?[.application("com.example.Music")] == [10])
+        #expect(controller.status.isTappingMacSound)
+        try await waitForCheck()
+        #expect(tap.changes.count == 2)
+        await controller.stop()
+        #expect(!controller.status.isTappingMacSound)
+    }
+
+    @Test func theMacsSoundCanRecoverWhileTheMicrophoneRequestIsOpen() async throws {
+        let suite = "SampleGateTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.audioRecording = .on
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let tap = RecordingTap()
+        tap.canStart = false
+        let clock = TestClock()
+        var system = SystemSources.test(clock: clock)
+        system.sound.makeSystemSoundInput = { tap }
+        let held = TestSuspension()
+        defer { held.release() }
+        var asked = false
+        system.permissions.state = { $0 == .microphone ? .notDecided : .allowed }
+        system.permissions.ask = { permission in
+            #expect(permission == .microphone)
+            asked = true
+            await held.suspendOnce()
+        }
+        let controller = AudioCaptureController(
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
+        )
+        controller.synchronize()
+        while !asked {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        #expect(!controller.status.isTappingMacSound)
+        tap.canStart = true
+        while !controller.status.isTappingMacSound {
+            try Task.checkCancellation()
+            await clock.advance(by: AudioCaptureController.microphoneCheckInterval)
+        }
+        #expect(controller.status.microphonePermission == .notDecided)
+        #expect(controller.status.microphones.isEmpty)
+        #expect(tap.changes.count == 1)
+        await controller.stop()
     }
 
     @Test func turningAudioOffAndOnWithoutYieldingStartsNewInputs() async throws {
