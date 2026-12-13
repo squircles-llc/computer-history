@@ -50,30 +50,34 @@ import Testing
         let pictures = try #require(view.subviews.first?.layer?.sublayers)
         let room = try #require(view.layer?.sublayers?.first)
         let floor = try #require(room.sublayers?.first { $0.transform.m22 == -1 && $0.transform.m24 == 0 })
-        let overlay = try #require(floor.sublayers?.first)
-        #expect((floor.contents as AnyObject?) === before)
+        let source = try #require(floor.sublayers?.first)
+        let overlay = try #require(source.sublayers?.first)
+        #expect((source.contents as AnyObject?) === before)
         #expect((overlay.contents as AnyObject?) === after)
         #expect(!room.isHidden)
-        #expect(floor.filters == nil)
-        #expect(floor.contentsRect.minY == 0)
+        #expect(floor.filters?.count == 1)
+        #expect(source.contentsRect.minY == 0)
         let strength = floor.opacity / (1 - pictures[2].opacity)
         #expect(strength > 0)
         for progress in [0.25, 0.5, 1.0, 0.0] {
             view.progress = progress
             view.setFrameSize(CGSize(width: 1280, height: 800))
             view.layoutSubtreeIfNeeded()
-            #expect(overlay.frame == floor.bounds)
+            #expect(overlay.frame == source.bounds)
+            #expect(source.frame.minX > 0)
+            #expect(source.frame.maxX < floor.bounds.maxX)
+            #expect(source.frame.midX == floor.bounds.midX)
             #expect(overlay.opacity == pictures[1].opacity)
             #expect(abs(floor.opacity - strength * (1 - pictures[2].opacity)) < 0.0001)
-            for (strip, picture) in [(floor, pictures[0]), (overlay, pictures[1])] {
+            for (strip, picture) in [(source, pictures[0]), (overlay, pictures[1])] {
                 let edge = picture.frame.minY + strip.contentsRect.minY * picture.frame.height
                 #expect(abs(edge) < 0.001)
-                #expect(abs(strip.contentsRect.width * picture.frame.width - floor.bounds.width) < 0.001)
+                #expect(abs(strip.contentsRect.width * picture.frame.width - source.bounds.width) < 0.001)
             }
         }
         view.show(before: nil, after: nil, duration: 600)
         #expect(room.isHidden)
-        #expect(floor.contents == nil && overlay.contents == nil)
+        #expect(source.contents == nil && overlay.contents == nil)
     }
 
     @Test func aNoticeReflectsOnlyAvailablePicturesAndKeepsThemStillWithReduceMotion() throws {
@@ -86,11 +90,12 @@ import Testing
         let room = try #require(view.layer?.sublayers?.first)
         #expect(!room.isHidden)
         let reflection = try #require(room.sublayers?.first { $0.mask != nil })
-        let overlay = try #require(reflection.sublayers?.first)
-        #expect(reflection.contents == nil)
+        let source = try #require(reflection.sublayers?.first)
+        let overlay = try #require(source.sublayers?.first)
+        #expect(source.contents == nil)
         #expect((overlay.contents as AnyObject?) === image)
         #expect(overlay.opacity == 0.5)
-        #expect(overlay.contentsRect == reflection.contentsRect)
+        #expect(overlay.contentsRect == source.contentsRect)
         #expect(overlay.contentsRect.width == 1)
         view.show(title: "Notice", before: nil, after: nil)
         #expect(room.isHidden)

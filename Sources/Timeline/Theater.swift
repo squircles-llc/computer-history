@@ -98,6 +98,8 @@ final class TheaterLight {
     let layer = CALayer()
     private let diffuse = TheaterDiffuse()
     private let reflection = CALayer()
+    private let strip = CALayer()
+    private static let blurRadius: CGFloat = 18
     private let overlay = CALayer()
     private let edge = CALayer()
     private var lastScreen: CGRect?
@@ -121,6 +123,11 @@ final class TheaterLight {
         // filter can round dark colors to eight bits in linear light before
         // the display transfer function, leaving visible bands in the fade.
         reflection.contentsFormat = .RGBA16Float
+        let blur = CIFilter.gaussianBlur()
+        blur.radius = Float(Self.blurRadius)
+        reflection.filters = [blur]
+        strip.contentsRect = Self.bottom
+        reflection.addSublayer(strip)
         layer.addSublayer(reflection)
 
         edge.borderWidth = 1
@@ -168,25 +175,18 @@ final class TheaterLight {
         defer { CATransaction.commit() }
         layer.isHidden = picture == nil && blend?.after == nil
         diffuse.show(picture, blending: blend?.after, mix: blend?.mix ?? 0, dimming: blend?.dimming ?? 0)
-        reflection.contents = picture
+        strip.contents = picture
         reflection.opacity = 0.18 * (1 - (blend?.dimming ?? 0))
         if let blend {
-            // Pause pictures are already blurred.
-            if overlay.superlayer == nil {
-                reflection.filters = nil
-                reflection.addSublayer(overlay)
-            }
-            reflection.contentsRect = Self.crop(scale: blend.beforeScale)
+            if overlay.superlayer == nil { strip.addSublayer(overlay) }
+            strip.contentsRect = Self.crop(scale: blend.beforeScale)
             overlay.contents = blend.after
             overlay.contentsRect = Self.crop(scale: blend.afterScale)
             overlay.opacity = blend.mix
-        } else if reflection.filters == nil {
+        } else if overlay.superlayer != nil {
             overlay.removeFromSuperlayer()
             overlay.contents = nil
-            let blur = CIFilter.gaussianBlur()
-            blur.radius = 18
-            reflection.filters = [blur]
-            reflection.contentsRect = Self.bottom
+            strip.contentsRect = Self.bottom
         }
     }
 
@@ -203,8 +203,12 @@ final class TheaterLight {
         // The floor bisects the distance between the two lower edges.
         let gap = TheaterDiffuse.Plane.floorGap(screen)
         reflection.position = CGPoint(x: screen.midX, y: screen.minY - 2 * gap)
-        reflection.bounds = CGRect(x: 0, y: 0, width: screen.width, height: screen.height * Self.bottom.height)
+        // Keep the picture at its projected width. Give the blur transparent
+        // space on both sides before applying the fade, including in a pause.
+        let margin = 4 * Self.blurRadius
+        strip.frame = CGRect(x: margin, y: 0, width: screen.width, height: screen.height * Self.bottom.height)
+        reflection.bounds = CGRect(x: 0, y: 0, width: screen.width + 2 * margin, height: strip.bounds.height)
         reflection.mask?.frame = reflection.bounds
-        overlay.frame = reflection.bounds
+        overlay.frame = strip.bounds
     }
 }

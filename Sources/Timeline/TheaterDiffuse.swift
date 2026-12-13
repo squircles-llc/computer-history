@@ -1,5 +1,6 @@
 import Accelerate
 import AppKit
+import simd
 
 /// A luminous rectangle lights two perpendicular matte surfaces. Both
 /// receive the same samples of the picture, starting at opposite edges.
@@ -286,22 +287,46 @@ final class TheaterDiffuse {
             return context.makeImage() ?? image
         }
 
-        /// Convert to linear light once before taking the mean of each patch.
-        private func sample(_ image: CGImage) -> [Float]? {
-            let width = grid.columns
-            let height = Self.height
-            let samples = samples(of: image, width: width * 4, height: height * 4)
-            guard !Task.isCancelled else { return nil }
-            var data = [Float](repeating: 0, count: width * height * 4)
-            let drawn = data.withUnsafeMutableBytes { bytes in
-                let format = CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 32, bytesPerRow: width * 16,
-                                              space: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!, bitmapInfo: format) else { return false }
-                context.interpolationQuality = .medium
-                context.draw(samples, in: CGRect(x: 0, y: 0, width: width, height: height))
-                return true
+        /// Map each sample before averaging the 4 × 4 patch. Applying the
+        /// curve to the mean would make a small highlight much brighter
+        /// when it straddles two dark patches.
+        private func sample(_ image: CGImage) -> [SIMD4<Float>]? {
+            let width = grid.columns * 4, height = Self.height * 4
+            let samples = samples(of: image, width: width, height: height)
+            let format = CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            guard !Task.isCancelled,
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 32, bytesPerRow: width * 16,
+                                          space: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!, bitmapInfo: format),
+                  let pixels = context.data?.assumingMemoryBound(to: SIMD4<Float>.self) else { return nil }
+            context.setBlendMode(.copy)
+            context.draw(samples, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var patches = [SIMD4<Float>](repeating: .zero, count: grid.columns * Self.height)
+            defer { withExtendedLifetime(context) {} }
+            for row in 0..<Self.height {
+                if Task.isCancelled { return nil }
+                for column in 0..<grid.columns {
+                    var sum = SIMD3<Float>.zero
+                    for y in 0..<4 {
+                        let start = (row * 4 + y) * width + column * 4
+                        for x in 0..<4 {
+                            let rgba = pixels[start + x]
+                            sum += Self.roomLight(SIMD3(rgba.x, rgba.y, rgba.z))
+                        }
+                    }
+                    patches[row * grid.columns + column] = SIMD4(sum / 16, 0)
+                }
             }
-            return drawn ? data : nil
+            return patches
+        }
+
+        /// Reinhard's R(x) = x / (1 + x), normalized at white. Scale all
+        /// channels by the same factor to keep hue. Limit only the input
+        /// to the gain so extended sRGB keeps values outside the unit cube.
+        static func roomLight(_ rgb: SIMD3<Float>) -> SIMD3<Float> {
+            let scale: Float = 10
+            let white: Float = 1.16
+            let peak = min(1, max(0, rgb.max()))
+            return rgb * (white * (1 + scale) / (1 + scale * peak))
         }
 
         func image(_ source: CGImage) -> Fields? {
@@ -311,7 +336,7 @@ final class TheaterDiffuse {
             return Fields(ceiling: top, floor: bottom)
         }
 
-        private func field(_ pixels: [Float], plane: Plane, weights: [Float]) -> CGImage? {
+        private func field(_ pixels: [SIMD4<Float>], plane: Plane, weights: [Float]) -> CGImage? {
             let width = Grid.width
             let count = (width + grid.columns) / 2
             let steps = (Self.bands.count - 1) * count
@@ -326,8 +351,7 @@ final class TheaterDiffuse {
                 for row in range {
                     let source = plane.isFloor ? Self.height - row - 1 : row
                     for column in 0..<grid.columns {
-                        let p = (source * grid.columns + column) * 4
-                        strips[column] += SIMD4(pixels[p], pixels[p + 1], pixels[p + 2], 0) / Float(range.count)
+                        strips[column] += pixels[source * grid.columns + column] / Float(range.count)
                     }
                 }
                 for column in strips.indices {
