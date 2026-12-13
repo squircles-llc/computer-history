@@ -36,6 +36,7 @@ final class SettingsPreview: NSView {
         // Get Info normally offers selectable text. Its excerpts must also stay out
         // of the key-view loop when Full Keyboard Access is on.
         func makeReadOnly(_ view: NSView) {
+            view.toolTip = nil
             if let field = view as? NSTextField {
                 field.isSelectable = false
             } else {

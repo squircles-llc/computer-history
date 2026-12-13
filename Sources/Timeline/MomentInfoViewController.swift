@@ -359,7 +359,7 @@ final class MomentInfoViewController: NSViewController {
         case .moment(let time): Self.makeMomentMark(time: time)
         case .text(let text): Self.makeText(text, in: self)
         case .window(let window): makeOtherWindow(window)
-        case .stateLine(let line): Self.makeState(line)
+        case .stateLine(let line): makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
         case .detail(let detail): Self.makeDetail(detail)
         case .note(let text): Self.makeNote(text)
@@ -531,7 +531,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// A state of the Mac that changes what the moment was.
-    static func makeState(_ line: MomentDescription.StateLine) -> NSView {
+    private func makeState(_ line: MomentDescription.StateLine) -> NSView {
         let label = NSTextField(wrappingLabelWithString: line.text)
         label.font = Metrics.body
         label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6

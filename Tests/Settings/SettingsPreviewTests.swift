@@ -86,7 +86,7 @@ import Testing
                     #expect(!timeline.isAnimating)
                     #expect(timeline.position == (id == .shortcuts ? ScrollGesturePreview.Step.still.timeline : .screen(at: nil)))
                     let strip = try #require(timeline.descendants(ofType: TimelineTrackView.self).first)
-                    #expect(strip.frame.minY > 0)
+                    #expect(strip.frame.minY == 0)
                     #expect(timeline.frameShown?.window == (id == .screen ? .messages : nil))
                     let time = try #require(timeline.descendants(ofType: TitledButton.self).first)
                     let seconds = timeline.position.secondsBack
@@ -154,8 +154,10 @@ import Testing
             #expect(labels == ["Copied “Juniper Bay”", "Copied “https://juniper.example”"])
             #expect(!fields.contains("juniper.example"))
         case .nowPlaying:
-            #expect(labels == ["Playing “Juniper Bay” by Mira Chen", "Sound playing from Music"])
-            #expect(rows.allSatisfy { !$0.hasTime })
+            let view = try #require(preview.descendants(ofType: PlayView.self).first)
+            #expect(view.play.artwork?.type == "image/png")
+            #expect(fields.contains("Juniper Bay") && fields.contains("Mira Chen") && fields.contains("Music"))
+            #expect(view.descendants(ofType: NSTextField.self).allSatisfy { $0.toolTip == nil && !$0.isSelectable })
         case .otherDevices:
             #expect(fields.contains("iPhone") && !fields.contains("Your Devices"))
             #expect(preview.descendants(ofType: NSBox.self).isEmpty)
@@ -172,7 +174,8 @@ import Testing
         #expect(info.actions.map(\.isAfter) == [false, true, true, true])
         #expect(info.texts.map(\.symbolName) == ["macwindow", "selection.pin.in.out"])
         #expect(info.texts.map(\.isInPart) == [true, false])
-        #expect(info.stateLines.map(\.symbolName) == ["music.note", "speaker.wave.2"])
+        #expect(info.plays.map(\.title) == ["Juniper Bay"])
+        #expect(info.plays.first?.artwork != nil)
         #expect(info.reported.map(\.device) == ["iPhone"])
         #expect(info.reported.first?.items.isEmpty == false)
     }

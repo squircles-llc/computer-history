@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// One invented visit to a website, with a conversation, music and an activity report.
 /// As with a recorded moment, Get Info supplies the words, symbols, quotations and times.
@@ -9,6 +9,11 @@ struct PreviewMoment {
     let date: Date
     let formatter: MomentFormatter
     let details: MomentDescription
+
+    /// The same picture the Music window shows on the recorded desktop.
+    private static let artwork = PreviewLandscape.albumCover.flatMap {
+        NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+    }.map { Artwork(data: $0, type: "image/png") }
 
     init(strings: SettingsStrings, apps: AppCatalog) {
         let place = strings(.init("Juniper Bay", comment: "A fictional place name in Settings illustrations. It is also the name of the song about the place."))
@@ -34,14 +39,13 @@ struct PreviewMoment {
         }
         let address = "https://juniper.example"
         let window = WindowValue(bundleID: "com.apple.Safari", applicationName: "Safari", title: place, url: address, displayID: 1, isFront: true)
-        let song = NowPlayingValue(bundleID: "com.apple.Music", title: place, artist: name)
+        let song = NowPlayingValue(bundleID: PreviewDesktop.Window.music.rawValue, title: place, artist: name, artwork: Self.artwork?.name)
         let content = span(WindowContentSource.kind, -16, "")
         let reading = TextReading(windowLines: [question, place, address])
         let moment = MomentRecord(
             date: date, frame: nil, spans: [
                 span(SpanRecord.windowKind, -50, json(window)),
                 span(SpanRecord.nowPlayingKind, -35, json(song)),
-                span(AudioStateSource.outputUseKind, -35, json(["bundleID": song.applicationBundleID])),
                 span(SpanRecord.appFocusKind, -18, json(AppFocusValue(bundleID: "com.apple.Maps", focusType: "App")), device: 2),
                 content,
                 span(SelectionStateSource.kind, -4, json(["text": place])),
@@ -56,7 +60,8 @@ struct PreviewMoment {
                 event(InputEventRecorder.clipboardKind, 4, json(["text": place])),
                 event(InputEventRecorder.clipboardKind, 9, json(["text": address])),
             ], markers: [],
-            devices: [2: DeviceRecord(id: 2, label: MomentDescription.platformName("iPhone"))]
+            devices: [2: DeviceRecord(id: 2, label: MomentDescription.platformName("iPhone"))],
+            artworks: Self.artwork.map { [$0.name: $0] } ?? [:]
         )
         details = MomentDescription(moment, formatter: formatter, appName: apps.name(for:))
     }

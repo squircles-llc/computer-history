@@ -23,6 +23,8 @@ final class PreviewTimeline: NSView {
         }
     }
 
+    // The strip ends at the recorded display’s last pixel, as it does on the Mac.
+    private static let stripHeight: CGFloat = 44
     private let track: TimelineTrackView
     private let edge = TimelineEdgeEffectView()
     private let time: TitledButton
@@ -72,7 +74,7 @@ final class PreviewTimeline: NSView {
         transport.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             transport.centerXAnchor.constraint(equalTo: centerXAnchor),
-            transport.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -58),
+            transport.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -(Self.stripHeight + 8)),
             transport.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -20),
             buttons.play.heightAnchor.constraint(equalTo: time.heightAnchor),
             forward.heightAnchor.constraint(equalTo: time.heightAnchor),
@@ -108,8 +110,8 @@ final class PreviewTimeline: NSView {
             CATransaction.commit()
             needsDisplay = true
         }
-        edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 40)
-        let strip = NSRect(x: 0, y: 8, width: bounds.width, height: 44)
+        edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 32)
+        let strip = NSRect(x: 0, y: 0, width: bounds.width, height: Self.stripHeight)
         if track.frame != strip { track.frame = strip }
         if track.leadingInset != bounds.midX { track.leadingInset = bounds.midX }
     }

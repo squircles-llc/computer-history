@@ -52,9 +52,11 @@ final class SettingsExamples {
     }
 
     func nowPlaying() -> SettingsPreview {
-        let lines = moment.details.stateLines
-        return .card(column(lines.map(MomentInfoViewController.makeState)), on: .moonlight,
-                     description: LocalizedText.facts(lines.map(\.text)), margin: 40)
+        let plays = moment.details.plays
+        let width: CGFloat = 360, padding: CGFloat = 12
+        let rows = plays.map { PlayView($0, width: width - 2 * padding, apps: apps) }
+        let spoken = plays.flatMap { [$0.title, $0.subtitle, $0.applicationName].compactMap { $0 } }
+        return .card(column(rows), on: .moonlight, description: LocalizedText.facts(spoken), width: width, padding: padding, margin: 40)
     }
 
     func otherDevices() -> SettingsPreview {
