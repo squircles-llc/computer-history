@@ -170,7 +170,9 @@ actor TextIndexer {
         do {
             try await library.deleteReplacedText()
         } catch {
-            logger.error("Could not delete the text that frames read again showed before: \(error.localizedDescription)")
+            // A failed commit restores waiting frames. Do not select them again in this run.
+            logger.error("Could not commit replacement text: \(String(describing: error))")
+            return .failed
         }
         return outcome
     }

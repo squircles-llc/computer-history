@@ -91,9 +91,9 @@ import Testing
         }
     }
 
-    private func makeLibrary(count: Int = 4, lastWindow: Bool = false) async throws -> Library {
+    private func makeLibrary(count: Int = 4, lastWindow: Bool = false, commitInterval: Duration? = Library.standardCommitInterval) async throws -> Library {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
-        let library = try Library(location: location)
+        let library = try Library(location: location, device: DeviceIdentity(identifier: "test-device", model: "Test"), commitInterval: commitInterval)
         if lastWindow {
             try await library.insert(frontWindow(
                 id: 1, bundleID: "excluded", appName: "Excluded", windowTitle: nil, url: nil,
@@ -113,6 +113,52 @@ import Testing
         let bytes = try await writer.finish()
         try await library.sealChunk(id: 1, frameCount: count, byteCount: bytes)
         return library
+    }
+
+    @Test(arguments: [false, true]) func aFailedReplacementCommitStopsTheRun(raised: Bool) async throws {
+        actor BlankReader: TextReader {
+            let provenance = "replacement"
+            private(set) var calls = 0
+            func prepare() {}
+            func read(
+                _ pixels: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8,
+                limit: TimeLimit.Bound, checkpoint: Checkpoint?
+            ) throws -> FrameText {
+                calls += 1
+                // Bound a regression that keeps selecting the rolled-back row.
+                guard calls <= 2 else { throw TimeLimit.Exceeded() }
+                return FrameText(content: FrameContent(lines: []), record: nil)
+            }
+        }
+
+        let library = try await makeLibrary(count: 1, commitInterval: nil)
+        let prior = TextReading(source: .recognition, passages: [.init(part: .elsewhere, text: "lapwing")])
+        try await library.setReading(prior, forFrame: 1)
+        try await library.commit()
+        let database = try SQLiteDatabase.beside(library)
+        // The update succeeds. Only committing the batch can fail.
+        try database.execute("""
+            CREATE TABLE trap (bad INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER refuse AFTER UPDATE OF readingID ON frame BEGIN INSERT INTO trap VALUES (-1); END;
+            """)
+        let reader = BlankReader()
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        func run() async -> Bool {
+            if !raised { return await indexer.readWaitingFrames() }
+            defer { indexer.lower() }
+            return await indexer.raise(since: start)
+        }
+        #expect(!(await run()))
+        try #require(await reader.calls == 1)
+        #expect(try await library.framesAwaitingText(limit: 1).map(\.frame.id) == [1])
+        #expect(try await library.search(SearchQuery(text: "lapwing")).compactMap(\.frame?.id) == [1])
+        try await library.commit()
+        try database.execute("DROP TRIGGER refuse")
+        #expect(await run())
+        #expect(await reader.calls == 2)
+        #expect(try await library.framesAwaitingText(limit: 1).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "lapwing")).isEmpty)
+        try await library.close()
     }
 
     @Test(arguments: [false, true]) func onlyBackgroundWorkYieldsBetweenRequests(raised: Bool) async throws {
