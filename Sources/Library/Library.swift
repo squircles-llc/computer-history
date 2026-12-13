@@ -1281,7 +1281,7 @@ actor Library {
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
     /// beyond any date, and within its 32-bit numbers.
-    private static let openSpanEnd = "1e38"
+    static let openSpanEnd = "1e38"
 
     /// The statements of the entry `conversations` that keep the conversation of one message, or of
     /// every message of `rows`: the conversation itself when it is not kept yet, with what the
@@ -6852,7 +6852,8 @@ actor Library {
         // occurrence can contribute either date. The first sentence has to pass
         // the same checks as the last, including the picture and the whole line.
         let screen = windows.isEmpty ? readings : latest.compactMap { $0.value.source == .transcription ? nil : $0.key }
-        var first = try firstDate(of: screen, windows: windows)
+        let descriptions = windows.isEmpty ? [] : latest.compactMap { $0.value.source == .window ? $0.key : nil }
+        var first = try firstDate(of: screen, descriptions: descriptions, windows: windows)
         if !windows.isEmpty, screen.count != latest.count {
             let source = windows.sql(span: "span", firstParameter: 6)
             for (readingID, match) in latest where match.source == .transcription {
@@ -6867,27 +6868,71 @@ actor Library {
     }
 
     /// The first time a frame or span held any of the readings.
-    private func firstDate(of readings: [Int64], windows: WindowCondition) throws -> Date? {
+    private func firstDate(of readings: [Int64], descriptions: [Int64], windows: WindowCondition) throws -> Date? {
         guard !readings.isEmpty else { return nil }
         let identifiers = Self.jsonArray(readings)
-        let shown = windows.sql(span: "window", firstParameter: 2, screenAt: "frame.date")
+        let shown = windows.sql(span: "window", firstParameter: 2, screenAt: "shown.date")
         let frames = try database.query(
             """
-            SELECT MIN(frame.date) FROM frame
-            \(windows.isEmpty ? "" : "LEFT JOIN span AS window ON window.id = frame.windowSpanID")
-            WHERE frame.readingID IN (SELECT value FROM json_each(?1)) AND \(shown.sql)
+            SELECT MIN(shown.date) FROM \(windows.isEmpty ? "frame AS shown" : Self.viewableFrames)
+            \(windows.isEmpty ? "" : "LEFT JOIN span AS window ON window.id = shown.windowSpanID")
+            WHERE shown.readingID IN (SELECT value FROM json_each(?1)) AND \(shown.sql)
             """,
             [identifiers] + shown.bindings
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
         let held = windows.sql(span: "span", firstParameter: 2, screenAt: "span.startDate")
         let spans = try database.query(
             """
-            SELECT MIN(startDate) FROM span
-            WHERE json_extract(value, '$.reading') IN (SELECT value FROM json_each(?1)) AND \(held.sql)
+            SELECT MIN((
+                SELECT span.startDate FROM span INDEXED BY span_reading
+                WHERE json_extract(span.value, '$.reading') = reading.value AND \(held.sql)
+                ORDER BY span.startDate LIMIT 1
+            )) FROM json_each(?1) AS reading
             """,
             [identifiers] + held.bindings
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
-        return [frames, spans].compactMap(\.self).min()
+        let first = [frames, spans].compactMap(\.self).min()
+        guard !descriptions.isEmpty else { return first }
+        // A title can first be seen in a picture after a hidden visit began.
+        // Keep a clear observation at the start of a visit. Check the actual
+        // picture dates too, since they can be out of order.
+        let titles = Self.jsonArray(descriptions)
+        let upper = first ?? .distantFuture
+        let picture = windows.sql(span: "held", firstParameter: 4, screenAt: "shown.date")
+        let dates = """
+            SELECT shown.date FROM span AS held INDEXED BY span_reading
+            CROSS JOIN \(Self.viewableFrames)
+            WHERE json_extract(held.value, '$.reading') IN (SELECT value FROM json_each(?1))
+                AND ?2 > (SELECT MIN(date) FROM frame)
+                AND held.kind = 'window' AND json_extract(held.value, '$.isFront')
+                AND shown.windowSpanID = held.id AND shown.date < ?2 AND shown.date >= ?3
+                AND \(picture.span)
+            """
+        let earliest = try database.query(
+            "SELECT MIN(date) FROM (\(dates))", [titles, upper, Date.distantPast] + picture.bindings
+        ) { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
+        guard let date = earliest else { return first }
+        // Skip touching or overlapping exclusions before checking individual
+        // pictures. Walk the exact stored endpoints. The end is exclusive.
+        let until = WindowCondition.excludedWindow(from: "?1", to: "?1", apps: 2, boundary: .end)
+        var cursor = date
+        while let end = try database.query("SELECT \(until)", [cursor] + picture.bindings, map: {
+            $0.isNull(0) ? nil : $0.double(0)
+        }).first ?? nil {
+            try Task.checkCancellation()
+            guard end < upper.timeIntervalSince1970 else { return first }
+            cursor = end
+        }
+        if cursor == date { return Date(timeIntervalSince1970: date) }
+        // Keep the visibility test outside the ordered subquery. It can stop
+        // at the first clear picture even if a second exclusion starts later.
+        return try database.query(
+            """
+            SELECT shown.date FROM (\(dates) ORDER BY shown.date LIMIT -1) AS shown
+            WHERE \(picture.screen ?? "1") ORDER BY shown.date LIMIT 1
+            """,
+            [titles, upper, cursor] + picture.bindings
+        ) { $0.date(0) }.first ?? first
     }
 
     /// A closed span ends just outside the moments it names. Use the preceding

@@ -100,12 +100,15 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         return SQL(span: sql, blockedSince: blockedSince, blockedThroughout: blockedThroughout, bindings: bindings)
     }
 
-    /// The earliest start of an excluded window visible during the given interval,
-    /// including windows behind the one in front. The time tree narrows the rows
-    /// before reading any bundle identifiers.
-    static func excludedWindow(from start: String, to end: String, apps: Int) -> String {
-        """
-        (SELECT MIN(visible.startDate) FROM spanTime AS edge CROSS JOIN span AS visible ON visible.id = edge.id
+    enum Boundary { case start, end }
+
+    /// The earliest start or latest end of an excluded window visible during
+    /// the given interval, including windows behind the one in front. The time
+    /// tree narrows the rows before reading any bundle identifiers.
+    static func excludedWindow(from start: String, to end: String, apps: Int, boundary: Boundary = .start) -> String {
+        let edge = boundary == .start ? "MIN(visible.startDate)" : "MAX(COALESCE(visible.endDate, \(Library.openSpanEnd)))"
+        return """
+        (SELECT \(edge) FROM spanTime AS edge CROSS JOIN span AS visible ON visible.id = edge.id
          WHERE edge.startDate <= \(end) AND edge.endDate >= \(start) AND visible.kind = 'window'
             AND visible.startDate <= \(end) AND (visible.endDate IS NULL OR visible.endDate > \(start))
             AND lower(json_extract(visible.value, '$.bundleID')) IN (SELECT value FROM json_each(?\(apps))))

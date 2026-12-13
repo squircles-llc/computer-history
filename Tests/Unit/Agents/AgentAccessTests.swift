@@ -269,6 +269,116 @@ struct AgentAccessTests {
         #expect(later["results"]?.array?.isEmpty == true)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPassageLinkCanStartAtTheFirstClearPictureOfATitle() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, app: "private", text: "Osprey")
+        let agent = tools(library, location)
+        let original = try await agent.search(["query": "osprey"])
+        let link = try #require(original["results"]?.array?.first?["passage"]?["link"])
+        try await library.insert(frontWindow(
+            id: 10, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+            displayID: 1, startDate: start + 10, endDate: start + 18
+        ))
+        for offset in [10, 12, 14] {
+            try await library.insert(FrameRecord(id: Int64(offset), date: start + Double(offset), chunkID: 1, chunkIndex: offset, windowSpanID: 10))
+        }
+        try await addExcludedWindow(in: library, from: start + 10, to: start + 11)
+        agent.exclusions.set(["private"])
+        let result = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(result["passage"]?["first"]?.string == AgentTools.format(start + 12))
+        #expect(result["passage"]?["last"]?.string == AgentTools.format(start + 14))
+
+        let before = try await agent.search(["query": "osprey", "to": .string(LibraryLink.format(start + 11))])
+        #expect(before["results"]?.array == [])
+        let first = try await agent.search(["query": "osprey", "to": .string(LibraryLink.format(start + 12))])
+        #expect(first["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start + 12)])
+        try await addExcludedWindow(in: library, from: start + 11, to: start + 12)
+        try await addExcludedWindow(in: library, from: start + 14, to: start + 16)
+        let only = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(only["passage"]?["first"]?.string == AgentTools.format(start + 12))
+        #expect(only["passage"]?["last"]?.string == AgentTools.format(start + 12))
+        try await addExcludedWindow(in: library, from: start + 12, to: start + 14)
+        #expect(await agent.call("moment", arguments: ["link": link])["isError"] == true)
+        agent.exclusions.set([])
+        let restored = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(restored["passage"]?["first"]?.string == AgentTools.format(start))
+        #expect(restored["passage"]?["last"]?.string == AgentTools.format(start + 14))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTitleUsesTheFirstViewableVisitAcrossRecordings() async throws {
+        let (library, _) = try await makeLibrary()
+        let hash = TextReading.Passage(part: .title, text: "Osprey").hash
+        let apps = ExcludedApps(["private"])
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        for (id, time, movie) in [(1, 10, 2), (2, 20, 1), (3, 30, 1)] {
+            let date = start + Double(time)
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+                displayID: 1, startDate: date, endDate: date + 8
+            ))
+            try await library.insert(FrameRecord(id: Int64(id), date: date + 2, chunkID: Int64(movie), chunkIndex: movie == 2 ? 0 : id, windowSpanID: Int64(id)))
+        }
+        try await addExcludedWindow(in: library, from: start + 10, to: start + 11)
+        try await addExcludedWindow(in: library, from: start + 20, to: start + 28)
+        let before = try #require(try await library.passage(hash: hash, excluding: apps))
+        #expect(before.firstDate == start + 30)
+        #expect(before.lastDate == start + 32)
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        let after = try #require(try await library.passage(hash: hash, excluding: apps))
+        #expect(after.firstDate == start + 12)
+        #expect(after.lastDate == start + 32)
+        try await library.insert(FrameRecord(id: 4, date: start + 11, chunkID: 1, chunkIndex: 4, windowSpanID: 1))
+        #expect(try await library.passage(hash: hash, excluding: apps)?.firstDate == start + 11)
+        try await library.insert(FrameRecord(id: 5, date: start + 5, chunkID: 1, chunkIndex: 5, windowSpanID: nil))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "Osprey")]), forFrame: 5)
+        #expect(try await library.passage(hash: hash, excluding: apps)?.firstDate == start + 5)
+        try await addExcludedWindow(in: library, from: start + 5, to: start + 6)
+        #expect(try await library.passage(hash: hash, excluding: apps)?.firstDate == start + 11)
+        #expect(try await library.passage(hash: hash)?.firstDate == start + 5)
+
+        // The title itself is an observation when the window first appeared.
+        try await library.insert(frontWindow(
+            id: 20, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+            displayID: 1, startDate: start + 2, endDate: start + 4
+        ))
+        #expect(try await library.passage(hash: hash, excluding: apps)?.firstDate == start + 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRestrictedPassageDatesRecognizedTextFromPlayablePictures() async throws {
+        let (library, _) = try await makeLibrary()
+        let apps = ExcludedApps(["private"])
+        let part = TextReading.Passage(part: .frontWindow, text: "Osprey")
+        let reading = TextReading(source: .recognition, passages: [part])
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.setReading(reading, forFrame: 1)
+        #expect(try await library.passage(hash: part.hash, excluding: apps) == nil)
+        try await library.insert(FrameRecord(id: 2, date: start + 2, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.setReading(reading, forFrame: 2)
+        #expect(try await library.passage(hash: part.hash)?.firstDate == start)
+        #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start + 2)
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start)
+        try await addExcludedWindow(in: library, from: start, to: start + 2)
+        #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start + 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEarlierPictureOfATitleKeepsItsOwnDate() async throws {
+        let (library, _) = try await makeLibrary()
+        let hash = TextReading.Passage(part: .title, text: "Osprey").hash
+        let apps = ExcludedApps(["private"])
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+            displayID: 1, startDate: start + 10, endDate: start + 18
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start + 9, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        let visit = try #require(try await library.passage(hash: hash, excluding: apps))
+        #expect(visit.firstDate == start + 9)
+        #expect(visit.lastDate == start + 9)
+        try await addExcludedWindow(in: library, from: start + 8, to: start + 10)
+        #expect(try await library.passage(hash: hash, excluding: apps) == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func bothDatesOfAPassageOmitPicturesWithAnExcludedWindowBehind() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, text: "Osprey")
