@@ -168,6 +168,79 @@ struct AgentAccessTests {
 
     // MARK: Search by period
 
+    @Test(.timeLimit(.minutes(1))) func aSpeechLinkOpensItsTimeAndChecksTheWholeSentenceAndTheFrame() async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Work", url: nil, displayID: 1,
+            startDate: start, endDate: start.addingTimeInterval(120)
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let first = start.addingTimeInterval(10.25), last = start.addingTimeInterval(16)
+        let sound = try await library.beginSound(at: first)
+        try await library.endSound(id: sound.id, at: last, byteCount: 1)
+        try await library.storeTestSpeech(
+            [HeardSpeech(track: .system, startDate: first, endDate: last, text: "Blue envelope")],
+            forSound: sound.id, deviceID: device
+        )
+        let search = tools(library, location, excluding: ["private"])
+        let arguments: [String: JSONValue] = ["query": "envelope"]
+        let result = try #require(try await search.search(arguments)["results"]?.array?.first)
+        #expect(result["time"]?.string == AgentTools.format(first))
+        #expect(result["moment"]?.string == LibraryLink.moment(of: first).url(scheme: "test-links").absoluteString)
+        let clipped = first.addingTimeInterval(1)
+        let period = try await search.search(["query": "envelope", "from": .string(AgentTools.format(clipped))])
+        #expect(period["results"]?.array?.first?["time"]?.string == AgentTools.format(clipped))
+        let hidden = tools(library, location, excluding: ["editor"])
+        #expect(try await hidden.search(arguments)["results"]?.array == [])
+        // The private window opened and closed in the middle of the sentence.
+        try await library.insert(frontWindow(
+            id: 5, bundleID: "Private", appName: "Private", windowTitle: nil, url: nil, displayID: 1,
+            startDate: first.addingTimeInterval(2), endDate: last.addingTimeInterval(-1)
+        ))
+        #expect(try await search.search(arguments)["results"]?.array == [])
+        let tail = try await search.search(["query": "envelope", "from": .string(AgentTools.format(last.addingTimeInterval(-0.5)))])
+        #expect(tail["results"]?.array == [])
+
+        let earlier = start.addingTimeInterval(2)
+        let prior = try await library.beginSound(at: earlier)
+        try await library.endSound(id: prior.id, at: first, byteCount: 1)
+        try await library.storeTestSpeech(
+            [HeardSpeech(track: .system, startDate: earlier, endDate: first, text: "Blue envelope")],
+            forSound: prior.id, deviceID: device
+        )
+        let allowed = try await search.search(arguments)
+        #expect(allowed["results"]?.array?.first?["time"]?.string == AgentTools.format(earlier))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aHiddenStillPictureDoesNotHideSpeechOverAnotherDisplay() async throws {
+        let (library, location) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        func date(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offset) }
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        // Display 1 still holds the private picture when the user switches back to it.
+        for (id, display, app, time) in [(1, 1, "private", 0.0), (2, 2, "editor", 10.0), (3, 1, "editor", 20.0)] {
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: app, appName: app, windowTitle: nil, url: nil, displayID: UInt32(display),
+                startDate: date(time), endDate: date(time + 10)
+            ))
+            if id < 3 {
+                try await library.insert(FrameRecord(
+                    id: Int64(id), date: date(time), chunkID: Int64(display), chunkIndex: 0, windowSpanID: Int64(id)
+                ))
+            }
+        }
+        let sound = try await library.beginSound(at: start)
+        try await library.endSound(id: sound.id, at: date(30), byteCount: 1)
+        let speech = [12.0, 22.0].map { HeardSpeech(track: .system, startDate: date($0), endDate: date($0 + 2), text: "Lighthouse") }
+        try await library.storeTestSpeech(speech, forSound: sound.id, deviceID: device)
+        let search = tools(library, location, excluding: ["private"])
+        let result = try #require(try await search.search(["query": "lighthouse"])["results"]?.array?.first)
+        #expect(result["time"]?.string == AgentTools.format(date(12)))
+        #expect(result["bundleID"]?.string == "editor")
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPeriodKeepsSearchResultsWithinIt() async throws {
         let (library, _) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "a", title: "One", text: "budget for the spring")

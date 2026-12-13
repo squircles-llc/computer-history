@@ -328,9 +328,10 @@ nonisolated struct SiteRecord: Sendable, Equatable {
 }
 
 nonisolated struct SearchResult: Sendable, Identifiable {
-    /// What a result is: a moment of a frame, or an interaction.
+    /// The thing that matched. Multiple sentences may share one picture.
     enum ID: Sendable, Hashable {
         case frame(Int64)
+        case speech(Int64)
         case interaction(InteractionRecord.Row)
     }
 
@@ -341,7 +342,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// The interaction the result is, for a result that is one.
     let interaction: InteractionRecord?
     /// The moment the result stands for: the marker's time for a moment at a marker, the
-    /// interaction's start for an interaction, otherwise the frame's.
+    /// interaction's start for an interaction, the first matching instant of a sentence
+    /// for speech, otherwise the frame's.
     let date: Date
     /// Boxes of the lines that match the query, as unit rectangles with a top-left origin.
     /// There are some only when the frame's text holds every word of the query.
@@ -386,9 +388,9 @@ nonisolated struct SearchResult: Sendable, Identifiable {
 
     init(
         frame: FrameReference, date: Date, matches: [CGRect], picture: FoundPicture? = nil, isFoundByPicture: Bool = false,
-        entryID: Int64? = nil, passageID: Int64? = nil
+        entryID: Int64? = nil, passageID: Int64? = nil, speechID: Int64? = nil
     ) {
-        id = .frame(frame.id)
+        id = speechID.map(ID.speech) ?? .frame(frame.id)
         self.frame = frame
         interaction = nil
         self.date = date
@@ -423,15 +425,16 @@ nonisolated struct SearchResult: Sendable, Identifiable {
 
     /// Whether the first matched lines of the two results have the same size.
     func hasMatchOfSameSize(as other: SearchResult) -> Bool {
-        guard let match = matches.first, let otherMatch = other.matches.first else { return false }
+        // A line on a still screen says nothing about which words were spoken.
+        guard case .frame = id, case .frame = other.id, let match = matches.first, let otherMatch = other.matches.first else { return false }
         return abs(match.width - otherMatch.width) + abs(match.height - otherMatch.height) < 0.01
     }
 
     /// Whether the frame shows the same window as this result within five minutes of it.
-    func showsSameWindow(shortlyBeside other: FrameReference) -> Bool {
-        guard interaction == nil, let frame else { return false }
-        return frame.bundleID == other.bundleID && frame.windowTitle == other.windowTitle
-            && abs(frame.date.timeIntervalSince(other.date)) <= 300
+    func showsSameWindow(shortlyBeside other: SearchResult) -> Bool {
+        guard interaction == nil, let frame, let picture = other.frame else { return false }
+        return frame.bundleID == picture.bundleID && frame.windowTitle == picture.windowTitle
+            && abs(date.timeIntervalSince(other.date)) <= 300
     }
 }
 
@@ -459,6 +462,11 @@ nonisolated struct SearchMoment: Sendable {
     var source: TextReading.Source?
     /// Whether the text led here by its meaning alone, none of the query's words.
     var isFoundByMeaningAlone = false
+    /// The sentence that matched, regardless of when the screen changed.
+    var speechID: Int64?
+
+    /// Shared by the orders of search that found the same moment.
+    var id: SearchResult.ID { speechID.map(SearchResult.ID.speech) ?? .frame(frame.id) }
 }
 
 nonisolated struct LibraryStatistics: Sendable {

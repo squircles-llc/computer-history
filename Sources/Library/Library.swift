@@ -2547,13 +2547,18 @@ actor Library {
 
     /// The stretches during which a window was in front, within a range, in order.
     func frontWindows(from start: Date, to end: Date) throws -> [FrontWindowRecord] {
-        try database.query(
+        // For a point on the timeline, seek straight to the windows around
+        // the point. For a whole timeline, walk the ordered window index.
+        let near = end.timeIntervalSince(start) <= 2 * TimelineLayout.gapThreshold
+        return try database.query(
             """
-            SELECT id, json_extract(value, '$.bundleID'), json_extract(value, '$.applicationName'),
+            SELECT span.id, json_extract(value, '$.bundleID'), json_extract(value, '$.applicationName'),
                 json_extract(value, '$.title'), json_extract(value, '$.url'), json_extract(value, '$.displayID'),
-                startDate, endDate, source
-            FROM span WHERE \(Self.isFrontWindow) AND startDate <= ? AND (endDate IS NULL OR endDate > ?)
-            ORDER BY startDate, id
+                span.startDate, span.endDate, source
+            FROM \(near ? "spanTime CROSS JOIN span ON span.id = spanTime.id" : "span")
+            WHERE \(Self.isFrontWindow) AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate > ?2)
+                \(near ? "AND spanTime.startDate <= ?1 AND spanTime.endDate >= ?2" : "")
+            ORDER BY span.startDate, span.id
             """,
             [end, start]
         ) { row in
@@ -2879,13 +2884,15 @@ actor Library {
     /// The SQL that holds for a row of `table`, `span` or `event`, that is an interaction
     /// which lists one of the handles bound at `?1`, begins within `?2` to `?3` and is of
     /// one of the apps bound at `?4` when some are (`listBindings(handles:windows:period:)`).
-    private static func lists(_ table: String) -> String {
-        """
+    /// For the contents of calls, any overlap counts. The call itself is listed by its start.
+    private static func lists(_ table: String, duringCall: Bool = false) -> String {
+        let time = table == "span" && duringCall ? "span.startDate < ?3 AND span.endDate > ?2" : "\(table).\(table == "span" ? "startDate" : "date") BETWEEN ?2 AND ?3"
+        return """
         \(table).id IN (
             SELECT used.\(table)ID FROM json_each(?1) AS asked
             JOIN interactionParticipant AS used ON used.handle = json_extract(asked.value, '$[0]') AND used.app IS json_extract(asked.value, '$[1]')
             WHERE used.\(table)ID IS NOT NULL
-        ) AND \(table).\(table == "span" ? "startDate" : "date") BETWEEN ?2 AND ?3
+        ) AND \(time)
             AND (?4 IS NULL OR lower(json_extract(\(table).value, '$.bundleID')) IN (SELECT value FROM json_each(?4)))
         """
     }
@@ -2905,9 +2912,9 @@ actor Library {
     /// same record gives of a party or of its group
     /// (`InteractionValue.partyNames(apartFrom:)`): the window then shows that conversation,
     /// and not another of the same app. A message at a moment no such window was in front,
-    /// such as one on another device, has no stretch. The interactions are those of
-    /// `interactions(with:windows:period:limit:)`; only the messages with a window of their
-    /// app in front are read whole.
+    /// such as one on another device, has no stretch. A call can cross into the
+    /// period from before it. Only messages with a window of their app in front
+    /// are read whole.
     /// - Parameter own: The user's own handles (`ownHandles()`).
     func stretches(
         ofInteractionsWith handles: Set<PersonHandle>, windows: WindowCondition = WindowCondition(), period: DateInterval? = nil, own: Set<PersonHandle>
@@ -2915,7 +2922,7 @@ actor Library {
         guard !handles.isEmpty, windows.hosts.isEmpty else { return [] }
         let bindings = try Self.listBindings(handles: handles, windows: windows, period: period)
         var stretches = try database.query(
-            "SELECT span.startDate, span.endDate FROM span WHERE \(Self.lists("span")) AND span.endDate IS NOT NULL", bindings
+            "SELECT span.startDate, span.endDate FROM span WHERE \(Self.lists("span", duringCall: true))", bindings
         ) { DateInterval(start: $0.date(0), end: max($0.date(1), $0.date(0))) }
         // Windows in front follow one another, so the latest begun at a moment is the one in front then.
         let shown = try database.query(
@@ -3011,11 +3018,7 @@ actor Library {
         let reach = TimelineLayout.gapThreshold
         let now = min(Date(), last.addingTimeInterval(reach))
         let start = first.addingTimeInterval(-reach)
-        let layout = TimelineLayout(
-            windows: try frontWindows(from: start, to: now),
-            unrecorded: try spans(from: start, to: now, kinds: ActivityController.unrecordedKinds).filter(ActivityController.isUnrecorded),
-            now: now
-        )
+        let layout = try TimelineLayout.load(from: self, since: start, through: now, extending: nil)
         var frames: [Date: FrameReference] = [:]
         for date in Set(dates) where date >= layout.start && date <= now && layout.gap(containing: layout.offset(for: date)) == nil {
             frames[date] = try frame(at: date)
@@ -3149,8 +3152,8 @@ actor Library {
     /// and, when the semantic index is at work, by meaning; the two orders are merged into
     /// one, and each entry leads to the moments that showed it: frames that showed the
     /// passage in that document, windows that held it there, and windows that the
-    /// description describes. Each reading gives one result, at the last moment it was
-    /// there. Pictures that the
+    /// description describes. A sentence opens at its first word inside the search.
+    /// Other readings open at the last moment they were there. Pictures that the
     /// picture model takes to show what the query describes vote as a third order, each
     /// for the latest frame that shows it; pictures it is less sure of follow all of
     /// those, the likeliest first. A search by app alone
@@ -3159,7 +3162,7 @@ actor Library {
     /// when the text of that moment holds every word.
     /// Each order gives as many as `orderLength`. With apps or a period, what falls inside
     /// them is worked out first (`scope(of:withPictures:)`), each order ranks only that, and
-    /// each result is the last moment inside them.
+    /// each result opens inside them.
     ///
     /// With people, the results are about them, and of three kinds. The interactions that
     /// list one of their handles are the system's own records. The stretches about those
@@ -3167,7 +3170,7 @@ actor Library {
     /// name, each marked as one (`SearchResult.nameMatch`): the stretches in which a window
     /// titled with a name of theirs was in front, in an app they have interactions in
     /// (`windows(titled:inApplicationsOf:)`), and the entries that hold the words of a name
-    /// (`mentions(of:with:query:limit:)`), so that a search about a person finds what their
+    /// (`mentions(of:with:query:limit:excluded:)`), so that a search about a person finds what their
     /// name typed as words finds. Without words, the interactions and the titled windows
     /// are one order, the newest first, and the entries that hold a name another. With
     /// words, the words, the meaning and the pictures are searched within the stretches of
@@ -3177,6 +3180,8 @@ actor Library {
     /// (`merging(_:)`); among equal votes the interactions come first and the entries that
     /// hold a name last. An interaction is shown with the frame of its moment when this Mac
     /// recorded it (`recordedFrames(at:)`).
+    /// - Parameter excluded: Lowercase bundle identifiers. A speech match is skipped
+    ///   if a window of any such app was visible during the sentence or on its picture.
     /// - Parameter related: Gives the entries closest in meaning to the query, best first and
     ///   as many as asked for, among the entries of the scope when there is one, as the
     ///   semantic index finds them. It runs while the scope is worked out and the words are
@@ -3187,7 +3192,7 @@ actor Library {
     ///   that shows it, as the picture search finds them; it runs and is given the scope as
     ///   `related` is. Leave it out to search text alone.
     func search(
-        _ query: SearchQuery, limit: Int = 300,
+        _ query: SearchQuery, limit: Int = 300, excludingSpeechFrom excluded: Set<String> = [],
         related: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [RelatedEntry])? = nil,
         pictures: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [PictureMatch])? = nil
     ) async throws -> [SearchResult] {
@@ -3246,9 +3251,8 @@ actor Library {
             let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
-            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
+            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods, excluded: excluded)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
-            let readingSources = try sources(ofReadings: readings.map(\.readingID))
             // Whether an entry holds the words is asked of the word index for every entry shown,
             // not read from the word order's first entries alone, which a cut-off leaves out, and
             // by the rule the word order took: every word when an entry in the scope holds every
@@ -3268,13 +3272,11 @@ actor Library {
             let foundByWords = Set(byWords).union(alsoByWords)
             let found = readings.compactMap { reading in
                 shownMoments[reading.readingID].map {
-                    (
-                        moment: SearchMoment(
-                            frame: $0.frame, date: $0.date, entryID: reading.entryID, passageID: entryPassages[reading.entryID],
-                            source: readingSources[reading.readingID], isFoundByMeaningAlone: !foundByWords.contains(reading.entryID)
-                        ),
-                        votes: entryVotes[reading.entryID] ?? 0
-                    )
+                    var moment = $0
+                    moment.entryID = reading.entryID
+                    moment.passageID = entryPassages[reading.entryID]
+                    moment.isFoundByMeaningAlone = !foundByWords.contains(reading.entryID)
+                    return (moment: moment, votes: entryVotes[reading.entryID] ?? 0)
                 }
             }
             // A picture is shown where it was last seen inside the scope.
@@ -3292,7 +3294,7 @@ actor Library {
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
             named = try interactions(with: query.handles, windows: query.windows, period: query.period, naming: terms, limit: Self.orderLength)
         }
-        let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit) : []
+        let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit, excluded: excluded) : []
         // Lines are marked in the frame shown, wherever the words were found, and only
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
@@ -3310,13 +3312,14 @@ actor Library {
         }
         let marked = texts
         let markedTerms = nameWords
-        var seen = Set<Int64>()
+        var seen = Set<SearchResult.ID>()
         let result = { (moment: SearchMoment) -> SearchResult in
             let lines = marked[moment.frame.id].flatMap(FrameContent.init)?.lines ?? []
             var result = SearchResult(
                 frame: moment.frame, date: moment.date,
                 matches: WordIndex.lines(holdingAnyOf: markedTerms[moment.frame.id] ?? terms, among: lines.map(\.text)).map { lines[$0].box },
-                picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID
+                picture: moment.picture, isFoundByPicture: moment.isFoundByPicture, entryID: moment.entryID, passageID: moment.passageID,
+                speechID: moment.speechID
             )
             result.reasons = Self.reasons(for: moment, marksLines: !result.matches.isEmpty)
             return result
@@ -3324,7 +3327,7 @@ actor Library {
         var candidates: [SearchResult] = []
         var candidateVotes: [Double] = []
         for (place, moment) in moments.enumerated() {
-            guard seen.insert(moment.frame.id).inserted else { continue }
+            guard seen.insert(moment.id).inserted else { continue }
             var result = result(moment)
             // Within a stretch about an interaction the moment is tied to the people by a
             // record; within a window titled with a name, by the name.
@@ -3351,7 +3354,7 @@ actor Library {
                 // Within a stretch about an interaction, a record ties the moment to the people,
                 // and the name adds nothing; without words, the interaction itself shows the stretch.
                 let isAbout = about.contains { $0.start <= mention.moment.date && mention.moment.date < $0.end }
-                guard !(isAbout && terms.isEmpty), seen.insert(mention.moment.frame.id).inserted else { continue }
+                guard !(isAbout && terms.isEmpty), seen.insert(mention.moment.id).inserted else { continue }
                 var result = result(mention.moment)
                 if !isAbout {
                     let window = titled.first { $0.stretch.start <= mention.moment.date && mention.moment.date < $0.stretch.end }
@@ -3369,7 +3372,7 @@ actor Library {
         // all kept, each chosen on purpose, except that markers showing the same frame make one result.
         var results = terms.isEmpty || query.isLimitedToMarked ? Array(candidates.prefix(limit)) : Self.collapsing(candidates, limit: limit)
         // The pictures the model is less sure of come after everything else, beyond the limit.
-        for moment in uncertain where seen.insert(moment.frame.id).inserted {
+        for moment in uncertain where seen.insert(moment.id).inserted {
             var result = SearchResult(frame: moment.frame, date: moment.date, matches: [], picture: moment.picture, isFoundByPicture: true)
             result.reasons = [.picture]
             results.append(result)
@@ -3409,7 +3412,9 @@ actor Library {
     /// word of the name. Each name is an order, and the orders are merged as any others
     /// (`order(of:)`). The apps, sites and period of the query hold; the stretches about
     /// the people do not, since a name can stand in any text.
-    private func mentions(of names: [PersonName], with terms: [String], query: SearchQuery, limit: Int) async throws -> [(moment: SearchMoment, name: PersonName)] {
+    private func mentions(
+        of names: [PersonName], with terms: [String], query: SearchQuery, limit: Int, excluded: Set<String>
+    ) async throws -> [(moment: SearchMoment, name: PersonName)] {
         guard !names.isEmpty else { return [] }
         let periods = query.period.map { [$0] }
         let scope = try self.scope(of: query, periods: periods, withPictures: false)
@@ -3427,14 +3432,13 @@ actor Library {
         }
         let order = Self.order(of: orders).map(\.identifier)
         let readings = try readings(showing: order, among: scope?.readings, limit: limit)
-        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
+        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods, excluded: excluded)
         let passages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
-        let readingSources = try sources(ofReadings: readings.map(\.readingID))
         return readings.compactMap { reading in
-            guard let moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
-            return (SearchMoment(
-                frame: moment.frame, date: moment.date, entryID: reading.entryID, passageID: passages[reading.entryID], source: readingSources[reading.readingID]
-            ), name)
+            guard var moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
+            moment.entryID = reading.entryID
+            moment.passageID = passages[reading.entryID]
+            return (moment, name)
         }
     }
 
@@ -3480,10 +3484,8 @@ actor Library {
             var candidate = candidate
             let others = candidate.others
             candidate.others = []
-            let lead = candidate.isFoundByPicture || candidate.interaction != nil ? nil : candidate.frame.flatMap { frame in
-                results.indices.suffix(lookAlikeLookback).last { place in
-                    results[place].showsSameWindow(shortlyBeside: frame) || results[place].hasMatchOfSameSize(as: candidate)
-                }
+            let lead = candidate.isFoundByPicture || candidate.interaction != nil ? nil : results.indices.suffix(lookAlikeLookback).last { place in
+                results[place].showsSameWindow(shortlyBeside: candidate) || results[place].hasMatchOfSameSize(as: candidate)
             }
             if let lead {
                 results[lead].others += [candidate] + others
@@ -3528,7 +3530,7 @@ actor Library {
     /// has the votes of the entry that led to it, and never more than the moment before
     /// it, so that text alone keeps the order it came in. A moment that both found has the
     /// votes of both and keeps the picture; the picture led to it when its vote is the
-    /// larger.
+    /// larger. A sentence and the picture shown with it are distinct moments.
     /// - Parameters:
     ///   - text: The moments found by text, best first, each with the votes of its entry.
     ///   - pictures: The moments of the pictures, best first. A moment may come more than once.
@@ -3536,23 +3538,23 @@ actor Library {
     nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [(moment: SearchMoment, votes: Double)] {
         var moments: [SearchMoment] = []
         var votes: [Double] = []
-        var places: [Int64: Int] = [:]
+        var places: [SearchResult.ID: Int] = [:]
         var ceiling = Double.infinity
-        for found in text where places[found.moment.frame.id] == nil {
+        for found in text where places[found.moment.id] == nil {
             ceiling = min(ceiling, found.votes)
-            places[found.moment.frame.id] = moments.count
+            places[found.moment.id] = moments.count
             moments.append(found.moment)
             votes.append(ceiling)
         }
         var voted = Set<Int64>()
         for picture in pictures where voted.insert(picture.frame.id).inserted {
             let vote = vote(at: voted.count - 1)
-            if let place = places[picture.frame.id] {
+            if let place = places[picture.id] {
                 moments[place].picture = picture.picture
                 moments[place].isFoundByPicture = vote > votes[place]
                 votes[place] += vote
             } else {
-                places[picture.frame.id] = moments.count
+                places[picture.id] = moments.count
                 moments.append(picture)
                 votes.append(vote)
             }
@@ -3561,10 +3563,10 @@ actor Library {
         return moments.indices.sorted { votes[$0] != votes[$1] ? votes[$0] > votes[$1] : $0 < $1 }.map { (moments[$0], votes[$0]) }
     }
 
-    /// Those of `others` whose frames are not among `moments` and differ from each other.
+    /// Those of `others` whose identities are not among `moments` and differ from each other.
     nonisolated static func following(_ moments: [SearchMoment], with others: [SearchMoment]) -> [SearchMoment] {
-        var seen = Set(moments.map(\.frame.id))
-        return others.filter { seen.insert($0.frame.id).inserted }
+        var seen = Set(moments.map(\.id))
+        return others.filter { seen.insert($0.id).inserted }
     }
 
     /// The readings that show the entries, in the order of the best entry each shows.
@@ -3812,10 +3814,161 @@ actor Library {
         try blocks.values(of: .passageText, rows: passages) { String(decoding: $0, as: UTF8.self) }
     }
 
+    /// A frame identifies a screen match. Each spoken sentence has a time and
+    /// identity of its own, even when the picture stays still through a whole call.
+    private func moments(
+        of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]? = nil, excluded: Set<String> = []
+    ) throws -> [Int64: SearchMoment] {
+        let sources = try sources(ofReadings: readingIDs)
+        let screen = readingIDs.filter { sources[$0] != .transcription }
+        let pictures = try screenMoments(of: screen, windows: windows, periods: periods)
+        var found: [Int64: SearchMoment] = [:]
+        for (id, picture) in pictures {
+            found[id] = SearchMoment(frame: picture.frame, date: picture.date, source: sources[id])
+        }
+        // Speech has no document and therefore no app or site.
+        guard windows.isEmpty, screen.count < readingIDs.count else { return found }
+        let stretches = periods?.filter { $0.duration > 0 } ?? [DateInterval(start: .distantPast, end: .distantFuture)]
+        for (id, source) in sources where source == .transcription {
+            found[id] = try spokenMoment(of: id, periods: stretches, excluded: excluded)
+        }
+        return found
+    }
+
+    /// Seek to the first word of the latest viewable occurrence. The sentence can
+    /// start before a matching stretch. Its picture can be older than both.
+    private func spokenMoment(of readingID: Int64, periods: [DateInterval], excluded: Set<String>) throws -> SearchMoment? {
+        // The periods are sorted, disjoint stretches. Seek straight to each one
+        // by start date and find sentences already in progress by the time tree.
+        // Neither walk needs to read the sentences between two calls.
+        typealias Sentence = (id: Int64, start: Date, end: Date, device: Int64)
+        var cursor = (Date.distantFuture, Date.distantPast, Int64.min)
+        func skip(to date: Date) {
+            if date < cursor.0 { cursor = (date, .distantFuture, Int64.max) }
+        }
+        func next(since start: Date) throws -> Sentence? {
+            let values: [(any SQLiteBindable)?] = [readingID, cursor.0, cursor.1, cursor.2, start]
+            func read(_ row: SQLiteRow) -> Sentence { (row.integer(0), row.date(1), row.date(2), row.integer(3)) }
+            if let match = try database.query(
+                """
+                SELECT id, startDate, endDate, deviceID FROM span INDEXED BY span_reading
+                WHERE json_extract(value, '$.reading') = ?1 AND kind = 'speech'
+                    AND (startDate, endDate, id) < (?2, ?3, ?4) AND startDate >= ?5 AND endDate > startDate
+                ORDER BY startDate DESC, endDate DESC, id DESC LIMIT 1
+                """, values, map: read
+            ).first { return match }
+            guard start > .distantPast else { return nil }
+            return try database.query(
+                """
+                SELECT span.id, span.startDate, span.endDate, deviceID FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                WHERE spanTime.startDate <= ?5 AND spanTime.endDate >= ?5
+                    AND span.startDate < ?5 AND span.endDate > ?5
+                    AND kind = 'speech' AND json_extract(value, '$.reading') = ?1
+                    AND (span.startDate, span.endDate, span.id) < (?2, ?3, ?4)
+                ORDER BY span.startDate DESC, span.endDate DESC, span.id DESC LIMIT 1
+                """, values, map: read
+            ).first
+        }
+        let now = Date()
+        for period in periods.reversed() {
+            try Task.checkCancellation()
+            if cursor.0 >= period.end { cursor = (period.end, .distantPast, Int64.min) }
+            while cursor.0 >= period.start, let sentence = try next(since: period.start) {
+                try Task.checkCancellation()
+                cursor = (sentence.start, sentence.end, sentence.id)
+                // A sentence heard across two calls opens at its first word
+                // inside either call, even when the later call found it.
+                let first = periods.first { $0.end > sentence.start && $0.start < sentence.end }
+                let date = max(sentence.start, first?.start ?? period.start)
+                let picture = try speechPicture(at: date, on: sentence.device, now: now)
+                guard let frame = picture.frame else {
+                    guard let before = picture.since else { return nil }
+                    skip(to: before)
+                    continue
+                }
+                if !excluded.isEmpty {
+                    if let from = try excludedWindow(from: sentence.start, to: sentence.end, excluding: excluded) {
+                        skip(to: from)
+                        continue
+                    }
+                    if try excluded.contains(frame.bundleID.lowercased()) || excludedWindow(from: frame.date, to: frame.date, excluding: excluded) != nil {
+                        // A display can become active again without its picture
+                        // changing. Earlier matches may show another display.
+                        skip(to: picture.since ?? date)
+                        continue
+                    }
+                }
+                return SearchMoment(frame: frame, date: date, source: .transcription, speechID: sentence.id)
+            }
+        }
+        return nil
+    }
+
+    /// The beginning of a window of an excluded app visible during the interval.
+    /// Bundle identifiers in the set are in lower case.
+    func excludedWindow(from start: Date, to end: Date, excluding excluded: Set<String>) throws -> Date? {
+        guard !excluded.isEmpty else { return nil }
+        let windows = try spans(from: start, to: end, kinds: [SpanRecord.windowKind])
+        return windows.first {
+            guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data($0.value.utf8)) else { return false }
+            return excluded.contains(window.bundleID.lowercased())
+        }?.startDate
+    }
+
+    /// The picture and the start of the stretch it shows, or the start of a gap.
+    /// With no earlier recording a match has nowhere to open.
+    private func speechPicture(at date: Date, on deviceID: Int64, now: Date) throws -> (frame: FrameReference?, since: Date?) {
+        let column = Self.frameColumnCount
+        let picture = try database.query(Self.pictureAtSpeech, [date, deviceID, Self.unrecordedKinds]) { row in
+            (frame: row.isNull(0) ? nil : Self.frameReference(row), start: row.date(column),
+             end: row.isNull(column + 1) ? now : row.date(column + 1), paused: row.bool(column + 2))
+        }.first
+        guard let picture else { return (nil, nil) }
+        guard let frame = picture.frame else { return (nil, picture.start) }
+        // While the window is in front and no source reports a pause, there
+        // is no gap. Otherwise use the timeline itself, just around the match.
+        if date > picture.end || picture.paused {
+            let reach = TimelineLayout.gapThreshold
+            let lower = date - reach, upper = min(date + reach, now)
+            let layout = try TimelineLayout.load(from: self, since: lower, through: upper, extending: nil)
+            guard layout.start <= date else { return (nil, picture.end) }
+            if let gap = layout.gap(containing: layout.offset(for: date)) {
+                return (nil, layout.date(at: gap.lowerBound))
+            }
+        }
+        return (frame, max(frame.date, picture.start))
+    }
+
+    private static let unrecordedKinds = StateReading.encoded(ActivityController.unrecordedKinds.sorted())
+
+    /// Only the active display and its last sealed frame from this device. Look
+    /// up pauses by the time tree, independent of the age of the sentence.
+    private static let pictureAtSpeech =
+        """
+        SELECT \(frameColumns), active.startDate, active.endDate,
+            EXISTS(SELECT 1 FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?1
+                    AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate >= ?1)
+                    AND span.kind IN (SELECT value FROM json_each(?3)))
+        FROM span AS active
+        LEFT JOIN frame ON frame.id = (
+            SELECT shown.id FROM frame AS shown JOIN chunk AS movie ON movie.id = shown.chunkID AND movie.isSealed
+            LEFT JOIN span AS room ON room.id = shown.windowSpanID
+            WHERE shown.date <= ?1 AND movie.displayID = json_extract(active.value, '$.displayID')
+                AND (room.deviceID IS NULL OR room.deviceID = ?2)
+            ORDER BY shown.date DESC LIMIT 1
+        )
+        LEFT JOIN chunk ON chunk.id = frame.chunkID
+        LEFT JOIN span AS window ON window.id = frame.windowSpanID
+        WHERE active.id = (
+            SELECT id FROM span WHERE \(isFrontWindow) AND deviceID = ?2 AND startDate <= ?1 ORDER BY startDate DESC LIMIT 1
+        )
+        """
+
     /// The moment each reading stands for: the last frame of the windows asked for that
     /// showed it, or the last moment such a window held it or was described by it, within the
     /// stretches when some are asked for. A reading with no such moment that can be viewed is left out.
-    private func moments(of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]? = nil) throws -> [Int64: Candidate] {
+    private func screenMoments(of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]?) throws -> [Int64: Candidate] {
         guard !readingIDs.isEmpty else { return [:] }
         let identifiers = Self.jsonArray(readingIDs)
         let now = Date()

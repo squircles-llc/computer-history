@@ -101,6 +101,28 @@ import Testing
         return (library, device)
     }
 
+    @Test(.timeLimit(.minutes(1))) func speechStartsAtTheFirstWordInsideEitherCall() async throws {
+        let (library, device) = try await makeLibrary()
+        let sound = try await library.beginSound(at: date(28))
+        try await library.endSound(id: sound.id, at: date(44), byteCount: 1)
+        try await library.storeTestSpeech(
+            [HeardSpeech(track: .system, startDate: date(28), endDate: date(44), text: "Lemonade")],
+            forSound: sound.id, deviceID: device
+        )
+        for from in [30.0, 40.0] {
+            try await store(Self.call(with: Self.ana, name: "Ana"), at: from, until: from + 2, in: library, device: device)
+        }
+        var query = SearchQuery(text: "lemonade", people: [Self.person(Self.ana)])
+        #expect(try await library.search(query).map(\.date) == [date(30)])
+        query.period = DateInterval(start: date(32), end: date(40))
+        #expect(try await library.search(query).isEmpty)
+        #expect(try await library.stretches(ofInteractionsWith: query.handles, period: query.period, own: []).isEmpty)
+        query.period = DateInterval(start: date(31), end: date(38))
+        #expect(try await library.search(query).map(\.date) == [date(31)])
+        // The call itself started before this period.
+        #expect(try await library.search(SearchQuery(period: query.period, people: query.people)).isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func eachHandleIsRecordedWithWhatTheSystemGaveWithIt() async throws {
         let (library, device) = try await makeLibrary()
         // Ana writes from her number and her address, both of one contact; Ben has the same

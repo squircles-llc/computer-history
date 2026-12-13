@@ -15,7 +15,7 @@ import os
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// A frame a minute before `start`, so that heard speech has a moment to show.
+    /// A frame at `start`, so that heard speech has a moment to show.
     private func insertFrame(in library: Library) async throws {
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.insert(frontWindow(
@@ -35,7 +35,7 @@ import os
         #expect(try await library.soundsAwaitingText(limit: 10).map(\.id) == [sound.id])
 
         let rate = SoundTrack.sampleRate
-        let deviceID = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
         func store(_ speech: [HeardSpeech], track: SoundTrack, seconds: Range<Int>, provenance: Provenance = testSpeechProvenance) async throws -> Bool {
             try await library.setSpeech(
                 speech, in: TranscribedWindow(track: track, range: (seconds.lowerBound * rate)..<(seconds.upperBound * rate)),

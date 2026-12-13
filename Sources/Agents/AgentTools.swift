@@ -270,18 +270,19 @@ nonisolated struct AgentTools: Sendable {
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
-        var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
+        let excludedApps = Set(excluded.map { $0.lowercased() })
+        // Test each whole sentence before choosing the occurrence to show.
+        var found = try await library.search(query, limit: limit * 2, excludingSpeechFrom: excludedApps, related: related, pictures: pictures)
         var isJudged = false
         if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
             found = ranked
             isJudged = true
         }
         var kept: [SearchResult] = []
-        let excludedApps = Set(excluded.map { $0.lowercased() })
         for result in found where kept.count < limit {
             if let app = result.interaction?.value.bundleID, excludedApps.contains(app.lowercased()) { continue }
             if let frame = result.frame {
-                guard !excluded.contains(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
+                guard !excludedApps.contains(frame.bundleID.lowercased()), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
             }
             kept.append(result)
         }
@@ -697,12 +698,9 @@ nonisolated struct AgentTools: Sendable {
 
     // MARK: Privacy
 
-    /// Whether a window of an excluded app was on screen at a moment.
+    /// Whether a window of an excluded app was on screen at the moment.
     private func showsExcludedApp(at date: Date, _ excluded: Set<String>) async throws -> Bool {
-        guard !excluded.isEmpty else { return false }
-        return try await library.spans(from: date, to: date, kinds: [SpanRecord.windowKind]).contains {
-            Self.names(excluded, $0.identifier, $0.value)
-        }
+        try await library.excludedWindow(from: date, to: date, excluding: Set(excluded.map { $0.lowercased() })) != nil
     }
 
     /// The stretches of a period in which a window of an excluded app was in front.
