@@ -2729,6 +2729,10 @@ actor Library {
     /// A moment that search found: the frame that shows it and the date it stands for.
     private typealias Candidate = (frame: FrameReference, date: Date)
 
+    /// Restrict the candidates before choosing the last match. A newer frame
+    /// still being written must not hide an earlier one that can be shown.
+    private static let viewableFrames = "frame AS shown JOIN chunk AS movie ON movie.id = shown.chunkID AND movie.isSealed"
+
     private static let frameJoins = """
         JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
         LEFT JOIN span AS window ON window.id = frame.windowSpanID
@@ -4500,7 +4504,7 @@ actor Library {
                     AND span.kind IN (SELECT value FROM json_each(?3)))
         FROM span AS active
         LEFT JOIN frame ON frame.id = (
-            SELECT shown.id FROM frame AS shown JOIN chunk AS movie ON movie.id = shown.chunkID AND movie.isSealed
+            SELECT shown.id FROM \(viewableFrames)
             LEFT JOIN span AS room ON room.id = shown.windowSpanID
             WHERE shown.date <= ?1 AND movie.displayID = json_extract(active.value, '$.displayID')
                 AND (room.deviceID IS NULL OR room.deviceID = ?2)
@@ -4527,9 +4531,10 @@ actor Library {
             """
             SELECT \(Self.frameColumns), found.value FROM json_each(?1) AS found
             JOIN frame ON frame.id = (
-                SELECT MAX(shown.id) FROM frame AS shown
+                SELECT shown.id FROM \(Self.viewableFrames)
                 \(windows.isEmpty ? "" : "LEFT JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID")
                 WHERE shown.readingID = found.value AND \(Self.isInsideAny("shown.date", parameter: "?2")) AND \(shownWindow.sql)
+                ORDER BY shown.id DESC LIMIT 1
             )
             \(Self.frameJoins)
             """,
@@ -4590,7 +4595,11 @@ actor Library {
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM \(spanIDs == nil ? "" : "json_each(?3) AS asked JOIN") span AS latest \(spanIDs == nil ? "" : "ON latest.id = asked.value")
-            JOIN frame ON frame.id = (SELECT MAX(id) FROM frame WHERE windowSpanID = latest.id AND \(Self.isInsideAny("date", parameter: "?1")))
+            JOIN frame ON frame.id = (
+                SELECT shown.id FROM \(Self.viewableFrames)
+                WHERE shown.windowSpanID = latest.id AND \(Self.isInsideAny("shown.date", parameter: "?1"))
+                ORDER BY shown.id DESC LIMIT 1
+            )
             \(Self.frameJoins)
             WHERE latest.kind = 'window' AND \(latest.sql)
             ORDER BY frame.date DESC LIMIT ?2

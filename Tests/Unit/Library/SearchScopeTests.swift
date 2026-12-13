@@ -93,6 +93,47 @@ struct SearchScopeTests {
         #expect(try await library.scope(of: query, periods: [both], withPictures: false) == nil)
     }
 
+    @Test func anOpenMovieDoesNotHideEarlierMatchesInTheSameWindow() async throws {
+        let library = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "browser", appName: "Browser", windowTitle: "Coast", url: "https://coast.example.org",
+            displayID: 1, startDate: start, endDate: date(6)
+        ))
+        // The same words stay on screen through a movie boundary.
+        var readingID: Int64?
+        func addFrames(_ ids: ClosedRange<Int64>, to chunk: Int64) async throws {
+            for (index, id) in ids.enumerated() {
+                try await library.insert(FrameRecord(id: id, date: date(Double(id)), chunkID: chunk, chunkIndex: index, windowSpanID: 1))
+                let stored = try #require(try await library.setReading(reading("harbor"), forFrame: id))
+                if let readingID { #expect(stored == readingID) }
+                readingID = stored
+            }
+        }
+        try await addFrames(1...2, to: 1)
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(3)))
+        try await addFrames(3...4, to: 2)
+
+        let words = SearchQuery(text: "harbor")
+        let window = SearchQuery(bundleIDs: ["browser"])
+        let scoped = SearchQuery(
+            text: "harbor", bundleIDs: ["browser"], hosts: ["coast.example.org"], period: DateInterval(start: date(2), end: date(3))
+        )
+        let recent = SearchQuery(text: "harbor", period: DateInterval(start: date(3), end: date(4)))
+        #expect(try await library.frame(id: 4) == nil)
+        #expect(try await library.search(words).map(\.frame?.id) == [2])
+        #expect(try await library.search(window).map(\.frame?.id) == [2])
+        #expect(try await library.search(scoped).map(\.frame?.id) == [2])
+        #expect(try await library.search(recent).isEmpty)
+
+        try await library.sealChunk(id: 2, frameCount: 2, byteCount: 1)
+        #expect(try await library.frame(id: 4) != nil)
+        #expect(try await library.search(words).map(\.frame?.id) == [4])
+        #expect(try await library.search(window).map(\.frame?.id) == [4])
+        #expect(try await library.search(scoped).map(\.frame?.id) == [3])
+        #expect(try await library.search(recent).map(\.frame?.id) == [4])
+    }
+
     @Test func theFilterUsesTheSameEqualityAsSQLite() async throws {
         let library = try await makeLibrary()
         let period = DateInterval(start: start, end: date(2))
