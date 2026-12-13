@@ -28,10 +28,11 @@ final class SearchResultItem: NSCollectionViewItem {
 
     /// The grid reads its pictures from the library. The tile draws the result even
     /// when there is no recorded frame for the interaction.
-    func configure(with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil, imageProvider: FrameImageProvider) {
-        tile.configure(with: result, person: person, namesWindow: namesWindow, displayName: displayName, formatter: MomentFormatter()) {
-            try await imageProvider.image(for: $0)
-        }
+    func configure(
+        with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil,
+        image: @escaping SearchResultTile.ReadImage
+    ) {
+        tile.configure(with: result, person: person, namesWindow: namesWindow, displayName: displayName, formatter: MomentFormatter(), image: image)
     }
 
     func thumbnailSettled() async { await tile.thumbnailSettled() }

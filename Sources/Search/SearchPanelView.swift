@@ -1223,7 +1223,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private func configure(_ item: SearchResultItem, with result: SearchResult) {
         item.configure(
             with: result, person: result.interaction.flatMap(person(in:)), namesWindow: namesWindow(result), displayName: displayName(of: result),
-            imageProvider: imageProvider
+            image: { [imageProvider] in try await imageProvider.image(for: $0) }
         )
     }
 

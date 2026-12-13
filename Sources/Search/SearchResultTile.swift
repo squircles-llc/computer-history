@@ -3,6 +3,8 @@ import AppKit
 /// A picture and the caption under it, shared by the results grid and the example in Settings.
 /// Only a grid item supplies handlers for selection and hover.
 final class SearchResultTile: NSView {
+    typealias ReadImage = @MainActor (FrameReference) async throws -> CGImage?
+
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
     private static let iconSide: CGFloat = 20
 
@@ -122,7 +124,7 @@ final class SearchResultTile: NSView {
     ///   overlay's.
     func configure(
         with result: SearchResult, person: Person?, namesWindow: Bool = false, displayName: String? = nil,
-        formatter: MomentFormatter, image readImage: @escaping @MainActor (FrameReference) async throws -> CGImage?
+        formatter: MomentFormatter, image readImage: @escaping ReadImage
     ) {
         let previous = self.result
         self.result = result
