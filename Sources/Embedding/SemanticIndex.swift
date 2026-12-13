@@ -179,6 +179,8 @@ actor SemanticIndex {
             do {
                 try await compare(store, generation: generation)
                 try await makeVectors(for: .recent, with: entryEmbedder, in: store, generation: generation) { false }
+            } catch is CancellationError where generation != self.generation {
+                // A deletion or a new model retired this pass.
             } catch {
                 logger.error("Indexing stopped: \(String(describing: error))")
             }
@@ -201,6 +203,8 @@ actor SemanticIndex {
             try await compare(store, generation: generation)
             try await makeVectors(for: .waiting, with: entryEmbedder, in: store, generation: generation, shouldStop: shouldDefer)
             return waiting.isEmpty
+        } catch is CancellationError where generation != self.generation {
+            return false
         } catch {
             logger.error("Indexing stopped: \(String(describing: error))")
             return false

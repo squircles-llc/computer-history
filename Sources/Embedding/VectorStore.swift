@@ -38,9 +38,11 @@ nonisolated final class VectorStore {
     }
 
     struct Failure: Error, CustomStringConvertible {
+        let code: Int32
         let description: String
 
         init(_ action: String, code: Int32 = errno) {
+            self.code = code
             description = "\(action): \(String(cString: strerror(code)))"
         }
     }
@@ -55,7 +57,10 @@ nonisolated final class VectorStore {
         init(url: URL, rowSize: Int) throws {
             self.rowSize = rowSize
             descriptor = open(url.path, O_RDWR | O_CREAT, 0o644)
-            guard descriptor >= 0 else { throw Failure("Could not open \(url.lastPathComponent)") }
+            guard descriptor >= 0 else {
+                let code = errno
+                throw Failure("Could not open \(url.lastPathComponent)", code: code)
+            }
         }
 
         deinit {

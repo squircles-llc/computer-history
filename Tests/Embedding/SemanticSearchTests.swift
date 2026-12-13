@@ -34,7 +34,7 @@ struct SemanticSearchTests {
         return (library, directory)
     }
 
-    @Test func anInterruptedDeletionRemovesVectorsAtNextLaunchWithoutAModel() async throws {
+    @MainActor @Test func anInterruptedDeletionRemovesVectorsAtNextLaunchWithoutAModel() async throws {
         let (library, directory) = try await makeLibrary()
         let folder = library.location.entryVectorsDirectory.appending(path: "saved")
         do {
@@ -46,10 +46,53 @@ struct SemanticSearchTests {
         try await library.close()
         let reopened = try Library(location: LibraryLocation(directory: directory))
         #expect(try await reopened.pendingEntryRemoval() != nil)
-        try await SemanticIndex(library: reopened).finishRemovalIfNeeded()
+        let defaults = try #require(UserDefaults(suiteName: "SemanticSearchTests-\(UUID().uuidString)"))
+        let services = await AppServices(
+            preferences: Preferences(defaults: defaults), library: reopened, seeds: try await reopened.identifierSeeds(), system: .test()
+        )
+        #expect(services.searchModel.state == .notDownloaded)
         #expect(try await reopened.pendingEntryRemoval() == nil)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         try await reopened.close()
+    }
+
+    /// A failure reading the store must leave both the files and the obligation to
+    /// clean them up. Entries can have more than one vector, including on a retry.
+    @Test func aFailedRemovalKeepsItsNoteAndRetriesWithoutLosingNewVectors() async throws {
+        let (library, _) = try await makeLibrary()
+        let old = try #require(try await library.entryIdentifiers(after: 0, upTo: .max, limit: 1).first)
+        try await library.deleteAll().requireComplete()
+        let token = try #require(try await library.pendingEntryRemoval())
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 4, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "New entry")]), forFrame: 4)
+        let new = try #require(try await library.entryIdentifiers(after: old, upTo: .max, limit: 1).first)
+        let folder = library.location.entryVectorsDirectory.appending(path: "saved")
+        let vectors = folder.appending(path: "vectors")
+        let first = Data(repeating: 42, count: 64), second = Data(repeating: 43, count: 64)
+        let gone = Data(repeating: 1, count: 64)
+        do {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+            try store.append([(identifier: old, vector: gone), (identifier: new, vector: first), (identifier: new, vector: second)])
+            try store.synchronize()
+        }
+        let state = folder.appending(path: "state")
+        let saved = try Data(contentsOf: state)
+        try FileManager.default.removeItem(at: state)
+        let index = SemanticIndex(library: library)
+        await #expect(throws: CocoaError.self) { try await index.finishRemovalIfNeeded() }
+        #expect(try await library.pendingEntryRemoval() == token)
+        #expect(try Data(contentsOf: vectors) == gone + first + second)
+
+        try saved.write(to: state)
+        try await index.finishRemovalIfNeeded()
+        #expect(try await library.pendingEntryRemoval() == nil)
+        let reopened = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+        #expect(try reopened.verify() == 0)
+        #expect(reopened.storedIdentifiers == [new])
+        let remaining = try Data(contentsOf: vectors)
+        #expect(remaining == first + second || remaining == second + first)
+        try await library.close()
     }
 
     @Test(.timeLimit(.minutes(1))) func aResetRejectsSuspendedEmbeddingsAndKeepsNewEntriesOnRetry() async throws {

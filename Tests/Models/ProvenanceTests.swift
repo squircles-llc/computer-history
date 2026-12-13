@@ -57,6 +57,60 @@ struct ProvenanceTests {
         await #expect(throws: (any Error).self) { try await EmbeddingModel.standard.provenance(in: directory) }
     }
 
+    /// An installed model starts opening its vectors as soon as its store exists. A
+    /// deletion from the previous launch must have finished before that can happen.
+    @MainActor @Test(.timeLimit(.minutes(1))) func anInstalledModelStartsAfterEntryRemoval() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)"))
+        let original = try Library(location: location)
+        let model = EmbeddingModel.standard
+        let installed = model.package.directory(in: location)
+        try FileManager.default.createDirectory(at: installed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: makeModel(), to: installed)
+        let folder = location.entryVectorsDirectory(for: try await model.provenance(in: installed))
+        let vectors = folder.appending(path: "vectors")
+        do {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
+            try store.append([(identifier: 1, vector: Data(repeating: 1, count: EmbeddingModel.dimension))])
+            try store.synchronize()
+        }
+        try await original.deleteAll().requireComplete()
+        try await original.close()
+
+        let held = TestSuspension()
+        defer { held.release() }
+        let library = try Library(location: location) { library in
+            await held.suspendOnce()
+            try await library.indexWords()
+        }
+        #expect(try await library.pendingEntryRemoval() != nil)
+        let defaults = try #require(UserDefaults(suiteName: "ProvenanceTests-\(UUID().uuidString)"))
+        let services = await AppServices(
+            preferences: Preferences(defaults: defaults), library: library, seeds: try await library.identifierSeeds(), system: .test()
+        )
+        #expect(try await library.pendingEntryRemoval() == nil)
+        await services.searchModel.finishChanges()
+        #expect(services.searchModel.state == .installed)
+        #expect(try Data(contentsOf: vectors).isEmpty)
+
+        // Uninstall while the records are gone and their vectors have yet to be
+        // checked. An open store is shortened in place. Without one, an empty
+        // library removes the folder, so the file tells which operation ran first.
+        let removal = Task { await services.deleteAllRecordings() }
+        try await held.waitForArrival(during: removal)
+        #expect(try await library.pendingEntryRemoval() != nil)
+        services.searchModel.delete()
+        #expect(services.searchModel.state == .notDownloaded)
+        #expect(try await services.semanticIndex.stage() != .checking)
+        services.beginTermination()
+        held.release()
+        try await removal.value.requireComplete()
+        await services.finishDeletions()
+        #expect(try await services.semanticIndex.stage() == .checking)
+        #expect(try await library.pendingEntryRemoval() == nil)
+        #expect(try Data(contentsOf: vectors).isEmpty)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func vectorsOfOtherFilesOrCodeGoWhenAModelIsSet() async throws {
         let model = try makeModel()
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))

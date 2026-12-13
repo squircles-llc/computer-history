@@ -117,6 +117,11 @@ final class ModelStore {
     }
     #endif
 
+    /// Waits for the model changes already announced to reach the index that uses it.
+    func finishChanges() async {
+        await lastCall?.value
+    }
+
     /// Makes `callback` after the calls made before it have ended.
     @discardableResult
     private func call(_ callback: @escaping () async -> Void) -> Task<Void, Never> {

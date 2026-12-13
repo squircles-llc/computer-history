@@ -71,11 +71,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
             // The menu opens Settings and About, which need the services.
             NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
-            do {
-                try await services.semanticIndex.finishRemovalIfNeeded()
-            } catch {
-                Logger(subsystem: "Library", category: "Deletion").error("Could not remove obsolete vectors: \(String(describing: error))")
-            }
             await AppCatalog.shared.restore(from: library, sources: system.applications)
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.

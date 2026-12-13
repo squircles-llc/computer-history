@@ -150,6 +150,17 @@ final class AppServices {
             }
         }
         let semanticIndex = SemanticIndex(library: library)
+        // A ModelStore can announce an installed model as soon as it is created. Finish
+        // the previous deletion first, while nothing can replace the store being checked.
+        do {
+            try await semanticIndex.finishRemovalIfNeeded()
+        } catch {
+            let failure = error as NSError
+            let code = ((error as? SQLiteError)?.code ?? (error as? VectorStore.Failure)?.code).map(Int.init) ?? failure.code
+            Logger(subsystem: "Library", category: "Deletion").error(
+                "Could not remove obsolete entry vectors (\(failure.domain, privacy: .public) \(code)): \(String(describing: error))"
+            )
+        }
         self.semanticIndex = semanticIndex
         recentIndexing = RecentIndexing(capture: capture, speech: speechIndexer, library: library, semanticIndex: semanticIndex, clock: system.clock)
         // Each model is used from the moment its files are in the library's folder, and
@@ -157,18 +168,20 @@ final class AppServices {
         // provenance, so new files or new code make it again.
         let logger = Logger(subsystem: "Models", category: "AppServices")
         let embeddingModel = EmbeddingModel.standard
+        // Later changes of model also replace the store only between deletions.
+        let deletions = self.deletions
         searchModel = ModelStore(
             package: embeddingModel.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { directory in
                 do {
                     let provenance = try await embeddingModel.provenance(in: directory)
-                    await semanticIndex.setModel(embeddingModel, installed: (directory, provenance))
-                    Task(priority: .background) { await semanticIndex.indexRecent() }
+                    await deletions.add { await semanticIndex.setModel(embeddingModel, installed: (directory, provenance)) }.value
+                    await Task(priority: .background) { await semanticIndex.indexRecent() }.value
                 } catch {
                     logger.error("Could not read the files of the embedding model: \(error.localizedDescription)")
                 }
             },
-            onDeleted: { await semanticIndex.setModel(embeddingModel, installed: nil) }
+            onDeleted: { await deletions.add { await semanticIndex.setModel(embeddingModel, installed: nil) }.value }
         )
         let pictures = PictureModel.standard
         pictureModel = ModelStore(
@@ -392,6 +405,7 @@ final class AppServices {
     }
 
     func finishDeletions() async {
+        await searchModel.finishChanges()
         await deletions.add {}.value
     }
 
