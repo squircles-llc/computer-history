@@ -93,8 +93,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
                 MainActor.assumeIsolated { if self?.indexing != nil { self?.readIndex() } }
             })
         }
-        // The acknowledgments list a model while it is installed: when one comes or goes,
-        // their pages are made again and search finds what they list now.
+        // Installing a model changes which rows are in Acknowledgments, without
+        // changing the notices or licences for the components that remain.
         installedModels = catalog.installedModels
         observers.append(NotificationCenter.default.addObserver(forName: .modelStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.installedModelsMayHaveChanged() }
@@ -110,10 +110,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         guard installed != installedModels else { return }
         installedModels = installed
         let shown = detailController
-        for subpage in subpageControllers.keys {
+        let available = catalog.acknowledgments
+        subpageControllers = subpageControllers.filter { subpage, _ in
             switch subpage {
-            case .acknowledgments, .component, .license: subpageControllers[subpage] = nil
-            case .devices, .audioNotSuggested: break
+            case .acknowledgments: false
+            case .component(let id), .license(let id, _): available?.component(id) != nil
+            case .devices, .audioNotSuggested: true
             }
         }
         if let shown, !subpageControllers.values.contains(where: { $0 === shown }), !pageControllers.values.contains(where: { $0 === shown }) {

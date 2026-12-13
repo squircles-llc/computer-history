@@ -65,10 +65,6 @@ nonisolated struct Acknowledgments: Decodable, Sendable {
         /// For a model, the folder of the library's models it is installed in.
         let folder: String?
 
-        enum CodingKeys: String, CodingKey {
-            case id, name, version, kind, summary, publisher, homepage, offeredUnder, authors, terms, notice, includedIn, folder
-        }
-
         init(
             id: String, name: String, version: String?, kind: Kind, summary: String?, publisher: String?, homepage: URL?, offeredUnder: String?,
             authors: [String], terms: [Term], notice: String?, includedIn: [String] = [], folder: String? = nil
@@ -86,23 +82,6 @@ nonisolated struct Acknowledgments: Decodable, Sendable {
             self.notice = notice
             self.includedIn = includedIn
             self.folder = folder
-        }
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(String.self, forKey: .id)
-            name = try container.decode(String.self, forKey: .name)
-            version = try container.decodeIfPresent(String.self, forKey: .version)
-            kind = try container.decode(Kind.self, forKey: .kind)
-            summary = try container.decodeIfPresent(String.self, forKey: .summary)
-            publisher = try container.decodeIfPresent(String.self, forKey: .publisher)
-            homepage = try container.decodeIfPresent(URL.self, forKey: .homepage)
-            offeredUnder = try container.decodeIfPresent(String.self, forKey: .offeredUnder)
-            authors = try container.decode([String].self, forKey: .authors)
-            terms = try container.decode([Term].self, forKey: .terms)
-            notice = try container.decodeIfPresent(String.self, forKey: .notice)
-            includedIn = try container.decodeIfPresent([String].self, forKey: .includedIn) ?? []
-            folder = try container.decodeIfPresent(String.self, forKey: .folder)
         }
 
         /// Every copyright line, each once, in the order the terms give them.
