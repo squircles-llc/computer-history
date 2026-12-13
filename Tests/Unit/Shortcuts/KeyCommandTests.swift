@@ -19,6 +19,17 @@ import Testing
         #expect(!KeyCommand.find.matches(try press("u", keyCode: kVK_ANSI_F, [.command])))
     }
 
+    /// Dvorak puts T on the physical K key. Neither Control nor Option alone is enough.
+    @Test func theaterModeFollowsTheKeyboardLayout() throws {
+        let toggle = KeyCommand.toggleTheaterMode
+        #expect(toggle.matches(try press("t", keyCode: kVK_ANSI_K, [.control, .option])))
+        #expect(!toggle.matches(try press("y", keyCode: kVK_ANSI_T, [.control, .option])))
+        for flags: NSEvent.ModifierFlags in [[], .control, .option, [.control, .option, .shift], [.control, .option, .command]] {
+            #expect(!toggle.matches(try press("t", keyCode: kVK_ANSI_T, flags)))
+        }
+        #expect(toggle.displayString == "⌃⌥T")
+    }
+
     /// On a German keyboard "+" has a key of its own; on a US one it is Shift and "=".
     @Test func zoomInIsTheKeyThatTypesPlus() throws {
         #expect(KeyCommand.zoomIn.matches(try press("+", keyCode: kVK_ANSI_RightBracket, [.command])))

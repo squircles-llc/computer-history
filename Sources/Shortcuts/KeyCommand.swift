@@ -23,6 +23,7 @@ struct KeyCommand: Equatable {
     static let find = KeyCommand("f", [.command])
     static let copyImage = KeyCommand("c", [.shift, .command])
     static let getInfo = KeyCommand("i", [.command])
+    static let toggleTheaterMode = KeyCommand("t", [.control, .option])
     static let undo = KeyCommand("z", [.command])
     static let redo = KeyCommand("z", [.shift, .command])
     static let zoomIn = KeyCommand("+", [.command])

@@ -1519,7 +1519,7 @@ final class TimelineViewController: NSViewController {
         stripView.scroll(byPoints: forward ? Self.arrowKeyDistance : -Self.arrowKeyDistance)
     }
 
-    /// Performs the overlay's Command shortcuts. The window offers them here first, so
+    /// Performs the overlay's shortcuts. The window offers them here first, so
     /// they work whatever has keyboard focus, including the search field.
     func performShortcut(with event: NSEvent) -> Bool {
         if KeyCommand.find.matches(event) {
@@ -1532,6 +1532,8 @@ final class TimelineViewController: NSViewController {
             copyImage()
         } else if KeyCommand.getInfo.matches(event) {
             showMomentInfo()
+        } else if KeyCommand.toggleTheaterMode.matches(event) {
+            if !event.isARepeat { toggleTheaterMode() }
         } else if KeyCommand.undo.matches(event) {
             // The overlay has no menu bar with Edit's commands, so it takes their keys itself.
             undoOrBeep(redo: false)
@@ -1581,7 +1583,7 @@ final class TimelineViewController: NSViewController {
         add(Self.getInfoTitle, #selector(showMomentInfo), key: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
         add(String(localized: "Theater Mode", comment: "A checkmarked command in the timeline’s More menu. It shows the whole recorded screen above the controls in a dark theater."),
-            #selector(toggleTheaterMode), checked: services.preferences.isTheaterModeEnabled)
+            #selector(toggleTheaterMode), key: .toggleTheaterMode, checked: services.preferences.isTheaterModeEnabled)
         menu.addItem(.separator())
         add(services.preferences.isRecordingEnabled ? String(localized: "Pause Recording", comment: "A command that stops recording until the user resumes it.") : String(localized: "Resume Recording", comment: "A command that starts recording again after a pause."), #selector(toggleRecording))
         add(SystemString.settings.text, #selector(openSettings))

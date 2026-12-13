@@ -28,6 +28,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         // whatever view is under the pointer (the text selection layer over a frame, or the
         // glass of the controls, would otherwise swallow the event).
         override func sendEvent(_ event: NSEvent) {
+            // Control shortcuts can arrive as ordinary key presses. Offer them to the
+            // overlay before a field editor interprets them as editing commands.
+            if event.type == .keyDown, event.modifierFlags.contains(.control), shortcutHandler?(event) == true { return }
             if event.type == .scrollWheel || event.type == .magnify, gestureHandler?(event) == true { return }
             super.sendEvent(event)
         }

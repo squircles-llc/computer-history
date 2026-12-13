@@ -80,7 +80,7 @@ import Testing
         #expect(strip.pointsPerSecond == 8)
     }
 
-    @Test(.timeLimit(.minutes(1))) func escapeClosesTheOverlayFromSearchAndTheTimeline() async throws {
+    private func openPanel() async throws -> (NSWindow, TimelineViewController) {
         var panel: NSWindow?
         let controller = try await makeController(withFrame: true) { panel = $0 }
         controller.show()
@@ -90,6 +90,41 @@ import Testing
         window.maxSize = NSSize(width: 1440, height: 900)
         window.setContentSize(window.maxSize)
         let overlay = try #require(window.contentViewController as? TimelineViewController)
+        return (window, overlay)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theaterModeTogglesOncePerPressWithSearchFocused() async throws {
+        let (window, overlay) = try await openPanel()
+        defer {
+            overlay.willClose(animated: false)
+            window.contentViewController = nil
+        }
+        let editor = try #require(window.firstResponder as? NSTextView)
+        let item = try #require(overlay.moreMenu().item(withTitle: "Theater Mode"))
+        #expect(item.keyEquivalent == "t")
+        #expect(item.keyEquivalentModifierMask == [.control, .option])
+        #expect(item.state == .off)
+
+        func toggle(repeatKey: Bool) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{14}", charactersIgnoringModifiers: "t", isARepeat: repeatKey, keyCode: 17
+            ))
+        }
+        window.sendEvent(try toggle(repeatKey: false))
+        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        window.sendEvent(try toggle(repeatKey: true))
+        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        #expect(window.firstResponder === editor)
+        #expect(editor.string.isEmpty)
+
+        try #require(window.makeFirstResponder(overlay))
+        try #require(window.performKeyEquivalent(with: toggle(repeatKey: false)))
+        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .off)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func escapeClosesTheOverlayFromSearchAndTheTimeline() async throws {
+        let (window, overlay) = try await openPanel()
         defer {
             overlay.willClose(animated: false)
             window.contentViewController = nil
