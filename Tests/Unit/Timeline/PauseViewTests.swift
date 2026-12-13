@@ -40,6 +40,94 @@ import Testing
         #expect(screen.frame == view.bounds)
     }
 
+    @Test func theFloorFollowsTheBlendDriftAndDimmingAcrossAPause() throws {
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        let before = try #require(PauseView.blurred(picture(.systemBlue)))
+        let after = try #require(PauseView.blurred(picture(.systemOrange)))
+        view.show(before: before, after: after, duration: 3600)
+        view.configureTheater(enabled: true, controlsInset: 120, animated: false)
+        view.layoutSubtreeIfNeeded()
+        let pictures = try #require(view.subviews.first?.layer?.sublayers)
+        let room = try #require(view.layer?.sublayers?.first)
+        let floor = try #require(room.sublayers?.first { $0.transform.m24 != 0 })
+        let overlay = try #require(floor.sublayers?.first)
+        #expect((floor.contents as AnyObject?) === before)
+        #expect((overlay.contents as AnyObject?) === after)
+        #expect(!room.isHidden)
+        #expect(floor.filters == nil)
+        #expect(floor.contentsRect.minY == 0)
+        let strength = floor.opacity / (1 - pictures[2].opacity)
+        #expect(strength > 0)
+        for progress in [0.25, 0.5, 1.0, 0.0] {
+            view.progress = progress
+            view.setFrameSize(CGSize(width: 1280, height: 800))
+            view.layoutSubtreeIfNeeded()
+            #expect(overlay.frame == floor.bounds)
+            #expect(overlay.opacity == pictures[1].opacity)
+            #expect(abs(floor.opacity - strength * (1 - pictures[2].opacity)) < 0.0001)
+            for (strip, picture) in [(floor, pictures[0]), (overlay, pictures[1])] {
+                let edge = picture.frame.minY + strip.contentsRect.minY * picture.frame.height
+                #expect(abs(edge) < 0.001)
+                #expect(abs(strip.contentsRect.width * picture.frame.width - floor.bounds.width) < 0.001)
+            }
+        }
+        view.show(before: nil, after: nil, duration: 600)
+        #expect(room.isHidden)
+        #expect(floor.contents == nil && overlay.contents == nil)
+    }
+
+    @Test func aNoticeReflectsOnlyAvailablePicturesAndKeepsThemStillWithReduceMotion() throws {
+        let motion = Motion(run: Motion.test.run, reducesMotion: { true })
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: motion)
+        view.configureTheater(enabled: true, controlsInset: 120, animated: false)
+        let image = try #require(PauseView.blurred(picture(.systemTeal)))
+        view.show(title: "Notice", before: nil, after: image)
+        view.layoutSubtreeIfNeeded()
+        let room = try #require(view.layer?.sublayers?.first)
+        #expect(!room.isHidden)
+        let surfaces = try #require(room.sublayers?.filter { $0.mask != nil })
+        #expect(surfaces.count == 3)
+        for surface in surfaces {
+            let overlay = try #require(surface.sublayers?.first)
+            #expect(surface.contents == nil)
+            #expect((overlay.contents as AnyObject?) === image)
+            #expect(overlay.opacity == 0.5)
+            #expect(overlay.contentsRect == surface.contentsRect)
+            #expect(overlay.contentsRect.width == 1)
+        }
+        view.show(title: "Notice", before: nil, after: nil)
+        #expect(room.isHidden)
+        #expect(surfaces.allSatisfy { $0.sublayers?.first?.contents == nil })
+    }
+
+    @Test func switchingBackDuringAnExitKeepsTheSamePauseReflection() throws {
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        let image = try #require(PauseView.blurred(picture(.systemOrange)))
+        view.show(before: image, after: image, duration: 600)
+        let layer = try #require(view.layer)
+        let count = layer.sublayers?.count
+        let background = layer.backgroundColor
+        view.configureTheater(enabled: true, controlsInset: 120, animated: true)
+        let room = try #require(layer.sublayers?.first)
+        let move = try #require(layer.animation(forKey: "theater"))
+        #expect(room.animation(forKey: "light")?.duration == move.duration)
+        view.configureTheater(enabled: false, controlsInset: 120, animated: true)
+        view.layoutSubtreeIfNeeded()
+        #expect(room.opacity == 0)
+        #expect(layer.backgroundColor == NSColor.black.cgColor)
+        let vignette = try #require(room.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
+        #expect(vignette.frame.minY < view.bounds.minY)
+        #expect(vignette.frame.maxY > view.bounds.maxY)
+        view.configureTheater(enabled: true, controlsInset: 120, animated: true)
+        #expect(room.opacity == 1)
+        #expect(layer.sublayers?.first === room)
+        view.configureTheater(enabled: false, controlsInset: 120, animated: false)
+        #expect(layer.sublayers?.count == count)
+        #expect(layer.animation(forKey: "theater") == nil)
+        #expect(room.superlayer == nil)
+        #expect(layer.backgroundColor == background)
+    }
+
     /// The pictures cover the whole view wherever the playhead is when the view is laid out.
     @Test func thePicturesCoverTheViewAtAnyProgress() throws {
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 400, height: 250), motion: .test)

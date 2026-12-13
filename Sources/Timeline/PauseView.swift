@@ -17,7 +17,7 @@ final class PauseView: NSView {
     private let dimmingLayer = CALayer()
     /// Holds the layers, under the caption.
     private let pictureView = NSView()
-    private var theater: Theater?
+    private let theater = Theater()
     private let titleLabel = NSTextField(labelWithString: PauseView.noRecordingTitle)
     /// What is said of a stretch of the timeline where nothing was recorded.
     static var noRecordingTitle: String { String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded.") }
@@ -111,22 +111,15 @@ final class PauseView: NSView {
         progress = 0.5
     }
 
-    /// Pauses and notices keep their blurred pictures inside the same screen.
-    /// No light from the last readable frame belongs under a missing recording.
+    /// Only the blurred pictures of a pause or notice light the room.
     func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
-        let old = pictureRect
-        theater = enabled ? Theater(controlsInset: controlsInset) : nil
-        layer?.backgroundColor = enabled ? NSColor.black.cgColor : nil
-        needsLayout = true
-        if animated {
-            Theater.transition(on: self, from: old, to: pictureRect)
-        } else {
-            layer?.removeAnimation(forKey: "theater")
-        }
+        theater.configure(on: self, enabled: enabled, controlsInset: controlsInset,
+                          animated: animated, screen: { pictureRect })
+        update()
     }
 
     private var pictureRect: CGRect {
-        guard let theater, !bounds.isEmpty else { return bounds }
+        guard theater.isEnabled, !bounds.isEmpty else { return bounds }
         let available = theater.available(in: bounds)
         let scale = min(available.width / bounds.width, available.height / bounds.height)
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
@@ -136,6 +129,7 @@ final class PauseView: NSView {
     override func layout() {
         pictureView.frame = pictureRect
         super.layout()
+        theater.light?.layout(screen: pictureView.frame, bounds: bounds)
         // Not `frame`, which for a layer that is scaled means its scaled size: the
         // pictures would be laid out smaller by however much they had drifted.
         for sublayer in [beforeLayer, afterLayer, dimmingLayer] {
@@ -155,6 +149,7 @@ final class PauseView: NSView {
         beforeLayer.transform = CATransform3DMakeScale(beforeScale, beforeScale, 1)
         afterLayer.transform = CATransform3DMakeScale(afterScale, afterScale, 1)
         dimmingLayer.opacity = Float(deepestDimming * (0.7 + 0.3 * sin(.pi * progress)))
+        theater.light?.show(beforeLayer, blending: afterLayer, dimming: dimmingLayer.opacity)
     }
 
     private nonisolated static let context = CIContext()

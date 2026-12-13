@@ -304,6 +304,29 @@ import Testing
         #expect(overlay.controller.shownPicture == nil)
     }
 
+    @Test(.timeLimit(.minutes(1))) func leavingAGapForNowHidesBothThePictureAndItsReflection() async throws {
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1000), Recorded(secondsAgo: 200, window: 2), Recorded(secondsAgo: 5, window: 2),
+        ])
+        defer { overlay.close() }
+        overlay.preferences.isTheaterModeEnabled = true
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 600)))
+        let covers = overlay.views.compactMap { $0 as? PauseView }
+        let pause = try #require(covers.first { $0.alphaValue == 1 })
+        let room = try #require(pause.layer?.sublayers?.first)
+        let floor = try #require(room.sublayers?.first { $0.transform.m24 != 0 })
+        let blurred = try #require(pause.subviews.first?.layer?.sublayers?.first?.contents)
+        #expect(!room.isHidden)
+        #expect((floor.contents as AnyObject?) === (blurred as AnyObject))
+        #expect((floor.contents as AnyObject?) !== overlay.frameView.image)
+        #expect(controller.shownPicture == nil)
+        controller.willClose(animated: false)
+        await controller.prepare(on: nil, opening: .present)
+        #expect(overlay.frameView.alphaValue == 0)
+        #expect(covers.allSatisfy { $0.alphaValue == 0 })
+    }
+
     /// The pause's picture covers the frame fully in the middle of any pause, at any zoom: at
     /// the least zoom the shortest pause is 15 points wide.
     @Test func thePausesPictureCoversTheMiddleOfAnyPause() {

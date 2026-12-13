@@ -4,8 +4,7 @@ import VisionKit
 /// Shows a recorded frame, lets its text be selected, and highlights search matches.
 final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let imageLayer = CALayer()
-    private var theater: Theater?
-    private var lighting: TheaterLight?
+    private let theater = Theater()
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
     /// The text layers, one for each part of the picture whose text is read alone
@@ -165,7 +164,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         self.image = image
         self.scale = scale
         imageLayer.contents = image
-        lighting?.show(image)
+        theater.light?.show(imageLayer)
         for overlay in textOverlays { overlay.analysis = nil }
         textParts = image.map { RecognitionTiles(pixelWidth: $0.width, pixelHeight: $0.height).tiles.map(\.zone) } ?? []
         makeTextOverlays(count: textParts.count)
@@ -278,47 +277,15 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
 
     /// Switch the display without reloading the picture or dropping a selection.
     func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
-        let old = imageRect
-        theater = enabled ? Theater(controlsInset: controlsInset) : nil
-        let animate = animated && image != nil && old != imageRect
-        if enabled && lighting == nil, let layer {
-            let light = TheaterLight()
-            layer.insertSublayer(light.layer, below: imageLayer)
-            light.show(image)
-            lighting = light
-        }
-        needsLayout = true
-        CATransaction.begin()
-        defer { CATransaction.commit() }
-        if !enabled, let lighting {
-            if animate {
-                CATransaction.setCompletionBlock { [weak self, weak lighting] in
-                    Task { @MainActor in
-                        guard let self, self.theater == nil, self.lighting === lighting else { return }
-                        self.removeLighting()
-                    }
-                }
-            } else {
-                removeLighting()
-            }
-        }
-        lighting?.fade(visible: enabled, animated: animate)
-        if animate {
-            Theater.transition(on: self, from: old, to: imageRect)
-        } else {
-            layer?.removeAnimation(forKey: "theater")
-        }
-    }
-
-    private func removeLighting() {
-        lighting?.layer.removeFromSuperlayer()
-        lighting = nil
+        theater.configure(on: self, enabled: enabled, controlsInset: controlsInset,
+                          animated: animated && image != nil, screen: { imageRect })
+        theater.light?.show(imageLayer)
     }
 
     /// The part of the view covered by the image.
     private var imageRect: CGRect {
         guard let image else { return bounds }
-        let available = theater?.available(in: bounds) ?? bounds
+        let available = theater.available(in: bounds)
         let size = Self.fittedSize(
             pixelWidth: image.width, pixelHeight: image.height,
             scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: available.size
@@ -349,7 +316,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     override func layout() {
         super.layout()
         imageLayer.frame = imageRect
-        lighting?.layout(screen: imageRect, bounds: bounds)
+        theater.light?.layout(screen: imageRect, bounds: bounds)
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
         for (index, overlay) in textOverlays.enumerated() {
@@ -398,7 +365,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// it began in.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if theater != nil, bounds.contains(local), !imageRect.contains(local) { return self }
+        if theater.isEnabled, bounds.contains(local), !imageRect.contains(local) { return self }
         guard textOverlays.count > 1 else { return super.hitTest(point) }
         guard bounds.contains(local) else { return nil }
         let index = textParts.indices.first { viewRect(ofPart: $0).contains(local) }
