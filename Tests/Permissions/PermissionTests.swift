@@ -75,19 +75,19 @@ import UserNotifications
     @Test(.timeLimit(.minutes(1))) func aClickDoesNotReuseAnAnswerTakenBeforeIt() async throws {
         let held = TestSuspension()
         defer { held.release() }
-        var decision = PermissionState.allowed
+        let decisions = TestPermissions()
         var system = PermissionSystem.test { _ in true }
         system.state = { permission in
             guard permission == .microphone else { return .allowed }
-            let answer = decision
+            let answer = decisions[permission]
             if answer == .notDecided { await held.suspendOnce() }
             return answer
         }
         let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
-        decision = .notDecided
+        decisions[.microphone] = .notDecided
         let check = monitor.check(.microphone)
         try await held.waitForArrival(during: check)
-        decision = .refused
+        decisions[.microphone] = .refused
         var clicked: PermissionState?
         let click = monitor.check(permissions: [.microphone]) { clicked = monitor.state(of: .microphone) }
         held.release()
