@@ -134,6 +134,31 @@ struct SearchScopeTests {
         #expect(try await library.search(recent).map(\.frame?.id) == [4])
     }
 
+    @Test func aLimitCountsPlayableReadingsInTheirOriginalOrder() async throws {
+        let library = try await makeLibrary()
+        for chunk in Int64(2)...3 {
+            try await library.insert(ChunkRecord(
+                id: chunk, relativePath: "\(chunk).mov", displayID: UInt32(chunk), width: 10, height: 10, startDate: start
+            ))
+        }
+        // Two visits on the first display, two unfinished pictures on the second,
+        // and the newest visit already complete on the third.
+        for (offset, chunk) in [Int64(1), 1, 2, 2, 3].enumerated() {
+            let id = Int64(offset + 1)
+            try await library.insert(FrameRecord(id: id, date: date(600 * Double(id)), chunkID: chunk, chunkIndex: offset % 2, windowSpanID: nil))
+            try await library.setReading(TextReading(source: .recognition, passages: [
+                .init(part: .frontWindow, text: "harbor"), .init(part: .frontWindow, text: "page \(id)"),
+            ]), forFrame: id)
+        }
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        try await library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
+        let query = SearchQuery(text: "harbor")
+        #expect(try await library.search(query, limit: 2).map(\.frame?.id) == [5, 2])
+        #expect(try await library.search(query, limit: 3).map(\.frame?.id) == [5, 2, 1])
+        try await library.sealChunk(id: 2, frameCount: 2, byteCount: 1)
+        #expect(try await library.search(query, limit: 2).map(\.frame?.id) == [5, 4])
+    }
+
     @Test func theFilterUsesTheSameEqualityAsSQLite() async throws {
         let library = try await makeLibrary()
         let period = DateInterval(start: start, end: date(2))

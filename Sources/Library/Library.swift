@@ -3755,9 +3755,9 @@ actor Library {
             let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, in: self)
             let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
-            let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
-            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
-            let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
+            let readings = try rankedMoments(
+                showing: order.map(\.identifier), among: scope?.readings, windows: query.windows, periods: periods, limit: limit
+            )
             // Whether an entry holds the words is asked of the word index for every entry shown,
             // not read from the word order's first entries alone, which a cut-off leaves out, and
             // by the rule the word order took: every word when an entry in the scope holds every
@@ -3775,14 +3775,10 @@ actor Library {
                 }
             }
             let foundByWords = Set(byWords).union(alsoByWords)
-            let found = readings.compactMap { reading in
-                shownMoments[reading.readingID].map {
-                    var moment = $0
-                    moment.entryID = reading.entryID
-                    moment.passageID = entryPassages[reading.entryID]
-                    moment.isFoundByMeaningAlone = !foundByWords.contains(reading.entryID)
-                    return (moment: moment, votes: entryVotes[reading.entryID] ?? 0)
-                }
+            let found = readings.map { reading in
+                var moment = reading.moment
+                moment.isFoundByMeaningAlone = !foundByWords.contains(reading.entryID)
+                return (moment: moment, votes: entryVotes[reading.entryID] ?? 0)
             }
             // A picture is shown where it was last seen inside the scope.
             let shown = try await byPicture.compactMap { match -> SearchMoment? in
@@ -3937,15 +3933,8 @@ actor Library {
             for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
         }
         let order = Self.order(of: orders).map(\.identifier)
-        let readings = try readings(showing: order, among: scope?.readings, limit: limit)
-        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
-        let passages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
-        return readings.compactMap { reading in
-            guard var moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
-            moment.entryID = reading.entryID
-            moment.passageID = passages[reading.entryID]
-            return (moment, name)
-        }
+        let readings = try rankedMoments(showing: order, among: scope?.readings, windows: query.windows, periods: periods, limit: limit)
+        return readings.compactMap { reading in nameOfEntry[reading.entryID].map { (reading.moment, $0) } }
     }
 
     /// Which of the interactions' values hold every word of a query, in the order given: the
@@ -4084,11 +4073,11 @@ actor Library {
     /// of the same entry stands one place lower, so that the next entries are reached
     /// before the hundredth moment of the first.
     /// - Parameter scope: When given, only these readings count, and only they take places.
-    /// - Returns: Each reading with the best of the entries it shows.
-    private func readings(
-        showing entryIDs: [Int64], among scope: IdentifierSet?, limit: Int
-    ) throws -> [(readingID: Int64, entryID: Int64)] {
-        guard !entryIDs.isEmpty else { return [] }
+    /// - Returns: The first viewable moments in reading order, each with its best entry.
+    private func rankedMoments(
+        showing entryIDs: [Int64], among scope: IdentifierSet?, windows: WindowCondition, periods: [DateInterval]?, limit: Int
+    ) throws -> [(entryID: Int64, moment: SearchMoment)] {
+        guard !entryIDs.isEmpty, limit > 0 else { return [] }
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
         let uses = try database.query(
             """
@@ -4110,8 +4099,32 @@ actor Library {
             let held = best[use.reading] ?? (place, use.entry)
             best[use.reading] = (min(held.place, place), min(held.entry, use.entry))
         }
-        return best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : $0.key > $1.key }
-            .prefix(limit).map { (readingID: $0.key, entryID: entryIDs[$0.value.entry]) }
+        let ranked = best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : $0.key > $1.key }
+        // Readings in an unfinished movie can fill a page before any can be viewed.
+        // Keep the same order and resolve each reading once. Grow small pages after
+        // misses so a long run of unavailable readings takes few round trips.
+        var remaining = ranked[...]
+        var pageSize = limit
+        var found: [(entryID: Int64, moment: SearchMoment)] = []
+        while !remaining.isEmpty, found.count < limit {
+            try Task.checkCancellation()
+            let page = remaining.prefix(pageSize)
+            let shown = try moments(of: page.map(\.key), windows: windows, periods: periods)
+            for reading in page {
+                guard let moment = shown[reading.key] else { continue }
+                found.append((entryIDs[reading.value.entry], moment))
+                if found.count == limit { break }
+            }
+            remaining = remaining.dropFirst(page.count)
+            if pageSize < Self.orderLength { pageSize = min(pageSize * 2, Self.orderLength) }
+        }
+        let passages = try passages(ofEntries: Array(Set(found.map(\.entryID))))
+        for index in found.indices {
+            let entry = found[index].entryID
+            found[index].moment.entryID = entry
+            found[index].moment.passageID = passages[entry]
+        }
+        return found
     }
 
     /// The passage of each entry that has one, by entry.

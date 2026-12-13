@@ -309,6 +309,62 @@ struct AgentAccessTests {
         #expect(result["bundleID"]?.string == "editor")
     }
 
+    /// Each picture has different text, but the passage that matches appears in every one.
+    @Test(.timeLimit(.minutes(1))) func anUnfinishedMovieCannotUseUpTheSearchLimit() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "AgentAccessTests-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let agent = tools(library, location)
+        let hidden = tools(library, location, excluding: ["editor"])
+        func date(_ id: Int64) -> Date { start.addingTimeInterval(Double(id)) }
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Coast", url: nil, displayID: 1, startDate: start, endDate: date(42)
+        ))
+        var readings: Set<Int64> = []
+        func addMovie(_ chunk: Int64, ids: ClosedRange<Int64>) async throws -> ChunkWriter {
+            let path = "\(chunk).mov"
+            let writer = try await ChunkWriter(url: location.chunkURL(relativePath: path), width: 640, height: 360)
+            try await library.insert(ChunkRecord(id: chunk, relativePath: path, displayID: 1, width: 640, height: 360, startDate: date(ids.lowerBound)))
+            for id in ids {
+                let lines = ["harbor", "page \(id)"]
+                let index = try await writer.append(TestImages.pixelBuffer(lines: lines, width: 640, height: 360))
+                try await library.insert(FrameRecord(id: id, date: date(id), chunkID: chunk, chunkIndex: index, windowSpanID: 1))
+                let reading = TextReading(source: .recognition, passages: lines.map { .init(part: .frontWindow, text: $0) })
+                readings.insert(try #require(try await library.setReading(reading, forFrame: id)))
+            }
+            return writer
+        }
+        func results(_ tools: AgentTools, _ options: [String: JSONValue] = [:]) async throws -> [JSONValue] {
+            var arguments = options
+            arguments["query"] = "harbor"
+            let result = try answer(await tools.call("search", arguments: arguments))
+            return try #require(result["results"]?.array)
+        }
+
+        let first = try await addMovie(1, ids: 1...1)
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: first.finish())
+        let next = try await addMovie(2, ids: 2...41)
+        #expect(readings.count == 41)
+        // Two newer readings fill the small request. Forty fill the default request.
+        let firstThree: [String: JSONValue] = ["limit": 1, "to": .string(AgentTools.format(date(3)))]
+        for options in [firstThree, [:]] {
+            let matches = try await results(agent, options)
+            #expect(matches.first?["time"]?.string == AgentTools.format(date(1)))
+            #expect(matches.first?["passage"]?["text"]?.string == "harbor")
+        }
+        #expect(try await results(agent, ["from": .string(AgentTools.format(date(2)))]).isEmpty)
+        #expect(try await results(hidden).isEmpty)
+
+        try await library.sealChunk(id: 2, frameCount: 40, byteCount: next.finish())
+        #expect(try await results(agent, firstThree).first?["time"]?.string == AgentTools.format(date(3)))
+        #expect(try await results(agent, ["limit": 1]).first?["time"]?.string == AgentTools.format(date(41)))
+        #expect(try await results(agent, ["to": .string(AgentTools.format(date(40)))]).first?["time"]?.string == AgentTools.format(date(40)))
+        #expect(try await results(hidden).isEmpty)
+        try await addExcludedWindow(in: library, from: date(2), to: date(42))
+        let filtered = tools(library, location, excluding: ["private"])
+        #expect(try await results(filtered, ["limit": 1]).first?["time"]?.string == AgentTools.format(date(1)))
+        #expect(try await results(agent, ["limit": 1]).first?["time"]?.string == AgentTools.format(date(41)))
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPeriodKeepsSearchResultsWithinIt() async throws {
         let (library, _) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "a", title: "One", text: "budget for the spring")
